@@ -12719,6 +12719,22 @@ export interface paths {
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
     };
+    "/api/data-apps/{slug}/actions/{action}/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["call_data_app_action_api_data_apps__slug__actions__action__call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/agent-access": {
         parameters: {
             query?: never;
@@ -27987,6 +28003,21 @@ export interface components {
             artifact: string;
             preview: string;
         };
+        ActionResultOut: {
+            acting_as: {
+                [key: string]: unknown;
+            };
+            action: string;
+            app: string;
+            body?: unknown;
+            notice?: string | null;
+            ok: boolean;
+            status_code: number;
+            truncated: boolean;
+            untrusted_data: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         ActionRun: {
             action_id: string;
             action_label?: string | null;
@@ -28546,6 +28577,9 @@ export interface components {
         };
         AgentAccessStateOut: {
             about: string;
+            actions?: {
+                [key: string]: unknown;
+            }[];
             allowed_agents?: {
                 [key: string]: unknown;
             }[] | null;
@@ -52234,6 +52268,9 @@ export interface components {
             [key: string]: unknown;
         };
         ViewsListOut: {
+            actions?: {
+                [key: string]: unknown;
+            }[];
             app: string;
             declared: boolean;
             notice?: string | null;
@@ -53210,6 +53247,11 @@ export interface components {
             idempotency_key?: string | null;
             rows: unknown[];
             viewer_assertion?: string | null;
+        };
+        _CallActionBody: {
+            parameters?: {
+                [key: string]: unknown;
+            };
         };
         _ContributeRequest: {
             grant_group: string;
@@ -96747,6 +96789,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppPatchOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_data_app_action_api_data_apps__slug__actions__action__call_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_CallActionBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResultOut"];
                 };
             };
             401: {

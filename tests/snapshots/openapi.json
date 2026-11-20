@@ -2499,6 +2499,65 @@
         "title": "ActionPreviewRef",
         "type": "object"
       },
+      "ActionResultOut": {
+        "additionalProperties": true,
+        "properties": {
+          "acting_as": {
+            "additionalProperties": true,
+            "title": "Acting As",
+            "type": "object"
+          },
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app",
+          "action",
+          "acting_as",
+          "status_code",
+          "ok",
+          "truncated"
+        ],
+        "title": "ActionResultOut",
+        "type": "object"
+      },
       "ActionRun": {
         "properties": {
           "action_id": {
@@ -5998,6 +6057,14 @@
             "default": "",
             "title": "About",
             "type": "string"
+          },
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
           },
           "allowed_agents": {
             "anyOf": [
@@ -166738,6 +166805,14 @@
       "ViewsListOut": {
         "additionalProperties": true,
         "properties": {
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "app": {
             "title": "App",
             "type": "string"
@@ -173556,6 +173631,17 @@
           }
         },
         "title": "_AppendRowsBody",
+        "type": "object"
+      },
+      "_CallActionBody": {
+        "properties": {
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "title": "_CallActionBody",
         "type": "object"
       },
       "_ContributeRequest": {
@@ -245642,6 +245728,89 @@
           }
         },
         "summary": "Patch Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/actions/{action}/call": {
+      "post": {
+        "operationId": "call_data_app_action_api_data_apps__slug__actions__action__call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "title": "Action",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_CallActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Call Data App Action",
         "tags": [
           "data-apps"
         ]

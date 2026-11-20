@@ -4,13 +4,14 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
 from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.data_apps import views, views_service
-from src.data_apps.views import ViewsError, bind_parameters, parse_views_file
+from src.data_apps.views import ViewsError, bind_action, bind_parameters, parse_views_file
 
 
 def _file(**view) -> str:
@@ -119,6 +120,77 @@ class TestDeclaration:
         for path in ("//evil.example", "/%2e%2e/admin", "/a/%2E%2e%2fb", "/a/../b", "/a?x=1", "/a#top"):
             tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": path}]}
             assert _code(json.dumps(tab)) == "tab_invalid", path
+
+
+def _actions_file(**override) -> str:
+    action = {
+        "name": "post-entry",
+        "description": "Post one journal entry.",
+        "method": "POST",
+        "path": "/api/accounts/{account}/entries",
+        "parameters": [
+            {"name": "account", "type": "string", "required": True},
+            {"name": "amount", "type": "number", "required": True},
+        ],
+    }
+    data = {
+        "about": "Journal",
+        "views": [{"name": "orders", "sql": "SELECT 1 AS n"}],
+        "actions": [action],
+        "identity_headers": {"x-user-code": "{email}", "x-user-role": "AGENT"},
+    }
+    data.update(override)
+    return json.dumps(data)
+
+
+class TestActionDeclaration:
+    def test_a_valid_action_and_headers_parse(self):
+        declaration = parse_views_file(_actions_file())
+        action = declaration.get_action("post-entry")
+        assert action is not None and action.method == "POST"
+        assert declaration.identity_headers == (("x-user-code", "{email}"), ("x-user-role", "AGENT"))
+        assert "path" not in action.public()
+
+    @pytest.mark.parametrize(
+        ("override", "code"),
+        [
+            ({"identity_headers": {}}, "identity_headers_missing"),
+            ({"identity_headers": {"x-agnes-viewer": "x"}}, "identity_header_name_invalid"),
+            ({"identity_headers": {"authorization": "x"}}, "identity_header_name_invalid"),
+            ({"identity_headers": {"x-user": "{password}"}}, "identity_header_value_invalid"),
+            ({"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]}, "action_method_invalid"),
+            ({"actions": [{"name": "a", "description": "d", "path": "/a/../b"}]}, "action_path_invalid"),
+            ({"actions": [{"name": "a", "description": "d", "path": "//evil.example"}]}, "action_path_invalid"),
+            ({"actions": [{"name": "a", "description": "d", "path": "/a/{x}"}]}, "action_path_undeclared_parameter"),
+            (
+                {
+                    "actions": [
+                        {
+                            "name": "a",
+                            "description": "d",
+                            "path": "/a/{n}",
+                            "parameters": [{"name": "n", "type": "number", "required": True}],
+                        }
+                    ]
+                },
+                "action_path_parameter_invalid",
+            ),
+        ],
+    )
+    def test_invalid(self, override, code):
+        assert _code(_actions_file(**override)) == code
+
+    def test_binding_fills_the_path_and_sends_the_rest_as_the_body(self):
+        action = parse_views_file(_actions_file()).get_action("post-entry")
+        path, body = bind_action(action, {"account": "A/B", "amount": "12.5"})
+        assert path == "/api/accounts/A%2FB/entries" and body == {"amount": 12.5}
+
+    def test_a_path_value_cannot_climb_out_of_the_path(self):
+        action = parse_views_file(_actions_file()).get_action("post-entry")
+        for value in ("..", ".", ""):
+            with pytest.raises(ViewsError) as exc:
+                bind_action(action, {"account": value, "amount": 1})
+            assert exc.value.code == "invalid_parameter"
 
 
 class TestAgentAllowlist:
@@ -606,6 +678,49 @@ class TestAgentAccessRoutes:
             headers=_auth("u2", "stranger@test.com"),
         )
         assert r.status_code in (403, 404)
+
+    def test_an_action_reaches_the_app_with_headers_the_caller_cannot_set(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file()
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.update(url=str(request.url), headers=dict(request.headers), body=request.content)
+            return httpx.Response(201, json={"id": 7})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 12.5}},
+            headers={**h, "x-user-role": "ADMIN"},
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["ok"] is True and out["status_code"] == 201 and out["body"] == {"id": 7}
+        assert seen["url"] == "http://agnes-dataapp-demo:8888/api/accounts/A/entries"
+        assert seen["headers"]["x-user-role"] == "AGENT"
+        assert seen["headers"]["x-user-code"] == "owner@test.com"
+        assert "x-agnes-viewer" in seen["headers"]
+        assert json.loads(seen["body"]) == {"amount": 12.5}
+
+    def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        api.manifest[0] = _actions_file()
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        url = "/api/data-apps/demo/actions/{}/call"
+        stopped = api.post(url.format("post-entry"), json={"parameters": {"account": "A", "amount": 1}}, headers=h)
+        assert stopped.status_code == 409
+        assert api.post(url.format("nope"), json={}, headers=h).status_code == 404
 
     def test_a_deploy_that_changes_the_file_needs_a_new_sync(self, api, monkeypatch):
         _switch(monkeypatch, True)

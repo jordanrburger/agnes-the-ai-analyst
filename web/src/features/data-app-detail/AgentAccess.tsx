@@ -23,6 +23,7 @@ import { agentAccessNeedsPostgres, agentViewsSwitchedOff, dataAppDetailApi } fro
 import { AGENT_ACCESS_QUERY_KEY } from './keys'
 import type {
   AgentAccess,
+  AgentAccessAction,
   AgentAccessChart,
   AgentAccessMetric,
   AgentAccessProblem,
@@ -113,9 +114,20 @@ function viewLines(view: AgentAccessView): string[] {
   ].filter(Boolean)
 }
 
+function actionLines(action: AgentAccessAction): string[] {
+  const parameters = action.parameters.map(
+    (p) => `${p.name} (${p.required ? 'required' : 'optional'})`,
+  )
+  return [
+    action.description ?? '',
+    `Method: ${action.method}`,
+    parameters.length > 0 ? `Parameters: ${parameters.join('; ')}` : 'No parameters',
+  ].filter(Boolean)
+}
+
 interface TabEntry {
   key: string
-  kind: 'Data' | 'Chart' | 'Metric'
+  kind: 'Data' | 'Chart' | 'Metric' | 'Action'
   label: string
   detail: string
   tabId: string
@@ -145,6 +157,14 @@ function tabEntries(access: AgentAccess): TabEntry[] {
       detail: c.description ?? '',
       tabId: tabOf(c.tab),
       tabLabel: tabOf(c.tab) === NO_TAB ? 'Not on a tab' : labelOf(c.tab),
+    })),
+    ...(access.actions ?? []).map((a) => ({
+      key: `action-${a.name}`,
+      kind: 'Action' as const,
+      label: a.name,
+      detail: a.description ?? '',
+      tabId: tabOf(a.tab),
+      tabLabel: tabOf(a.tab) === NO_TAB ? 'Not on a tab' : labelOf(a.tab),
     })),
     ...access.metrics.map((m) => ({
       key: `metric-${m.name}`,
@@ -298,6 +318,9 @@ function KnowledgeDialog({
           { value: 'metrics', title: `Metrics (${access.metrics.length})` },
           { value: 'charts', title: `Charts (${access.charts.length})` },
           { value: 'read', title: `What agents can read (${access.views.length})` },
+          ...((access.actions ?? []).length > 0
+            ? [{ value: 'write', title: `What agents can do (${(access.actions ?? []).length})` }]
+            : []),
         ]}
         value={tab}
         onValueChange={setTab}
@@ -353,6 +376,13 @@ function KnowledgeDialog({
                 <Described key={view.name} title={view.name} lines={viewLines(view)} />
               ))
             )}
+          </div>
+        </TabsContent>
+        <TabsContent value="write">
+          <div className="tw:flex tw:flex-col tw:gap-4 tw:pt-4">
+            {(access.actions ?? []).map((action) => (
+              <Described key={action.name} title={action.name} lines={actionLines(action)} />
+            ))}
           </div>
         </TabsContent>
       </Tabs>

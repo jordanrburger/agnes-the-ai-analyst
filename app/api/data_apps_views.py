@@ -26,6 +26,24 @@ class _ReadViewBody(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
+class _CallActionBody(BaseModel):
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class ActionResultOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    app: str
+    action: str
+    acting_as: dict[str, Any]
+    status_code: int
+    ok: bool
+    body: Any = None
+    truncated: bool
+    untrusted_data: bool = True
+    notice: str | None = None
+
+
 class AgentAccessStateOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -39,6 +57,7 @@ class AgentAccessStateOut(BaseModel):
     charts: list[dict[str, Any]] = Field(default_factory=list)
     views: list[dict[str, Any]] = Field(default_factory=list)
     tabs: list[dict[str, Any]] = Field(default_factory=list)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
     allowed_agents: list[dict[str, Any]] | None = Field(
         default=None, description="The agents allowed to read the app; null means every agent."
     )
@@ -53,6 +72,7 @@ class ViewsListOut(BaseModel):
     declared: bool
     views: list[dict[str, Any]] = Field(default_factory=list)
     tabs: list[dict[str, Any]] = Field(default_factory=list)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
     untrusted_data: bool = True
     notice: str | None = None
 
@@ -93,6 +113,22 @@ def _authorize(user: Any, row: dict) -> None:
 
 _UNPROCESSABLE_CODES = frozenset(
     {
+        "action_invalid",
+        "action_name_invalid",
+        "action_description_invalid",
+        "action_method_invalid",
+        "action_path_invalid",
+        "action_parameters_invalid",
+        "action_parameter_duplicate",
+        "action_path_undeclared_parameter",
+        "action_path_parameter_invalid",
+        "action_tab_unknown",
+        "action_name_duplicate",
+        "identity_headers_invalid",
+        "identity_header_name_invalid",
+        "identity_header_value_invalid",
+        "identity_headers_missing",
+        "views_file_too_many_actions",
         "about_invalid",
         "chart_duplicate",
         "chart_invalid",
@@ -228,6 +264,66 @@ async def read_data_app_view(
             "truncated": result["truncated"],
         },
         result="success",
+        client_kind=client_kind,
+    )
+    return result
+
+
+@router.post(
+    "/{slug}/actions/{action}/call",
+    response_model=ActionResultOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+@_rate_limiter.limit("30/minute")
+async def call_data_app_action(
+    request: Request,
+    slug: str,
+    action: str,
+    payload: _CallActionBody,
+    user: Any = Depends(get_current_user),
+):
+    _gate()
+    _refuse_restricted_principal(user)
+    row = _get_row_or_404(slug, user=user)
+    _authorize(user, row)
+    client_kind = client_kind_from_user(user)
+    caller_user_id = views_service.caller_person_id(user)
+    base_params = {
+        "action": action,
+        "agent_id": _agent_id(user),
+        "caller_user_id": caller_user_id,
+        "surface": client_kind,
+    }
+    try:
+        declaration = await run_in_threadpool(views_service.require_agent_ready, row)
+        result, identity = await run_in_threadpool(
+            lambda: views_service.run_action(row, action, payload.parameters, user, declaration=declaration)
+        )
+    except ViewsError as exc:
+        raise _views_error(exc) from exc
+    except views_service.ViewAccessError as exc:
+        if exc.status in (403, 409, 502):
+            log_safe(
+                user_id=caller_user_id,
+                action="data_app.agent_action_call",
+                resource=f"data_app:{slug}",
+                params={**base_params, "refusal": exc.code},
+                result="denied" if exc.status != 502 else "failure",
+                client_kind=client_kind,
+            )
+        raise _access_error(exc) from exc
+    log_safe(
+        user_id=identity.user_id,
+        action="data_app.agent_action_call",
+        resource=f"data_app:{slug}",
+        params={
+            **base_params,
+            "acting_as": identity.kind,
+            "acting_user_id": identity.user_id,
+            "data_identity": data_identity_of(row),
+            "status_code": result["status_code"],
+        },
+        result="success" if result["ok"] else "failure",
         client_kind=client_kind,
     )
     return result

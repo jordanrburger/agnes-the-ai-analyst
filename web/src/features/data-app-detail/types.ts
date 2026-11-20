@@ -165,6 +165,14 @@ export interface AgentAccessTab {
   description?: string | null
 }
 
+export interface AgentAccessAction {
+  name: string
+  description?: string
+  method: string
+  parameters: AgentAccessParameter[]
+  tab?: string | null
+}
+
 export interface AgentRef {
   id: string
   slug: string | null
@@ -182,6 +190,7 @@ export interface AgentAccess {
   charts: AgentAccessChart[]
   views: AgentAccessView[]
   tabs: AgentAccessTab[]
+  actions?: AgentAccessAction[]
 }
 
 export type AgentAccessSync = Partial<AgentAccess>

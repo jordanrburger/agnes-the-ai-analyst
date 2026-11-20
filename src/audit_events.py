@@ -3766,6 +3766,14 @@ CATALOG: dict[str, AuditEvent] = {
         "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
         "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
     ),
+    "data_app.agent_action_call": AuditEvent(
+        "data_app.agent_action_call",
+        "mutation",
+        "A declared action of a hosted data app was called through the agent surface, so the app itself wrote. "
+        "Params carry the action name, the HTTP method and status the app answered with, the agent id when an agent "
+        "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
+        "A refused call carries the refusal code.",
+    ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
         "mutation",

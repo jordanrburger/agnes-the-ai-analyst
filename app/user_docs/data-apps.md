@@ -693,6 +693,54 @@ knows which tab to look at for which data, chart, table or number, and
 `agnes app agent-info` lists the items under their tab. A `tab` that names a tab
 you did not declare is refused when you sync.
 
+### Letting agents write through the app
+
+Reading never reaches the logic inside your app, such as an approval policy for
+postings. When an agent has to write, declare **actions** and the identity
+headers your app reads, in the same file, and sync it:
+
+```json
+{
+  "actions": [
+    {
+      "name": "post-journal-entry",
+      "description": "Post one journal entry; the app decides whether it needs approval.",
+      "method": "POST",
+      "path": "/api/journal",
+      "parameters": [
+        {"name": "account", "type": "string", "required": true},
+        {"name": "amount", "type": "number", "required": true}
+      ]
+    }
+  ],
+  "identity_headers": {
+    "x-user-name": "{name}",
+    "x-user-code": "{email}",
+    "x-user-role": "AGENT"
+  }
+}
+```
+
+An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
+`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+parameter's value, which must be required or have a default) and typed
+`parameters`; the others are sent as a JSON body (as a query string for
+`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+adds a signed `X-Agnes-Viewer` header plus the headers you list in
+`identity_headers`. A header value is text with `{email}`, `{name}`, `{id}`
+(the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
+(`owner`, `person` or `service_account`) in it. The agent cannot set any of
+these headers; Agnes writes them from the verified identity. Header names start
+with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
+need at least one header.
+
+An agent calls an action with `agnes app actions call <slug> <action> --param
+name=value` or the `data_app_action_call` tool; the app has to be running
+(`409 app_not_running` otherwise). The call is audited as
+`data_app.agent_action_call` without its parameters, and what the app answers
+comes back as untrusted data with the app's status code. Only the agents you
+allowed (**Only some agents**) can call it.
+
 A worked example for an app that tracks the cost of AWS virtual machines:
 
 ```json

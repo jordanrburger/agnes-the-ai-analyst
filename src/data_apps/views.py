@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import sqlglot
 from sqlglot import exp
@@ -31,6 +31,10 @@ MAX_STRING_VALUE_CHARS = 1000
 DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
+MAX_ACTIONS = 20
+MAX_IDENTITY_HEADERS = 10
+ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _PARAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -38,6 +42,8 @@ _TAB_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _NUMERIC = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _ENCODED_PATH_CHAR = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
 _TABLE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+_HEADER_NAME = re.compile(r"x-[a-z0-9-]{1,60}")
+_BRACED = re.compile(r"\{([A-Za-z0-9_]*)\}")
 
 
 class ViewsError(Exception):
@@ -150,15 +156,41 @@ class ChartDeclaration:
 
 
 @dataclass(frozen=True)
+class ActionDeclaration:
+    name: str
+    description: str
+    method: str
+    path: str
+    parameters: tuple[ViewParameter, ...]
+    tab: str = ""
+
+    def public(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "method": self.method,
+            "parameters": [p.public() for p in self.parameters],
+        }
+        if self.tab:
+            out["tab"] = self.tab
+        return out
+
+
+@dataclass(frozen=True)
 class ViewsDeclaration:
     views: tuple[ViewDeclaration, ...]
     tabs: tuple[TabDeclaration, ...]
     about: str = ""
     metrics: tuple[MetricDeclaration, ...] = ()
     charts: tuple[ChartDeclaration, ...] = ()
+    actions: tuple[ActionDeclaration, ...] = ()
+    identity_headers: tuple[tuple[str, str], ...] = ()
 
     def get(self, name: str) -> ViewDeclaration | None:
         return next((v for v in self.views if v.name == name), None)
+
+    def get_action(self, name: str) -> ActionDeclaration | None:
+        return next((a for a in self.actions if a.name == name), None)
 
 
 def _invalid(code: str, **detail: Any) -> ViewsError:
@@ -436,6 +468,77 @@ def _parse_catalogue(
     return about.strip(), metrics, charts
 
 
+def _safe_action_path(path: Any) -> bool:
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path.startswith("//")
+        or len(path) > 300
+        or any(c in path for c in ("\\", "?", "#"))
+        or any(ord(c) < 32 for c in path)
+        or _ENCODED_PATH_CHAR.search(path)
+    ):
+        return False
+    return ".." not in unquote(path).split("/")
+
+
+def _parse_action(raw: Any) -> ActionDeclaration:
+    if not isinstance(raw, dict):
+        raise _invalid("action_invalid", expected="each action is an object")
+    name = raw.get("name")
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise _invalid("action_name_invalid", action=name if isinstance(name, str) else None)
+    description = raw.get("description", "")
+    if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_CHARS:
+        raise _invalid("action_description_invalid", action=name)
+    method = raw.get("method", "POST")
+    if not isinstance(method, str) or method.upper() not in ACTION_METHODS:
+        raise _invalid("action_method_invalid", action=name, allowed=list(ACTION_METHODS))
+    path = raw.get("path")
+    if not _safe_action_path(path):
+        raise _invalid("action_path_invalid", action=name)
+    raw_params = raw.get("parameters", [])
+    if not isinstance(raw_params, list) or len(raw_params) > MAX_PARAMETERS:
+        raise _invalid("action_parameters_invalid", action=name, max=MAX_PARAMETERS)
+    parameters = tuple(_parse_parameter(p, name) for p in raw_params)
+    if len({p.name for p in parameters}) != len(parameters):
+        raise _invalid("action_parameter_duplicate", action=name)
+    by_name = {p.name: p for p in parameters}
+    in_path = _BRACED.findall(path)
+    for placeholder in in_path:
+        parameter = by_name.get(placeholder)
+        if parameter is None:
+            raise _invalid("action_path_undeclared_parameter", action=name, parameter=placeholder)
+        if parameter.type == "number" or not (parameter.required or parameter.default is not None):
+            raise _invalid("action_path_parameter_invalid", action=name, parameter=placeholder)
+    tab = raw.get("tab", "")
+    if not isinstance(tab, str):
+        raise _invalid("action_tab_unknown", action=name, tab=tab)
+    return ActionDeclaration(
+        name=name, description=description, method=method.upper(), path=path, parameters=parameters, tab=tab
+    )
+
+
+def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict) or len(raw) > MAX_IDENTITY_HEADERS:
+        raise _invalid("identity_headers_invalid", max=MAX_IDENTITY_HEADERS)
+    out: list[tuple[str, str]] = []
+    for header, template in raw.items():
+        if not isinstance(header, str) or not _HEADER_NAME.fullmatch(header) or header.startswith("x-agnes"):
+            raise _invalid("identity_header_name_invalid", header=header if isinstance(header, str) else None)
+        if not isinstance(template, str) or len(template) > 200 or any(ord(c) < 32 for c in template):
+            raise _invalid("identity_header_value_invalid", header=header)
+        unknown = sorted({f for f in _BRACED.findall(template) if f not in IDENTITY_FIELDS})
+        if unknown:
+            raise _invalid(
+                "identity_header_value_invalid", header=header, fields=unknown, allowed=list(IDENTITY_FIELDS)
+            )
+        out.append((header, template))
+    return tuple(out)
+
+
 def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> ViewsDeclaration:
     if not isinstance(raw, str):
         raise _invalid("views_file_invalid_json")
@@ -462,12 +565,60 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     if len({t.id for t in tabs}) != len(tabs):
         raise _invalid("tab_duplicate")
     about, metrics, charts = _parse_catalogue(data, views)
+    raw_actions = data.get("actions", [])
+    if not isinstance(raw_actions, list):
+        raise _invalid("views_file_invalid_shape", expected='"actions" is a list')
+    if len(raw_actions) > MAX_ACTIONS:
+        raise _invalid("views_file_too_many_actions", max=MAX_ACTIONS)
+    actions = tuple(_parse_action(a) for a in raw_actions)
+    if len({a.name for a in actions}) != len(actions):
+        raise _invalid("action_name_duplicate")
+    identity_headers = _parse_identity_headers(data.get("identity_headers"))
+    if actions and not identity_headers:
+        raise _invalid("identity_headers_missing")
     tab_ids = {t.id for t in tabs}
-    for kind, items in (("view", views), ("metric", metrics), ("chart", charts)):
+    for kind, items in (("view", views), ("metric", metrics), ("chart", charts), ("action", actions)):
         for item in items:
             if item.tab and item.tab not in tab_ids:
                 raise _invalid(f"{kind}_tab_unknown", **{kind: item.name}, tab=item.tab)
-    return ViewsDeclaration(views=views, tabs=tabs, about=about, metrics=metrics, charts=charts)
+    return ViewsDeclaration(
+        views=views,
+        tabs=tabs,
+        about=about,
+        metrics=metrics,
+        charts=charts,
+        actions=actions,
+        identity_headers=identity_headers,
+    )
+
+
+def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    supplied = dict(supplied or {})
+    declared = {p.name: p for p in action.parameters}
+    unknown = sorted(set(supplied) - set(declared))
+    if unknown:
+        raise _invalid("unknown_parameter", action=action.name, parameters=unknown)
+    values: dict[str, str | int | float] = {}
+    for parameter in action.parameters:
+        if parameter.name in supplied and supplied[parameter.name] is not None:
+            try:
+                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+            except (ValueError, TypeError) as exc:
+                raise _invalid(
+                    "invalid_parameter", action=action.name, parameter=parameter.name, expected=parameter.type
+                ) from exc
+        elif parameter.default is not None:
+            values[parameter.name] = parameter.default
+        elif parameter.required:
+            raise _invalid("missing_parameter", action=action.name, parameter=parameter.name)
+    path = action.path
+    in_path = set(_BRACED.findall(path))
+    for placeholder in in_path:
+        text = str(values[placeholder])
+        if not text or set(text) <= {"."}:
+            raise _invalid("invalid_parameter", action=action.name, parameter=placeholder, expected="a name")
+        path = path.replace("{" + placeholder + "}", quote(text, safe=""))
+    return path, {k: v for k, v in values.items() if k not in in_path}
 
 
 def _literal(parameter_type: str, value: str | int | float) -> exp.Expression:

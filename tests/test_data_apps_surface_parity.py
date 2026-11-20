@@ -58,6 +58,7 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
     "views_list": ("GET /api/data-apps/{slug}/views", "app views list", "data_app_views_list"),
     "views_read": ("POST /api/data-apps/{slug}/views/{view}/read", "app views read", "data_app_view_read"),
+    "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
     "agent_info": ("GET /api/data-apps/{slug}/agent-access", "app agent-info", "data_app_agent_info"),
     "agent_access_set": (
         "PUT /api/data-apps/{slug}/agent-access",
@@ -158,7 +159,10 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "set_settings": ("web/src/routes/apps/detail.$slug.tsx", "dda-settings-form"),
     "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
     "label": ("web/src/features/data-app-detail/LabelsSection.tsx", "My labels section"),
-    "labels_list": ("", "exempt: the web app builds its label list from my_labels on each listed app, not from this route"),
+    "labels_list": (
+        "",
+        "exempt: the web app builds its label list from my_labels on each listed app, not from this route",
+    ),
     "alerts_read": ("web/src/features/data-app-detail/AlertsSection.tsx", "Alerts section"),
     "alerts_set": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send to"),
     "alert_slack_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
@@ -176,6 +180,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
     "views_list": ("", "exempt: views are read by agents, the app page shows the same data to people"),
     "views_read": ("", "exempt: views are read by agents, the app page shows the same data to people"),
+    "action_call": ("", "exempt: actions are called by agents, people use the app itself"),
     "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "agent_access_set": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "agent_access_sync": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
