@@ -80,6 +80,12 @@ def _instance_name() -> str:
     return get_instance_name()
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand
+
+    return get_instance_brand()
+
+
 def _connect_step_enabled() -> bool:
     from app.instance_config import get_connect_page_enabled
 
@@ -511,11 +517,11 @@ def invite_email(
         )
     blocks: list[Block] = [intro]
     if connect:
-        blocks.append(Steps(["Set a password.", _connect_step(name)]))
+        blocks.append(Steps(["Set a password.", _connect_step(_brand())]))
     body_text, body_html = _render(
         instance_name=name,
         preheader=(
-            f"Set a password, then connect {name} to Claude or another AI tool you use."
+            f"Set a password, then connect {_brand()} to Claude or another AI tool you use."
             if connect
             else "Set a password to activate your account."
         ),
@@ -545,11 +551,11 @@ def sign_in_invite_email(
         )
     ]
     if connect:
-        blocks.append(Steps([f"{action}.", _connect_step(name)]))
+        blocks.append(Steps([f"{action}.", _connect_step(_brand())]))
     body_text, body_html = _render(
         instance_name=name,
         preheader=(
-            f"{action}, then connect {name} to Claude or another AI tool you use."
+            f"{action}, then connect {_brand()} to Claude or another AI tool you use."
             if connect
             else f"{action} to get started."
         ),
