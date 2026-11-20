@@ -705,30 +705,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
             "(for example Cloudflare Access): a request carrying an assertion for the configured "
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools (every tool the account may use, "
-            "narrowed by the allowlist, with mcp_edge_full_tools on); every call is audited. Off: the "
+            "edge client, which gets every tool the account may use, narrowed only by "
+            "mcp_edge_identity.tool_allowlist; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
-        ),
-    ),
-    Switch(
-        name="mcp_edge_full_tools",
-        purpose="rollout",
-        issue=7572,
-        introduced="2026-11-16",
-        default_on_since="2026-11-16",
-        config_keys=("features", "mcp_edge_full_tools"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent that reaches MCP through the edge identity (mcp_edge_identity) gets the same tools as "
-            "any other MCP connection of that account: tools that change things, and admin tools when the "
-            "account is an admin. mcp_edge_identity.tool_allowlist is then the only narrowing: a set list "
-            "serves exactly the listed tools, an empty one every tool the account may use. Off: only "
-            "allowlisted read-only tools are served and admin tools stay closed."
         ),
     ),
     Switch(
