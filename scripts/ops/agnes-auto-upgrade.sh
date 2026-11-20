@@ -1188,7 +1188,9 @@ sync_or_refresh_busy() {
 # environment `up`/`ps` below will use. Single-container deployments never
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
-RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || RESOLVED_SERVICES=""
+RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
+    || RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
+    || RESOLVED_SERVICES=""
 API_REPLICAS=()
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")
