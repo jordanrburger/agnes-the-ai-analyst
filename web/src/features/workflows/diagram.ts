@@ -7,6 +7,7 @@ import {
   list,
   resolve,
   stepKind,
+  stepLabel,
   str,
   triggerText,
   type Obj,
@@ -102,8 +103,6 @@ export function stepAnchor(path: string): string {
   return out
 }
 
-const titleOf = (name: string, body: Obj): string => str(body.title).trim() || humanize(name)
-
 function indexed(steps: unknown): [string, Obj, number][] {
   const out: [string, Obj, number][] = []
   for (const [index, item] of list(steps).entries()) {
@@ -164,7 +163,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
     let current = slot(place, null, '', prevs, parent)
     for (const [name, body, index] of entries) {
       current = step(name, body, current, parent, parentPath, `${place.at}[${index}].${name}`)
-      current = slot(place, name, titleOf(name, body), current, parent)
+      current = slot(place, name, stepLabel(name, body), current, parent)
     }
     return current
   }
@@ -178,7 +177,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
     at: string,
   ): Link[] => {
     const kind = stepKind(body)
-    const title = titleOf(name, body)
+    const title = stepLabel(name, body)
     const path = parentPath ? `${parentPath} › ${title}` : title
     const start = `Add a step at the start of “${title}”`
     if (kind === 'group') {
