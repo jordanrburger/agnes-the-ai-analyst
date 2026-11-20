@@ -3433,48 +3433,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_vertex_background_default",
-        purpose="rollout",
-        introduced="2026-11-18",
-        issue=2146,
-        default_on_since="2026-11-18",
-        config_keys=("chat", "vertex_background_default"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Chat on Vertex AI uses the latest Haiku for the command line's background work, such as "
-            "reading a web page it fetched, when chat.vertex_background_model is blank. The command "
-            "line's own default is an older Sonnet, which answers 404 in a project that has "
-            "not enabled it. A model saved in chat.vertex_background_model still wins. Off: a blank "
-            "setting keeps the command line's default."
-        ),
-    ),
-    Switch(
-        name="extraction_facts_batch_default",
-        purpose="rollout",
-        introduced="2026-11-16",
-        issue=7540,
-        default_on_since="2026-11-16",
-        config_keys=("extraction", "facts", "batch_by_default"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction uses the Anthropic Batches API when extraction.facts.transport is not set, "
-            "at half the price per document and with latency of up to 24 hours per batch, and a pass "
-            "that resolves to batch runs as one pass instead of being split into partitions. A "
-            "transport saved on the instance or on a connection still wins, and an instance whose "
-            "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
-        ),
-    ),
-    Switch(
         name="extraction_facts_ledger_rows",
         purpose="rollout",
         introduced="2026-11-18",

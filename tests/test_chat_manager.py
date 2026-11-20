@@ -9316,7 +9316,6 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
     ("provider", "chat_config", "expected"),
     [
         ("vertex", {}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"}),
-        ("vertex", {"vertex_background_default": False}, {}),
         (
             "vertex",
             {"vertex_background_model": "claude-sonnet-5-5"},
@@ -9325,9 +9324,7 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
         ("anthropic", {}, {}),
     ],
 )
-def test_vertex_background_env_defaults_to_the_latest_haiku_unless_the_switch_is_off(
-    monkeypatch, provider, chat_config, expected
-):
+def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provider, chat_config, expected):
     import app.instance_config as ic
     from app.chat.manager import vertex_background_env
 

@@ -404,16 +404,6 @@ FIELDS: dict[str, _Field] = {
         "above and the chat gateway key are not used.",
         "control": "text",
     },
-    "chat.vertex_background_default": {
-        "label": "Latest Haiku for chat background work on Vertex AI",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "control": "toggle",
-        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
-        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
-        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
-    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -3384,15 +3374,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
-    },
-    "extraction.facts.batch_by_default": {
-        "label": "Batch extraction by default",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
-        "with up to 24 hours before a document reaches the graph.",
-        "control": "toggle",
     },
     "extraction.facts.ledger_rows_enabled": {
         "label": "Extraction ledger in rows",

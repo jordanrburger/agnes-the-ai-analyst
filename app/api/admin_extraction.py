@@ -3345,13 +3345,13 @@ def _facts_transport_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]
     field for what a given pass actually used.
     """
     from connectors.sharepoint.facts_extraction import resolve_transport
-    from connectors.sharepoint.facts_transport import default_transport
+    from connectors.sharepoint.facts_transport import DEFAULT_TRANSPORT
 
     transport, source = resolve_transport(connection)
     return _config_row(
         "Facts transport",
         ("extraction", "facts", "transport"),
-        default=default_transport(),
+        default=DEFAULT_TRANSPORT,
         value=transport,
         note=(
             f"resolved via {source} — the Anthropic Batches API has no Vertex equivalent, so a pass "

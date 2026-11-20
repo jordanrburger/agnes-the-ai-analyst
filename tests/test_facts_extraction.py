@@ -1565,12 +1565,7 @@ def _config(monkeypatch, mapping: dict):
     "config, expected",
     [
         pytest.param({}, "batch", id="defaults_to_batch"),
-        pytest.param({("extraction", "facts", "batch_by_default"): False}, "sync", id="defaults_to_sync_when_off"),
-        pytest.param(
-            {("extraction", "facts", "batch_by_default"): True, ("extraction", "facts", "transport"): "sync"},
-            "sync",
-            id="a_saved_transport_wins",
-        ),
+        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="a_saved_transport_wins"),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
         pytest.param(
             {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
