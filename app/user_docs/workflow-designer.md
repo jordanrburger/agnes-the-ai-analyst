@@ -20,10 +20,11 @@ window you can minimize and close. It starts with three suggestions:
 
 **New conversation** in the window's header starts a fresh conversation with
 the designer. When the designer's conversation can no longer continue, for
-example after an update changed the plugins it started with, the designer
-starts a new one for you and says so. **Earlier conversation** in the header
-shows the previous conversation to read; it cannot continue, and **Back to the
-current conversation** returns to the one you work in.
+example after an update, a new one is started for you and you are told so.
+**Show earlier conversation** in the header shows the previous conversation to
+read; it cannot continue, and **Back to the current conversation** returns to
+the one you work in. Only the most recent earlier conversation is kept to
+read.
 
 You need edit access to the workflow to open the designer. Only the owner can
 activate a version.

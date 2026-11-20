@@ -138,7 +138,9 @@ export function DesignerBubble({
               <IconButton
                 variant="invisible"
                 size="icon-sm"
-                label={viewingEarlier ? 'Back to the current conversation' : 'Earlier conversation'}
+                label={
+                  viewingEarlier ? 'Back to the current conversation' : 'Show earlier conversation'
+                }
                 onClick={() => choose(viewingEarlier ? 'current' : 'earlier')}
               >
                 {viewingEarlier ? (
@@ -151,7 +153,7 @@ export function DesignerBubble({
             <IconButton
               variant="invisible"
               size="icon-sm"
-              label="New conversation"
+              label="New conversation (the current one becomes the earlier one)"
               onClick={() => choose('new')}
             >
               <AgnesIcon name="new-chat" size={16} />

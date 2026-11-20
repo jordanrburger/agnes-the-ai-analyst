@@ -28,7 +28,7 @@ export const EARLIER_CONVERSATION_NOTE =
   'This is an earlier conversation with the designer. You can read it, but it cannot continue.'
 
 const REPLACED_TOAST =
-  'The earlier designer conversation can no longer continue, so this is a new one.'
+  'This designer conversation could no longer continue, so a new one was started. The old one is under Show earlier conversation.'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null

@@ -139,7 +139,7 @@ describe('Designer conversations', () => {
 
   it('starts a new conversation from its header, and a later question goes to that one', async () => {
     const { view, region } = await openFrame()
-    fireEvent.click(within(region).getByRole('button', { name: 'New conversation' }))
+    fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
     expect(src(region)).toBe(`${FRAME}&fresh=1`)
     await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
     await waitFor(() => expect(src(region)).toContain('q='))
@@ -148,9 +148,9 @@ describe('Designer conversations', () => {
 
   it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
     const { region } = await openFrame()
-    expect(within(region).queryByRole('button', { name: 'Earlier conversation' })).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Show earlier conversation' })).toBeNull()
     tell(region, true)
-    const earlier = await within(region).findByRole('button', { name: 'Earlier conversation' })
+    const earlier = await within(region).findByRole('button', { name: 'Show earlier conversation' })
     earlier.focus()
     fireEvent.click(earlier)
     expect(src(region)).toBe(`${FRAME}&earlier=1`)
@@ -159,7 +159,7 @@ describe('Designer conversations', () => {
     expect(document.activeElement).toBe(back)
     fireEvent.click(back)
     expect(src(region)).toBe(FRAME)
-    expect(within(region).getByRole('button', { name: 'Earlier conversation' })).toBeTruthy()
+    expect(within(region).getByRole('button', { name: 'Show earlier conversation' })).toBeTruthy()
   })
 })
 
