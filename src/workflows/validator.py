@@ -660,13 +660,13 @@ class _Walk:
         finally:
             if conditional:
                 self.conditional_stack.pop()
-        self.title(body, out, path)
+        out = self.title(body, out, path)
         self.remember_output_schema(name, kind, out)
         return out
 
-    def title(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
+    def title(self, body: dict[str, Any], out: dict[str, Any], path: str) -> dict[str, Any]:
         if "title" not in body:
-            return
+            return out
         value = body["title"]
         text = value.strip() if isinstance(value, str) else ""
         if not text or len(text) > STEP_TITLE_MAX:
@@ -675,8 +675,8 @@ class _Walk:
                 f"{path}.title",
                 f"a step title is 1 to {STEP_TITLE_MAX} characters of text",
             )
-            return
-        out["title"] = text
+            return out
+        return {"title": text, **out}
 
     def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
         schema: dict[str, Any] | None = None
