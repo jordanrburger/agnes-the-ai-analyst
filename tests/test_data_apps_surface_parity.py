@@ -188,7 +188,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "code_tree": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
     "code_file": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
     "code_changes": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
-    "code_put": ("", "exempt: the control lands in Task 6 of the TEAG-2358 plan"),
+    "code_put": ("web/src/features/data-app-code/FileEditor.tsx", "Save"),
     "files_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
     "files_put": ("web/src/routes/apps/detail.$slug.tsx", "dda-file-input"),
     "files_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),

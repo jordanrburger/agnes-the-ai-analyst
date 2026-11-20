@@ -1,11 +1,17 @@
 import { Button } from '@keboola/design'
-import { StateView } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
 import { FileEditor } from './FileEditor'
 import type { CodeSession } from './useCodeSession'
 
 export function CodeView({ session }: { session: CodeSession }) {
+  if (session.gone)
+    return (
+      <Note tone="warn" action={{ label: 'Show live', href: `/apps/detail/${session.liveSlug}` }}>
+        This draft was published or removed
+      </Note>
+    )
   if (session.tree.isPending)
     return <StateView state="loading" size="inline" message="Loading the files" />
   if (session.tree.isError)
@@ -17,10 +23,28 @@ export function CodeView({ session }: { session: CodeSession }) {
         action={<Button onClick={() => void session.tree.refetch()}>Try again</Button>}
       />
     )
+  const [firstConflict] = session.conflict?.paths ?? []
   return (
-    <div className="tw:grid tw:min-w-0 tw:gap-4 tw:md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
-      <CodeTree session={session} />
-      <FileEditor session={session} />
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
+      {session.notice ? <Note tone="neutral">{session.notice}</Note> : null}
+      {session.conflict ? (
+        <Note tone="warn" action={{ label: 'Reload', onClick: session.reloadFromServer }}>
+          Someone changed {firstConflict ?? 'a file'}
+          {session.conflict.paths.length > 1
+            ? ` and ${session.conflict.paths.length - 1} more`
+            : ''}{' '}
+          after you opened it
+        </Note>
+      ) : null}
+      {session.saveError ? (
+        <Note tone="danger" heading="Couldn't save">
+          {humanError(session.saveError)}
+        </Note>
+      ) : null}
+      <div className="tw:grid tw:min-w-0 tw:gap-4 tw:md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
+        <CodeTree session={session} />
+        <FileEditor session={session} />
+      </div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink, Note, Segmented } from '../../patterns'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { useCodeSession } from './useCodeSession'
@@ -39,6 +40,14 @@ function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const [view, setView] = useState<'code' | 'changes'>('code')
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
+      <LeaveGuard
+        dirty={session.dirty}
+        copy={{
+          title: 'Discard unsaved edits?',
+          body: 'Edits you have not saved will be lost.',
+          confirmLabel: 'Discard',
+        }}
+      />
       <Segmented
         type="single"
         size="small"
@@ -54,7 +63,7 @@ function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
       <CodeWorkspace
         session={session}
         view={view}
-        isDraft={Boolean(app.is_draft)}
+        isDraft={Boolean(app.is_draft) || session.slug !== app.slug}
         onOpenFile={() => setView('code')}
       />
     </div>

@@ -1,12 +1,28 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useCallback, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
+import { readBootstrap } from '../../bootstrap'
 import type { DataAppDetail } from '../data-app-detail/types'
-import { dataAppCodeApi, type CodeChanges, type CodeFile, type CodeTree } from './api'
-import { CODE_CHANGES_KEY, CODE_FILE_KEY, CODE_TREE_KEY } from './keys'
+import {
+  dataAppCodeApi,
+  staleBasePaths,
+  type CodeChanges,
+  type CodeFile,
+  type CodeTree,
+  type CommitManifest,
+  type CommitResult,
+} from './api'
+import { draftBranchFor } from './draftBranch'
+import { CODE_CHANGES_KEY, CODE_FILE_KEY, CODE_KEY_ROOT, CODE_TREE_KEY } from './keys'
+
+export interface CodeConflict {
+  paths: string[]
+}
 
 export interface CodeSession {
   slug: string
+  liveSlug: string
   editable: boolean
   openPath: string
   open: (path: string) => void
@@ -16,10 +32,36 @@ export interface CodeSession {
   file: UseQueryResult<CodeFile>
   baseFile: UseQueryResult<CodeFile>
   changes: UseQueryResult<CodeChanges>
+  buffers: Record<string, string>
+  dirty: boolean
+  edit: (path: string, text: string) => void
+  save: () => Promise<void>
+  saving: boolean
+  saveError: unknown
+  discard: (path: string) => void
+  revertFile: (path: string) => Promise<void>
+  conflict: CodeConflict | null
+  reloadFromServer: () => void
+  gone: boolean
+  notice: string | null
+  editorVersion: number
+}
+
+function currentEmail(): string {
+  try {
+    return readBootstrap().user.email ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
 }
 
 export function useCodeSession({
   api,
+  app,
   slug,
 }: {
   api: ApiClient
@@ -27,11 +69,21 @@ export function useCodeSession({
   slug: string
 }): CodeSession {
   const client = useMemo(() => dataAppCodeApi(api), [api])
+  const queryClient = useQueryClient()
+  const [activeSlug, setActiveSlug] = useState(slug)
   const [picked, setPicked] = useState('')
   const [showDiff, setShowDiff] = useState(false)
+  const [buffers, setBuffers] = useState<Record<string, string>>({})
+  const [conflict, setConflict] = useState<CodeConflict | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [editorVersion, setEditorVersion] = useState(0)
+  const onDraft = Boolean(app.is_draft) || activeSlug !== slug
+  const liveSlug = app.parent_slug ?? slug
+  const editable = Boolean(app.can_edit) && app.repo_mode !== 'external'
+
   const tree = useQuery({
-    queryKey: CODE_TREE_KEY(slug, undefined, undefined),
-    queryFn: () => client.tree(slug, {}),
+    queryKey: CODE_TREE_KEY(activeSlug, undefined, undefined),
+    queryFn: () => client.tree(activeSlug, {}),
   })
   const entries = tree.data?.entries
   const openPath =
@@ -43,22 +95,155 @@ export function useCodeSession({
   const baseSha = tree.data?.base_sha ?? undefined
   const entry = entries?.find((candidate) => candidate.path === openPath)
   const file = useQuery({
-    queryKey: CODE_FILE_KEY(slug, sha, openPath),
-    queryFn: () => client.file(slug, openPath, sha),
+    queryKey: CODE_FILE_KEY(activeSlug, sha, openPath),
+    queryFn: () => client.file(activeSlug, openPath, sha),
     enabled: Boolean(sha && openPath),
+    placeholderData: (previous) => (previous?.path === openPath ? previous : undefined),
   })
   const baseFile = useQuery({
-    queryKey: CODE_FILE_KEY(slug, baseSha, openPath),
-    queryFn: () => client.file(slug, openPath, baseSha),
+    queryKey: CODE_FILE_KEY(activeSlug, baseSha, openPath),
+    queryFn: () => client.file(activeSlug, openPath, baseSha),
     enabled: Boolean(showDiff && baseSha && openPath && entry?.status === 'M'),
   })
   const changes = useQuery({
-    queryKey: CODE_CHANGES_KEY(slug, undefined, undefined),
-    queryFn: () => client.changes(slug, {}),
+    queryKey: CODE_CHANGES_KEY(activeSlug, undefined, undefined),
+    queryFn: () => client.changes(activeSlug, {}),
   })
+
+  const settle = useCallback(
+    async (target: string, paths: string[]) => {
+      const fresh = await queryClient.fetchQuery({
+        queryKey: CODE_TREE_KEY(target, undefined, undefined),
+        queryFn: () => client.tree(target, {}),
+        staleTime: 0,
+      })
+      await Promise.all([
+        ...paths.map((path) =>
+          queryClient.fetchQuery({
+            queryKey: CODE_FILE_KEY(target, fresh.sha, path),
+            queryFn: () => client.file(target, path, fresh.sha),
+          }),
+        ),
+        queryClient.invalidateQueries({ queryKey: [...CODE_KEY_ROOT(target), 'changes'] }),
+      ])
+    },
+    [client, queryClient],
+  )
+
+  const commit = useMutation({
+    mutationFn: async (
+      build: (base: string) => {
+        manifest: Omit<CommitManifest, 'base'>
+        parts: Record<string, Blob>
+      },
+    ): Promise<{ target: string; result: CommitResult; paths: string[] }> => {
+      let target = activeSlug
+      let base = tree.data?.sha ?? ''
+      if (!onDraft) {
+        const created = await client.createDraft(liveSlug, draftBranchFor(currentEmail()))
+        target = created.slug
+        setActiveSlug(created.slug)
+        setNotice(`Created your draft ${created.slug}`)
+        base = (await client.tree(target, {})).sha
+      }
+      const { manifest, parts } = build(base)
+      const result = await client.commit(target, { ...manifest, base }, parts)
+      const paths = manifest.ops.flatMap((op) =>
+        op.op === 'put' || op.op === 'restore' ? [op.path] : [],
+      )
+      return { target, result, paths }
+    },
+    onSuccess: async ({ target, paths }) => {
+      setConflict(null)
+      await settle(target, paths)
+    },
+    onError: (error) => {
+      const paths = staleBasePaths(error)
+      if (paths) setConflict({ paths })
+    },
+    meta: { success: { inPlace: true }, errorShownInline: true },
+  })
+
+  const edit = useCallback(
+    (path: string, text: string) => {
+      setBuffers((current) => {
+        const next = { ...current }
+        if (file.data && file.data.path === path && file.data.text === text) delete next[path]
+        else next[path] = text
+        return next
+      })
+    },
+    [file.data],
+  )
+
+  const discard = useCallback((path: string) => {
+    setBuffers((current) => {
+      const next = { ...current }
+      delete next[path]
+      return next
+    })
+    setEditorVersion((version) => version + 1)
+  }, [])
+
+  const save = useCallback(async () => {
+    const paths = Object.keys(buffers)
+    if (paths.length === 0) return
+    const snapshot = { ...buffers }
+    try {
+      await commit.mutateAsync((_base) => {
+        const parts: Record<string, Blob> = {}
+        const ops = paths.map((path, index) => {
+          const part = `p${index}`
+          parts[part] = new Blob([snapshot[path] ?? ''], { type: 'text/plain' })
+          return { op: 'put' as const, path, part }
+        })
+        return { manifest: { message: null, ops }, parts }
+      })
+    } catch {
+      return
+    }
+    setBuffers((current) => {
+      const next = { ...current }
+      for (const path of paths) if (next[path] === snapshot[path]) delete next[path]
+      return next
+    })
+  }, [buffers, commit])
+
+  const revertFile = useCallback(
+    async (path: string) => {
+      const from = baseSha
+      if (!from) return
+      try {
+        await commit.mutateAsync((_base) => ({
+          manifest: { message: null, ops: [{ op: 'restore', path, from }] },
+          parts: {},
+        }))
+      } catch {
+        return
+      }
+      discard(path)
+    },
+    [baseSha, commit, discard],
+  )
+
+  const reloadFromServer = useCallback(() => {
+    const paths = conflict?.paths ?? []
+    setBuffers((current) => {
+      const next = { ...current }
+      for (const path of paths) delete next[path]
+      return next
+    })
+    setConflict(null)
+    setEditorVersion((version) => version + 1)
+    void queryClient.invalidateQueries({ queryKey: CODE_KEY_ROOT(activeSlug) })
+  }, [activeSlug, conflict, queryClient])
+
+  const gone = onDraft && (isNotFound(tree.error) || isNotFound(file.error))
+
   return {
-    slug,
-    editable: false,
+    slug: activeSlug,
+    liveSlug,
+    editable,
     openPath,
     open: setPicked,
     showDiff,
@@ -67,5 +252,18 @@ export function useCodeSession({
     file,
     baseFile,
     changes,
+    buffers,
+    dirty: Object.keys(buffers).length > 0,
+    edit,
+    save,
+    saving: commit.isPending,
+    saveError: commit.error && !staleBasePaths(commit.error) ? commit.error : null,
+    discard,
+    revertFile,
+    conflict,
+    reloadFromServer,
+    gone,
+    notice,
+    editorVersion,
   }
 }

@@ -17,18 +17,19 @@ function build(
   prefix: string,
   openPath: string,
   open: (path: string) => void,
+  unsaved: ReadonlySet<string>,
 ): ContentsItem[] {
   const folders = [...folder.folders]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, child]): ContentsItem => {
       const id = `${prefix}${name}/`
-      const children = build(child, id, openPath, open)
+      const children = build(child, id, openPath, open, unsaved)
       return {
         id,
         label: name,
         children,
         onPath: openPath.startsWith(id),
-        changed: hasChange(child),
+        changed: hasChange(child, unsaved),
       }
     })
   const files = [...folder.files]
@@ -37,16 +38,17 @@ function build(
       id: entry.path,
       label: entry.path.slice(entry.path.lastIndexOf('/') + 1),
       current: entry.path === openPath,
-      changed: Boolean(entry.status),
+      changed: Boolean(entry.status) || unsaved.has(entry.path),
+      meta: unsaved.has(entry.path) ? 'Unsaved' : undefined,
       onSelect: () => open(entry.path),
     }))
   return [...folders, ...files]
 }
 
-function hasChange(folder: Folder): boolean {
+function hasChange(folder: Folder, unsaved: ReadonlySet<string>): boolean {
   return (
-    folder.files.some((entry) => Boolean(entry.status)) ||
-    [...folder.folders.values()].some(hasChange)
+    folder.files.some((entry) => Boolean(entry.status) || unsaved.has(entry.path)) ||
+    [...folder.folders.values()].some((child) => hasChange(child, unsaved))
   )
 }
 
@@ -67,8 +69,8 @@ export function CodeTree({ session }: { session: CodeSession }) {
       }
       at.files.push(entry)
     }
-    return build(root, '', session.openPath, session.open)
-  }, [entries, session.openPath, session.open])
+    return build(root, '', session.openPath, session.open, new Set(Object.keys(session.buffers)))
+  }, [entries, session.openPath, session.open, session.buffers])
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
       <ContentsTree label="Files" items={items} />

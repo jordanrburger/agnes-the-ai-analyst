@@ -1,11 +1,33 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { useCodeSession } from './useCodeSession'
+
+vi.mock('@keboola/design/editors', () => ({
+  CodeEditor: ({
+    value,
+    onChange,
+    readOnly,
+    ariaLabel,
+  }: {
+    value: string
+    onChange?: (next: string) => void
+    readOnly?: boolean
+    ariaLabel?: string
+  }) => (
+    <textarea
+      aria-label={ariaLabel}
+      aria-readonly={readOnly ? 'true' : 'false'}
+      value={value}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
+}))
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -58,8 +80,13 @@ function stubServer(tree: unknown) {
   })
 }
 
-function Harness({ view }: { view: 'code' | 'changes' }) {
-  const app = { slug: 'demo', is_draft: true } as DataAppDetail
+function Harness({ view, canEdit = false }: { view: 'code' | 'changes'; canEdit?: boolean }) {
+  const app = {
+    slug: 'demo',
+    is_draft: true,
+    can_edit: canEdit,
+    repo_mode: 'internal',
+  } as DataAppDetail
   const session = useCodeSession({
     api: createApiClient('csrf', 'http://localhost'),
     app,
@@ -71,11 +98,11 @@ function Harness({ view }: { view: 'code' | 'changes' }) {
   )
 }
 
-function mount(view: 'code' | 'changes') {
+function mount(view: 'code' | 'changes', canEdit = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <Harness view={view} />
+      <Harness view={view} canEdit={canEdit} />
     </QueryClientProvider>,
   )
 }
@@ -117,5 +144,70 @@ describe('CodeWorkspace', () => {
     })
     mount('code')
     expect(await screen.findByText('Showing the first 5,000 files')).toBeTruthy()
+  })
+
+  const TREE = {
+    ref: 'draft',
+    sha: 'a'.repeat(40),
+    base_sha: 'b'.repeat(40),
+    truncated: false,
+    limits: LIMITS,
+    entries: [{ path: 'public/app.js', size: 12, binary: false, status: null }],
+  }
+
+  it('saves an edit as one commit and clears the unsaved mark', async () => {
+    stubServer(TREE)
+    const inner = globalThis.fetch
+    const commits: { manifest: unknown; part: string }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(new URL(String(input), 'http://localhost'), init)
+      if (new URL(request.url).pathname.endsWith('/code/commit')) {
+        const form = await request.formData()
+        commits.push({
+          manifest: JSON.parse(String(form.get('manifest'))),
+          part: await (form.get('p0') as File).text(),
+        })
+        return json({ sha: 'c'.repeat(40), reload: 'hot' })
+      }
+      return inner(input, init)
+    })
+    mount('code', true)
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.type(editor, 'y')
+    expect(await screen.findByText('Unsaved changes ⌘S')).toBeTruthy()
+    await userEvent.keyboard('{Meta>}s{/Meta}')
+    await waitFor(() => expect(commits).toHaveLength(1))
+    expect(commits[0]?.manifest).toEqual({
+      base: 'a'.repeat(40),
+      message: null,
+      ops: [{ op: 'put', path: 'public/app.js', part: 'p0' }],
+    })
+    expect(commits[0]?.part).toContain('let x = 1')
+    await waitFor(() => expect(screen.queryByText('Unsaved changes ⌘S')).toBeNull())
+  })
+
+  it('shows the conflict note on 409 stale_base', async () => {
+    stubServer(TREE)
+    const inner = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/code/commit'))
+        return json({ detail: 'stale_base', paths: ['public/app.js'] }, 409)
+      return inner(input, init)
+    })
+    mount('code', true)
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.type(editor, 'y')
+    await userEvent.keyboard('{Meta>}s{/Meta}')
+    expect(
+      await screen.findByText(/Someone changed public\/app\.js after you opened it/),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
+  })
+
+  it('says the draft is gone when the tree answers 404', async () => {
+    vi.stubGlobal('fetch', async () => json({ detail: 'not_found' }, 404))
+    mount('code')
+    expect(await screen.findByText('This draft was published or removed')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Show live' })).toBeTruthy()
   })
 })
