@@ -22,8 +22,8 @@ export function AskAppBar({
 }: AskAppBarProps) {
   const enabled = availability.enabled
   return (
-    <div className="tw:flex-none tw:border-t tw:bg-background tw:px-4 tw:py-3">
-      <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-3xl tw:flex-col tw:gap-2">
+    <div className="tw:shrink-0 tw:border-t tw:bg-background tw:px-4 tw:py-3">
+      <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:flex-col tw:gap-2">
         {!availability.enabled && (
           <p role="status" className="tw:text-sm tw:text-muted-foreground">
             {availability.reason}{' '}

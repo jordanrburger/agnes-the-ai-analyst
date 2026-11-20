@@ -206,7 +206,7 @@ function AppTabsMap({ access }: { access: AgentAccess }) {
         <StateView state="empty" message="Nothing matches. Clear the search or the filter." />
       ) : (
         <div className="tw:flex tw:flex-wrap tw:gap-6">
-          <div className="tw:flex tw:min-w-0 tw:flex-1 tw:basis-80 tw:flex-col tw:gap-6">
+          <div className="tw:flex tw:min-w-64 tw:flex-1 tw:flex-col tw:gap-6">
             {groups.map((group) => (
               <section
                 key={group.id}
@@ -467,6 +467,9 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
           type="button"
           variant="secondary"
           disabled={!access.enabled || sync.isPending}
+          disabledReason={
+            access.enabled ? undefined : 'Turn on "Allow agents to read this app" first.'
+          }
           onClick={() => sync.mutate()}
         >
           {sync.isPending ? 'Syncing…' : 'Sync description'}

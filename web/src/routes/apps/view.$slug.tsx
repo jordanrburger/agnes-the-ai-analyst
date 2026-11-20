@@ -32,17 +32,13 @@ interface ViewSearch {
 export const Route = createFileRoute('/apps/view/$slug')({
   validateSearch: (raw: Record<string, unknown>): ViewSearch =>
     typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {},
-  component: KeyedDataAppView,
+  remountDeps: ({ params }) => params.slug,
+  component: DataAppViewRoute,
 })
 
 const ASK_PANEL = 'agnes'
 
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
-
-function KeyedDataAppView() {
-  const { slug } = Route.useParams()
-  return <DataAppViewRoute key={slug} />
-}
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()

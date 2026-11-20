@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns'
@@ -11,7 +11,9 @@ const SLEEP_NOTE = 'Opening the app. An app that was asleep starts first, which 
 function OpenElsewhere({ href }: { href: string }) {
   return (
     <IconButton asChild variant="secondary" label="Open the app in a new tab">
-      <Link href={href}>Open in a new tab ↗</Link>
+      <AppLink href={href} external>
+        Open in a new tab
+      </AppLink>
     </IconButton>
   )
 }
@@ -19,7 +21,7 @@ function OpenElsewhere({ href }: { href: string }) {
 function Frame({ src, title }: { src: string; title: string }) {
   const [loaded, setLoaded] = useState(false)
   return (
-    <div className="tw:relative tw:h-[calc(100dvh-14rem)] tw:min-h-96 tw:w-full">
+    <div className="app-frame tw:relative tw:w-full">
       <iframe
         src={src}
         title={title}
