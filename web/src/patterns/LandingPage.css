@@ -1674,35 +1674,6 @@
   pointer-events: none;
 }
 
-.landing-arrange__flag {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
-  margin: 0 0 8px;
-  padding-inline: 4px;
-  font-size: var(--fs-12, 12px);
-  line-height: var(--lhr-12, 1.4);
-  color: var(--ds-text-muted);
-}
-
-.landing-arrange__flag-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: var(--fw-500, 500);
-  color: var(--ds-text-secondary);
-}
-
-.landing-arrange__flag-label::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ds-action);
-}
-
 [data-radix-popper-content-wrapper]:has(.landing-arrange-menu) {
   z-index: 1000000000 !important;
 }
