@@ -5818,13 +5818,12 @@ def maybe_run_after_crawl(
     ``on_progress`` is passed straight through to :func:`run_facts_extraction`
     — see its docstring for the liveness contract.
     """
-    if not facts_extraction_enabled():
-        return None
-    if not facts_surface_enabled():
-        logger.info(
-            "facts extraction: extraction.facts.enabled is on but graph.enabled is off — "
-            "skipping the pass rather than writing claims no surface can serve"
-        )
+    from connectors.sharepoint.facts_gate import chained_pass_skip
+
+    skip = chained_pass_skip()
+    if skip is not None:
+        if skip:
+            logger.info(skip)
         return None
     connection_id = str(connection["id"])
     from connectors.sharepoint.state_store import FactsPassLocked, facts_pass_lock

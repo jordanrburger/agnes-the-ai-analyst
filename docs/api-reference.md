@@ -3513,7 +3513,9 @@ card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off, and
 **Re-read documents**. No MCP tool starts extraction.
 
-`GET …/extraction/status` adds `facts_older_version_documents`, `facts_pass_skipped`
+`GET …/extraction/status` adds `facts_older_version_documents`, `facts_waiting_for_ontology`
+(`true` while extraction is on and no ontology is saved: the crawl's facts pass is skipped, the run
+ends as succeeded and nothing is spent), `facts_pass_skipped`
 (`{at, by, job_id}`, `by` being `trial` or `re-read`, while documents wait after a
 corpus pass was skipped for one in flight, else `null`), `facts_stop`
 (`{reason, limit, at, documents_left}` while a pass stopped at its document limit
