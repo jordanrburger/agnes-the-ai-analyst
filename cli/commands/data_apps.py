@@ -1407,7 +1407,7 @@ def _echo_agent_item(kind: str, item: dict, indent: str) -> None:
         typer.echo(f"{indent}view {item['name']}: {item.get('description', '')}")
 
 
-@data_apps_app.command("agent-info")
+@data_apps_app.command("agent-info", rich_help_panel=_SECTION_RUN)
 def agent_info(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -1452,7 +1452,7 @@ def agent_info(
     typer.echo("source: server")
 
 
-@data_apps_app.command("agent-access")
+@data_apps_app.command("agent-access", rich_help_panel=_SECTION_ACCESS)
 def agent_access(
     slug: str = typer.Argument(..., help="App slug"),
     on: bool = typer.Option(False, "--on", help="Turn agent access on"),
