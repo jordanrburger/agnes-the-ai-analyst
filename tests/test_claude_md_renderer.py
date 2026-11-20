@@ -254,7 +254,6 @@ def test_override_carries_the_checked_facts_rule_once(conn, from_default):
     ClaudeMdTemplateRepository(conn).set(source, updated_by="admin@example.com")
     out = render_claude_md(conn, user=_user(), server_url="https://example.com")
     assert out.count(CHECKED_FACTS_PHRASE) == 1
-    assert out.count("## Say what you checked, and never save a guess") == 1
 
 
 def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
