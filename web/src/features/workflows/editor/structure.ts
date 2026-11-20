@@ -1,0 +1,332 @@
+import type { ReactNode } from 'react'
+import type { OverflowMenuItem } from '../../../patterns'
+import { toast } from '../../../patterns/toast'
+import type { Slot } from '../diagram'
+import { isObj, items, list, type Obj } from '../present'
+import type { ContractView, Definition, EditOp, EditSlot, EditorCatalogue } from '../types'
+import type { Control } from './fields'
+import { stepsOf, titleOf, type Titles } from './ops'
+
+export const INSTANCE_ACTIONS: ReadonlySet<string> = new Set(['app.run_job'])
+export const CHECKING = 'Checking your changes…'
+
+export type InsertKind = Extract<EditOp, { op: 'insert' }>['kind']
+export type EditList = EditSlot['list']
+
+export interface StructurePanel {
+  key: string
+  node: ReactNode
+}
+
+export interface KindMenuOptions {
+  catalogue: EditorCatalogue | undefined
+  loading: boolean
+  contracts: readonly ContractView[]
+  instance: boolean
+  root: boolean
+  onPick: (kind: InsertKind, contract?: ContractView) => void
+}
+
+function unavailable(reason: string): OverflowMenuItem[] {
+  return [{ label: 'Add a step', disabled: true, disabledReason: reason }]
+}
+
+function approvalMark(contract: ContractView): string {
+  if (contract.effect !== 'write') return ''
+  return contract.requires_person_approval === true
+    ? ' (needs a person’s approval)'
+    : ' (needs an approval)'
+}
+
+function actionItems(
+  contracts: readonly ContractView[],
+  onPick: KindMenuOptions['onPick'],
+): OverflowMenuItem[] {
+  const groups = new Map<string, ContractView[]>()
+  for (const contract of contracts) {
+    const provider = contract.provider ?? ''
+    groups.set(provider, [...(groups.get(provider) ?? []), contract])
+  }
+  return [...groups.keys()].sort().flatMap((provider, group) =>
+    (groups.get(provider) ?? []).map((contract, index) => ({
+      label: `${contract.title}${approvalMark(contract)}`,
+      ...(group > 0 && index === 0 ? { separator: true } : {}),
+      onSelect: () => onPick('call', contract),
+    })),
+  )
+}
+
+export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
+  const { catalogue, contracts, instance, root, onPick } = options
+  if (!catalogue)
+    return unavailable(
+      options.loading
+        ? 'Loading the kinds of step…'
+        : 'The kinds of step could not be loaded. Reload the page to try again.',
+    )
+  const actions = contracts.filter(
+    (contract) => contract.via === 'call' && INSTANCE_ACTIONS.has(contract.name) === instance,
+  )
+  if (instance) {
+    if (!root) return unavailable('An instance workflow keeps all its steps in one list.')
+    if (actions.length === 0)
+      return unavailable(
+        'An instance workflow only starts its granted job, and this Agnes offers no job to start.',
+      )
+    return actions.map((contract) => ({
+      label: contract.title,
+      onSelect: () => onPick('call', contract),
+    }))
+  }
+  return catalogue.insertable.map((entry): OverflowMenuItem => {
+    const kind = entry.kind as InsertKind
+    if (kind !== 'call') return { label: entry.label, onSelect: () => onPick(kind) }
+    if (actions.length === 0)
+      return {
+        label: entry.label,
+        disabled: true,
+        disabledReason: 'This Agnes offers no actions yet.',
+      }
+    return { label: entry.label, items: actionItems(actions, onPick) }
+  })
+}
+
+export type Place =
+  | { kind: 'list'; list: EditList; names: readonly string[]; index: number }
+  | { kind: 'branch'; fork: string; branches: readonly string[] }
+
+export function placesOf(definition: Definition | null | undefined): Map<string, Place> {
+  const out = new Map<string, Place>()
+  const inList = (steps: unknown, at: EditList) => {
+    const entries = items(steps)
+    const names = entries.map(([name]) => name)
+    entries.forEach(([name, body], index) => {
+      if (!out.has(name)) out.set(name, { kind: 'list', list: at, names, index })
+      inBody(name, body)
+    })
+  }
+  const inBody = (name: string, body: Obj) => {
+    if (Array.isArray(body.do)) inList(body.do, { owner: name, part: 'do' })
+    for (const [index, entry] of list(body.switch).entries()) {
+      if (!isObj(entry)) continue
+      if (Array.isArray(entry.do)) inList(entry.do, { owner: name, part: `case:${index}` })
+      if (Array.isArray(entry.default)) inList(entry.default, { owner: name, part: 'default' })
+    }
+    for (const block of [body.for, body.rework])
+      if (isObj(block) && Array.isArray(block.do)) inList(block.do, { owner: name, part: 'do' })
+    if (!isObj(body.fork)) return
+    const branches = Object.entries(body.fork).filter((entry): entry is [string, Obj] =>
+      isObj(entry[1]),
+    )
+    const names = branches.map(([branch]) => branch)
+    for (const [branch, inner] of branches) {
+      if (!out.has(branch)) out.set(branch, { kind: 'branch', fork: name, branches: names })
+      inBody(branch, inner)
+    }
+  }
+  inList(definition?.do, { owner: null, part: 'do' })
+  return out
+}
+
+export const MIN_BRANCHES = 2
+
+export interface StepMenuActions {
+  move: (slot: EditSlot) => void
+  moveTo: () => void
+  remove: () => void
+}
+
+export function stepMenu(
+  name: string,
+  place: Place | undefined,
+  titles: Titles,
+  actions: StepMenuActions,
+): OverflowMenuItem[] {
+  if (!place) return []
+  const remove: OverflowMenuItem = { label: 'Delete', danger: true, onSelect: actions.remove }
+  if (place.kind === 'branch') {
+    const order = 'Branches run at the same time, so they have no order.'
+    const few =
+      place.branches.length <= MIN_BRANCHES
+        ? `“${titleOf(titles, place.fork)}” needs at least ${MIN_BRANCHES} branches; add another one first.`
+        : null
+    return [
+      { label: 'Move up', disabled: true, disabledReason: order },
+      { label: 'Move down', disabled: true, disabledReason: order },
+      few
+        ? { label: 'Move to…', disabled: true, disabledReason: few }
+        : { label: 'Move to…', onSelect: actions.moveTo },
+      few ? { ...remove, disabled: true, disabledReason: few } : remove,
+    ]
+  }
+  const { list: at, names, index } = place
+  const title = titleOf(titles, name)
+  return [
+    index === 0
+      ? {
+          label: 'Move up',
+          disabled: true,
+          disabledReason: `“${title}” is already the first step here.`,
+        }
+      : {
+          label: 'Move up',
+          onSelect: () => actions.move({ list: at, after: names[index - 2] ?? null }),
+        },
+    index === names.length - 1
+      ? {
+          label: 'Move down',
+          disabled: true,
+          disabledReason: `“${title}” is already the last step here.`,
+        }
+      : {
+          label: 'Move down',
+          onSelect: () => actions.move({ list: at, after: names[index + 1] ?? null }),
+        },
+    { label: 'Move to…', onSelect: actions.moveTo },
+    remove,
+  ]
+}
+
+export interface MoveTarget {
+  id: string
+  label: string
+  group: string
+  slot: EditSlot
+}
+
+function listGroup(at: EditList, titles: Titles): string {
+  if (!at.owner) return 'In the workflow'
+  const owner = `“${titleOf(titles, at.owner)}”`
+  if (at.part === 'default') return `In ${owner}, when no case holds`
+  const match = /^case:(\d+)$/.exec(at.part)
+  return match ? `In ${owner}, case ${Number(match[1]) + 1}` : `In ${owner}`
+}
+
+function sameList(a: EditList, b: EditList): boolean {
+  return (a.owner ?? null) === (b.owner ?? null) && a.part === b.part
+}
+
+export function within(definition: Definition | null | undefined, name: string): Set<string> {
+  const body = stepsOf(definition).get(name)
+  return new Set(body ? stepsOf({ do: [{ [name]: body }] }).keys() : [name])
+}
+
+export function moveTargets(
+  slots: readonly Slot[],
+  definition: Definition,
+  name: string,
+  titles: Titles,
+): MoveTarget[] {
+  const place = placesOf(definition).get(name)
+  const inside = within(definition, name)
+  const here = (slot: Slot) =>
+    place?.kind === 'list' &&
+    sameList(slot.list, place.list) &&
+    (slot.after === name || slot.after === (place.names[place.index - 1] ?? null))
+  return slots.flatMap((slot) => {
+    if ((slot.list.owner && inside.has(slot.list.owner)) || here(slot)) return []
+    return [
+      {
+        id: slot.id,
+        label: slot.after === null ? 'At the start' : `After “${titleOf(titles, slot.after)}”`,
+        group: listGroup(slot.list, titles),
+        slot: { list: slot.list, after: slot.after },
+      },
+    ]
+  })
+}
+
+export type LoopMode = 'in' | 'while' | 'both'
+
+export function loopMode(body: Obj): LoopMode {
+  const loop = isObj(body.for) ? body.for : {}
+  if ('in' in loop && 'while' in loop) return 'both'
+  return 'while' in loop ? 'while' : 'in'
+}
+
+export function shownControls(body: Obj | undefined, controls: Control[]): Control[] {
+  if (!body || !isObj(body.for)) return controls
+  const mode = loopMode(body)
+  if (mode === 'both') return controls
+  const hidden = mode === 'in' ? 'for.while' : 'for.in'
+  return controls.filter((control) => control.key !== hidden)
+}
+
+export function shapeKey(body: Obj | undefined): string {
+  if (!body) return ''
+  if (Array.isArray(body.switch))
+    return body.switch
+      .map((entry) =>
+        !isObj(entry)
+          ? '?'
+          : !('default' in entry)
+            ? 'c'
+            : Array.isArray(entry.default)
+              ? 's'
+              : 'e',
+      )
+      .join('')
+  if (isObj(body.for)) return loopMode(body)
+  if (isObj(body.fork)) return Object.keys(body.fork).join(',')
+  return ''
+}
+
+export function freshBranchName(definition: Definition | null | undefined, from: number): string {
+  const steps = stepsOf(definition)
+  const taken = new Set<string>(['bindings', 'run', 'rework', ...steps.keys()])
+  if (isObj(definition?.bindings))
+    for (const key of Object.keys(definition.bindings)) taken.add(key)
+  for (const body of steps.values())
+    if (isObj(body.for)) taken.add(typeof body.for.as === 'string' ? body.for.as : 'item')
+  for (let number = Math.max(1, from); ; number++) {
+    const name = `branch_${number}`
+    if (!taken.has(name)) return name
+  }
+}
+
+const LOOP_FIELDS: ReadonlySet<string> = new Set(['for.in', 'for.while'])
+
+export interface PendingView {
+  ops: readonly EditOp[]
+  preview: { ops: readonly unknown[] } | null
+  checking: boolean
+}
+
+export function structurePending(editor: PendingView): boolean {
+  if (!editor.checking) return false
+  return editor.ops
+    .slice(editor.preview?.ops.length ?? 0)
+    .some((op) => (op.op === 'set' ? LOOP_FIELDS.has(op.field) : op.op !== 'set_binding'))
+}
+
+export interface UndoView {
+  ops: readonly EditOp[]
+  undo: () => void
+}
+
+export function undoLast(editor: UndoView, applied: readonly EditOp[]): boolean {
+  const tail = editor.ops.slice(editor.ops.length - applied.length)
+  if (applied.length === 0 || tail.length !== applied.length) return false
+  if (tail.some((op, index) => op !== applied[index])) return false
+  for (let count = 0; count < applied.length; count++) editor.undo()
+  return true
+}
+
+export interface ApplyView extends UndoView {
+  apply: (op: EditOp) => void
+}
+
+export function applyWithUndo(current: () => ApplyView, ops: readonly EditOp[], text: string) {
+  for (const op of ops) current().apply(op)
+  toast.success(text, {
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        if (!undoLast(current(), ops))
+          toast.warning(
+            'Nothing was undone: you changed something since. Use Undo above the diagram to step back.',
+          )
+      },
+    },
+  })
+}
