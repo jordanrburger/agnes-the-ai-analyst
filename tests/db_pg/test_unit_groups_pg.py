@@ -65,6 +65,9 @@ def test_a_unit_group_holds_the_unit_and_below_or_only_the_unit(tmp_path, monkey
     below = _create(client, admin, "Sales below", SALES)
     assert below.status_code == 201, below.text
     assert below.json()["joined"] == 6
+    fetched = client.get(f"/api/admin/unit-groups/{below.json()['id']}", headers=admin).json()
+    listed_units = {g["id"]: g for g in client.get("/api/admin/unit-groups", headers=admin).json()}
+    assert (fetched["without_account"], listed_units[below.json()["id"]]["without_account"]) == (1, 1)
     assert _members(client, admin, below.json()["id"]) == {
         "prague0",
         "prague1",

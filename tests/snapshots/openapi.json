@@ -160082,6 +160082,7 @@
           },
           "without_account": {
             "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
             "title": "Without Account",
             "type": "integer"
           }
@@ -160157,6 +160158,7 @@
           },
           "without_account": {
             "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
             "title": "Without Account",
             "type": "integer"
           }
@@ -160331,6 +160333,7 @@
           },
           "without_account": {
             "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
             "title": "Without Account",
             "type": "integer"
           }

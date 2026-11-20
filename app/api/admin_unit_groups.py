@@ -69,7 +69,10 @@ class UnitGroupOut(BaseModel):
     unit_path: list[str]
     include_below: bool
     member_count: int
-    without_account: int = 0
+    without_account: int = Field(
+        default=0,
+        description="People in that part of the tree with no account yet; they join when their account pairs.",
+    )
     created_at: str | None = None
     created_by: str | None = None
 
@@ -109,6 +112,7 @@ def _out(group: dict[str, Any], unit: dict[str, Any]) -> dict[str, Any]:
         "unit_path": unit["unit_path"],
         "include_below": unit["include_below"],
         "member_count": user_group_members_repo().count_members(group["id"]),
+        "without_account": unit_groups_repo().preview(unit["unit_path"], unit["include_below"])["without_account"],
         "created_at": str(unit["created_at"]) if unit.get("created_at") else None,
         "created_by": unit.get("created_by"),
     }
