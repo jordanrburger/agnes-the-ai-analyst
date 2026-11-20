@@ -1442,15 +1442,18 @@ to spare. Separate replicas let Caddy choose a process per request.
   process.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
-  the compose files. Retire it in this order: every replica answers
+  the compose files. With the `mtier` profile the proxy is `caddy-mtier` and
+  its upstreams are written in `Caddyfile.mtier`; otherwise retire it in
+  this order: every replica answers
   `/readyz`, the `caddy` service was recreated with the new
   `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
-  an auto-upgrade tick does it only while its TLS profile is active, which
-  needs certificate files in the state directory), and the running proxy
-  routes to the replicas only
+  an auto-upgrade run includes Caddy only when the `tls` profile is set in
+  `COMPOSE_PROFILES` or certificate files exist in the state directory, and
+  its own Caddyfile comparison does not notice a change confined to
+  `AGNES_API_UPSTREAM`), and the running proxy routes to the replicas
   (`docker compose exec caddy wget -qO- http://127.0.0.1:2019/config/ | grep
   -o '"dial":"[^"]*"' | sort | uniq -c` lists every replica once per api
-  proxy and neither `api:8000` nor `app:8000`), then stop the
+  proxy, and `api:8000` no longer appears), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
