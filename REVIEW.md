@@ -353,8 +353,8 @@ opening a PR through a bot account still follows this rule.
 
 ## 10. No blocking work on the event loop
 
-**Rule.** CPU-heavy or blocking work does not run on an app or api process's
-asyncio event loop; it is offloaded to a worker thread (or a subprocess for
+**Rule.** CPU-heavy or blocking work does not run on the asyncio event loop of a
+process that serves HTTP or WebSocket traffic (`app`, `api`, `gateway`); it is offloaded to a worker thread (or a subprocess for
 work that holds the GIL), and the PR description lists what moving it off the
 loop changes.
 Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
@@ -370,7 +370,8 @@ an offload — and:
 - builds or serializes a structure whose total size is not bounded small
   (`jsonable_encoder`, `json.dumps`, `model_dump`, the OpenAPI schema);
 - reads or writes a file, or parses, compresses or hashes content that is not
-  bounded small;
+  bounded small, a request body included (FastAPI decodes and validates body
+  parameters on the loop even for a `def` handler);
 - loops in Python where the total work has no small bound;
 
 and also flag:
@@ -378,19 +379,22 @@ and also flag:
 - an offload to a thread of pure-Python work that holds the GIL for long
   stretches (a long `re` match over input the caller controls, pack
   generation), which still starves the loop;
-- an offload added without the PR description naming what the loop
-  guaranteed (atomicity between awaits, ordering, lock scope, where a wait
-  blocks, cancellation, context);
-- a `def` dependency that sets a `ContextVar` later code reads; a `def` route
-  returning bare encoded `bytes` on a JSON route; a returned `Response` that
-  drops the route's `response_model` validation or filtering, status code,
-  media type, headers or cookies.
+- an offload added without the PR description stating, for each guarantee the
+  loop gave that applies (atomicity between awaits, ordering, lock scope, where
+  a wait blocks, cancellation, context), how it holds after the move or what
+  replaces it when it is lost;
+- a `def` dependency that sets a `ContextVar` later code reads, or a sync
+  `yield` dependency that acquires a thread-affine resource before `yield` and
+  releases it after; a `def` route returning bare encoded `bytes`; a returned
+  `Response` that drops the route's `response_model` validation or filtering,
+  status code, media type, headers or cookies, or sends a body with `204` or
+  `304`; a streamed response turned into a buffered one.
 
 **Do not flag:** cheap in-memory work whose total cost is bounded small
 (formatting a short string, a small dict already in memory, a page whose item
 count and per-item size are both capped small); a synchronous wait or other
 blocking call in the body of a plain `def` route or dependency, which FastAPI
 already runs in the threadpool (the GIL, context, response and on-loop
-serialization checks above still apply there); code that runs outside the app
-and api processes (CLI, scheduler, connectors, scripts); a line the diff does
-not add or change.
+serialization checks above still apply there); code that runs outside the
+`app`, `api` and `gateway` processes (CLI, scheduler, worker jobs, connectors,
+scripts); a line the diff does not add or change.

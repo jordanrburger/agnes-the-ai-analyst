@@ -37,9 +37,12 @@ def detail(plugin_id: str,
 A handler that reads app-state, touches files or builds a large response is a
 plain `def`, which FastAPI runs in the threadpool. Use `async def` only when it
 awaits something or must set request state on the loop, and then offload every
-blocking or CPU-heavy step. A large response is returned as a `Response` built
-in the thread that keeps the route's validation, status, headers and cookies,
-never as bare `bytes`
+blocking or CPU-heavy step. A large materialized response is returned as a
+`Response` built in the thread that keeps the route's validation, status,
+headers and cookies, never as bare `bytes`; a streamed one stays streamed. A
+large request body is bounded or decoded in the thread, since FastAPI parses it
+on the loop. `tests/test_event_loop_offload_guard.py` pins the auth
+dependencies and listed routes as `def`
 ([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free)).
 
 ## New resource type? (one file: `app/resource_types.py`)

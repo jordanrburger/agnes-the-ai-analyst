@@ -109,8 +109,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
-21. **No blocking or CPU-heavy work on the event loop:** it stalls the whole process;
-    offload it — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#keep-the-event-loop-free).
+21. **Nothing blocking or CPU-heavy on the event loop:** it stalls the process; offload it —
+    partly `tests/test_event_loop_offload_guard.py`, review · [details](CONTRIBUTING.md#keep-the-event-loop-free).
 
 ## Where the rules for each area live
 
@@ -184,8 +184,8 @@ pnpm --dir web install && pnpm --dir web check  # only when web/ changed
 ```
 
 A documentation-only diff needs no lane; a broad local run stops unless
-`--broad-local`, which is only for reproducing a CI failure. What CI runs on a
-PR and in the merge queue, what is documentation-only:
+`--broad-local`, which is only for reproducing a CI failure. What CI runs and
+what is documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
 Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).

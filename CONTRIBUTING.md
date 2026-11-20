@@ -225,8 +225,9 @@ Not comments in this sense, and still allowed:
 
 ## Keep the event loop free
 
-Every app or api process runs one asyncio event loop, and the default instance
-is a single process ([runtime shape](docs/architecture.md#runtime-shape)).
+Every server process that serves HTTP or WebSocket traffic (`app`, `api`,
+`gateway`) runs one asyncio event loop, and the default instance is a single
+process ([runtime shape](docs/architecture.md#runtime-shape)).
 While synchronous code runs on that loop nothing else on the process moves:
 other requests, health probes, WebSockets, streamed chat and background loops
 all wait. So **CPU-heavy or blocking work never runs on the loop** — not in an
@@ -253,7 +254,13 @@ Offload it:
   plain `def`, which FastAPI runs in the AnyIO threadpool. A `ContextVar.set()`
   in a `def` dependency changes only the worker's copy of the context and is
   lost on return (`app/auth/view_as.py`), so request state that later code
-  reads is set on the loop.
+  reads is set on the loop. A sync `yield` dependency runs its setup and its
+  teardown in separate worker calls, so it keeps a thread-affine resource (a
+  `threading.RLock`, a thread-local) inside one of them.
+- FastAPI decodes a JSON request body and validates body parameters on the
+  loop, before a `def` handler starts. An endpoint that accepts large bodies
+  bounds them, or reads the raw body and decodes and validates it in the
+  thread with the same schema and the same `422` error shape.
 - Otherwise offload the blocking part with `run_in_threadpool`
   (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
   threadpool, or `asyncio.to_thread`, which uses the loop's default executor
@@ -267,12 +274,16 @@ Offload it:
   as a subprocess or bound the algorithm (`app/marketplace_server/git_router.py`,
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
-  route. A route that returns megabytes encodes them in the thread and returns
-  a `Response` built there (on a JSON route, bare `bytes` get encoded again as
-  a JSON string). FastAPI returns such a response as is, so the route itself
-  does the `response_model` validation and filtering it relied on and carries
-  over its status code, media type, headers and cookies (a header set on the
-  injected `response` parameter does not reach a returned `Response`).
+  route. A route that returns a materialized body of megabytes encodes it in
+  the thread and returns a `Response` built there (bare `bytes` are validated
+  against the `response_model`, or without one encoded again as a JSON
+  string). FastAPI returns such a response as is, so the route itself does the
+  `response_model` validation and filtering it relied on, carries over its
+  status code, media type, headers and cookies (a header set on the injected
+  `response` parameter does not reach a returned `Response`), and sends no
+  body for a status that allows none (`204`, `304`). A streamed response stays
+  streamed: offload the blocking read or the encoding of each chunk where the
+  chunk is produced (`app/api/data_apps_proxy.py`).
 
 **Moving work off the loop is a behaviour change.** The PR description lists
 what the loop guaranteed and how each holds after the move:
@@ -321,8 +332,10 @@ hourly semantic auto-draft sweep for 7-11 s
 Library bundle dry-run for 2-3 s per request
 ([#7824](https://github.com/keboola/agnes-the-ai-analyst/pull/7824)), and
 `GET /api/library` counting facts on the loop
-([#6683](https://github.com/keboola/agnes-the-ai-analyst/pull/6683)). No CI
-guard exists yet; review holds the line ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
+([#6683](https://github.com/keboola/agnes-the-ai-analyst/pull/6683)).
+`tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
+of routes as plain `def`; no check covers other code, so review holds the line
+there ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
 
 ## When a feature needs a rollout switch
 
@@ -1028,7 +1041,7 @@ mirror is missing.
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
-| Synchronous work added to async code of an app or api process — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | CPU-heavy or blocking work is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | none — review only |
+| Synchronous work added to async code of an `app`, `api` or `gateway` process — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | CPU-heavy or blocking work is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `tests/test_event_loop_offload_guard.py` pins named handlers as `def`; the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
 | A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
