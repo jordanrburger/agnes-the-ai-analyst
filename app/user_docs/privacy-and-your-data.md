@@ -461,18 +461,11 @@ should turn it on only if your organization has agreed to it. When it is on:
   neither is ever undone by the operator's provisioning. Each run and each
   change is recorded in the audit log.
 
-Ask your admin whether it is on for your instance.
-
-**The ops export** is a separate, optional feature that writes the
-instance's operating numbers out: once a
-day the instance sends them to one Keboola Storage bucket the operator chose,
-tagged with the instance's name. It is off unless the operator's provisioning
-or an administrator turns it on; an administrator can switch it off, or clear its
-token, at any time, and neither is ever undone by the operator's provisioning.
 What it sends and how to stop it: [Ops export](/documentation/ops-export).
 When usage reporting is on and no receiver address is set, the export also
 carries the usage events, with a person only as a one-way hash of their e-mail
 address and the e-mail domain, unless an administrator turned that off.
+
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data
