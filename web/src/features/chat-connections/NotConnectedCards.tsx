@@ -23,7 +23,7 @@ const Fallback = ({ target, sessionId }: { target: ConnectTarget; sessionId?: st
       sub={`Agnes needs your ${target.label} account for this step.`}
       status={
         <Button
-          variant="secondary"
+          variant="primary"
           size="small"
           onClick={() =>
             window.location.assign(sessionId ? signInHref(target.sourceId, sessionId) : target.href)

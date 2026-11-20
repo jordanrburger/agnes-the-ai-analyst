@@ -837,11 +837,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/chat/AppPreviewPane.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/chat/ArtifactPreviewFrame.tsx": {
       "kind": "debt",
       "count": 1,
