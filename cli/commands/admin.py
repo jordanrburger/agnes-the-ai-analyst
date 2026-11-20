@@ -2279,7 +2279,10 @@ def group_create(
     dry_run: bool = typer.Option(False, "--dry-run", help="With --from-unit: show who would join and create nothing."),
     as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
 ):
-    """Create a new user group, or with --from-unit a unit group that follows a unit of the directory."""
+    """Create a user group, or a unit group with --from-unit.
+
+    With --from-unit the group follows a unit of the directory: its members are the people there.
+    """
     if not from_unit:
         if only_this_unit or dry_run:
             typer.echo("--only-this-unit and --dry-run need --from-unit.", err=True)
@@ -2328,7 +2331,10 @@ def group_repoint(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show who would be in the group and change nothing."),
     as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
 ):
-    """Point a unit group at another unit, for example after the directory renamed the unit."""
+    """Point a unit group at another unit of the directory.
+
+    Use it after the directory renamed the unit the group follows.
+    """
     if not to_unit and only_this_unit is None:
         typer.echo("Give --to-unit, --only-this-unit or --and-below.", err=True)
         raise typer.Exit(1)
@@ -2349,7 +2355,9 @@ def group_repoint(
         _print_unit_preview(answer["preview"])
         typer.echo(f"The group has {answer['member_count']} members now. Nothing was changed (dry run).")
         return
-    typer.echo(f"Pointed {group_ref} at {' / '.join(answer['unit_path'])}: {answer['joined']} joined, {answer['left']} left.")
+    typer.echo(
+        f"Pointed {group_ref} at {' / '.join(answer['unit_path'])}: {answer['joined']} joined, {answer['left']} left."
+    )
 
 
 @group_app.command("delete")
