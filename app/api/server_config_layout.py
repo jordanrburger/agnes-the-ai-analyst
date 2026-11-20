@@ -5437,6 +5437,16 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
+    "features.chat_passthrough_read_only_autoallow": {
+        "label": "Read-only connected tools run without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.settings_follow_approval_level": {
         "label": "Agent settings changes follow the approval level",
         "area": "ai",

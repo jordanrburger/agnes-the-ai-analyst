@@ -2209,7 +2209,8 @@ the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
 answer covers both chat engines; on the Docker engine membership is the tool
 list the sandbox's stdio server really registers (`source_name.exposed_name`,
 so two connections may expose the same tool name), and every connected-service
-tool needs approval on an `api` run. CLI:
+tool needs approval on an `api` run, except one an admin marked read-only while
+`chat_passthrough_read_only_autoallow` is on (`asks_approval: false`). CLI:
 `agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
 tool.
 
