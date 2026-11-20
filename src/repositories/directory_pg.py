@@ -1476,7 +1476,14 @@ class DirectoryPgRepository:
         ).first()
         if taken:
             return "user_already_linked"
+        previous = conn.execute(
+            sa.text("SELECT user_id FROM directory_people WHERE id = :p"), {"p": person_id}
+        ).scalar()
         conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+        if previous and previous != user_id:
+            from src.directory.unit_groups import drop_account
+
+            drop_account(conn, previous, person_id)
         email = account[0]
         if email and email not in email_holders(conn, [email]):
             add_identity(conn, person_id, "alias", email, "account")
@@ -1497,7 +1504,7 @@ class DirectoryPgRepository:
                 return False
             from src.directory.unit_groups import drop_account
 
-            drop_account(conn, row[0])
+            drop_account(conn, row[0], person_id)
             return True
 
     def link_unmatched(self, person_id: str, unmatched_id: str) -> str:

@@ -418,13 +418,14 @@ def unit_group_effects(
             continue
         unit_changes.append((change["email"], (unit or {}).get("before"), None if gone else (unit or {}).get("after")))
     for group in groups:
-        members = set(group["emails"])
-        leaving = joining = 0
+        members: dict[str, str] = dict(group["emails"])
+        leaving: set[str] = set()
+        joining = 0
         for email, before, after in unit_changes:
             was = _unit_matches(before, group)
             now = _unit_matches(after, group)
             if email in members and not now:
-                leaving += 1
+                leaving.add(members[email])
             elif now and not was and email not in members:
                 joining += 1
         if leaving or joining:
@@ -432,8 +433,8 @@ def unit_group_effects(
                 {
                     "group_id": group["group_id"],
                     "name": group["name"],
-                    "members": len(members),
-                    "leaving": leaving,
+                    "members": len(set(members.values())),
+                    "leaving": len(leaving),
                     "joining": joining,
                 }
             )

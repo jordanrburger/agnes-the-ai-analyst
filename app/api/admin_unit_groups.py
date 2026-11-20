@@ -27,7 +27,8 @@ def require_unit_groups() -> None:
         )
 
 
-_GATES = [Depends(require_admin), Depends(require_directory), Depends(require_people), Depends(require_unit_groups)]
+_GATES = [Depends(require_admin), Depends(require_directory), Depends(require_people)]
+_CHANGE_GATES = [*_GATES, Depends(require_unit_groups)]
 
 
 class UnitGroupPreviewRequest(BaseModel):
@@ -161,7 +162,7 @@ def preview_unit_group(body: UnitGroupPreviewRequest, user: dict = Depends(requi
     return preview
 
 
-@router.post("", response_model=UnitGroupCreated, status_code=201, dependencies=_GATES)
+@router.post("", response_model=UnitGroupCreated, status_code=201, dependencies=_CHANGE_GATES)
 def create_unit_group(body: CreateUnitGroupRequest, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Create an access group from a unit of the directory. Its members are the accounts of the people whose unit lies in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only), kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`."""
     name = body.name.strip()
@@ -198,6 +199,7 @@ def repoint_unit_group(
     _require_known_unit(preview)
     if body.dry_run:
         return {**_out(group, unit), "dry_run": True, "preview": preview}
+    require_unit_groups()
     moved = unit_groups_repo().repoint(group_id, unit_path, include_below)
     group, unit = _load(group_id)
     log_safe(

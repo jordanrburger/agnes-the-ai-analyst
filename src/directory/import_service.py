@@ -9,6 +9,7 @@ from src.directory.import_plan import (
     INVALID_EMAIL,
     MASS_REMOVAL,
     OLDER_SNAPSHOT,
+    UNIT_GROUP_EMPTIED,
     build_plan,
 )
 from src.repositories import directory_imports_repo
@@ -106,7 +107,7 @@ def plan_removal(
         accounts=repo.account_emails(everyone),
         held_elsewhere=repo.held_elsewhere(source, everyone, removing=True),
         agent_owners=repo.agent_owners(everyone),
-        skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
+        skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL, UNIT_GROUP_EMPTIED),
         unit_groups=_unit_groups(),
     )
     plan.no_change = False

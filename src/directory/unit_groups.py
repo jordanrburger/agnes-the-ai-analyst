@@ -92,7 +92,14 @@ def _reconcile(
     return len(added), len(gone)
 
 
-def _log(conn: sa.Connection, *, joined: Iterable[Any], left: Iterable[Any], cause: str | None) -> None:
+def _log(
+    conn: sa.Connection,
+    *,
+    joined: Iterable[Any],
+    left: Iterable[Any],
+    cause: str | None,
+    known: dict[str, tuple[str, str]] | None = None,
+) -> None:
     joined = list(joined)
     left = list(left)
     users = sorted({r[0] for r in (*joined, *left)})
@@ -107,6 +114,7 @@ def _log(conn: sa.Connection, *, joined: Iterable[Any], left: Iterable[Any], cau
             {"u": users},
         ).all()
     }
+    people.update(known or {})
     names = {
         r[0]: r[1]
         for r in conn.execute(sa.text("SELECT id, name FROM user_groups WHERE id = ANY(:g)"), {"g": groups}).all()
@@ -141,10 +149,26 @@ def sync_group(conn: sa.Connection, group_id: str, *, cause: str = "admin") -> t
     return _reconcile(conn, person_ids=None, group_ids=[group_id], log=True, cause=cause)
 
 
-def drop_account(conn: sa.Connection, user_id: str) -> None:
-    conn.execute(
-        sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+def drop_account(conn: sa.Connection, user_id: str, person_id: str) -> None:
+    gone = conn.execute(
+        sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s RETURNING user_id, group_id"),
         {"u": user_id, "s": DIRECTORY_SOURCE},
+    ).all()
+    if not gone:
+        return
+    person = conn.execute(
+        sa.text(
+            "SELECT lower(p.primary_email), COALESCE(a.source, 'directory') FROM directory_people p "
+            "LEFT JOIN user_org_attributes a ON a.email = lower(p.primary_email) WHERE p.id = :p"
+        ),
+        {"p": person_id},
+    ).first()
+    _log(
+        conn,
+        joined=[],
+        left=gone,
+        cause="admin",
+        known={user_id: (person[0], person[1])} if person else None,
     )
 
 
@@ -177,20 +201,32 @@ def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> d
 
 
 def members_by_group(conn: sa.Connection) -> list[dict[str, Any]]:
-    rows = conn.execute(
+    groups = {
+        r[0]: {"group_id": r[0], "name": r[1], "unit_path": list(r[2]), "include_below": bool(r[3]), "emails": {}}
+        for r in conn.execute(
+            sa.text(
+                "SELECT g.group_id, ug.name, g.unit_path, g.include_below "
+                "FROM unit_groups g JOIN user_groups ug ON ug.id = g.group_id"
+            )
+        ).all()
+    }
+    if not groups:
+        return []
+    for group_id, user_id, email in conn.execute(
         sa.text(
-            "SELECT g.group_id, ug.name, g.unit_path, g.include_below, "
-            "COALESCE(array_agg(lower(u.email)) FILTER (WHERE u.id IS NOT NULL), ARRAY[]::text[]) "
-            "FROM unit_groups g JOIN user_groups ug ON ug.id = g.group_id "
-            "LEFT JOIN user_group_members m ON m.group_id = g.group_id AND m.source = :s "
-            "LEFT JOIN users u ON u.id = m.user_id GROUP BY g.group_id, ug.name, g.unit_path, g.include_below"
+            "SELECT m.group_id, m.user_id, e.email FROM user_group_members m "
+            "JOIN directory_people p ON p.user_id = m.user_id "
+            "CROSS JOIN LATERAL ("
+            "  SELECT lower(p.primary_email) AS email "
+            "  UNION SELECT lower(i.value) FROM directory_identities i "
+            "  WHERE i.person_id = p.id AND i.kind IN ('email', 'alias')"
+            ") e "
+            "WHERE m.source = :s AND m.group_id = ANY(:g)"
         ),
-        {"s": DIRECTORY_SOURCE},
-    ).all()
-    return [
-        {"group_id": r[0], "name": r[1], "unit_path": list(r[2]), "include_below": bool(r[3]), "emails": set(r[4])}
-        for r in rows
-    ]
+        {"s": DIRECTORY_SOURCE, "g": list(groups)},
+    ).all():
+        groups[group_id]["emails"][email] = user_id
+    return list(groups.values())
 
 
 def definitions() -> dict[str, dict[str, Any]]:

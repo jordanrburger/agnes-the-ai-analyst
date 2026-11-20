@@ -42,4 +42,5 @@ def downgrade() -> None:
     op.execute("DELETE FROM directory_changes WHERE kind IN ('group_joined', 'group_left')")
     op.execute("ALTER TABLE directory_changes DROP CONSTRAINT ck_directory_changes_kind")
     op.execute(f"ALTER TABLE directory_changes ADD CONSTRAINT ck_directory_changes_kind CHECK (kind IN ({_OLD_KINDS}))")
+    op.execute("DELETE FROM user_group_members WHERE source = 'directory'")
     op.execute("DROP TABLE IF EXISTS unit_groups")

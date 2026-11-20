@@ -176,3 +176,19 @@ def test_the_routes_answer_409_while_the_switch_is_off_and_existing_groups_keep_
     _, applied = _upsert(client, admin, [{"email": "ops1@example.com", "unit_path": SALES}])
     assert applied.status_code == 200, applied.text
     assert _members(client, admin, group) == {"ops0"}
+
+
+def test_relinking_a_person_moves_the_membership_and_removing_the_source_goes_through(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
+    users_repo().create(id="u-ops0-new", email="ops0.new@example.com", name="ops0new")
+    linked = client.post(
+        "/api/admin/directory/people/ops0@example.com/link", json={"user_id": "u-ops0-new"}, headers=admin
+    )
+    assert linked.status_code == 200, linked.text
+    assert _members(client, admin, group) == {"ops0.new", "ops1"}
+    removed = client.delete(SOURCE, headers=admin)
+    assert removed.status_code == 200, removed.text
+    assert _members(client, admin, group) == set()
