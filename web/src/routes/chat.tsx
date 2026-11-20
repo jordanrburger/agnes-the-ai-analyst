@@ -137,6 +137,9 @@ function ChatRoute() {
           ? EARLIER_CONVERSATION_NOTE
           : undefined
       }
+      sessionTitle={
+        workflow && designer.status === 'ready' ? (designer.title ?? undefined) : undefined
+      }
       onCannotContinue={workflow ? startOver : undefined}
       brand={instance.brand_short ?? instance.brand}
       branded={instance.has_logo ?? false}

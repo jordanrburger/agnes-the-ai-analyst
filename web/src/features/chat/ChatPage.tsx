@@ -204,6 +204,7 @@ export interface ChatPageProps {
   workflow?: string
   proposeEdits?: boolean
   readOnlyReason?: string
+  sessionTitle?: string
   onCannotContinue?: () => void
   readerOrigin: string
   publicLinks: boolean
@@ -328,6 +329,7 @@ export const ChatPage = ({
   workflow,
   proposeEdits = false,
   readOnlyReason,
+  sessionTitle,
   onCannotContinue,
   readerOrigin,
   publicLinks,
@@ -625,6 +627,7 @@ export const ChatPage = ({
     session.state.title ??
     topic.data?.title ??
     row?.title ??
+    sessionTitle ??
     (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
   const title = knownTitle ?? 'Untitled chat'
   const headerTitle = knownTitle ?? (titlePending ? '' : title)

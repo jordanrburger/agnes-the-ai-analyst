@@ -11,6 +11,7 @@ interface Opened {
   earlier: string | null
   viewing: 'current' | 'earlier'
   replacement: boolean
+  title: string | null
 }
 
 export type WorkflowSession =
@@ -59,7 +60,13 @@ async function started(
   const made = await client.createWorkflowDesigner(workflow)
   const rows = await client.workflowSessions(workflow).catch(() => [])
   const earlier = rows.find((row) => row.id !== made.id && (row.message_count ?? 0) > 0)
-  return { chatId: made.id, earlier: earlier?.id ?? null, viewing: 'current', replacement }
+  return {
+    chatId: made.id,
+    earlier: earlier?.id ?? null,
+    viewing: 'current',
+    replacement,
+    title: null,
+  }
 }
 
 async function opened(
@@ -71,12 +78,19 @@ async function opened(
   const [current, earlier] = await client.workflowSessions(workflow)
   if (!current) return started(client, workflow, false)
   if (conversation === 'earlier' && earlier)
-    return { chatId: earlier.id, earlier: earlier.id, viewing: 'earlier', replacement: false }
+    return {
+      chatId: earlier.id,
+      earlier: earlier.id,
+      viewing: 'earlier',
+      replacement: false,
+      title: earlier.title ?? null,
+    }
   return {
     chatId: current.id,
     earlier: earlier?.id ?? null,
     viewing: 'current',
     replacement: false,
+    title: current.title ?? null,
   }
 }
 

@@ -42,6 +42,13 @@ describe('useWorkflowSession', () => {
     expect(client.createWorkflowDesigner).not.toHaveBeenCalled()
   })
 
+  it('carries the conversation’s title so the header never falls back to Untitled chat', async () => {
+    const titled = { ...row('current'), title: 'Draft step budget adjustment' } as SessionRow
+    const hook = open(fakeClient([titled, row('older')]))
+    await ready(hook)
+    expect(hook.result.current.state).toMatchObject({ title: 'Draft step budget adjustment' })
+  })
+
   it('starts a conversation when the workflow has none', async () => {
     const client = fakeClient([])
     const hook = open(client)
