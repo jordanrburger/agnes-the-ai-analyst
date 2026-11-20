@@ -28,21 +28,32 @@ provider or an admin's correction), else their email.
 ## Org chart and List
 
 One page, two tabs under the title **People**: **Org chart** and **List**. The
-Org chart opens first on the **My unit** view, Agnes remembers the last tab you used in this
-browser, and a phone always opens the List. Switching tabs keeps the view, the unit and the
-person you were looking at, but not the words you typed in the List's search.
-An old link such as `/people/units`, `/people?view=units&unit=…` or a focus-view
-link lands in the right tab.
+Org chart opens first on **My unit**, Agnes remembers the last tab you used in this
+browser, and a phone always opens the List. Switching tabs keeps your choices, the unit and the
+person you were looking at, but not the words you typed in the search.
+An old link such as `/people/units`, `/people?view=units&unit=…`, a focus-view
+link or one that names a view (`group=leads`) lands in the right tab with the
+same choice made.
 
-Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
-**Agents**, **Operations**, **Coverage** and, for an admin with admin rights active, **Needs fixing**; on the
-List and the Org chart alike it sits on one line with the search, the view's line under it. On the
-List a view keeps only those people; on the Org chart it opens the way to them. Hover a view to
-see what it holds; the line under the views says what the chosen one shows and what changed. A **Unit** filter (in **Filter**) narrows either tab
-to one unit and below; on the List it also offers **Not in the directory**, the
-accounts the directory does not know yet. Agents are shown on both tabs; turn
-them off with **Agents** in **Display** on the chart, or **Show agents** in the
-List's Filter.
+Both tabs share one toolbar under the tab switch, in the same place on both, so
+the page does not move when you change tab. It has one search, **Find a person,
+unit or group**, and two choices:
+
+- **Who** picks whose cards or rows to show: **Whole company**, **My unit**, or
+  **A unit you pick** (the unit and the units below it; on the List the picker
+  also offers **Not in the directory**, the accounts the directory does not know
+  yet). **Include agents** adds the agents you may see; it is on by default.
+- **Highlight** picks what to light up: **Nothing**, **Leads**, **Agents**,
+  **Groups**, **Agent questions**, **Cover gaps** and, for an admin with admin
+  rights active, **Needs fixing**. Each option says in the menu what it shows.
+
+On the List, Who narrows the rows and a Highlight keeps only the people it
+picks and adds a column that says why: the groups, how many questions agents
+asked, the gap, or what needs fixing. On the Org chart, a Highlight opens the
+way to them. The search lists matching people, units and groups as you type;
+picking a unit sets Who, picking a group colours it, and on the List the words
+also narrow the rows. Your choices are in the address, so a copied link opens
+the same chart or list.
 
 ### The Org chart
 
@@ -53,33 +64,32 @@ peers, so the top and your card fit on screen; click it to show those peers.
 The path down to your card is drawn in colour and your card says **(you)**. If
 you are not in the directory yet, it opens from the top and says so.
 
-With a view on, the chart opens the way down to each card the view picks and
+With a Highlight on, the chart opens the way down to each card it picks and
 fits them on screen: the people on the way stay, their other colleagues fold
-into one **+ N more here** card, and every card the view does not pick is
+into one **+ N more here** card, and every card the Highlight does not pick is
 faded, a **+ N more here** card too unless a match is among the people it
 folds. A closed card says how many matches sit under it ("3 reports · 7 agents
 below"), and a line under the controls says how many there are in the company,
-in the unit, or from the person the chart starts at down. A view with more than
+in the unit, or from the person the chart starts at down. A Highlight with more than
 200 matches opens the first 200, then **Show the next N**. **Collapse all**
-returns to the view's paths and **Expand all** opens everything. **Needs fixing** marks people
+returns to the highlight's paths and **Expand all** opens everything. **Needs fixing** marks people
 whose manager is not in the directory, who sit in a reporting loop, whose
 account is deactivated, whom directory sync stopped reporting, or who are alone
 at the top with no manager and nobody under them, and agents whose accountable
 person is not in the directory; each card says why. A manager left out on
 purpose by the People settings does not count.
 
-**Operations** marks the people agents asked in the last 7 days: a card says "12
+**Agent questions** marks the people agents asked in the last 7 days: a card says "12
 questions this week" and is tinted darker the more it got (on the List it keeps
 those people, most questions first, and each row says how many). A question counts for everyone it was
-handed to, so it stays with the person first asked after a handover. **Coverage** marks the gaps in who covers
+handed to, so it stays with the person first asked after a handover. **Cover gaps** marks the gaps in who covers
 whom: an agent without a backup, an agent whose owner is no longer active (admins
 only), a person whose Responsibilities have no backup, and a person who is the
 only one holding a topic; each card and each List row says which. Both are for everyone and show
 only agents and Capabilities you may see.
 
-**Expand all** and **Collapse all** (which returns to your line) sit above the
-chart with **Display**, which sets how many levels open (2 to 5, 3 by default)
-and whether agents show. **Expand all** opens branches level by level up to
+The chart has its own bar: **Expand all** and **Collapse all** (which returns to your line) sit above the
+chart with **Display**, which sets how many levels open (2 to 5, 3 by default). **Expand all** opens branches level by level up to
 about 150 cards, keeps the card you were looking at where it was on screen, and
 then says "Showing N of M people" with **Expand more**. When the chart starts
 from someone else (**Start chart here** in a person's panel), a **From:** chip
@@ -123,7 +133,7 @@ median time to an answer), **Coverage gaps**, the people, sub-units and agents,
 and what they **own** that you may open (artifacts, data apps, Metric Owner
 metrics, decision and curated domains); what you may not open is only counted.
 A click on a row moves the panel to that person, agent or unit, and **Filter by
-this unit** sets the Unit filter. The open unit is part of the address. A unit an agent leads opens the same way, names its lead agent and the agent-led units below it, and a bare name that several units share asks you to choose by path. The search box over a unit's Responsibilities looks through all of them, also when the panel lists only the first 100. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
+this unit** sets **Who** to that unit. The open unit is part of the address. A unit an agent leads opens the same way, names its lead agent and the agent-led units below it, and a bare name that several units share asks you to choose by path. The search box over a unit's Responsibilities looks through all of them, also when the panel lists only the first 100. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
 
 ### The person panel
 
@@ -161,9 +171,17 @@ for the rest. A chip opens the **group page**: the group's name, where it comes
 from (a manual group, a directory sync or an identity provider) and its members
 as People rows. **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
-reached from the chips. On the Org chart, the **Group** view has a picker and
-lights up the members of the chosen group (`?group=access_group&access_group=ID`
-in the address); the List has no group view.
+reached from the chips. **Highlight → Groups** colours groups on both tabs. On
+the Org chart each person's card shows a dot per coloured group they belong to
+(up to four, then **+N**; hover a dot for the group's name), and cards outside
+every coloured group fade. A legend beside the chart names each group's colour,
+counts its members, switches it on or off and offers **Add a group…** with a
+search; it also lists where the coloured groups overlap, such as "Platform
+guild ∩ CS leads · 1". Hover a group in the legend to light up only its
+members. At most eight groups are coloured at once; to begin with they are your
+own groups, or the largest groups you may see. On the List, Highlight → Groups
+keeps only the members of the coloured groups and adds a **Groups** column.
+The groups are in the address (`?hl=groups&groups=ID,ID`).
 
 Who sees which group:
 
@@ -190,12 +208,11 @@ answers for. Case and accents do not matter, and every word has to match. When
 a word matches a line of someone's Job Description, that person comes first and
 the matching line is highlighted on their row.
 
-The views pick who is listed, each with how many match: **Everyone**, **My
-unit** (the people in your own unit), **Leads** (everyone who is somebody's
-manager) and **Agents** (the agents you may run or own). The Filter narrows the
-list to one unit and the units below it, and **Show agents** adds the agents
-you may run or own to the same list, each with the Agent mark, what it does,
-and the person who answers for it.
+**Who** picks who is listed: the whole company, your own unit, or a unit you
+pick with the units below it, and **Include agents** adds the agents you may run
+or own to the same list, each with the Agent mark, what it does, and the person
+who answers for it. **Highlight → Leads** keeps everyone who is somebody's
+manager and **Agents** only the agents you may run or own.
 
 The whole row opens the person's page. Settled rows carry nothing; a row says
 **Needs you** only for an agent of yours that is waiting for you, and **Needs
@@ -347,7 +364,7 @@ An agent can lead a unit of agents: a Refunds desk, say, with the agents that
 do refunds under it. The unit sits under the lead agent's own unit in the Unit
 filter and in the chart, marked **Agent-led**, and shows the lead agent and the person who
 answers for it. When the lead is an agent you cannot see (not shared with you,
-or still a draft), you do not see the unit at all, in the Unit filter, the chart or
+or still a draft), you do not see the unit at all, in the Who menu, the chart or
 search, nor the agents under it; its owner, the people the lead is shared with
 and admins see it. Its members are the agents under its lead, and only agents: a
 person is never a member, so nobody reports to an agent. It counts toward its
