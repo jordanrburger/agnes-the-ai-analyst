@@ -7,7 +7,11 @@ order: 30
 
 ## Starting a new chat
 
-Open [New chat](/chat) and type your question. Press **Enter** to send and
+Open [New chat](/chat) and type your question. A new chat opens on the same
+screen as Home: a greeting, the message box, a few suggested questions as
+cards, and **Pick up where you left off** with your three latest chats and a
+link to all of them. On an instance with nothing connected yet, admins see how
+to set it up in a note under the message box. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
@@ -63,8 +67,10 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. See
-  [Agents](/documentation/agents).
+  that agent for its whole life. To switch agents, start a new chat. With
+  agent conversations on there is no picker: a new chat is always with
+  {{ brand }}, and you talk to another agent in its conversation on
+  [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)

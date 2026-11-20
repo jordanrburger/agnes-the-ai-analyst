@@ -45,7 +45,8 @@ uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
 with you, unless your administrator has switched on the simple agents list
 (see [The simple agents list](#the-simple-agents-list)). In the chat's agent
-picker it comes first, above **Your agents**.
+picker it comes first, above **Your agents**; with agent conversations on, a
+new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -238,7 +239,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
-  chat, or use **Chat** on its card at [Agents](/agents).
+  chat, or use **Chat** on its card at [Agents](/agents). With agent
+  conversations on, open the agent on [Agents](/agents) and write in its
+  conversation instead; a new chat is always with {{ brand }}.
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
   times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
