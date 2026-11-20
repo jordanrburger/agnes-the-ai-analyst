@@ -192,7 +192,11 @@ def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
     if len(matches) != 1:
         return None
     (tool,) = matches.values()
-    return tool["tool_id"] if tool["read_only"] else None
+    if not tool["read_only"]:
+        return None
+    from app.chat.approval_level import is_critical
+
+    return None if is_critical(tool_name, None) else tool["tool_id"]
 
 
 def read_only_tool_for_frame(tool_name: Any) -> str | None:

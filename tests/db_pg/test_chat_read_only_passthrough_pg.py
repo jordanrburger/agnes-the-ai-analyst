@@ -7,6 +7,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
+from app.chat import tool_approvals
 from app.chat.artifact_chat import ARTIFACT_DISCUSS_SLUG
 from src.agent_action_policy import ACTION_MODE_PROFILE
 from src.repositories import audit_repo, mcp_sources_repo, tool_registry_repo
@@ -33,15 +34,16 @@ TOOL_ID = "src_crm.crm_query"
 QUALIFIED = "mcp__agnes__Keboola_CRM.crm_query"
 FOUNDATION = "mcp__agnes-foundation__crm_query"
 GRANT = f"read_only_tool:{TOOL_ID}"
+SHARE_TOOL_ID = "src_crm.sharepoint_search"
 
 
-def _register(tool_id: str, source_id: str, source_name: str, **fields) -> None:
+def _register(tool_id: str, source_id: str, source_name: str, name: str = "crm_query", **fields) -> None:
     mcp_sources_repo().upsert(id=source_id, name=source_name, transport="http", url=f"https://{source_id}.example.com")
     tool_registry_repo().upsert(
         tool_id=tool_id,
         source_id=source_id,
-        original_name="crm_query",
-        exposed_name="crm_query",
+        original_name=name,
+        exposed_name=name,
         mode=PASSTHROUGH,
         **{"mutating": True, **fields},
     )
@@ -100,6 +102,11 @@ def test_an_unattended_run_gets_allow_instead_of_the_unattended_deny(manager, wo
     assert _auto_allowed_grants() == [GRANT]
 
 
+def _share_named_tool_marked(world) -> None:
+    _register(SHARE_TOOL_ID, "src_crm", "Keboola_CRM", name="sharepoint_search")
+    world["mark"](False, SHARE_TOOL_ID)
+
+
 def _second_source_marked(world) -> None:
     world["mark"](False)
     _register("src_other.crm_query", "src_other", "Other_CRM")
@@ -116,6 +123,7 @@ def _second_source_marked(world) -> None:
         (lambda w: w["mark"](False), "mcp__workspace__crm_query"),
         (lambda w: w["mark"](False), "mcp__plugin_crm__Keboola_CRM.crm_query"),
         (lambda w: (w["mark"](False), w["flags"].update({SWITCH: False})), QUALIFIED),
+        (_share_named_tool_marked, "mcp__agnes__Keboola_CRM.sharepoint_search"),
     ],
     ids=[
         "mutating",
@@ -125,10 +133,12 @@ def _second_source_marked(world) -> None:
         "same-name-on-a-workspace-server",
         "same-name-on-a-plugin-server",
         "switch-off",
+        "name-that-always-counts-as-sharing",
     ],
 )
 def test_anything_but_one_admin_marked_tool_keeps_the_card(manager, world, setup, tool):
     setup(world)
+    assert tool_approvals.read_only_frame_resolver()(tool) is None
 
     async def _run():
         attended = await _web_live(manager)
