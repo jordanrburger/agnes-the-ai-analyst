@@ -22,6 +22,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import typer
 from rich.console import Console
@@ -1028,7 +1029,9 @@ def source_register_suggested(
     ``allow_mutating``). A tool that is already registered — under this
     command's id or under any other, matched by the upstream tool's name — is
     left alone and reported, so the command can be re-run after registering
-    some tools by hand.
+    some tools by hand. The one exception is a registered tool stored without
+    an input schema: it gets the upstream's schema, so its arguments reach
+    the source again.
 
     Each tool is POSTed individually; the first 4xx aborts the batch (with
     the count of successes so far printed) so a misconfigured proposal
@@ -1116,8 +1119,29 @@ def source_register_suggested(
 
     already = [c for c in candidates if _have(c)]
     candidates = [c for c in candidates if not _have(c)]
+    rows_by_id = {t.get("tool_id"): t for t in existing_rows}
+    schemaless = [
+        c for c in already if c["input_schema"] and not rows_by_id.get(_existing_id(c), {}).get("input_schema")
+    ]
     for c in already:
-        typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
+        if c not in schemaless:
+            typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
+    for c in schemaless:
+        if dry_run:
+            typer.echo(
+                f"  [DRY RUN] would restore the missing input schema of {c['original_name']} ({_existing_id(c)})"
+            )
+            continue
+        resp = api_put(
+            f"/api/admin/mcp-tools/{quote(_existing_id(c), safe='.')}", json={"input_schema": c["input_schema"]}
+        )
+        if resp.status_code != 200:
+            typer.echo(
+                f"  ! failed to restore the input schema of {c['original_name']}: HTTP {resp.status_code} {resp.text}",
+                err=True,
+            )
+            raise typer.Exit(1)
+        typer.echo(f"  ~ restored the missing input schema of {c['original_name']} ({_existing_id(c)})")
     if not candidates:
         typer.echo(f"Nothing new to register on source {name_or_id}.")
         return

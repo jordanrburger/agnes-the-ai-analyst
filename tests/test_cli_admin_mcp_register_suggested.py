@@ -55,7 +55,7 @@ _PROPOSALS = [
 ]
 
 
-def _run(args, existing=None):
+def _run(args, existing=None, proposals=None):
     posted: list[dict] = []
 
     def fake_get(path, **kwargs):
@@ -71,7 +71,7 @@ def _run(args, existing=None):
 
     def fake_post(path, json=None, **kwargs):
         if path.endswith("/classify"):
-            return _resp(200, {"proposals": _PROPOSALS})
+            return _resp(200, {"proposals": proposals or _PROPOSALS})
         posted.append(json)
         return _resp(201, {"tool_id": json["tool_id"]})
 
@@ -118,6 +118,22 @@ def test_a_tool_registered_under_another_id_is_left_alone():
     assert "get_issue" not in posted and "save_comment" in posted, list(posted)
     # It names the row that exists, not an id the command would have derived.
     assert "already registered get_issue (src_1__get_issue)" in result.output, result.output
+
+
+def test_a_registered_tool_without_an_input_schema_gets_the_upstream_one():
+    schema = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+    proposals = [{**_PROPOSALS[0], "input_schema": schema}, {**_PROPOSALS[1], "input_schema": schema}]
+    existing = [
+        {"tool_id": "src_1.lin.get_issue", "original_name": "get_issue", "input_schema": None},
+        {"tool_id": "src_1__save_comment", "original_name": "save_comment", "input_schema": {"type": "object"}},
+    ]
+    put = MagicMock(return_value=_resp(200, {}))
+    with patch("cli.commands.admin_mcp.api_put", put):
+        result, posted = _run([], existing=existing, proposals=proposals)
+    assert result.exit_code == 0, result.output
+    assert not posted
+    put.assert_called_once_with("/api/admin/mcp-tools/src_1.lin.get_issue", json={"input_schema": schema})
+    assert "already registered save_comment (src_1__save_comment)" in result.output
 
 
 def test_a_tool_of_another_source_with_the_same_name_does_not_count():
