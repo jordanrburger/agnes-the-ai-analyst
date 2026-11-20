@@ -354,6 +354,7 @@ def _glossary_status(term_count: int) -> dict[str, Any]:
 # tag-backed domains (skill / agent / knowledge base)
 # ---------------------------------------------------------------------------
 
+
 def _live_agent(agent_id: str) -> bool:
     from src.repositories import agents_repo
 

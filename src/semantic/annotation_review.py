@@ -173,7 +173,9 @@ def submit_finding(
     if (
         op == "replace_text"
         and action == "create"
-        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation())
+        and proposals.open_with_payload_value(
+            target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation()
+        )
     ):
         raise AnnotationReviewError("duplicate_open_proposal", 409)
     cleaned_statement = " ".join(str(statement or "").split())

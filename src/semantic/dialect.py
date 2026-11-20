@@ -271,7 +271,8 @@ def definition_only_dialect(expression: Any) -> str | None:
     resolved = resolve_local_expression(expression)
     if resolved.sql is None or resolved.locally_runnable:
         return None
-    if any(name not in DESCRIPTIVE_ONLY_DIALECTS for name, _ in _warehouse_variants(expression)):
+    allowed = (DESCRIPTIVE_ONLY_DIALECTS if definition_only_enabled() else frozenset({"DAX"})) | {OSSIE_SQL_DIALECT}
+    if any(name not in allowed for name, _ in _warehouse_variants(expression)):
         return None
     return resolved.dialect
 

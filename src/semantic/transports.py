@@ -265,18 +265,16 @@ def _clone(
 MAX_SOURCE_FILE_BYTES = 10_000_000
 
 
-def _read_text(path: Path) -> Optional[str]:
+def _read_text(path: Path) -> str:
     if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
-        logger.warning("semantic source: skipped %s, larger than %d bytes", path.name, MAX_SOURCE_FILE_BYTES)
-        return None
+        raise RuntimeError(f"{path.name} is larger than {MAX_SOURCE_FILE_BYTES} bytes and cannot be read")
     raw = path.read_bytes()
     for encoding in ("utf-8-sig", "utf-16"):
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    logger.warning("semantic source: skipped %s, not readable as UTF-8 or UTF-16 text", path.name)
-    return None
+    raise RuntimeError(f"{path.name} is not readable as UTF-8 or UTF-16 text")
 
 
 def _files_from_clone(root: Path, glob: str) -> List[tuple[str, str]]:
@@ -295,9 +293,7 @@ def _files_from_clone(root: Path, glob: str) -> List[tuple[str, str]]:
             continue
         if not resolved.is_file():
             continue
-        text = _read_text(resolved)
-        if text is not None:
-            files.append((resolved.relative_to(root).as_posix(), text))
+        files.append((resolved.relative_to(root).as_posix(), _read_text(resolved)))
     return files
 
 

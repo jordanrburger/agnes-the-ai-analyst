@@ -6,6 +6,8 @@ from typing import Any
 
 import yaml
 
+from src.sql_ident import quote_ident
+
 SPEC_VERSION = "0.3.0.dev0"
 AGNES_VENDOR = "AGNES"
 STASH_VERSION = 1
@@ -76,10 +78,6 @@ def _model_of(parsed: Any) -> tuple[dict[str, Any], str | None]:
     raise PowerBiModelError("no model with tables found in the TMSL document")
 
 
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def _picked(source: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     return {key: source[key] for key in keys if source.get(key) not in (None, "", False)}
 
@@ -101,7 +99,7 @@ def _field(column: dict[str, Any]) -> dict[str, Any]:
         expression = {"dialects": [{"dialect": "DAX", "expression": _text(column.get("expression")) or name}]}
     else:
         expression = {
-            "dialects": [{"dialect": "ANSI_SQL", "expression": _quote(str(column.get("sourceColumn") or name))}]
+            "dialects": [{"dialect": "ANSI_SQL", "expression": quote_ident(str(column.get("sourceColumn") or name))}]
         }
     out: dict[str, Any] = {"name": name, "expression": expression}
     datatype = DATA_TYPES.get(str(column.get("dataType") or ""))
@@ -175,7 +173,7 @@ def _metrics(table: dict[str, Any], taken: set[str], notes: list[str]) -> list[d
 def _relationship_problem(rel: dict[str, Any], included: set[str]) -> str | None:
     if rel.get("isActive") is False:
         return "inactive"
-    if rel.get("fromCardinality") == "many" and rel.get("toCardinality") == "many":
+    if rel.get("fromCardinality", "many") == "many" and rel.get("toCardinality", "one") == "many":
         return "many_to_many"
     if rel.get("fromTable") not in included or rel.get("toTable") not in included:
         return "table_not_modelled"

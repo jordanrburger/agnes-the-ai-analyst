@@ -27,7 +27,9 @@ from typing import Any
 
 from src.semantic.dialect import (
     definition_only_dialect,
+    definition_only_enabled,
     definition_only_note,
+    is_placeholder_expression,
     is_unknown_dialect_metric,
     model_metrics,
     resolve_local_expression,
@@ -108,6 +110,15 @@ def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
         return unknown_dialect_view(metric)
     expression = metric.get("expression")
     resolved = resolve_local_expression(expression if isinstance(expression, dict) else {})
+    if resolved.sql is not None and definition_only_enabled() and is_placeholder_expression(resolved.sql):
+        return {
+            **metric,
+            "local_expression": {
+                "dialect": None,
+                "expression": None,
+                "reason": definition_only_note(resolved.dialect),
+            },
+        }
     if resolved.sql is None or (resolved.locally_runnable and resolved.translated_from is None):
         return metric
     local: dict[str, str | None]

@@ -10,7 +10,7 @@ import {
   type SelectItem,
 } from '@keboola/design'
 import { useState } from 'react'
-import { SidePanel } from '../../patterns'
+import { pluralize, SidePanel } from '../../patterns'
 import type {
   CreateSemanticSourceRequest,
   SemanticSourceAdapter,
@@ -318,7 +318,7 @@ export function CreateSourcePanel({
               <FileUpload.DropZone inputId="new-tmdl-folder" />
             </FileUpload>
             <FormGroup.Help>
-              {Object.keys(tmdlFiles).length} .tmdl file(s) read. Drop the project folder that holds
+              {pluralize(Object.keys(tmdlFiles).length, '.tmdl file')} read. Drop the project folder that holds
               the .SemanticModel folders.
             </FormGroup.Help>
           </FormGroup>

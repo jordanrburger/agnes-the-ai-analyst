@@ -110,9 +110,7 @@ def _unquote(value: str) -> str:
     return value
 
 
-def _read_body(
-    lines: list[str], start: int, indent: int, minimum: int, inline: str, unit: int = 4
-) -> tuple[str, int]:
+def _read_body(lines: list[str], start: int, indent: int, minimum: int, inline: str, unit: int = 4) -> tuple[str, int]:
     first = inline.strip()
     if first.startswith(FENCE):
         collected: list[str] = []
