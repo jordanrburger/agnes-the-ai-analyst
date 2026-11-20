@@ -100,9 +100,12 @@ and behave exactly as before.
 - `src/workflows/edits.py` (pure): `apply_edits(definition, ops) -> (result,
   per_op_results)` with the operations of the spec table (`set`, `set_binding`,
   `remove_binding`, `insert`, `move`, `delete`, `add_case`, `remove_case`,
-  `add_branch`, `remove_branch`, `rename_branch`). Slots are `{list, after}` as
-  in D (`list` addresses a list by owning step name and part: root, `case:N`,
-  `default`, `branch:<name>`, `do`). `insert` makes a unique name from the title
+  `add_branch`, `remove_branch`). There is no rename operation: a step or a
+  fork branch (a branch key is a step name) is renamed by `set` of its `title`.
+  Slots are `{list: {owner, part}, after}`, shared with D: `owner: null,
+  part: "do"` is the root list; with an owner step, `part: "do"` is its own list
+  (`do`, `for.do` or `rework.do` by kind), `case:N` is `switch[N].do`,
+  `default` the switch default; `after: null` is first in the list. `insert` makes a unique name from the title
   (`Draft summary` → `draft_summary`, `_2`… on clash, pattern
   `^[a-z][a-z0-9_]{0,31}$`) and starts the body with the kind's required keys
   empty. An op that cannot apply (step gone, slot gone, bad field) is reported,
@@ -195,6 +198,15 @@ Show as YAML (read-only, `CodeBlock compareTo`); Edit as YAML ↔ Edit in the
 diagram hand-over with `DefinitionEditor` (one working copy per page); the
 designer mode diagram pane uses the editor and replays on `agnes:workflow-saved`;
 Ask the designer prefills the chat composer (or opens designer mode with it).
+
+## A2 — titles on run and approval pages
+
+A put titles in the plain-language step list; the diagram gets them through D.
+The run pages (`runs.ts` `stepName`, `RunDetail.tsx`), the approval pages
+(`approvalModel.ts`, `routes/approvals/$approval_id.tsx`) and the references in
+`plain.ts` / `present.ts` (`reference`, `originText`, `inStep`) still show the
+humanized name, because they hold a step name without its definition. Done in
+the integration, after E, by passing the version's titles to those helpers.
 
 ## Integration and delivery
 
