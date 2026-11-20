@@ -568,7 +568,7 @@ def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) ->
     return set(GRAPH_TOOL_NAMES)
 
 
-def current_admin_hidden_tool_names() -> set[str]:
+def current_admin_hidden_tool_names(mcp_instance: Optional[MCPServer] = None) -> set[str]:
     try:
         from app.api.mcp_streamable import _admin_gate_closed, _admin_reads_only, _current_caller_id
 
@@ -576,7 +576,13 @@ def current_admin_hidden_tool_names() -> set[str]:
             return _admin_hidden_tool_names(None)
         caller_user_id = _current_caller_id()
         if caller_user_id and _admin_gate_reads_only(_admin_reads_only):
-            return _lifted_admin_hidden_tool_names(caller_user_id)
+            writes = (
+                _admin_write_tool_names(mcp_instance)
+                - _noted_admin_write_tool_names(mcp_instance, _chat_admin_writes_open)
+                if mcp_instance is not None
+                else _admin_hidden_tool_names(None)
+            )
+            return _lifted_admin_hidden_tool_names(caller_user_id) | writes
         if caller_user_id:
             return _admin_hidden_tool_names(caller_user_id)
     except Exception:
@@ -658,6 +664,18 @@ def _call_writes_open(admin_writes_open_fn: Optional[Callable[[], bool]]) -> boo
     except Exception:
         logger.exception("admin write eligibility failed; listing no admin write tools for a chat")
         return False
+
+
+def _noted_admin_write_tool_names(
+    mcp_instance: MCPServer, admin_writes_open_fn: Optional[Callable[[], bool]]
+) -> set[str]:
+    if not _call_writes_open(admin_writes_open_fn):
+        return set()
+    try:
+        return _policy_listed_admin_write_tool_names() & _admin_write_tool_names(mcp_instance)
+    except Exception:
+        logger.exception("admin write tool policy listing failed; listing no admin write tools for a chat")
+        return set()
 
 
 def _policy_listed_admin_write_tool_names() -> set[str]:
@@ -966,13 +984,9 @@ def install_passthrough(
         )
 
     def _listed_write_names() -> set[str]:
-        if not _admin_gate_reads_only(admin_reads_only_fn) or not _call_writes_open(writes_open_fn):
+        if not _admin_gate_reads_only(admin_reads_only_fn):
             return set()
-        try:
-            return _policy_listed_admin_write_tool_names() & _admin_write_tool_names(mcp_instance)
-        except Exception:
-            logger.exception("admin write tool policy listing failed; listing no admin write tools for a chat")
-            return set()
+        return _noted_admin_write_tool_names(mcp_instance, writes_open_fn)
 
     def _visible(tools: list[Any]) -> list[Any]:
         hidden = _hidden()

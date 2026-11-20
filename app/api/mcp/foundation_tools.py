@@ -21362,7 +21362,7 @@ def register_foundation_tools(
         """Return the full reference documentation (docstring) for one registered MCP tool — arguments, return shape, and usage tips beyond the short description shown in the tool list."""
         from app.api.mcp.tools_generator import current_admin_hidden_tool_names
 
-        hidden_names = current_admin_hidden_tool_names()
+        hidden_names = current_admin_hidden_tool_names(mcp)
         doc = TOOL_DOCS.get(tool_name)
         if doc is None or tool_name in hidden_names:
             known = ", ".join(sorted(set(TOOL_DOCS) - hidden_names))
