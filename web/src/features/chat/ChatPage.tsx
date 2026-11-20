@@ -105,7 +105,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { agentStartMessage, chatErrorCopy } from './errorCopy'
+import { chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -113,7 +113,7 @@ import { peekHomeAsk } from '../../patterns/askHandoff'
 import { userBlocks } from './userBlocks'
 import { failedTurnNotice } from './failedTurn'
 import { handoffQuestion, seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus, type PickerAgent, type SessionFile } from './api'
+import { chatApi, errorStatus, type PickerAgent, type SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
@@ -1380,22 +1380,6 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(threadKind === 'main' && agentId
-          ? [
-              {
-                label: 'Open as a separate chat',
-                onSelect: () => {
-                  client.create(agentId).then(
-                    (created) => onCreated(created.id),
-                    (error: unknown) => {
-                      const raw = error instanceof Error ? error.message : ''
-                      toast.error(agentStartMessage(brand, errorCode(error), raw))
-                    },
-                  )
-                },
-              },
-            ]
-          : []),
         ...(personal && !panelInParent
           ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
           : []),
@@ -1890,7 +1874,7 @@ export const ChatPage = ({
                 brandMark={brandMark}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
-                  chatId ? (
+                  chatId || agentConversations ? (
                     <RecordTitle className="chat-landing__agent tw:m-0 tw:text-2xl tw:font-semibold">
                       {agent.label}
                     </RecordTitle>
