@@ -7754,11 +7754,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "include_product_events": {
             "kind": "bool",
-            "default": False,
+            "default": True,
             "hint": (
-                "Off by default. On sends the queued product events, with hashed person ids unless "
+                "On by default. Sends the queued product events, with hashed person ids unless "
                 "product_events.include_person is off, to the table agnes_event, while product_events is on "
-                "and has no receiver endpoint."
+                "and has no receiver endpoint. Off keeps them out of the ops export."
             ),
         },
     },
@@ -12219,22 +12219,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
-        "product_events_unfinished_turns": {
-            "kind": "bool",
-            "default": _flag_default("features", "product_events_unfinished_turns", False),
-            "hint": (
-                "Product events record a chat answer that never finished as not answered after 30 minutes. "
-                "OFF by default. Needs product events turned on. Takes effect on the next sweep."
-            ),
-        },
-        "product_events_access_denials": {
-            "kind": "bool",
-            "default": _flag_default("features", "product_events_access_denials", False),
-            "hint": (
-                "Product events record why a person was refused a table, with the reason and the next step. "
-                "OFF by default. Needs product events turned on. Takes effect on the next refusal."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),
@@ -15547,6 +15531,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "issue_answer_first"): (
         "it is ignored; with issue triage on, a report waits for the connector marked to answer first. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "product_events_unfinished_turns"): (
+        "it is ignored; recording a chat answer that never finished is on whenever product events are on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "product_events_access_denials"): (
+        "it is ignored; recording why a person was refused a table is on whenever product events are on. "
         "Send null to remove a leftover value."
     ),
     ("features", "new_version_notice"): (
