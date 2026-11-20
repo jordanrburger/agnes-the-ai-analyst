@@ -32,6 +32,15 @@ def _commit_on(data_dir, slug, branch, files, message, *, tag="w"):
     ).stdout.strip()
 
 
+def _rev(data_dir, slug, ref):
+    return subprocess.run(
+        ["git", "-C", str(data_dir / "apps" / "git" / f"{slug}.git"), "rev-parse", ref],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def _share(user_id, slug):
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
@@ -110,12 +119,7 @@ def test_ref_deployment_resolves_to_its_sha(api_env, client_as_user, monkeypatch
 
     data_dir = api_env["data_dir"]
     _seed_app_with_commit(data_dir, slug="wac")
-    first = subprocess.run(
-        ["git", "-C", str(data_dir / "apps" / "git" / "wac.git"), "rev-parse", "main"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    first = _rev(data_dir, "wac", "main")
     _commit_on(data_dir, "wac", "main", {"app.py": "2"}, "second")
 
     class _Deployments:

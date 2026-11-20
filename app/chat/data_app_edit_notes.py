@@ -64,30 +64,37 @@ def _drafts_by_branch(repo_slug: str) -> dict[str, str]:
     }
 
 
-def landed_branches(repo_slug: str, body: bytes) -> list[str]:
+def _landed(repo_slug: str, ref: str, sha: str) -> bool:
+    try:
+        head = resolve_ref(repo_slug, ref)
+        return head is not None and (head == sha or code_store.is_ancestor(repo_slug, sha, head))
+    except code_store.CodeStoreError:
+        return False
+
+
+def landed_branches(repo_slug: str, body: bytes) -> dict[str, str]:
     try:
         commands = parse(body).commands
-        return [
-            c.ref[len(_BRANCH_REF) :]
+        return {
+            c.ref[len(_BRANCH_REF) :]: c.new
             for c in commands
-            if c.ref.startswith(_BRANCH_REF) and set(c.new) != {"0"} and resolve_ref(repo_slug, c.ref) == c.new
-        ]
+            if c.ref.startswith(_BRANCH_REF) and set(c.new) != {"0"} and _landed(repo_slug, c.ref, c.new)
+        }
     except Exception:
         logger.debug("push body for %s could not be read for edit notes", repo_slug, exc_info=True)
-        return []
+        return {}
 
 
-def record_agent_push(chat_id: str, repo_slug: str, branches: list[str]) -> None:
-    if not branches:
+def record_agent_push(chat_id: str, repo_slug: str, pushed: dict[str, str]) -> None:
+    if not pushed:
         return
     try:
         drafts = _drafts_by_branch(repo_slug)
-        resolved = {b: resolve_ref(repo_slug, _BRANCH_REF + b) for b in dict.fromkeys(branches) if b in drafts}
-        pushed = {f"{repo_slug}:{b}": sha for b, sha in resolved.items() if sha}
-        if not pushed:
+        recorded = {f"{repo_slug}:{b}": sha for b, sha in pushed.items() if b in drafts}
+        if not recorded:
             return
         heads = _load(chat_id)
-        heads.update(pushed)
+        heads.update(recorded)
         _store(chat_id, heads)
     except CoordinationUnavailable:
         logger.warning("draft heads not recorded for chat %s: coordination unavailable", chat_id)
@@ -199,7 +206,7 @@ def _plain(value: str) -> str:
 
 def note_for(edits: list[PersonEdit]) -> str:
     lines = [
-        f"- {_plain(e.author) or 'Someone'} saved {_plain(e.path)} (+{e.added} −{e.removed}) to draft {e.draft}"
+        f"- `{_plain(e.author) or 'Someone'}` saved `{_plain(e.path)}` (+{e.added} −{e.removed}) to draft {e.draft}"
         for e in edits[:_NOTE_MAX_LINES]
     ]
     if len(edits) > _NOTE_MAX_LINES:

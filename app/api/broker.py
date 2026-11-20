@@ -1294,8 +1294,8 @@ async def data_apps_git_broker(
             from app.marketplace_server.git_router import is_push_request
 
             if is_push_request(request, path):
-                branches = await asyncio.to_thread(data_app_edit_notes.landed_branches, repo_slug, body)
-                await asyncio.to_thread(data_app_edit_notes.record_agent_push, row["session_id"], repo_slug, branches)
+                pushed = await asyncio.to_thread(data_app_edit_notes.landed_branches, repo_slug, body)
+                await asyncio.to_thread(data_app_edit_notes.record_agent_push, row["session_id"], repo_slug, pushed)
         except Exception:
             logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 

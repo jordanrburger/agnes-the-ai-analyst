@@ -53,7 +53,7 @@ def _agent_pushes(repo: str, data: bytes) -> str:
     from app.chat import data_app_edit_notes
 
     sha = _save(repo, data, name=code_store.AGENT_GIT_NAME, email=code_store.AGENT_GIT_EMAIL)
-    data_app_edit_notes.record_agent_push(CHAT, repo, ["ana"])
+    data_app_edit_notes.record_agent_push(CHAT, repo, {"ana": sha})
     return sha
 
 
@@ -74,8 +74,19 @@ def test_note_lists_only_person_commits_after_the_agent_push(repo, kv):
     assert edits[0].head == resolve_ref(repo, "refs/heads/ana")
     assert data_app_edit_notes.note_for(edits) == (
         "[Agnes note, not written by the user. Since your last turn:\n"
-        "- Ana saved public/app.js (+1 −1) to draft wac--ana\n]\n\n"
+        "- `Ana` saved `public/app.js` (+1 −1) to draft wac--ana\n]\n\n"
     )
+
+
+def test_a_save_between_the_push_and_the_record_is_still_noted(repo, kv):
+    from app.chat import data_app_edit_notes
+
+    pushed = _save(repo, b"1\n3\n", name=code_store.AGENT_GIT_NAME, email=code_store.AGENT_GIT_EMAIL)
+    _save(repo, b"1\n4\n", name="Ana", email="ana@x")
+    data_app_edit_notes.record_agent_push(CHAT, repo, {"ana": pushed})
+
+    assert json.loads(kv.kv_get(data_app_edit_notes.heads_key(CHAT))) == {"wac:ana": pushed}
+    assert [(e.author, e.path) for e in data_app_edit_notes.edits_since(CHAT)] == [("Ana", "public/app.js")]
 
 
 def test_note_is_empty_when_nothing_changed(repo, kv):

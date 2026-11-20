@@ -19,6 +19,12 @@ def _git(slug, *args, input=None, env=None):
     return r.stdout.decode().strip()
 
 
+def _blob(slug, spec):
+    return subprocess.run(
+        ["git", "-C", str(repo_path(slug)), "cat-file", "blob", spec], capture_output=True, check=True
+    ).stdout
+
+
 def _commit(slug, files, parent, author_email, tmp_index="index.tmp", message="msg"):
     index = {"GIT_INDEX_FILE": str(repo_path(slug) / tmp_index)}
     for name, data in files.items():
@@ -137,12 +143,7 @@ def test_put_keeps_crlf_and_missing_final_newline(repo):
     base = _commit(repo, {"app.js": b"a\r\nb\r\nc"}, None, "p@x")
     new = _write(repo, base, [code_store.Put("app.js", b"a\r\nB\r\nc")])
     assert _git(repo, "rev-parse", "refs/heads/main") == new
-    assert (
-        subprocess.run(
-            ["git", "-C", str(repo_path(repo)), "cat-file", "blob", f"{new}:app.js"], capture_output=True, check=True
-        ).stdout
-        == b"a\r\nB\r\nc"
-    )
+    assert _blob(repo, f"{new}:app.js") == b"a\r\nB\r\nc"
     assert _git(repo, "log", "-1", "--format=%an <%ae> %cn <%ce>", new) == "Eve <eve@x> Eve <eve@x>"
 
 
