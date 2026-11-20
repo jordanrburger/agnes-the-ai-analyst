@@ -36270,6 +36270,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             dsl_version: number;
+            editor: components["schemas"]["WorkflowEditorCatalogue"];
             json_schema: {
                 [key: string]: unknown;
             };
@@ -52161,6 +52162,63 @@ export interface components {
             ends_at: string;
             granted_at: string;
             granted_by?: string | null;
+        };
+        WorkflowEditorCatalogue: {
+            insertable: components["schemas"]["WorkflowEditorInsertable"][];
+            kinds: {
+                [key: string]: components["schemas"]["WorkflowEditorKind"];
+            };
+            workflow: components["schemas"]["WorkflowEditorPart"];
+        };
+        WorkflowEditorField: {
+            binding_kinds?: string[] | null;
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs";
+            help: string;
+            key: string;
+            label: string;
+            limits?: components["schemas"]["WorkflowEditorLimits"] | null;
+            options?: components["schemas"]["WorkflowEditorOption"][] | null;
+            required: boolean;
+        };
+        WorkflowEditorInsertable: {
+            kind: string;
+            label: string;
+        };
+        WorkflowEditorKey: {
+            key: string;
+            label: string;
+        };
+        WorkflowEditorKind: {
+            fields: components["schemas"]["WorkflowEditorField"][];
+            label: string;
+            structure: components["schemas"]["WorkflowEditorStructure"][];
+            yaml_only: components["schemas"]["WorkflowEditorKey"][];
+        };
+        WorkflowEditorLimits: {
+            exclusive_minimum?: boolean | null;
+            integer?: boolean | null;
+            max_items?: number | null;
+            max_length?: number | null;
+            maximum?: number | null;
+            min_items?: number | null;
+            min_length?: number | null;
+            minimum?: number | null;
+            pattern?: string | null;
+        };
+        WorkflowEditorOption: {
+            label: string;
+            value: string;
+        };
+        WorkflowEditorPart: {
+            fields: components["schemas"]["WorkflowEditorField"][];
+            structure: components["schemas"]["WorkflowEditorStructure"][];
+            yaml_only: components["schemas"]["WorkflowEditorKey"][];
+        };
+        WorkflowEditorStructure: {
+            key: string;
+            label: string;
+            limits?: components["schemas"]["WorkflowEditorLimits"] | null;
+            operations: string[];
         };
         WorkflowHandoverBody: {
             new_owner_user_id: string;

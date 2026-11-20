@@ -62296,6 +62296,9 @@
             "title": "Dsl Version",
             "type": "integer"
           },
+          "editor": {
+            "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+          },
           "json_schema": {
             "additionalProperties": true,
             "title": "Json Schema",
@@ -62305,7 +62308,8 @@
         "required": [
           "dsl_version",
           "json_schema",
-          "contracts"
+          "contracts",
+          "editor"
         ],
         "title": "DslOut",
         "type": "object"
@@ -168411,6 +168415,390 @@
           "ends_at"
         ],
         "title": "WorkflowDeputyOut",
+        "type": "object"
+      },
+      "WorkflowEditorCatalogue": {
+        "properties": {
+          "insertable": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorInsertable"
+            },
+            "title": "Insertable",
+            "type": "array"
+          },
+          "kinds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowEditorKind"
+            },
+            "title": "Kinds",
+            "type": "object"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowEditorPart"
+          }
+        },
+        "required": [
+          "workflow",
+          "kinds",
+          "insertable"
+        ],
+        "title": "WorkflowEditorCatalogue",
+        "type": "object"
+      },
+      "WorkflowEditorField": {
+        "properties": {
+          "binding_kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Kinds"
+          },
+          "control": {
+            "enum": [
+              "text",
+              "multiline",
+              "number",
+              "select",
+              "toggle",
+              "binding",
+              "text_with_refs",
+              "condition",
+              "output_fields",
+              "approval",
+              "code",
+              "trigger",
+              "inputs"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "description": "A dotted path in the step body or the workflow, `*` for each item of a list or map; the field a `set` edit names.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkflowEditorOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "help",
+          "control",
+          "required"
+        ],
+        "title": "WorkflowEditorField",
+        "type": "object"
+      },
+      "WorkflowEditorInsertable": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "WorkflowEditorInsertable",
+        "type": "object"
+      },
+      "WorkflowEditorKey": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "WorkflowEditorKey",
+        "type": "object"
+      },
+      "WorkflowEditorKind": {
+        "properties": {
+          "fields": {
+            "description": "What the side panel edits, in panel order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "structure": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorStructure"
+            },
+            "title": "Structure",
+            "type": "array"
+          },
+          "yaml_only": {
+            "description": "Shown read-only; changed in YAML or by the designer.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorKey"
+            },
+            "title": "Yaml Only",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "structure",
+          "yaml_only",
+          "label"
+        ],
+        "title": "WorkflowEditorKind",
+        "type": "object"
+      },
+      "WorkflowEditorLimits": {
+        "properties": {
+          "exclusive_minimum": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclusive Minimum"
+          },
+          "integer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integer"
+          },
+          "max_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Items"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "min_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Items"
+          },
+          "min_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Length"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          }
+        },
+        "title": "WorkflowEditorLimits",
+        "type": "object"
+      },
+      "WorkflowEditorOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "WorkflowEditorOption",
+        "type": "object"
+      },
+      "WorkflowEditorPart": {
+        "properties": {
+          "fields": {
+            "description": "What the side panel edits, in panel order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "structure": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorStructure"
+            },
+            "title": "Structure",
+            "type": "array"
+          },
+          "yaml_only": {
+            "description": "Shown read-only; changed in YAML or by the designer.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorKey"
+            },
+            "title": "Yaml Only",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "structure",
+          "yaml_only"
+        ],
+        "title": "WorkflowEditorPart",
+        "type": "object"
+      },
+      "WorkflowEditorStructure": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operations": {
+            "description": "The edit operations that change this part on the diagram.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "operations"
+        ],
+        "title": "WorkflowEditorStructure",
         "type": "object"
       },
       "WorkflowHandoverBody": {
@@ -312095,7 +312483,7 @@
     },
     "/api/workflows/dsl": {
       "get": {
-        "description": "The workflow language: its JSON Schema and the action contracts a call step may use.",
+        "description": "The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue.",
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
