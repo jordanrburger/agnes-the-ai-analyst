@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { formatTimestamp, Note } from '../../patterns'
+import { Fragment, useState, type ReactNode } from 'react'
+import { Note, Timestamp } from '../../patterns'
 import type { OutsideContentState, OutsideSource } from './model'
 
 const KIND_PHRASES: Readonly<Record<string, string>> = {
@@ -12,14 +12,15 @@ const KIND_PHRASES: Readonly<Record<string, string>> = {
   cap: 'an earlier read',
 }
 
-const clock = (iso: string | undefined): string =>
-  iso ? formatTimestamp(iso, { mode: 'absolute' }) : ''
-
-const describe = (source: OutsideSource): string => {
+const describe = (source: OutsideSource): ReactNode => {
   const phrase = KIND_PHRASES[source.kind] ?? 'an outside source'
   const named = source.label ? `${phrase} on ${source.label}` : phrase
-  const at = clock(source.firstSeenAt)
-  return at ? `${named} at ${at}` : named
+  if (!source.firstSeenAt) return named
+  return (
+    <>
+      {named} (<Timestamp value={source.firstSeenAt} />)
+    </>
+  )
 }
 
 export const OutsideContentBanner = ({
@@ -31,7 +32,12 @@ export const OutsideContentBanner = ({
 }) => {
   const [busy, setBusy] = useState(false)
   if (!state.tainted) return null
-  const sources = state.sources.map(describe).join(', ')
+  const sources = state.sources.map((source, index) => (
+    <Fragment key={`${source.kind}:${source.label}:${index}`}>
+      {index > 0 && ', '}
+      {describe(source)}
+    </Fragment>
+  ))
   return (
     <Note
       tone="warn"
@@ -47,7 +53,8 @@ export const OutsideContentBanner = ({
         },
       ]}
     >
-      {`This conversation read content from outside Agnes${sources ? `: ${sources}` : ''}. Changes your administrator allows will wait for you.`}
+      This conversation read content from outside Agnes{sources.length > 0 && ': '}
+      {sources}. Changes your administrator allows will wait for you.
     </Note>
   )
 }

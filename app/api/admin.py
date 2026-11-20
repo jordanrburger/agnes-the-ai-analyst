@@ -2339,12 +2339,22 @@ def _chat_admin_writes_flag(config: dict) -> bool:
     return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
 
 
-def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
-    from app.switches import switch_value
+def _same_origin_apps_flag(config: dict) -> bool:
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch
 
-    if not _chat_admin_writes_flag(prospective) or _chat_admin_writes_flag(before):
+    switch = get_switch("data_apps_allow_same_origin")
+    raw = os.environ.get(switch.env_var) if switch.env_var else None
+    if raw is None:
+        section = config.get("data_apps")
+        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
+    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
+
+
+def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
+    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
         return
-    if not switch_value("data_apps_allow_same_origin"):
+    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
         return
     raise HTTPException(
         status_code=422,

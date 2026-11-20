@@ -1,7 +1,7 @@
 import { ToolCallApproval } from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
 import { useEffect, useState } from 'react'
-import { ChatCardEyebrow, CodeBlock, FactList, formatTimestamp } from '../../patterns'
+import { ChatCardEyebrow, CodeBlock, FactList, Timestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { DetailsToggle } from './DetailsToggle'
 import type { AdminChangeDecisionCard, AdminChangeOutcome } from './model'
@@ -15,9 +15,6 @@ const STATUS: Readonly<Record<AdminChangeOutcome, Status>> = {
   declined: 'rejected',
   expired: 'expired',
 }
-
-const clock = (iso: string | undefined): string | null =>
-  iso ? formatTimestamp(iso, { mode: 'absolute' }) || null : null
 
 const outcomeLabel = (card: AdminChangeDecisionCard): string => {
   switch (card.decision) {
@@ -85,16 +82,29 @@ export const AdminChangeCard = ({
       />
     )
   }
-  const expires = clock(card.expiresAt)
-  const ranBefore = clock(card.identicalRanAt)
   const notices = [
     { tone: 'info' as const, content: `Category: ${card.category}.` },
     ...card.askReason.map((content) => ({ tone: 'warning' as const, content })),
-    ...(ranBefore
-      ? [{ tone: 'info' as const, content: `The same request already ran at ${ranBefore}.` }]
+    ...(card.identicalRanAt
+      ? [
+          {
+            tone: 'info' as const,
+            content: (
+              <>
+                The same request already ran <Timestamp value={card.identicalRanAt} />.
+              </>
+            ),
+          },
+        ]
       : []),
   ]
-  const asked = [card.askedBy, expires ? `Expires ${expires}` : null].filter(Boolean).join(' · ')
+  const asked = card.expiresAt ? (
+    <>
+      {card.askedBy} · Expires <Timestamp value={card.expiresAt} mode="absolute" />
+    </>
+  ) : (
+    card.askedBy
+  )
   return (
     <ToolCallApproval
       status="pending"

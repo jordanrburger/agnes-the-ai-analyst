@@ -927,7 +927,10 @@ Every `allow` writes an admin change record, `chat.admin_change.run` with
 per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
 `app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
 (the chat's long poll for the result), the per-conversation and per-person
-lists, and the outside-content state and clear routes.
+lists, and the outside-content state and clear routes. While `chat_admin_writes`
+is off or cannot run, every one of them answers `404 chat_admin_writes_disabled`,
+and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
+read through them.
 
 ---
 

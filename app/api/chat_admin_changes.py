@@ -22,7 +22,21 @@ from app.chat.types import validate_chat_session_id
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["chat-admin-changes"])
+
+def _require_writes_on(user: Any = Depends(get_current_user)) -> None:
+    from app.auth.admin_gate import chat_admin_writes_on
+
+    if not chat_admin_writes_on():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "chat_admin_writes_disabled",
+                "message": "Admin changes from a chat are turned off on this instance.",
+            },
+        )
+
+
+router = APIRouter(tags=["chat-admin-changes"], dependencies=[Depends(_require_writes_on)])
 
 MAX_WAITERS_PER_CHANGE = 4
 _waiters: dict[str, int] = {}
@@ -122,6 +136,9 @@ def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
 
     session = repositories.chat_session_repo().get_session(chat_id)
     if session is None or session.user_email != user.get("email"):
+        raise HTTPException(status_code=404)
+    bound = credential_chat_session_id(request)
+    if bound is not None and bound != chat_id:
         raise HTTPException(status_code=404)
     return session
 

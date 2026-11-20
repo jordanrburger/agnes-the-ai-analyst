@@ -2682,7 +2682,7 @@ def chat_admin_trust() -> ChatAdminTrust:
         trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
         mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
         trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
-        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"))),
+        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"), lower=False)),
     )
 
 

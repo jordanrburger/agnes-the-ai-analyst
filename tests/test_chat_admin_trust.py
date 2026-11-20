@@ -1,4 +1,5 @@
 from app import instance_config
+from app.chat.outside_content import matches_web_prefix
 from app.instance_config import chat_admin_trust
 from src.chat_admin_policy import CATEGORIES, patch_touches_protected
 
@@ -12,7 +13,7 @@ def test_trusted_email_domains_default_to_the_sign_in_domains(monkeypatch):
     assert chat_admin_trust().trusted_email_domains == frozenset({"acme.com", "acme.io"})
 
 
-def test_trust_lists_are_lowercased_and_an_empty_domain_list_trusts_none(monkeypatch):
+def test_trust_lists_keep_web_path_case_and_an_empty_domain_list_trusts_none(monkeypatch):
     _config(
         monkeypatch,
         {
@@ -20,15 +21,16 @@ def test_trust_lists_are_lowercased_and_an_empty_domain_list_trusts_none(monkeyp
             "chat_admin_trust": {
                 "trusted_connectors": ["Docs", " "],
                 "trusted_email_domains": [],
-                "trusted_web_prefixes": ["HTTPS://Docs.Example.com/"],
+                "trusted_web_prefixes": ["HTTPS://Docs.Example.com/Wiki/"],
             },
         },
     )
     trust = chat_admin_trust()
     assert trust.trusted_connectors == frozenset({"Docs"})
     assert trust.trusted_email_domains == frozenset()
-    assert trust.trusted_web_prefixes == ("https://docs.example.com/",)
     assert trust.mail_connectors == frozenset()
+    assert matches_web_prefix("https://docs.example.com/Wiki/page", trust.trusted_web_prefixes)
+    assert not matches_web_prefix("https://docs.example.com/wiki/page", trust.trusted_web_prefixes)
 
 
 def test_policy_defaults_match_the_spec():
