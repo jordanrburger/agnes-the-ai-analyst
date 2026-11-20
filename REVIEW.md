@@ -385,16 +385,20 @@ and also flag:
   replaces it when it is lost;
 - a `def` dependency that sets a `ContextVar` later code reads, or a sync
   `yield` dependency that acquires a thread-affine resource before `yield` and
-  releases it after; a `def` route returning bare encoded `bytes`; a returned
-  `Response` that drops the route's `response_model` validation or filtering,
-  status code, media type, headers or cookies, or sends a body with `204` or
-  `304`; a streamed response turned into a buffered one.
+  releases it after; a `def` WebSocket endpoint; large pre-encoded content
+  returned through a path that encodes it again or changes its wire form
+  (bare `bytes` on the default JSON response); a returned `Response` that
+  drops the route's `response_model` validation or filtering, status code,
+  media type, headers or cookies, or sends a body with a status that allows
+  none (`1xx`, `204`, `205`, `304`); a streamed response turned into a
+  buffered one; a body parameter replaced by a raw `Request` without keeping
+  the operation's `requestBody` and `422` in OpenAPI.
 
 **Do not flag:** cheap in-memory work whose total cost is bounded small
 (formatting a short string, a small dict already in memory, a page whose item
 count and per-item size are both capped small); a synchronous wait or other
-blocking call in the body of a plain `def` route or dependency, which FastAPI
-already runs in the threadpool (the GIL, context, response and on-loop
+blocking call in the body of a plain `def` HTTP route or dependency, which
+FastAPI already runs in the threadpool (the GIL, context, response and on-loop
 serialization checks above still apply there); code that runs outside the
 `app`, `api` and `gateway` processes (CLI, scheduler, worker jobs, connectors,
 scripts); a line the diff does not add or change.
