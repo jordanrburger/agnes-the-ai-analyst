@@ -1360,7 +1360,7 @@ export function ArtifactsFiltersPage({
     : rows
   const drawn = ordered.slice(0, shownCount)
   const thumbsOn = shownLayout === 'grid' && instanceSettings?.static_previews === true
-  const seenCards = useSeenCards(thumbsOn, drawn.map((row) => row.id).join(','))
+  const seenCards = useSeenCards(thumbsOn)
   const refreshList = () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) })
   const thumbFor = useThumbs(
     client,

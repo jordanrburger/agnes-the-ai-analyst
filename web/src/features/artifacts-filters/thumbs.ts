@@ -64,9 +64,20 @@ export function chunkWanted(chunk: BundleChunk, seen: ReadonlySet<string> | null
   return seen === null || chunk.at.some((id) => seen.has(id))
 }
 
-export function useSeenCards(active: boolean, drawn: string): ReadonlySet<string> | null {
+export function withSeen(prev: ReadonlySet<string>, fresh: string[]): ReadonlySet<string> {
+  return fresh.every((id) => prev.has(id)) ? prev : new Set([...prev, ...fresh])
+}
+
+function cardElements(node: Node): HTMLElement[] {
+  if (!(node instanceof HTMLElement)) return []
+  const inside = [...node.querySelectorAll<HTMLElement>('[data-card-id]')]
+  return node.dataset.cardId ? [node, ...inside] : inside
+}
+
+export function useSeenCards(active: boolean): ReadonlySet<string> | null {
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set())
-  const observable = typeof IntersectionObserver !== 'undefined'
+  const observable =
+    typeof IntersectionObserver !== 'undefined' && typeof MutationObserver !== 'undefined'
   useEffect(() => {
     if (!active || !observable) return
     const observer = new IntersectionObserver(
@@ -75,15 +86,25 @@ export function useSeenCards(active: boolean, drawn: string): ReadonlySet<string
           .filter((entry) => entry.isIntersecting)
           .map((entry) => (entry.target as HTMLElement).dataset.cardId)
           .filter((id): id is string => !!id)
-        if (fresh.length === 0) return
-        setSeen((prev) => (fresh.every((id) => prev.has(id)) ? prev : new Set([...prev, ...fresh])))
+        if (fresh.length > 0) setSeen((prev) => withSeen(prev, fresh))
       },
       { rootMargin: `0px 0px ${AHEAD_PX}px 0px` },
     )
-    for (const element of document.querySelectorAll<HTMLElement>('[data-card-id]'))
-      observer.observe(element)
-    return () => observer.disconnect()
-  }, [active, observable, drawn])
+    for (const element of cardElements(document.body)) observer.observe(element)
+    const mutations = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes)
+          for (const element of cardElements(node)) observer.unobserve(element)
+        for (const node of record.addedNodes)
+          for (const element of cardElements(node)) observer.observe(element)
+      }
+    })
+    mutations.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      mutations.disconnect()
+      observer.disconnect()
+    }
+  }, [active, observable])
   return observable ? seen : null
 }
 

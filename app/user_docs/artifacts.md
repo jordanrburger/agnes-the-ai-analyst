@@ -613,8 +613,9 @@ reference index; it does not claim to include links written inside Pages.
 ### Spaces in the Artifacts list
 
 Spaces appear first in the default [Artifacts](/artifacts) list. A
-space's cover shows a small stack of the first artifacts in it, and its row
-says how many of its artifacts you can open. An artifact's row names the
+space's cover shows a small stack of the first artifacts in it, each with its
+own cover when it has one you may see, and its row says how many of its
+artifacts you can open. An artifact's row names the
 spaces it sits in.
 
 Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
@@ -890,7 +891,8 @@ uploaded cover hands over to the extracted or generated one.
 
 Cards in the Artifacts grid and on a space's home show a small copy of the
 cover, made when the cover changes. A blurred preview shows first and the
-picture follows. Reloading the page reuses the pictures your browser already
+picture follows. The grid fetches pictures only for the cards on your screen
+and the next row, and the rest as you scroll. Reloading the page reuses the pictures your browser already
 has, so the grid fills in faster. An artifact without an uploaded or extracted
 cover keeps its page sheet. Older artifacts get their small copies in the
 background over the next minutes after an update.

@@ -5,6 +5,7 @@ import {
   bundleChunks,
   chunkWanted,
   pickWidth,
+  withSeen,
   settleChanges,
 } from './thumbs'
 
@@ -51,6 +52,13 @@ describe('thumbnail bundles', () => {
     ])
     expect(chunks.map((chunk) => chunkWanted(chunk, new Set()))).toEqual([false, false, false])
     expect(chunks.every((chunk) => chunkWanted(chunk, null))).toBe(true)
+  })
+
+  it('keeps every card once seen and the same set when nothing new came into view', () => {
+    const first = withSeen(new Set(), ['a', 'b'])
+    expect([...first].sort()).toEqual(['a', 'b'])
+    expect(withSeen(first, ['b'])).toBe(first)
+    expect([...withSeen(first, ['c'])].sort()).toEqual(['a', 'b', 'c'])
   })
 
   it('ties a space member picture to the space card it is drawn on', () => {
