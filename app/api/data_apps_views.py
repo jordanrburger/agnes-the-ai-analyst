@@ -21,7 +21,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import _get_row_or_404
@@ -41,6 +41,48 @@ router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
 
 class _ReadViewBody(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentAccessStateOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    app: str
+    enabled: bool
+    status: str
+    problems: list[Any] = Field(default_factory=list)
+    synced_at: str | None = None
+    about: str = ""
+    metrics: list[dict[str, Any]] = Field(default_factory=list)
+    charts: list[dict[str, Any]] = Field(default_factory=list)
+    views: list[dict[str, Any]] = Field(default_factory=list)
+    tabs: list[dict[str, Any]] = Field(default_factory=list)
+    untrusted_data: bool = True
+    notice: str | None = None
+
+
+class ViewsListOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    app: str
+    declared: bool
+    views: list[dict[str, Any]] = Field(default_factory=list)
+    tabs: list[dict[str, Any]] = Field(default_factory=list)
+    untrusted_data: bool = True
+    notice: str | None = None
+
+
+class ViewReadOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    app: str
+    view: str
+    acting_as: dict[str, Any]
+    columns: list[str]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool
+    untrusted_data: bool = True
+    notice: str | None = None
 
 
 def _gate() -> None:
@@ -124,7 +166,7 @@ def _agent_id(user: Any) -> str | None:
     return user.agent_id if isinstance(user, AgentPrincipal) else None
 
 
-@router.get("/{slug}/views")
+@router.get("/{slug}/views", response_model=ViewsListOut)
 async def list_data_app_views(slug: str, user: Any = Depends(get_current_user)):
     _gate()
     _refuse_restricted_principal(user)
@@ -139,7 +181,11 @@ async def list_data_app_views(slug: str, user: Any = Depends(get_current_user)):
         raise _access_error(exc) from exc
 
 
-@router.post("/{slug}/views/{view}/read", dependencies=[Depends(reject_keboola_header_credential)])
+@router.post(
+    "/{slug}/views/{view}/read",
+    response_model=ViewReadOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
 @_rate_limiter.limit("60/minute")
 async def read_data_app_view(
     request: Request,
@@ -215,7 +261,7 @@ def _caller_manages(user: Any, row: dict) -> bool:
     return isinstance(user, dict) and data_app_role(user["id"], row) in ("owner", "admin")
 
 
-@router.get("/{slug}/agent-access")
+@router.get("/{slug}/agent-access", response_model=AgentAccessStateOut)
 async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_user)):
     _gate()
     _refuse_restricted_principal(user)
@@ -245,7 +291,11 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
     return await run_in_threadpool(_load)
 
 
-@router.put("/{slug}/agent-access", dependencies=[Depends(reject_keboola_header_credential)])
+@router.put(
+    "/{slug}/agent-access",
+    response_model=AgentAccessStateOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
 async def set_data_app_agent_access(
     slug: str, payload: _AgentAccessBody, user: dict = Depends(require_person_credential)
 ):
@@ -268,7 +318,11 @@ async def set_data_app_agent_access(
     return state
 
 
-@router.post("/{slug}/agent-access/sync", dependencies=[Depends(reject_keboola_header_credential)])
+@router.post(
+    "/{slug}/agent-access/sync",
+    response_model=AgentAccessStateOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
 async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_credential)):
     _gate()
     row = _get_row_or_404(slug, user=user)

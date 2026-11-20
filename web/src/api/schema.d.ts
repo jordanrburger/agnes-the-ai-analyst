@@ -28493,6 +28493,30 @@ export interface components {
             behaviour_unchanged: boolean;
             design_unchanged: boolean;
         };
+        AgentAccessStateOut: {
+            about: string;
+            app: string;
+            charts?: {
+                [key: string]: unknown;
+            }[];
+            enabled: boolean;
+            metrics?: {
+                [key: string]: unknown;
+            }[];
+            notice?: string | null;
+            problems?: unknown[];
+            status: string;
+            synced_at?: string | null;
+            tabs?: {
+                [key: string]: unknown;
+            }[];
+            untrusted_data: boolean;
+            views?: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
         AgentAccountability: {
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             children?: components["schemas"]["AgentRefOut"][];
@@ -51889,6 +51913,35 @@ export interface components {
         };
         ViewAsStartResponse: {
             redirect: string;
+        };
+        ViewReadOut: {
+            acting_as: {
+                [key: string]: unknown;
+            };
+            app: string;
+            columns: string[];
+            notice?: string | null;
+            row_count: number;
+            rows: unknown[][];
+            truncated: boolean;
+            untrusted_data: boolean;
+            view: string;
+        } & {
+            [key: string]: unknown;
+        };
+        ViewsListOut: {
+            app: string;
+            declared: boolean;
+            notice?: string | null;
+            tabs?: {
+                [key: string]: unknown;
+            }[];
+            untrusted_data: boolean;
+            views?: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
         };
         VisibilityUpdate: {
             ends_at?: string | null;
@@ -96293,7 +96346,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentAccessStateOut"];
                 };
             };
             401: {
@@ -96340,7 +96393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentAccessStateOut"];
                 };
             };
             401: {
@@ -96383,7 +96436,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentAccessStateOut"];
                 };
             };
             401: {
@@ -98449,7 +98502,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ViewsListOut"];
                 };
             };
             401: {
@@ -98497,7 +98550,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ViewReadOut"];
                 };
             };
             401: {

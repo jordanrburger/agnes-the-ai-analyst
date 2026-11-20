@@ -5976,6 +5976,99 @@
         "title": "AgainstBase",
         "type": "object"
       },
+      "AgentAccessStateOut": {
+        "additionalProperties": true,
+        "properties": {
+          "about": {
+            "default": "",
+            "title": "About",
+            "type": "string"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "charts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Charts",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "problems": {
+            "items": {},
+            "title": "Problems",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tabs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "enabled",
+          "status"
+        ],
+        "title": "AgentAccessStateOut",
+        "type": "object"
+      },
       "AgentAccountability": {
         "properties": {
           "backup": {
@@ -165192,6 +165285,125 @@
         "title": "ViewAsStartResponse",
         "type": "object"
       },
+      "ViewReadOut": {
+        "additionalProperties": true,
+        "properties": {
+          "acting_as": {
+            "additionalProperties": true,
+            "title": "Acting As",
+            "type": "object"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "view",
+          "acting_as",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated"
+        ],
+        "title": "ViewReadOut",
+        "type": "object"
+      },
+      "ViewsListOut": {
+        "additionalProperties": true,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "tabs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "declared"
+        ],
+        "title": "ViewsListOut",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "properties": {
           "ends_at": {
@@ -243783,7 +243995,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -243853,7 +244067,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -243915,7 +244131,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -247258,7 +247476,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ViewsListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -247339,7 +247559,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ViewReadOut"
+                }
               }
             },
             "description": "Successful Response"
