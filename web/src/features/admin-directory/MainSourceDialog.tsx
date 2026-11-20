@@ -137,7 +137,9 @@ export function MainSourceDialog({ source, current, onClose }: MainSourceDialogP
           }
         />
       )}
-      {preview.isPending && <p className="tw:m-0 tw:text-sm">Working out what would change…</p>}
+      {preview.isPending && (
+        <StateView state="loading" size="inline" message="Working out what would change…" />
+      )}
       {plan && lines.length === 0 && (
         <p className="tw:m-0 tw:text-sm">Nobody leaves, returns or changes.</p>
       )}

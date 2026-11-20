@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 
 from src.directory.derive import HOLDING_EDIT_SQL, derive
 from src.directory.main_source import apply_main_renames
+from src.directory.pairing import recompute_departure
 from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
     _lock_all,
@@ -55,7 +56,8 @@ def _source_meta(conn: sa.Connection, source: str) -> dict[str, Any] | None:
     found = (
         conn.execute(
             sa.text(
-                """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold
+                """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold,
+                          held_empty
                    FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"""
             ),
             {"source": source},
@@ -104,6 +106,7 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
                  columns = CAST(:columns AS jsonb),
                  stale_after_hours = :stale,
                  mass_removal_threshold = :threshold,
+                 held_empty = COALESCE(CAST(:held_empty AS text[]), held_empty),
                  generated_at = COALESCE(CAST(:generated_at AS timestamptz), generated_at)
                WHERE source = :source"""
         ),
@@ -112,26 +115,28 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
             "columns": json.dumps(meta["columns"]) if meta.get("columns") is not None else None,
             "stale": meta.get("stale_after_hours"),
             "threshold": meta.get("mass_removal_threshold"),
+            "held_empty": meta.get("held_empty"),
             "generated_at": meta.get("generated_at"),
         },
     )
+    if not recreated:
+        return
     wanted = meta.get("rank")
-    if recreated and wanted:
+    if wanted:
         ordered = _ranked_imports(conn)
         if source in ordered:
             ordered.remove(source)
             ordered.insert(min(max(int(wanted), 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
-            people = [
-                r[0]
-                for r in conn.execute(
-                    sa.text(
-                        "SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"
-                    ),
-                    {"source": source},
-                ).all()
-            ]
-            derive(conn, people, locked=True)
+    people = [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
+            {"source": source},
+        ).all()
+    ]
+    recompute_departure(conn, people)
+    derive(conn, people, locked=True)
 
 
 def _meta_differs(current: dict[str, Any] | None, payload: dict[str, Any]) -> bool:
