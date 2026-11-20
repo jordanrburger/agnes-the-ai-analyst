@@ -548,7 +548,7 @@ export function useAgentBuilderShell(
     (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
     (recipientSpending ? 1 : 0) +
     (recipientApprovals ? 1 : 0)
-  const instructionsShown = mineOwner && voiceOn && !instructionsGone
+  const instructionsShown = mineOwner && !instructionsGone
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
   const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
