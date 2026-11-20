@@ -86,6 +86,10 @@ class LimitedGraphTransport(GraphTransport):
         super().__init__(auth, stats, **kwargs)
         self._limiter = limiter
 
+    @property
+    def limiter(self) -> ResourceUnitLimiter:
+        return self._limiter
+
     async def get_json(self, url: str) -> dict[str, Any]:
         await self._limiter.acquire(ru_cost("GET", url))
         return await super().get_json(url)

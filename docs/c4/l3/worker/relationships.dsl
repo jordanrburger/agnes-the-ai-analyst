@@ -184,7 +184,7 @@ wkCrawler -> wkAnonymize "Anonymizes markdown before ingest" "in-process"
 wkCrawler -> apiCollectionsIngest "Ingests the converted document" "in-process"
 wkCrawler -> wkFacts "Starts the facts pass after a crawl" "in-process"
 wkCrawler -> apiGrants "One naming rule for mirrored Entra groups" "in-process"
-wkCrawler -> appState "corpus_files, extraction_runs, connection state, mirrored groups and grants" "SQL"
+wkCrawler -> appState "corpus_files, extraction_runs, connection state, mirrored groups and grants, sensitivity-label observations" "SQL"
 wkCrawler -> stateDisk "Per-connection state files on the frozen DuckDB backend" "File"
 wkCrawler -> apiCollectionsApi "Upserts and purges corpus file rows and sweeps fact orphans" "in-process"
 

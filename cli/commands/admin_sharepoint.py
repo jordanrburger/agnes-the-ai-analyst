@@ -136,6 +136,7 @@ from rich.text import Text
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.commands.admin_sharepoint_labels import labels_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
@@ -157,6 +158,7 @@ admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_pa
 admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
 admin_sharepoint_app.add_typer(access_app, name="access", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(labels_app, name="labels", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret", rich_help_panel=_SECTION_SETTINGS)
 site_app = typer.Typer(help="Register, remove and list a connection's SharePoint sites by URL.")
 admin_sharepoint_app.add_typer(site_app, name="site", rich_help_panel=_SECTION_SETTINGS)

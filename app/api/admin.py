@@ -4020,11 +4020,29 @@ def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
 
 
+def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
+    label_patch = patch.get("label_filter")
+    if not isinstance(label_patch, dict):
+        return
+    from app.instance_config import get_value
+    from connectors.sharepoint.purview_labels import validate_label_filter_patch
+    from src.repositories import use_pg
+
+    current = get_value("sharepoint", "label_filter", default={})
+    merged = {**(current if isinstance(current, dict) else {}), **label_patch}
+    messages = validate_label_filter_patch(merged)
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})
+    if merged.get("mode", "off") != "off" and not use_pg():
+        raise RequiresPostgresBackend("sharepoint label filter")
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
     if not isinstance(patch, dict):
         return
     _validate_sharepoint_access(patch)
+    _validate_sharepoint_label_filter(patch)
     if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
@@ -6586,6 +6604,56 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Milliseconds a change request waits for a library a permission walk is writing "
                         "before it is skipped (100 to 10000)."
+                    ),
+                },
+            },
+        },
+        "label_filter": {
+            "kind": "object",
+            "hint": (
+                "Keep files carrying a listed Microsoft Purview sensitivity label out of Agnes. The crawl reads the "
+                "label of each new or changed file before it downloads it. Read on every file."
+            ),
+            "fields": {
+                "mode": {
+                    "kind": "select",
+                    "options": ["off", "audit", "enforce"],
+                    "default": "off",
+                    "hint": (
+                        "off reads nothing. audit reads labels and records what would be skipped but keeps every "
+                        "file. enforce skips a file with a listed label before download, removes a stored copy and holds "
+                        "back a file whose label could not be read until it is read. "
+                        "Needs the Postgres app-state backend."
+                    ),
+                },
+                "excluded_label_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "Label ids (GUIDs) that keep a file out of Agnes. Empty excludes nothing.",
+                },
+                "connection_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "SharePoint connection ids the filter applies to. Empty means every connection.",
+                },
+                "max_reads_per_run": {
+                    "kind": "int",
+                    "default": 0,
+                    "hint": (
+                        "Most label reads one crawl process makes per run in audit mode; 0 is unlimited. Each shard "
+                        "of a split crawl counts on its own. Enforce mode refuses a cap and ignores one set by hand, "
+                        "because a file left unread would be stored."
+                    ),
+                },
+                "on_unreadable": {
+                    "kind": "select",
+                    "options": ["keep", "skip"],
+                    "default": "keep",
+                    "hint": (
+                        "What to do with a file whose label cannot be read because of its encryption. keep crawls "
+                        "it as before; skip leaves it out."
                     ),
                 },
             },

@@ -1690,6 +1690,12 @@ sharepoint:
   #   membership_refresh_interval_hours: 2  # hours between scheduled group-membership refreshes per person (1-24), below max_age_hours
   #   reconcile_interval_hours: 3     # hours between full permission reconciliations (1-24)
   #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
+  # label_filter:                       # keep files with a Purview sensitivity label out of Agnes
+  #   mode: off                         # off | audit (record only) | enforce (skip before download, purge stored copy)
+  #   excluded_label_ids: []            # label ids (GUIDs) that keep a file out
+  #   connection_ids: []                # empty = every connection
+  #   max_reads_per_run: 0              # label reads per crawl process per run in audit mode, 0 = unlimited (enforce takes no cap)
+  #   on_unreadable: keep               # keep | skip a file whose label cannot be read (encrypted)
 
 
 # --- Document extraction worker lane (optional, gated by sharepoint.enabled above) ---

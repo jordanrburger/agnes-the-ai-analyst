@@ -3001,6 +3001,9 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
+- /api/admin/sharepoint/connections/{connection_id}/labels/summary
+- /api/admin/sharepoint/connections/{connection_id}/labels/items
+- /api/admin/sharepoint/connections/{connection_id}/labels/probe
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
 - /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
