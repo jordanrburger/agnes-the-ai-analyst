@@ -6087,7 +6087,9 @@ Uncovered tables the `semantic-drafter` identity cannot read are never
 drafted or stamped; `unreadable` counts them.
 
 Returns `{"triggered", "applied", "no_apply_call", "timed_out",
-"skipped_cap", "errored", "remaining", "unreadable"}`. No CLI/MCP surface —
+"skipped_cap", "errored", "remaining", "unreadable"}`. A process without a
+chat manager returns before selecting any table, so all counters, `remaining`
+and `unreadable` included, are 0. No CLI/MCP surface —
 scheduler/admin maintenance trigger, same class as the `/api/admin/run-*`
 jobs below.
 

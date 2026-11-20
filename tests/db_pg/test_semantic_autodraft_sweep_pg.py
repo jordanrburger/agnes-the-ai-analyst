@@ -128,9 +128,16 @@ def _patch_run_one_shot(
 
 
 class TestNoChatManager:
-    def test_chat_disabled_triggers_nothing(self, state_backend, seeded_app_both, no_chat_manager):
+    def test_chat_disabled_triggers_nothing(self, state_backend, seeded_app_both, no_chat_manager, monkeypatch):
         _skip_unless_pg(state_backend)
         _register_uncovered("t1")
+
+        import src.semantic_coverage
+
+        def _selection_must_not_run():
+            raise AssertionError("candidate selection ran without a chat manager")
+
+        monkeypatch.setattr(src.semantic_coverage, "tables_without_semantic_coverage", _selection_must_not_run)
         c = seeded_app_both["client"]
         r = c.post("/api/admin/semantic-auto-draft-sweep", headers=_auth(seeded_app_both["admin_token"]))
         assert r.status_code == 200, r.text
@@ -142,7 +149,7 @@ class TestNoChatManager:
             "timed_out": 0,
             "skipped_cap": 0,
             "errored": 0,
-            "remaining": 1,
+            "remaining": 0,
             "unreadable": 0,
         }
 
