@@ -278,3 +278,72 @@ def test_viewer_cannot_commit(api_env, client_as_user, client_as_other_user, rel
     base = _head(client_as_user, draft)
     r = _commit(client_as_other_user, draft, base, [{"op": "put", "path": "a.js", "part": "f0"}], {"f0": b"x"})
     assert r.status_code == 403
+
+
+def test_commit_over_file_count_is_413(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import app.api.data_apps_code as mod
+
+    real = mod._effective_config
+    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_upload_max_files": 2})
+    draft = _draft(api_env, client_as_user)
+    ops = [{"op": "put", "path": f"f{i}.txt", "part": f"f{i}"} for i in range(3)]
+    r = _commit(client_as_user, draft, _head(client_as_user, draft), ops, {f"f{i}": b"x" for i in range(3)})
+    assert r.status_code == 413, r.text
+    assert r.json() == {"detail": "upload_too_large", "limit": 2, "field": "files"}
+
+
+def test_commit_over_total_is_413_even_when_chunked(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import app.api.data_apps_code as mod
+
+    real = mod._effective_config
+    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_upload_max_bytes": 100})
+    monkeypatch.setattr(mod, "_MANIFEST_MAX_BYTES", 1000)
+    draft = _draft(api_env, client_as_user)
+    head = _head(client_as_user, draft)
+    ops = [{"op": "put", "path": "a.txt", "part": "f0"}]
+    r = _commit(client_as_user, draft, head, ops, {"f0": b"x" * 200_000})
+    assert r.status_code == 413, r.text
+    assert r.json()["field"] == "total" and r.json()["limit"] == 100
+
+
+def test_commit_authorizes_before_reading_the_body(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import app.api.data_apps_code as mod
+
+    _draft(api_env, client_as_user)
+    reads = []
+    real = mod.Request.form
+
+    async def spy(self, **kw):
+        reads.append(1)
+        return await real(self, **kw)
+
+    monkeypatch.setattr(mod.Request, "form", spy)
+    for slug, status in (("wc", 409), ("nope", 404)):
+        r = _commit(client_as_user, slug, "a" * 40, [{"op": "delete", "path": "x"}])
+        assert r.status_code == status, r.text
+    assert reads == []
+
+
+def test_commit_chunked_body_stops_at_the_total_limit(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import json
+
+    import app.api.data_apps_code as mod
+    from tests.test_data_apps_api import _auth
+
+    real = mod._effective_config
+    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_upload_max_bytes": 100})
+    monkeypatch.setattr(mod, "_MANIFEST_MAX_BYTES", 1000)
+    draft = _draft(api_env, client_as_user)
+    manifest = json.dumps({"base": _head(client_as_user, draft), "ops": [{"op": "put", "path": "a.txt", "part": "f0"}]})
+
+    def body():
+        yield b'--B\r\nContent-Disposition: form-data; name="manifest"\r\n\r\n' + manifest.encode() + b"\r\n"
+        yield b'--B\r\nContent-Disposition: form-data; name="f0"; filename="a"\r\n\r\n'
+        for _ in range(200):
+            yield b"x" * 1000
+        yield b"\r\n--B--\r\n"
+
+    headers = {**_auth(api_env["owner_pat"]), "Content-Type": "multipart/form-data; boundary=B"}
+    r = api_env["client"].post(f"/api/data-apps/{draft}/code/commit", content=body(), headers=headers)
+    assert r.status_code == 413, r.text
+    assert r.json()["field"] == "total"

@@ -446,19 +446,50 @@ def _too_large(limit: int, field: str) -> _CommitRefused:
     return _CommitRefused(_problem(413, "upload_too_large", limit=limit, field=field))
 
 
+class _BodyTooLarge(Exception):
+    pass
+
+
+def _authorize_commit(slug: str, user: dict = Depends(require_data_app_authoring)) -> tuple[dict, dict]:
+    row = _gate(slug, user)
+    if not row.get("is_draft") or not row.get("parent_app_id"):
+        raise HTTPException(status_code=409, detail="not_a_draft")
+    parent = data_apps_repo().get(row["parent_app_id"])
+    if not parent:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    _require_app_editor(user, parent)
+    _require_owner_can_author(parent)
+    return row, parent
+
+
 async def _read_commit_form(
-    request: Request, user: dict = Depends(require_data_app_authoring)
+    request: Request, authorized: tuple[dict, dict] = Depends(_authorize_commit)
 ) -> FormData | JSONResponse:
     cfg = _effective_config()
     max_files = int(cfg["code_upload_max_files"])
     max_total = int(cfg["code_upload_max_bytes"])
+    budget = max_total + _MANIFEST_MAX_BYTES + 64 * 1024
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > max_total + _MANIFEST_MAX_BYTES + 64 * 1024:
+    if declared and declared.isdigit() and int(declared) > budget:
         return _too_large(max_total, "total").response
+    received = 0
+
+    async def capped_receive():
+        nonlocal received
+        message = await request._receive()
+        if message["type"] == "http.request":
+            received += len(message.get("body", b""))
+            if received > budget:
+                raise _BodyTooLarge
+        return message
+
+    limited = Request(request.scope, capped_receive)
     try:
-        return await request.form(max_files=max_files + 1, max_fields=_MAX_OPS, max_part_size=_MANIFEST_MAX_BYTES)
-    except MultiPartException as exc:
-        if "files" in str(exc).lower():
+        return await limited.form(max_files=max_files + 1, max_fields=_MAX_OPS, max_part_size=_MANIFEST_MAX_BYTES)
+    except _BodyTooLarge:
+        return _too_large(max_total, "total").response
+    except (HTTPException, MultiPartException) as exc:
+        if "too many files" in str(getattr(exc, "detail", exc)).lower():
             return _too_large(max_files, "files").response
         raise HTTPException(status_code=400, detail="invalid_form") from None
 
@@ -515,26 +546,18 @@ def _identity(user: dict) -> tuple[str, str]:
 def commit_code(
     slug: str,
     form: FormData | JSONResponse = Depends(_read_commit_form),
+    authorized: tuple[dict, dict] = Depends(_authorize_commit),
     user: dict = Depends(require_data_app_authoring),
 ):
     if isinstance(form, JSONResponse):
-        _gate(slug, user)
         return form
     try:
-        return _run_commit(slug, form, user)
+        return _run_commit(slug, form, user, *authorized)
     except _CommitRefused as refused:
         return refused.response
 
 
-def _run_commit(slug: str, form: FormData, user: dict):
-    row = _gate(slug, user)
-    if not row.get("is_draft") or not row.get("parent_app_id"):
-        raise HTTPException(status_code=409, detail="not_a_draft")
-    parent = data_apps_repo().get(row["parent_app_id"])
-    if not parent:
-        raise HTTPException(status_code=404, detail="data_app_not_found")
-    _require_app_editor(user, parent)
-    _require_owner_can_author(parent)
+def _run_commit(slug: str, form: FormData, user: dict, row: dict, parent: dict):
     cfg = _effective_config()
     manifest = _manifest_from(form)
     if not _SHA_RE.match(manifest.base):
