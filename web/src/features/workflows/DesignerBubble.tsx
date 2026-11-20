@@ -38,6 +38,7 @@ export function DesignerBubble({
   const phone = useNarrow()
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const failed = useCallback(() => setUnavailable(true), [])
   const panel = useRef<HTMLElement>(null)
   const bubble = useRef<HTMLButtonElement>(null)
   const seen = useRef(view)
@@ -133,7 +134,7 @@ export function DesignerBubble({
                 title="Workflow designer chat"
                 onLocation={IGNORE}
                 onEscape={onMinimize}
-                onUnavailable={() => setUnavailable(true)}
+                onUnavailable={failed}
                 onMessage={onMessage}
               />
             )}

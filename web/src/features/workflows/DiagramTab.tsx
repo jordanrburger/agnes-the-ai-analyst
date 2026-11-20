@@ -156,6 +156,11 @@ export function DiagramTab({
     onDesignerRequestTaken?.()
     if (designable) openDesigner(designerRequest.text)
   }, [designerRequest, designable, onDesignerRequestTaken, openDesigner])
+  const minimizeDesigner = useCallback(
+    () => setDesigner((prev) => ({ ...prev, view: 'minimized' })),
+    [],
+  )
+  const closeDesigner = useCallback(() => setDesigner({ view: 'closed', ask: null }), [])
   const askAboutStep = useCallback(
     (name: string, title: string) => openDesigner(stepAsk(name, title)),
     [openDesigner],
@@ -250,8 +255,8 @@ export function DiagramTab({
       view={designer.view}
       ask={designer.ask}
       onOpen={() => openDesigner(null)}
-      onMinimize={() => setDesigner((prev) => ({ ...prev, view: 'minimized' }))}
-      onClose={() => setDesigner({ view: 'closed', ask: null })}
+      onMinimize={minimizeDesigner}
+      onClose={closeDesigner}
       onMessage={surface.onDesignerMessage}
     />
   ) : null
