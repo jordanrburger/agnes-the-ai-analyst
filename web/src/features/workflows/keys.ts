@@ -6,6 +6,8 @@ export const TEMPLATES_KEY = ['workflows', 'templates'] as const
 export const TEMPLATE_KEY = (id: string) => ['workflows', 'templates', id] as const
 export const RECIPIENTS_PREVIEW_KEY = (id: string, step: string, version: number | null) =>
   ['workflows', id, 'recipients-preview', step, version] as const
+export const SERVICE_APPS_KEY = ['workflows', 'service-apps'] as const
+export const APP_JOBS_KEY = (slug: string) => ['workflows', 'service-apps', slug, 'jobs'] as const
 export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
 export const VERSION_KEY = (id: string, version: number | null) =>

@@ -117,9 +117,17 @@ builds the SDK's `ClientSession` itself. A new caller of a schema it did not wri
 `src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it, and
 decides for itself what both failure classes mean to it: the MCP caller refuses the tool result in
 both (each tool call is its own attempt, so there is no replay to protect) and says the check failed.
+An artifact's MCP fetch checks its arguments against the upstream tool's `input_schema` the same way
+(`src/artifacts/mcp_fetch_admission.py::_schema_refusal`): a mismatch or an unevaluable schema refuses
+the fetch, an evaluator that is down or full refuses it too (`503` at publish), and because that check runs on
+every serve and status poll, each verdict is remembered for ten minutes per schema and arguments, with
+one evaluation at a time per pair. A miss goes through `src.schema_evaluation.submit` and waits on its
+future from the request's own thread (no caller of it runs on the event loop), so many different schemas
+share the pool's two children instead of starting one each.
 Bounding each evaluation is not the same as bounding how many are outstanding: the pool's own work
-queue has no limit of its own, so `src.schema_evaluation.submit` (the one door both callers reach
-it through) also holds an aggregate admission limit, running plus waiting, across every caller —
+queue has no limit of its own, so `src.schema_evaluation.submit` (the one door the API-process callers
+reach it through: `response_format`, the MCP tool-result check, an artifact fetch's admission) also holds
+an aggregate admission limit, running plus waiting, across every caller —
 not per caller, since a caller who never shares its own count with the others (which is exactly how
 an unbounded MCP tool-result check once grew the queue past whatever `response_format`'s own
 guard held itself to) can otherwise exhaust memory just as effectively as a slow schema can.

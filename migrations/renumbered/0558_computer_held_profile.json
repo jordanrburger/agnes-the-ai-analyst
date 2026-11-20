@@ -52,7 +52,8 @@
     "0607_directory_imports",
     "0608_directory_identity_sync",
     "0609_directory_source_kinds",
-    "0610_artifact_thumbs"
+    "0610_artifact_thumbs",
+    "0611_workflow_live_rerun"
   ],
-  "stamp": "0611_computer_held_profile"
+  "stamp": "0612_computer_held_profile"
 }
