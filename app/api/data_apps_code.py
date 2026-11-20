@@ -134,7 +134,7 @@ def _live_or_main(repo_slug: str) -> tuple[str, str] | None:
     return None
 
 
-def resolve_code_ref(row: dict, ref: str | None, *, user_id: str | None = None) -> ResolvedRef:
+def resolve_code_ref(row: dict, ref: str | None, *, user_id: str) -> ResolvedRef:
     repo_slug = _repo_slug(row)
     is_draft = bool(row.get("is_draft"))
     if not ref:
@@ -177,7 +177,7 @@ def resolve_code_ref(row: dict, ref: str | None, *, user_id: str | None = None) 
     for draft in data_apps_repo().list_drafts(parent["id"]):
         if draft["slug"] != ref:
             continue
-        if user_id is not None and not can_view_data_app(user_id, draft):
+        if not can_view_data_app(user_id, draft):
             break
         sha = resolve_ref(repo_slug, f"refs/heads/{draft.get('draft_branch') or ''}")
         if not sha:
@@ -189,11 +189,11 @@ def resolve_code_ref(row: dict, ref: str | None, *, user_id: str | None = None) 
 def _gate(slug: str, user: dict) -> dict:
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
+    if not can_view_data_app(user["id"], row):
+        raise HTTPException(status_code=403, detail="forbidden")
     _reject_linked(row)
     if row.get("repo_mode") == "external":
         raise HTTPException(status_code=409, detail="external_repo")
-    if not can_view_data_app(user["id"], row):
-        raise HTTPException(status_code=403, detail="forbidden")
     return row
 
 

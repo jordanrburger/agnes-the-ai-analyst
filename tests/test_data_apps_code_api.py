@@ -133,3 +133,19 @@ def test_ref_deployment_resolves_to_its_sha(api_env, client_as_user, monkeypatch
     assert r.json()["sha"] == first
     r = client_as_user.get("/api/data-apps/wac/code/tree", params={"ref": "deployment:other"})
     assert r.status_code == 404
+
+
+def test_sibling_draft_ref_needs_view_access_on_that_draft(api_env, client_as_user, client_as_other_user):  # noqa: F811
+    _seed_app_with_commit(api_env["data_dir"], slug="wac")
+    client_as_user.post("/api/data-apps/wac/drafts", json={"branch": "other"})
+    _share("other1", "wac")
+    assert client_as_other_user.get("/api/data-apps/wac/code/tree").status_code == 200
+    assert client_as_other_user.get("/api/data-apps/wac--other/code/tree").status_code == 403
+    for url, params in (
+        ("/api/data-apps/wac/code/tree", {"ref": "wac--other"}),
+        ("/api/data-apps/wac/code/file", {"ref": "wac--other", "path": "app.py"}),
+    ):
+        r = client_as_other_user.get(url, params=params)
+        assert r.status_code == 404 and r.json()["detail"] == "ref_not_found", url
+    r = client_as_user.get("/api/data-apps/wac/code/tree", params={"ref": "wac--other"})
+    assert r.status_code == 200
