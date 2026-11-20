@@ -1049,11 +1049,12 @@ def draft_publish(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Publishes a draft: moves main to the draft, deploys it, removes the draft (owner, collaborator or admin).
+    """Publishes a draft: moves main to the draft, deploys it, removes the draft.
 
-    Refused when main has commits the draft lacks (update the draft first) or
-    when the draft changed after ``--expected-head``. A failed deploy keeps the
-    draft; so does a deploy that is still starting.
+    Owner, collaborator or admin. Refused when main has commits the draft
+    lacks (update the draft first) or when the draft changed after
+    ``--expected-head``. A failed deploy keeps the draft; so does a deploy
+    that is still starting.
     """
     resp = api_post(
         f"/api/data-apps/{slug}/drafts/{draft_slug}/publish",
