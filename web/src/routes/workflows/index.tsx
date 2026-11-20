@@ -5,6 +5,7 @@ import { humanError } from '../../api/errorMessages'
 import { workflowsApi } from '../../features/workflows/api'
 import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/workflows/columns'
 import { LIST_KEY } from '../../features/workflows/keys'
+import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import { workflowState } from '../../features/workflows/present'
@@ -65,7 +66,9 @@ function WorkflowsRoute() {
   const selection: FacetSelection = { state: split(search.state), owner: split(search.owner) }
   const [creating, setCreating] = useState(false)
   const [writing, setWriting] = useState<{ goal: string } | null>(null)
+  const [settingUp, setSettingUp] = useState<{ goal: string } | null>(null)
   const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
+  const canInstance = bootstrap.flags?.guards.agent_workflows_instance_authoring === true
 
   return (
     <IndexPage<WorkflowListItem>
@@ -76,7 +79,11 @@ function WorkflowsRoute() {
           'Processes written down as steps, checked before they can run and run with one person’s rights.',
       }}
       primaryAction={
-        canAuthor ? { label: 'New workflow', onClick: () => setCreating(true) } : undefined
+        canAuthor
+          ? { label: 'New workflow', onClick: () => setCreating(true) }
+          : canInstance
+            ? { label: 'New instance workflow', onClick: () => setSettingUp({ goal: '' }) }
+            : undefined
       }
       search={{
         label: 'Search workflows',
@@ -153,10 +160,15 @@ function WorkflowsRoute() {
             open={creating}
             client={client}
             email={bootstrap.user.email ?? ''}
+            canInstance={canInstance}
             onClose={() => setCreating(false)}
             onWrite={(goal) => {
               setCreating(false)
               setWriting({ goal })
+            }}
+            onInstance={(goal) => {
+              setCreating(false)
+              setSettingUp({ goal })
             }}
           />
           <WriteWorkflowDialog
@@ -166,6 +178,14 @@ function WorkflowsRoute() {
             onClose={() => setWriting(null)}
           />
         </>
+      ) : null}
+      {canInstance ? (
+        <InstanceWorkflowDialog
+          open={settingUp !== null}
+          client={client}
+          goal={settingUp?.goal ?? ''}
+          onClose={() => setSettingUp(null)}
+        />
       ) : null}
     </IndexPage>
   )

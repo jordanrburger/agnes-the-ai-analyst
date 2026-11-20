@@ -334,7 +334,7 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "asks only whether a caller may read the table a dataset is linked to, to hide its id on the model page; it "
         "reads no row, column or value"
     ),
-    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+    "app/api/semantic_models.py::_select_candidates": (
         "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
         "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "
         "it starts queries through the policied paths"

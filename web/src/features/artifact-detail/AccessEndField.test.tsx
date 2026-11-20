@@ -43,7 +43,9 @@ describe('AccessEndField', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Add an access end date for Finance' }),
     )
-    expect(screen.getByLabelText('Access ends for Finance')).toHaveFocus()
+    expect(screen.getByLabelText('Access ends for Finance')).toContainElement(
+      document.activeElement as HTMLElement,
+    )
   })
 
   it('shows the date and Clear when an end date is set, and collapses after Clear', async () => {
@@ -106,7 +108,9 @@ describe('AccessEndField', () => {
     expect(screen.queryByLabelText('Access ends for Eva')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Give access again to Eva' }))
     expect(changes).toEqual([null])
-    expect(screen.getByLabelText('Access ends for Eva')).toHaveFocus()
+    expect(screen.getByLabelText('Access ends for Eva')).toContainElement(
+      document.activeElement as HTMLElement,
+    )
   })
 
   it('keeps Give access again off for a group whose end may only move earlier', () => {

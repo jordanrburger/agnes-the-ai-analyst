@@ -67,6 +67,12 @@ def reaches_everyone(artifact: dict, *, visibility: str | None = None, instance_
 
 
 def ended_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.request_memo import memoized
+
+    return memoized(("artifact_ended_targets", str(artifact_id)), lambda: _ended_targets(str(artifact_id)))
+
+
+def _ended_targets(artifact_id: str) -> set[tuple[str, str]]:
     from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
 
     try:
@@ -74,6 +80,27 @@ def ended_targets(artifact_id: str) -> set[tuple[str, str]]:
     except RequiresPostgresBackend:
         return set()
     return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
+
+
+def prefetch_ended_targets(artifact_ids: Iterable[str]) -> None:
+    from src import request_memo
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    if not request_memo.active():
+        return
+    ids = sorted({str(i) for i in artifact_ids})
+    if not ids:
+        return
+    try:
+        rows = artifact_access_ends_repo().list_for_many(ids)
+    except RequiresPostgresBackend:
+        rows = []
+    ended: dict[str, set[tuple[str, str]]] = {i: set() for i in ids}
+    for row in rows:
+        if row.get("ended"):
+            ended[str(row["artifact_id"])].add((str(row["target_kind"]), str(row["target_id"])))
+    for artifact_id, targets in ended.items():
+        request_memo.prime(("artifact_ended_targets", artifact_id), targets)
 
 
 def live_reach(
@@ -177,8 +204,11 @@ def audience_covers(
     if not identity:
         return False
     from src.repositories import users_repo
+    from src.request_memo import memoized
 
-    audience = users_repo().artifact_audience(str(identity))
+    audience = memoized(
+        ("artifact_account_audience", str(identity)), lambda: users_repo().artifact_audience(str(identity))
+    )
     if audience is None:  # not marked usable for artifacts at all
         return False
     if not owner_covered(artifact, audience):
@@ -222,8 +252,9 @@ def _member_group_ids(user_id: str) -> set[str]:
     """The groups ``user_id`` is a member of right now — the membership rows
     the authorization layer itself reads, never a session's cached claims."""
     from app.auth.access import _user_group_ids
+    from src.request_memo import memoized
 
-    return {str(g) for g in _user_group_ids(user_id)}
+    return memoized(("artifact_member_group_ids", user_id), lambda: {str(g) for g in _user_group_ids(user_id)})
 
 
 def _is_admin(group_ids: set[str]) -> bool:

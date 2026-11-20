@@ -98,7 +98,7 @@ def _stack_denial(
     there at all, so the package sentence would send the analyst to an admin
     for a grant they may already hold and that could never surface the table.
     """
-    from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
+    from connectors.internal.access import is_internal_table, is_switch_gated
     from src.table_retirement import retired_denial
 
     retired = retired_denial(table_id, user, conn, lookup)
@@ -111,28 +111,9 @@ def _stack_denial(
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
-            MAINTAINER_GROUP,
-            OPS_PACKAGE_SLUG,
             USAGE_PACKAGE_SLUG,
             internal_table_available,
         )
-
-        if is_aggregate_table(table_id):
-            if not internal_table_available(table_id):
-                return TableDenial(
-                    "internal_unavailable",
-                    f"Table '{table_id}' is not available on this instance: the maintainer ops tables need "
-                    f"a Postgres-backed instance with the `maintainer_ops` switch turned on.",
-                    table_id,
-                )
-            return TableDenial(
-                "internal_not_granted",
-                f"Table '{table_id}' is not in your stack. It carries instance-wide operating numbers — "
-                f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
-                f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
-                f"never synced to your laptop.",
-                table_id,
-            )
 
         if not internal_table_available(table_id) and is_switch_gated(table_id):
             return TableDenial(
@@ -218,10 +199,9 @@ def deny_table(
 
 def _record_denial(user, denial: TableDenial, surface: str) -> None:
     try:
-        from app.switches import switch_value
         from src.product_events import emit as product_events
 
-        if not (product_events.enabled() and switch_value("product_events_access_denials")):
+        if not product_events.enabled():
             return
         product_events.record(
             "data.access_denied",

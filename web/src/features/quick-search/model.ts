@@ -4,7 +4,7 @@ import { foldText, matchesAllTerms } from '../../patterns/quickFilter'
 import type { PickerAgent, RailConversation } from '../chat/api'
 import type { PastTurn, QuickSources } from './api'
 
-export type QuickKind = 'agent' | 'conversation' | 'message'
+export type QuickKind = 'agent' | 'conversation' | 'message' | 'ask'
 
 export interface QuickItem {
   kind: QuickKind
@@ -23,19 +23,21 @@ export interface QuickGroup {
 
 export const MIN_MESSAGE_CHARS = 2
 export const MESSAGE_DELAY_MS = 300
-const GROUP_LIMIT: Record<QuickKind, number> = { agent: 6, conversation: 6, message: 8 }
+const GROUP_LIMIT: Record<QuickKind, number> = { agent: 6, conversation: 6, message: 8, ask: 1 }
 const SNIPPET_CHARS = 140
 
 export const KIND_WORD: Record<QuickKind, string> = {
   agent: 'Agent',
   conversation: 'Conversation',
   message: 'Message',
+  ask: 'New chat',
 }
 
 const GROUP_LABEL: Record<QuickKind, string> = {
   agent: 'Agents',
   conversation: 'Conversations',
   message: 'Messages',
+  ask: 'Ask',
 }
 
 const line = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ')
@@ -140,16 +142,30 @@ export const rankItems = (items: readonly QuickItem[], query: string): QuickItem
     .map(({ item }) => item)
 }
 
+export const askItem = (query: string, brand: string): QuickItem => {
+  const question = query.trim()
+  return {
+    kind: 'ask',
+    key: 'ask',
+    title: `Ask ${brand}: ${question}`,
+    sub: '',
+    href: `/chat?q=${encodeURIComponent(question)}`,
+    haystack: [],
+  }
+}
+
 export const quickGroups = (
   query: string,
   local: { agents: readonly QuickItem[]; conversations: readonly QuickItem[] },
   messages: readonly QuickItem[],
+  ask: QuickItem | null = null,
 ): QuickGroup[] => {
   if (!query.trim()) return []
   const lists: [QuickKind, QuickItem[]][] = [
     ['agent', rankItems(local.agents, query)],
     ['conversation', rankItems(local.conversations, query)],
     ['message', searchesMessages(query) ? [...messages] : []],
+    ['ask', ask ? [ask] : []],
   ]
   return lists
     .map(([kind, items]) => ({

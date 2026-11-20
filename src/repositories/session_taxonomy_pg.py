@@ -24,6 +24,7 @@ from src.session_analysis.naming import (
 )
 from src.session_analysis.signals import ORGANISATION_KINDS
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
+from src.session_telemetry.clients import STORED_CLIENTS
 
 PLACEMENTS = ("placed", "unplaced", "probe")
 _REBUILD_ATTEMPTS = 5
@@ -44,6 +45,7 @@ CURRENT_SIGNAL_SQL = (
     "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
 )
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
+_STORED = ", ".join(f"'{client}'" for client in STORED_CLIENTS)
 
 
 _EFFECTIVE_SQL = (
@@ -95,10 +97,10 @@ def not_private_only_sql(alias: str) -> str:
         f"(SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' AND pf.thread_id = {alias}.thread_id) "
         "IS NOT NULL THEN pc.user_id = (SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' "
         f"AND pf.thread_id = {alias}.thread_id) "
-        "WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ('claude_code', 'codex') "
+        f"WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ({_STORED}) "
         f"AND ps.client_session_id = {alias}.thread_id AND ps.owner_user_id IS NOT NULL) "
         "THEN pc.user_id IN (SELECT ps.owner_user_id FROM client_sessions ps "
-        f"WHERE ps.client IN ('claude_code', 'codex') AND ps.client_session_id = {alias}.thread_id) "
+        f"WHERE ps.client IN ({_STORED}) AND ps.client_session_id = {alias}.thread_id) "
         "ELSE true END)"
     )
 

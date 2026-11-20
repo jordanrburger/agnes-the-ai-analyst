@@ -82,6 +82,8 @@ _BUILTIN_ADAPTERS: Dict[str, tuple[str, str]] = {
     "keboola_metastore": ("connectors.keboola.semantic_ossie", "KeboolaMetastoreAdapter"),
     "snowflake_semantic": ("connectors.snowflake.semantic_ossie", "SnowflakeSemanticAdapter"),
     "databricks_metric_views": ("connectors.databricks.semantic_ossie", "DatabricksMetricViewAdapter"),
+    "powerbi_tmsl": ("src.semantic.adapters.powerbi_tmsl", "PowerBiTmslAdapter"),
+    "powerbi_tmdl": ("src.semantic.adapters.powerbi_tmdl", "PowerBiTmdlAdapter"),
 }
 
 

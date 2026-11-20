@@ -71,3 +71,35 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("artifact_content_and_design_separation"))
+
+
+@dataclass(frozen=True)
+class PreviewSettings:
+    enabled: bool
+    timeout_seconds: int
+    recycle_after_renders: int
+    recycle_after_minutes: int
+    backfill_per_hour: int
+
+
+def preview_settings() -> PreviewSettings:
+    from app.instance_config import get_value
+
+    raw = get_value("render", default=None)
+    section = raw if isinstance(raw, dict) else {}
+    nested = section.get("previews")
+    previews = nested if isinstance(nested, dict) else {}
+    flag = previews.get("enabled")
+    return PreviewSettings(
+        enabled=flag if isinstance(flag, bool) else True,
+        timeout_seconds=_int(previews.get("timeout_seconds"), 45, MIN_TIMEOUT_S, MAX_TIMEOUT_S),
+        recycle_after_renders=_int(previews.get("recycle_after_renders"), 200, 1, 10_000),
+        recycle_after_minutes=_int(previews.get("recycle_after_minutes"), 60, 1, 24 * 60),
+        backfill_per_hour=_int(previews.get("backfill_per_hour"), 120, 0, 3600),
+    )
+
+
+def previews_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_static_previews")) and preview_settings().enabled

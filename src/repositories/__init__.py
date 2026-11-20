@@ -299,6 +299,9 @@ __all__ = [
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
     "directory_repo",
+    "directory_imports_repo",
+    "directory_hr_repo",
+    "directory_scim_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -349,6 +352,8 @@ __all__ = [
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
     "artifact_reader_drafts_repo",
+    "artifact_response_receipts_repo",
+    "artifact_thumbs_repo",
     "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
@@ -402,6 +407,8 @@ __all__ = [
     "agent_execution_profiles_repo",
     "computers_repo",
     "render_jobs_repo",
+    "artifact_previews_repo",
+    "artifacts_overview_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -447,8 +454,10 @@ __all__ = [
     "job_descriptions_repo",
     "help_records_repo",
     "directory_corrections_repo",
+    "directory_changes_repo",
     "agent_place_repo",
     "agent_units_repo",
+    "agent_responsibilities_repo",
     "capabilities_repo",
     "capability_evidence_repo",
 ]
@@ -1227,6 +1236,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "directory": {
         PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
     },
+    "directory_imports": {
+        PG: ("src.repositories.directory_imports_pg", "DirectoryImportsPgRepository"),
+    },
+    "directory_hr": {
+        PG: ("src.repositories.directory_hr_pg", "DirectoryHrPgRepository"),
+    },
+    "directory_scim": {
+        PG: ("src.repositories.directory_scim_pg", "DirectoryScimPgRepository"),
+    },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
     },
@@ -1450,6 +1468,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_reader_drafts": {
         PG: ("src.repositories.artifact_reader_drafts_pg", "ArtifactReaderDraftsPgRepository"),
     },
+    "artifact_response_receipts": {
+        PG: ("src.repositories.artifact_response_receipts_pg", "ArtifactResponseReceiptsPgRepository"),
+    },
+    "artifact_thumbs": {
+        PG: ("src.repositories.artifact_thumbs_pg", "ArtifactThumbsPgRepository"),
+    },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
@@ -1535,6 +1559,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
+    "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
+    "artifacts_overview": {PG: ("src.repositories.artifacts_overview_pg", "ArtifactsOverviewPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1668,11 +1694,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
     "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
     "agent_units": {PG: ("src.repositories.agent_units_pg", "AgentUnitsPgRepository")},
+    "agent_responsibilities": {
+        PG: ("src.repositories.agent_responsibilities_pg", "AgentResponsibilitiesPgRepository"),
+    },
     "capabilities": {PG: ("src.repositories.capabilities_pg", "CapabilitiesPgRepository")},
     "capability_evidence": {PG: ("src.repositories.capability_evidence_pg", "CapabilityEvidencePgRepository")},
 }
@@ -2478,6 +2508,18 @@ def directory_repo() -> Any:
     return _build("directory")
 
 
+def directory_imports_repo() -> Any:
+    return _build("directory_imports")
+
+
+def directory_hr_repo() -> Any:
+    return _build("directory_hr")
+
+
+def directory_scim_repo() -> Any:
+    return _build("directory_scim")
+
+
 def source_user_credentials_repo() -> Any:
     return _build("source_user_credentials")
 
@@ -2662,6 +2704,14 @@ def artifact_sheet_drafts_repo() -> Any:
 
 def artifact_reader_drafts_repo() -> Any:
     return _build("artifact_reader_drafts")
+
+
+def artifact_response_receipts_repo() -> Any:
+    return _build("artifact_response_receipts")
+
+
+def artifact_thumbs_repo() -> Any:
+    return _build("artifact_thumbs")
 
 
 def artifact_working_copies_repo() -> Any:
@@ -2869,6 +2919,14 @@ def computers_repo() -> Any:
 
 def render_jobs_repo() -> Any:
     return _build("render_jobs")
+
+
+def artifact_previews_repo() -> Any:
+    return _build("artifact_previews")
+
+
+def artifacts_overview_repo() -> Any:
+    return _build("artifacts_overview")
 
 
 def computer_logins_repo() -> Any:
@@ -3097,6 +3155,10 @@ def help_records_repo() -> Any:
     return _build("help_records")
 
 
+def directory_changes_repo() -> Any:
+    return _build("directory_changes")
+
+
 def directory_corrections_repo() -> Any:
     return _build("directory_corrections")
 
@@ -3107,6 +3169,10 @@ def agent_place_repo() -> Any:
 
 def agent_units_repo() -> Any:
     return _build("agent_units")
+
+
+def agent_responsibilities_repo() -> Any:
+    return _build("agent_responsibilities")
 
 
 def capabilities_repo() -> Any:

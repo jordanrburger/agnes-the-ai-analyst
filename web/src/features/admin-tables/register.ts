@@ -101,7 +101,7 @@ export const SOURCES: Record<RegisterSource, SourceSpec> = {
         value: 'direct',
         title: 'Direct extract (extension)',
         description:
-          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
+          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension.',
       },
       {
         value: 'custom',

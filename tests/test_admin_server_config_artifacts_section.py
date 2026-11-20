@@ -80,6 +80,8 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "live_cursors",
         "handover",
         "mcp_fetch_tools",
+        "readable_link",
+        "admin_overview",
     }
     assert fields["external_access"]["kind"] == "select"
     assert fields["external_access"]["options"] == ["allow", "deny"]

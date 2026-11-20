@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-STORE_CLIENTS = ("claude_code", "codex")
+from src.session_telemetry.clients import STORED_CLIENTS
+
+STORE_CLIENTS = STORED_CLIENTS
 CHAT_SURFACE_ORIGINS = {
     "web": "web_chat",
     "slack_dm": "slack",

@@ -875,8 +875,17 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
         }
         for row in before["chat_sessions"]:
             row.update(shared_reads=None, model=None)
+        for row in before["chat_messages"]:
+            row["spend_usd"] = None
         for row in before["users"]:
-            row.update(owner_group_id=None, purpose=None, own_group_id=None, job_scopes=[])
+            row.update(
+                owner_group_id=None,
+                purpose=None,
+                own_group_id=None,
+                job_scopes=[],
+                admin_reset_token=None,
+                admin_reset_token_created=None,
+            )
         for row in before.get("copilot_background_runs", []):
             row["parent_executor_kind"] = "native"
 

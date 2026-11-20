@@ -22,7 +22,15 @@ import re
 from html.parser import HTMLParser
 from typing import Any
 
-__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "markdown_changes", "normalize", "removed_words"]
+__all__ = [
+    "BLOCK_TAGS",
+    "block_texts",
+    "changed_keys",
+    "changed_words",
+    "markdown_changes",
+    "normalize",
+    "removed_words",
+]
 
 #: Elements whose text makes up one comparable block.
 BLOCK_TAGS = frozenset(
@@ -34,6 +42,10 @@ _SKIP_TAGS = frozenset({"script", "style", "template"})
 MAX_BLOCKS = 500
 #: Upper bound on one key's length -- keeps the injected island small.
 MAX_KEY_CHARS = 200
+
+MAX_WORD_BLOCK_CHARS = 2000
+MIN_BLOCK_SIMILARITY = 0.5
+_TOKEN = re.compile(r"\S+|\s+")
 
 _ZERO_WIDTH = re.compile("[\u200b‌‍⁠﻿]")
 _WHITESPACE = re.compile(r"\s+")
@@ -276,3 +288,53 @@ def markdown_changes(before: str, after: str) -> dict[str, Any]:
             if j not in matched_new:
                 text.append({"old": "", "new": _plain_line(new_block[j])[:MAX_REMOVED_CHARS], "before": ""})
     return {"text": text, "formatting": formatting}
+
+
+def _word_ranges(this_text: str, other_text: str) -> list[list[int]]:
+    if len(this_text) > MAX_WORD_BLOCK_CHARS or len(other_text) > MAX_WORD_BLOCK_CHARS:
+        return []
+    this_tokens = _TOKEN.findall(this_text)
+    other_tokens = _TOKEN.findall(other_text)
+    matcher = difflib.SequenceMatcher(a=other_tokens, b=this_tokens, autojunk=False)
+    if matcher.ratio() < MIN_BLOCK_SIMILARITY:
+        return []
+    starts = [0]
+    for token in this_tokens:
+        starts.append(starts[-1] + len(token))
+    ranges: list[list[int]] = []
+    for op, _a1, _a2, b1, b2 in matcher.get_opcodes():
+        if op not in ("insert", "replace"):
+            continue
+        for index in range(b1, b2):
+            if this_tokens[index].isspace():
+                continue
+            start, end = starts[index], starts[index + 1]
+            if ranges and ranges[-1][1] >= start - 1 and this_text[ranges[-1][1] : start].isspace():
+                ranges[-1][1] = end
+            else:
+                ranges.append([start, end])
+    return ranges
+
+
+def changed_words(this_html: str, other_html: str) -> dict[str, list[list[int]]]:
+    """Changed words inside blocks of THIS document that replace a similar block of OTHER.
+
+    Maps a block's key (as in :func:`changed_keys`) to ``[start, end)`` character ranges in the block's full
+    normalized text. A block with no similar counterpart is absent: the whole block is the change.
+    """
+    this_blocks = block_texts(this_html)
+    other_blocks = block_texts(other_html)
+    matcher = difflib.SequenceMatcher(a=other_blocks, b=this_blocks, autojunk=False)
+    words: dict[str, list[list[int]]] = {}
+    for op, a1, a2, b1, b2 in matcher.get_opcodes():
+        if op != "replace":
+            continue
+        for offset in range(min(a2 - a1, b2 - b1)):
+            block = this_blocks[b1 + offset]
+            key = block[:MAX_KEY_CHARS]
+            if key in words:
+                continue
+            ranges = _word_ranges(block, other_blocks[a1 + offset])
+            if ranges:
+                words[key] = ranges
+    return words

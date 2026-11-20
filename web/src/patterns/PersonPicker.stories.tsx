@@ -58,6 +58,10 @@ export const AddMemberWithInvite: Story = {
   },
 }
 
+export const BrowseOnOpen: Story = {
+  args: { browse: true, source: 'story-browse' },
+}
+
 export const SearchFails: Story = {
   args: { search: () => Promise.reject(new Error('offline')), source: 'story-offline' },
 }

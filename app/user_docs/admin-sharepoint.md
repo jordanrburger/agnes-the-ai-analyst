@@ -188,6 +188,12 @@ them, while the browser pages still show an admin everything.
    so turn it on while only a small scope is connected. To try it first, run
    `agnes admin sharepoint facts-extract <connection-id> --doc-id <id>`: that
    reads only the documents you name and works with the setting off.
+   With the setting on and no ontology saved yet, a crawl still ends as
+   succeeded: the extraction pass is skipped, nothing is spent, and the
+   source card says it is waiting for an ontology. Build one on the
+   [Ontology](/admin/ontology) page; once it is saved, the next pass reads the
+   documents. Saving it does not start a pass by itself. The explicit
+   `facts-extract` command still refuses until an ontology exists.
 
 ### What fact extraction reads, and what limits it
 
@@ -356,13 +362,13 @@ causes it.
 
 ## Removing a connection
 
-Removing a SharePoint connection also removes its document permission data.
-Its collections that
-hold documents stay in the Library: under the *Collection* read model the
-groups you granted them to keep reading them, under the *Document* read model
-only admins do. Delete them in the Library when you no longer need them. Its
-empty collections are deleted. A collection another SharePoint connection
-still uses is left as it is.
+Removing a SharePoint connection also removes its document permission data and
+purges the documents it synced: their text, the stored files and the facts drawn
+only from them are deleted in the background, and the collections are deleted
+with them. A collection that still holds a file someone uploaded by hand stays in
+the Library with just those files: under the *Collection* read model the groups
+you granted it to keep reading it, under the *Document* read model only admins do.
+A collection another SharePoint connection still uses is left as it is.
 
 ## SharePoint read model
 
@@ -418,6 +424,19 @@ in [Instance settings](/admin/server-config), off by default) starts such a list
 from that type's own relationships instead. The answers are the same, and the
 list stays within the limit. For a person who can read most of a large type, it
 is a few seconds slower. It has no effect in `collection` mode.
+
+**Exact answers from the knowledge graph.** In `document` mode, exact counts,
+sums and averages (`graph.exact_answers`) are refused unless **Exact answers
+when permissions are read per document** (`graph.exact_answers_document_mode`,
+under Knowledge → Knowledge Graph in [Instance settings](/admin/server-config),
+off by default) is on too. With it on, each number is worked out over the facts
+whose documents the person can open. It answers only while the graph's
+visibility mode is `any_evidence`, the default. Under `all_evidence` exact
+answers stay refused, because checking every piece of evidence against each
+person's documents doesn't finish in time for someone who can open most of
+them. The first answer about a large subject, such as every client using a
+common tool, can run past the time limit before {{ brand }} has it cached; the
+person gets no number, never a partial one, and a retry answers.
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -572,7 +591,7 @@ it stopped.
 **First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
 has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
 libraries that are already in sync.
-With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+With `features.sharepoint_scope_load` on (the default; an admin can turn it off in the admin server config),
 `agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
 library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
 listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing

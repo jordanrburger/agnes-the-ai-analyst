@@ -76,6 +76,7 @@ class TurnOutcome:
     tokens: dict[str, int]
     llm_calls: int
     llm_duration_ms: int
+    spend_usd: float | None = None
     error_kind: str | None = None
     error_message: str | None = None
     unattended_denials: int = 0
@@ -345,6 +346,7 @@ class TurnState:
     tool_calls: int = 0
     llm_calls: int = 0
     llm_duration_ms: int = 0
+    spend_usd: float = 0.0
     tokens: dict[str, int] = field(
         default_factory=lambda: {
             "input_tokens": 0,
@@ -523,12 +525,12 @@ class RunGuard(AbstractCapability[None]):
 
     def _record_usage(self, model: str, usage: dict[str, int]) -> None:
         from app.api.broker_agent_policy import usage_accumulator
-        from app.chat.manager import record_daily_tokens
+        from app.chat.manager import call_spend_usd, record_daily_spend
 
         turn = self.state.turn
-        record_daily_tokens(
-            turn.caller_email, usage["input_tokens"], usage["output_tokens"], usage["cache_creation_tokens"]
-        )
+        spend = call_spend_usd(model, usage)
+        self.state.spend_usd += spend
+        record_daily_spend(turn.caller_email, spend)
         usage_accumulator.add(
             {
                 **usage,
@@ -730,6 +732,7 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         tokens=dict(state.tokens),
         llm_calls=state.llm_calls,
         llm_duration_ms=state.llm_duration_ms,
+        spend_usd=state.spend_usd,
         unattended_denials=denials,
         unattended_denied_tool=denied_tool,
         final_text=state.final_text,

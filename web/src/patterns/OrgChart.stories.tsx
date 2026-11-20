@@ -23,7 +23,6 @@ function card(
     groupLabel: `Under ${title}`,
     loadingLabel: `Loading ${title}`,
     moreLabel: 'Show more',
-    stubLabel: '+ 2 more here',
     href: '#',
     ...extra,
   }
@@ -58,6 +57,16 @@ const TREE: OrgChartTree = {
   roots: ['ava'],
 }
 
+const TEAM = Array.from({ length: 9 }, (_, index) =>
+  card(`m${index}`, `Member ${index + 1}`, 0, { unit: index % 2 === 0 ? 'Finance' : 'Sales' }),
+)
+
+const WIDE: OrgChartTree = {
+  nodes: new Map([card('lead', 'Team Lead', TEAM.length), ...TEAM].map((node) => [node.id, node])),
+  children: new Map([['lead', TEAM.map((node) => node.id)]]),
+  roots: ['lead'],
+}
+
 const closed = new Set(['cleo'])
 
 const base = {
@@ -86,7 +95,37 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 
 export const PathView: Story = {
-  args: { stubs: new Map([['ava', 'ben']]), onStub: () => undefined },
+  args: { stubs: new Map([['ava', ['ben']]]), onStub: () => undefined },
+}
+
+export const LeafTeamAroundASpine: Story = {
+  args: { tree: WIDE, isOpen: () => true, path: new Set(), active: 'lead' },
+}
+
+export const WithMyPlace: Story = {
+  args: { mine: { id: 'ben', label: 'My place' } },
+}
+
+export const Highlighted: Story = {
+  args: {
+    summary: '1 lead in the company',
+    selected: 'ben',
+    exportAgentsLabel: 'Agents',
+  },
+}
+
+export const WithHeat: Story = {
+  args: {
+    tree: {
+      ...TREE,
+      nodes: new Map(
+        [...TREE.nodes].map(([id, node], index) => [
+          id,
+          { ...node, heat: ((index % 3) + 1) as 1 | 2 | 3 },
+        ]),
+      ),
+    },
+  },
 }
 
 export const StartedFromAPerson: Story = { args: { start: 'ava' } }

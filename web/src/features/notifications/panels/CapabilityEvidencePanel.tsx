@@ -1,4 +1,5 @@
-import { Button, FormGroup, Label, Select } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Tooltip } from '@keboola/design'
+import { XIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { humanError } from '../../../api/errorMessages'
@@ -24,6 +25,7 @@ export interface CapabilityEvidencePanelProps {
   item: NotificationItem
   evidenceKey: string
   now: Date
+  onHide: (item: NotificationItem) => void
 }
 
 export const NOT_SURE = 'not-sure'
@@ -47,7 +49,15 @@ function initialChoice(ask: CapabilityEvidenceAsk): string {
   return suggested && ask.choices.some((choice) => choice.id === suggested) ? suggested : NOT_SURE
 }
 
-function EvidenceAsk({ ask, now }: { ask: CapabilityEvidenceAsk; now: Date }) {
+function EvidenceAsk({
+  ask,
+  now,
+  onHide,
+}: {
+  ask: CapabilityEvidenceAsk
+  now: Date
+  onHide: () => void
+}) {
   const selectId = useId()
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState(() => initialChoice(ask))
@@ -112,6 +122,17 @@ function EvidenceAsk({ ask, now }: { ask: CapabilityEvidenceAsk; now: Date }) {
             <Button variant="secondary" disabled={busy} onClick={() => answer.mutate(false)}>
               Not really
             </Button>
+            <Tooltip tooltip="Hide" triggerAsChild>
+              <Button
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Hide"
+                disabled={busy}
+                onClick={onHide}
+              >
+                <XIcon aria-hidden size={16} />
+              </Button>
+            </Tooltip>
           </>
         ) : null
       }
@@ -134,7 +155,12 @@ function EvidenceAsk({ ask, now }: { ask: CapabilityEvidenceAsk; now: Date }) {
   )
 }
 
-export function CapabilityEvidencePanel({ evidenceKey, now }: CapabilityEvidencePanelProps) {
+export function CapabilityEvidencePanel({
+  item,
+  evidenceKey,
+  now,
+  onHide,
+}: CapabilityEvidencePanelProps) {
   const ask = useQuery({
     queryKey: capabilityEvidenceKey(evidenceKey),
     queryFn: () => capabilitiesApi.evidence(evidenceKey),
@@ -156,5 +182,7 @@ export function CapabilityEvidencePanel({ evidenceKey, now }: CapabilityEvidence
       />
     )
   }
-  return <EvidenceAsk key={ask.data.evidence_key} ask={ask.data} now={now} />
+  return (
+    <EvidenceAsk key={ask.data.evidence_key} ask={ask.data} now={now} onHide={() => onHide(item)} />
+  )
 }

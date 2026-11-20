@@ -1,0 +1,58 @@
+{
+  "name": "Retail",
+  "compatibilityLevel": 1600,
+  "model": {
+    "culture": "en-US",
+    "defaultPowerBIDataSourceVersion": "powerBI_V3",
+    "cultures": [{"name": "cs-CZ", "translations": {"model": {"name": "Retail", "tables": []}}}],
+    "perspectives": [{"name": "Finance", "perspectiveTables": [{"name": "Sales"}]}],
+    "expressions": [{"name": "ServerName", "kind": "m", "expression": ["\"acme.snowflakecomputing.com\" meta [IsParameterQuery=true]"]}],
+    "roles": [
+      {
+        "name": "Regional Manager",
+        "modelPermission": "read",
+        "members": [{"memberName": "anna@example.com"}],
+        "tablePermissions": [{"name": "Customer", "filterExpression": ["[Region] = USERPRINCIPALNAME()"]}]
+      }
+    ],
+    "tables": [
+      {
+        "name": "Sales",
+        "columns": [
+          {"name": "RowNumber-2662979B", "type": "rowNumber", "dataType": "int64", "isHidden": true},
+          {"name": "SalesKey", "dataType": "int64", "sourceColumn": "SALES_KEY", "isHidden": true},
+          {"name": "OrderDate", "dataType": "dateTime", "sourceColumn": "ORDER_DATE", "formatString": "Long Date"},
+          {"name": "CustomerKey", "dataType": "int64", "sourceColumn": "CUSTOMER_KEY", "isHidden": true},
+          {"name": "Amount", "dataType": "decimal", "sourceColumn": "AMOUNT", "summarizeBy": "sum", "formatString": "#,0.00", "description": "Net amount"},
+          {"name": "AmountWithTax", "type": "calculated", "dataType": "double", "expression": "[Amount] * 1.2"}
+        ],
+        "measures": [
+          {"name": "Total Sales", "expression": "SUM(Sales[Amount])", "formatString": "#,0", "displayFolder": "Financials", "kpi": {"targetExpression": "1000"}},
+          {"name": "Margin", "expression": ["DIVIDE(", "    [Total Sales] - [Total Cost],", "    [Total Sales])"]},
+          {"name": "Placeholder", "expression": "NULL"},
+          {"name": "Empty", "expression": ""}
+        ],
+        "partitions": [
+          {"name": "Sales", "mode": "import", "source": {"type": "m", "expression": ["let", "  Source = Snowflake.Databases(ServerName, \"WH\"),", "  T = Source{[Name=\"SALES\"]}[Data]", "in", "  T"]}}
+        ]
+      },
+      {
+        "name": "Customer",
+        "columns": [
+          {"name": "CustomerKey", "dataType": "int64", "sourceColumn": "CUSTOMER_KEY"},
+          {"name": "Region", "dataType": "string", "sourceColumn": "REGION"}
+        ],
+        "hierarchies": [{"name": "Geo", "levels": [{"name": "Region", "ordinal": 0, "column": "Region"}]}],
+        "partitions": [{"name": "Customer", "mode": "directQuery", "source": {"type": "entity", "entityName": "CUSTOMER", "schemaName": "PUBLIC", "expressionSource": "DatabaseQuery"}}]
+      },
+      {"name": "LocalDateTable_1a2b", "columns": [{"name": "Date", "dataType": "dateTime", "sourceColumn": "Date"}]},
+      {"name": "Staging", "isPrivate": true, "columns": [{"name": "X", "dataType": "string", "sourceColumn": "X"}]},
+      {"name": "Time Intelligence", "calculationGroup": {"calculationItems": [{"name": "YTD", "expression": "CALCULATE(SELECTEDMEASURE(), DATESYTD('Date'[Date]))"}]}}
+    ],
+    "relationships": [
+      {"name": "sales-customer", "fromTable": "Sales", "fromColumn": "CustomerKey", "toTable": "Customer", "toColumn": "CustomerKey", "crossFilteringBehavior": "bothDirections"},
+      {"name": "sales-ship", "fromTable": "Sales", "fromColumn": "OrderDate", "toTable": "Customer", "toColumn": "CustomerKey", "isActive": false},
+      {"name": "mn", "fromTable": "Sales", "fromColumn": "SalesKey", "toTable": "Customer", "toColumn": "CustomerKey", "fromCardinality": "many", "toCardinality": "many"}
+    ]
+  }
+}

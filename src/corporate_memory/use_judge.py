@@ -294,10 +294,13 @@ def _resolved_model() -> str:
 
 
 def _answers(evidence: Evidence) -> dict[str, str]:
+    from app.auth.session_sensitivity import chat_analysis_readiness
     from src.repositories import session_facets_repo
 
     threads = sorted({t for t in judge_roles(evidence)})
-    return session_facets_repo().final_answers(threads, chars=ANSWER_CHARS)
+    readiness = chat_analysis_readiness(threads)
+    ready = [t for t in threads if readiness.get(t) == "ready"]
+    return session_facets_repo().final_answers(ready, chars=ANSWER_CHARS)
 
 
 def estimate(days: int, now: datetime, max_usd: float, *, extractor: Any = None) -> dict[str, Any]:

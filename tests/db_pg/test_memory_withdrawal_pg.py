@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES, normalise_statement
 
 pytestmark = pytest.mark.pg
 
@@ -982,3 +982,188 @@ def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(sto
         "kept_by_quote": 0,
     }
     assert backed["id"] not in {row["id"] for row in found["proposals"]}
+
+
+RELEASE_EARLY = "A release ticket is done only once the feature is live for the customer."
+RELEASE_LATER = "A release ticket stays open until the customer rollout has happened."
+RELEASE_QUOTE = "a release ticket is only done once it is live for the customer"
+
+
+def _earlier_captures_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "memory_reconcile_earlier_captures" else real(name)
+    )
+
+
+def _analyst_capture(rows, *, end, still_quoted=None):
+    from src.corporate_memory.capture import store_signals
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    return store_signals(
+        memory_signals_repo(),
+        source="analyst",
+        thread_id="a1",
+        conversation_end=end,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=rows,
+        still_quoted=still_quoted,
+    )
+
+
+def _analyst_evidence(statement, *, end, quote):
+    return {
+        **_chat_evidence(thread="a1", statement=statement),
+        "source": "analyst",
+        "conversation_end": end,
+        "evidence_quote": quote,
+    }
+
+
+def _live(proposals, proposal_id):
+    evidence = proposals.get(proposal_id, reader=MemoryReader.organisation())["evidence"]
+    return [e for e in evidence if e["withdrawn_at"] is None]
+
+
+def test_two_captures_of_a_growing_analyst_session_leave_one_backed_evidence_row(store, monkeypatch):
+    from datetime import timedelta
+
+    from src.corporate_memory.evidence_attach import attach_evidence
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.repositories import audit_repo
+    from src.session_analysis.record import Message
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second = T0, T0 + timedelta(minutes=36)
+    _analyst_capture([{**_signal_row(0, "release ticket done", RELEASE_EARLY), "evidence_quote": RELEASE_QUOTE}], end=first)
+    proposal = proposals.create(
+        action="create",
+        subject="release done",
+        payload=_payload(RELEASE_EARLY),
+        evidence=[_analyst_evidence(RELEASE_EARLY, end=first, quote=RELEASE_QUOTE)],
+    )
+    conversation = [Message(role="user", content=f"Note: {RELEASE_QUOTE}. And keep it open until rollout.")]
+
+    _analyst_capture(
+        [_signal_row(0, "release ticket open until rollout", RELEASE_LATER)],
+        end=second,
+        still_quoted=quoted_in(conversation, min_chars=20),
+    )
+    (kept,) = _live(proposals, proposal["id"])
+    assert kept["kept_reason"] == "quote_in_conversation"
+
+    attach_evidence(proposal["id"], [_analyst_evidence(RELEASE_LATER, end=second, quote=RELEASE_LATER.lower())])
+
+    (live,) = _live(proposals, proposal["id"])
+    assert (live["statement"], live["conversation_end"], live["kept_reason"]) == (RELEASE_LATER, second, None)
+    unbacked = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
+    assert (unbacked["count"], unbacked["kept_by_quote"]) == (0, 0)
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert [(row["resource"], row["params"]["withdrawn"], row["params"]["reason"]) for row in rows] == [
+        (f"improvement_proposal:{proposal['id']}", 1, "a later capture of the same conversation backs this proposal")
+    ]
+
+
+def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subject_correction_to_the_agent(
+    store, monkeypatch
+):
+    from datetime import timedelta
+
+    from src.corporate_memory.evidence_attach import attach_evidence
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second = T0, T0 + timedelta(hours=1)
+    _analyst_capture(
+        [_signal_row(0, "release ticket done", RELEASE_EARLY), _signal_row(1, "fiscal year", FISCAL)], end=first
+    )
+
+    def open_with(statement):
+        evidence = _analyst_evidence(statement, end=first, quote=statement.lower())
+        return proposals.create(action="create", subject=statement, payload=_payload(statement), evidence=[evidence])
+
+    corrected, same = open_with(RELEASE_EARLY), open_with(FISCAL)
+
+    _analyst_capture(
+        [_signal_row(0, "Release ticket  done", RELEASE_LATER), _signal_row(1, "fiscal year start", FISCAL)],
+        end=second,
+    )
+    attach_evidence(same["id"], [_analyst_evidence(FISCAL, end=second, quote=FISCAL.lower())])
+
+    assert _live(proposals, corrected["id"]) == []
+    (live,) = _live(proposals, same["id"])
+    assert (live["statement"], live["conversation_end"]) == (FISCAL, second)
+    assert len(proposals.get(same["id"], reader=MemoryReader.organisation())["evidence"]) == 1
+    handled = proposals.handled_statements(
+        source="analyst", thread_id="a1", include_unconfirmed=False, target_kind="memory", reader=MemoryReader.organisation()
+    )
+    assert normalise_statement(RELEASE_LATER) not in handled
+
+
+def test_a_later_capture_never_revives_a_withdrawn_row_its_new_wording_lands_on(store, monkeypatch):
+    from datetime import timedelta
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second = T0, T0 + timedelta(hours=1)
+    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=first)
+    confirmed = {**_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower()), "confirmed_by_user": True}
+    proposal = proposals.create(action="create", subject="fiscal", payload=_payload(FISCAL), evidence=[confirmed])
+    proposals.withdraw_evidence_rows(source="analyst", thread_id="a1", statement=FISCAL)
+    proposals.add_evidence(proposal["id"], [_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower())])
+
+    _analyst_capture([{**_signal_row(0, "fiscal year", FISCAL), "confirmed_by_user": True}], end=second)
+
+    evidence = proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]
+    assert len(evidence) == 2
+    assert all(e["withdrawn_at"] is not None for e in evidence)
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["count"] == 0
+
+
+def test_a_later_capture_withdraws_lost_evidence_and_leaves_other_proposals_from_the_thread_alone(store, monkeypatch):
+    from datetime import timedelta
+
+    from src.corporate_memory.evidence_attach import attach_evidence
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.session_analysis.record import Message
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second = T0, T0 + timedelta(hours=1)
+    warehouse = "The warehouse refreshes at 6 am."
+    _analyst_capture(
+        [
+            _signal_row(0, "fiscal year", FISCAL),
+            _signal_row(1, "bench", BENCH),
+            {**_signal_row(2, "release ticket done", RELEASE_EARLY), "evidence_quote": RELEASE_QUOTE},
+        ],
+        end=first,
+    )
+
+    def open_with(statement, quote):
+        evidence = _analyst_evidence(statement, end=first, quote=quote)
+        return proposals.create(action="create", subject=statement, payload=_payload(statement), evidence=[evidence])
+
+    lost = open_with(BENCH, "bench means the is_bench flag")
+    unchanged = open_with(FISCAL, FISCAL.lower())
+    quoted = open_with(RELEASE_EARLY, RELEASE_QUOTE)
+    conversation = [Message(role="user", content=f"Our fiscal year starts in July. Also {RELEASE_QUOTE}.")]
+
+    _analyst_capture(
+        [_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "warehouse", warehouse)],
+        end=second,
+        still_quoted=quoted_in(conversation, min_chars=20),
+    )
+    attach_evidence(unchanged["id"], [_analyst_evidence(warehouse, end=second, quote=warehouse.lower())])
+
+    assert _live(proposals, lost["id"]) == []
+    assert [(e["statement"], e["conversation_end"]) for e in _live(proposals, unchanged["id"])] == [
+        (FISCAL, second),
+        (warehouse, second),
+    ]
+    (kept,) = _live(proposals, quoted["id"])
+    assert (kept["kept_reason"], kept["conversation_end"]) == ("quote_in_conversation", first)

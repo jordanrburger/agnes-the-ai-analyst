@@ -39,6 +39,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -219,6 +220,7 @@ class ChatMessage(Base):
     llm_calls: Mapped[int | None] = mapped_column(Integer, nullable=True)
     llm_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     llm_ttfb_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    spend_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_email: Mapped[str | None] = mapped_column(String, nullable=True)
     #: The chat turn that produced this row — the same id `usage_turns.

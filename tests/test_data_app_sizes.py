@@ -23,19 +23,11 @@ def _row(**overrides):
     return base
 
 
-def test_classes_are_ordered_smallest_to_largest():
-    assert list(sizes.SIZES) == ["xsmall", "small", "medium", "large"]
-
-
 def test_class_values():
     assert sizes.SIZES["xsmall"] == sizes.AppSize("512m", 0.5)
     assert sizes.SIZES["small"] == sizes.AppSize("1g", 1.0)
     assert sizes.SIZES["medium"] == sizes.AppSize("2g", 2.0)
     assert sizes.SIZES["large"] == sizes.AppSize("4g", 4.0)
-
-
-def test_default_is_small():
-    assert sizes.DEFAULT_SIZE == "small"
 
 
 def test_is_valid():

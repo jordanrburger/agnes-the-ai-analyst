@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, removed_words
+from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, changed_words, removed_words
 
 BASE = """
 <html><head><style>p { color: red }</style><script>var x = "<p>no</p>";</script></head>
@@ -125,3 +125,14 @@ def test_garbage_input_never_raises():
 )
 def test_removed_words_follow_the_diff_opcodes(new, old, expected):
     assert removed_words(new, old) == expected
+
+
+def test_changed_number_in_a_sentence_marks_only_that_word():
+    new = BASE.replace("by\n ten percent", "by\n twelve percent")
+    assert changed_words(new, BASE) == {"Revenue grew by twelve percent.": [[16, 22]]}
+    assert changed_words(BASE, new) == {"Revenue grew by ten percent.": [[16, 19]]}
+
+
+def test_rewritten_block_has_no_word_marks():
+    new = BASE.replace("<li>South</li>", "<li>Entirely different wording here</li>")
+    assert changed_words(new, BASE) == {}

@@ -19,6 +19,9 @@ CLI, MCP) the role names are accepted too, case-insensitively —
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
 from typing import Any
 
 from fastapi import Depends, HTTPException, Path, Request
@@ -442,6 +445,60 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         if artifacts_config().get("external_access") != "deny":
             return "read"
     return None
+
+
+_RESOLVED_WORDS_TTL_S = 600.0
+_RESOLVED_WORDS_MAX = 4096
+_resolved_words: OrderedDict[tuple[str, str], tuple[float, str]] = OrderedDict()
+_resolved_words_lock = threading.Lock()
+
+
+def _remembered_share_id(key: tuple[str, str]) -> str | None:
+    with _resolved_words_lock:
+        hit = _resolved_words.get(key)
+        if hit is None:
+            return None
+        if hit[0] <= time.monotonic():
+            _resolved_words.pop(key, None)
+            return None
+        _resolved_words.move_to_end(key)
+        return hit[1]
+
+
+def _remember_share_id(key: tuple[str, str], share_id: str) -> None:
+    with _resolved_words_lock:
+        _resolved_words[key] = (time.monotonic() + _RESOLVED_WORDS_TTL_S, share_id)
+        _resolved_words.move_to_end(key)
+        while len(_resolved_words) > _RESOLVED_WORDS_MAX:
+            _resolved_words.popitem(last=False)
+
+
+def ref_token(ref: str, user: Any, *, client_ip: str | None = None) -> str:
+    from src.artifacts.refs import ArtifactRefError, link_origin, parse_artifact_ref
+
+    kind, token = parse_artifact_ref(ref)
+    if kind != "words":
+        return token
+    from app.artifacts import link_throttle
+    from app.auth.public_url import shareable_origin
+    from src.repositories import artifacts_repo
+
+    if link_origin(ref) != link_origin(shareable_origin() or ""):
+        raise ArtifactRefError(f"{ref!r} is a readable link of another instance")
+    if user is None:
+        raise ArtifactRefError(f"{ref!r} needs a signed-in caller")
+    key = (human_id(user), token)
+    remembered = _remembered_share_id(key)
+    if remembered is not None:
+        return remembered
+    if not link_throttle.admit_now(user, client_ip):
+        raise ArtifactRefError(f"{ref!r} was not looked up: too many readable link lookups")
+    pub = artifacts_repo().get_by_link_words(token)
+    if pub is None:
+        raise ArtifactRefError(f"{ref!r} is not a readable link of an artifact")
+    share_id = str(pub["share_id"])
+    _remember_share_id(key, share_id)
+    return share_id
 
 
 def sandbox_read_level(user: Any, artifact: dict, ref: str) -> str | None:

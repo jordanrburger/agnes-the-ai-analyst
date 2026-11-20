@@ -1,5 +1,8 @@
+import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
+import { GroupLensPicker } from './GroupLensPicker'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
 
 export function StartChip({
@@ -22,24 +25,32 @@ export function StartChip({
 
 export function ReportingChartControls({
   startLabel,
-  fromTop,
-  show,
+  from,
+  up,
+  filter,
+  accessGroup,
   levels,
+  agents,
+  onAgents,
   onTop,
   onExpandAll,
   onCollapseAll,
-  onShow,
   onLevels,
+  onResetDisplay,
 }: {
   startLabel: string
-  fromTop: boolean
-  show: 'people' | 'agents'
+  from: boolean
+  up?: { name: string; onUp: () => void }
+  filter?: ReactNode
+  accessGroup?: { value?: string; onChange: (id: string | undefined) => void }
   levels: number
+  agents: boolean
+  onAgents?: (shown: boolean) => void
   onTop: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
-  onShow: (show: 'people' | 'agents') => void
   onLevels: (levels: number) => void
+  onResetDisplay?: () => void
 }) {
   const choices = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
     const value = MIN_LEVELS + index
@@ -47,27 +58,46 @@ export function ReportingChartControls({
   })
   return (
     <OrgChartControls
-      chip={<StartChip startLabel={startLabel} fromTop={fromTop} onTop={onTop} />}
+      chip={
+        <>
+          {filter}
+          {accessGroup && <GroupLensPicker {...accessGroup} />}
+          {from && <StartChip startLabel={startLabel} fromTop onTop={onTop} />}
+          {up && (
+            <Button variant="invisible" size="small" onClick={up.onUp}>
+              {`Up to ${up.name}`}
+            </Button>
+          )}
+        </>
+      }
       onExpandAll={onExpandAll}
       onCollapseAll={onCollapseAll}
       display={
         <DisplayMenu
-          fields={{
-            label: 'Show',
-            items: [{ key: 'agents', label: 'Agents' }],
-            shown: show === 'agents' ? ['agents'] : [],
-            onChange: (shown) => onShow(shown.includes('agents') ? 'agents' : 'people'),
-          }}
           grouping={{
             label: 'Levels shown',
             items: choices,
             value: String(levels),
             onChange: (value) => onLevels(Number(value)),
           }}
-          changed={show === 'agents' || levels !== DEFAULT_LEVELS}
+          fields={
+            onAgents
+              ? {
+                  label: 'Show',
+                  items: [{ key: 'agents', label: 'Agents' }],
+                  shown: agents ? ['agents'] : [],
+                  onChange: (shown) => onAgents(shown.includes('agents')),
+                }
+              : undefined
+          }
+          changed={levels !== DEFAULT_LEVELS || !agents}
           onReset={() => {
-            onShow('people')
+            if (onResetDisplay) {
+              onResetDisplay()
+              return
+            }
             onLevels(DEFAULT_LEVELS)
+            onAgents?.(true)
           }}
         />
       }

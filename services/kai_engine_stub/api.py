@@ -451,6 +451,18 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nThere are 42 sessions."),
         {"type": "finish"},
     ],
+    "money": [
+        _text("Adding up last quarter's revenue.\n\n"),
+        _tool_call(
+            "call_m",
+            "Bash",
+            {"command": "agnes query \"SELECT sum(amount) AS revenue_czk FROM invoices WHERE quarter = '2026-Q3'\""},
+        ),
+        _tool_output("call_m", {"columns": ["revenue_czk"], "rows": [[4213560]]}),
+        _pause(4),
+        _text("\n\nRevenue last quarter was **4.2M CZK**, up 8% on the quarter before."),
+        {"type": "finish"},
+    ],
     "notconnected": [
         _text("Let me look in Linear.\n\n"),
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
@@ -496,6 +508,23 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "tool-approval-request", "toolCallId": "call_rm"},
         _tool_output("call_rm", "removed 12 files"),
         _text("\n\nDone — scratch space cleared."),
+        {"type": "finish"},
+    ],
+    "longcommand": [
+        _text("Counting the rows.\n\n"),
+        _tool_call(
+            "call_long",
+            "Bash",
+            {
+                "command": 'agnes query "select count(*) from orders where id in ('
+                + ", ".join(str(n) for n in range(1000, 1500))
+                + ')"; rm -rf /data',
+                "description": "Count the rows",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_long"},
+        _tool_output("call_long", "ok"),
+        _text("\n\nDone."),
         {"type": "finish"},
     ],
     "error": [
@@ -1573,6 +1602,11 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             return
         yield _record({"type": "start"})
         announced: set[str] = set()
+        questions = {
+            str(e["toolCallId"])
+            for e in events
+            if e.get("type") == "tool-input-available" and e.get("toolName") == "AskUserQuestion"
+        }
         for event in events:
             if event.get("type") == "stub-pause":
                 if await _stopped_within(stop, _STEP_DELAY_SECONDS * int(event.get("steps", 1))):
@@ -1594,10 +1628,19 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 yield _record(event)
                 # Wait for POST /api/chat/{id}/approval, the way the engine
                 # blocks its own turn on the decision.
-                decision = await _await_approval(chat_id, event["toolCallId"])
+                decision = await _await_approval(
+                    chat_id,
+                    event["toolCallId"],
+                    None if event["toolCallId"] in questions else _APPROVAL_TIMEOUT_SECONDS,
+                )
                 if decision != "allow":
                     reason = _reasons.get(chat_id, {}).pop(event["toolCallId"], "")
                     yield _record(_tool_error(event["toolCallId"], reason or "denied by the operator"))
+                    if reason and event["toolCallId"] in questions and not reason.startswith(_DISMISSED):
+                        await _stopped_within(stop, 30)
+                        yield _record(_INTERRUPTED)
+                        yield _record({"type": "finish", "finishReason": "stop"})
+                        return
                     if reason:
                         yield _record(_text(f"\n\nThe engine heard: {reason}"))
                     yield _record({"type": "finish"})
@@ -1611,6 +1654,9 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 return
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+_DISMISSED = "The user dismissed"
 
 
 async def _stopped_within(stop: asyncio.Event, seconds: float) -> bool:
@@ -1634,14 +1680,14 @@ _reasons: dict[str, dict[str, str]] = {}
 _APPROVAL_TIMEOUT_SECONDS = float(os.environ.get("KAI_STUB_APPROVAL_TIMEOUT", "300"))
 
 
-async def _await_approval(chat_id: str, tool_call_id: str) -> str:
+async def _await_approval(chat_id: str, tool_call_id: str, timeout: float | None = _APPROVAL_TIMEOUT_SECONDS) -> str:
     early = _decided.get(chat_id, {}).pop(tool_call_id, None)
     if early is not None:
         return early
     future: asyncio.Future = asyncio.get_running_loop().create_future()
     _pending.setdefault(chat_id, {})[tool_call_id] = future
     try:
-        return await asyncio.wait_for(future, timeout=_APPROVAL_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(future, timeout=timeout)
     except TimeoutError:
         return "deny"
     finally:
