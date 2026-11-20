@@ -863,26 +863,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    drafter = ensure_semantic_drafter_user()
-    uncovered = draftable(tables_without_semantic_coverage())
-    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
-    unreadable = len(uncovered) - len(readable)
-    candidates = _sweep_candidates(readable)
-
-    manager = get_current_chat_manager()
-    if manager is None:
-        # Chat disabled instance-wide — nothing this tick can do. Leave
-        # every candidate untouched (no pending stamp) for a later tick.
-        result = {
-            "triggered": 0,
-            "applied": 0,
-            "no_apply_call": 0,
-            "timed_out": 0,
-            "skipped_cap": 0,
-            "errored": 0,
-            "remaining": len(candidates),
-            "unreadable": unreadable,
-        }
+    def _log_sweep(result: dict) -> None:
         audit_repo().log(
             user_id=user.get("id"),
             client_kind=client_kind_from_user(user),
@@ -890,7 +871,29 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             resource="job:semantic-auto-draft-sweep",
             params=result,
         )
+
+    manager = get_current_chat_manager()
+    if manager is None:
+        result = {
+            "triggered": 0,
+            "applied": 0,
+            "no_apply_call": 0,
+            "timed_out": 0,
+            "skipped_cap": 0,
+            "errored": 0,
+            "remaining": 0,
+            "unreadable": 0,
+        }
+        await run_in_threadpool(_log_sweep, result)
         return result
+
+    def _select_candidates() -> tuple[list[dict], int]:
+        drafter = ensure_semantic_drafter_user()
+        uncovered = draftable(tables_without_semantic_coverage())
+        readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+        return _sweep_candidates(readable), len(uncovered) - len(readable)
+
+    candidates, unreadable = await run_in_threadpool(_select_candidates)
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -916,8 +919,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     errored = 0
 
     for table in batch:
-        registry.mark_semantic_draft_pending(table["id"])
-        before = _pending_count()
+        await run_in_threadpool(registry.mark_semantic_draft_pending, table["id"])
+        before = await run_in_threadpool(_pending_count)
         try:
             outcome = await run_one_shot(
                 manager,
@@ -937,7 +940,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             # without an admin clearing the flag by hand. Clear it here so
             # the table simply falls back into the pool for a later tick
             # once the cap has room.
-            registry.clear_semantic_draft_pending(table["id"])
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table["id"])
             skipped_cap += 1
             continue
         except Exception:
@@ -956,11 +959,11 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
                 "clearing its pending flag so a later tick can retry it",
                 table["id"],
             )
-            registry.clear_semantic_draft_pending(table["id"])
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table["id"])
             errored += 1
             continue
         triggered += 1
-        if _pending_count() > before:
+        if await run_in_threadpool(_pending_count) > before:
             # Filing happens mid-turn, so this is checked before the timeout
             # branch: a session can land its suggestion and STILL have its
             # wait time out afterwards. Either way an admin resolution is
@@ -1005,13 +1008,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "remaining": remaining,
         "unreadable": unreadable,
     }
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="semantic_auto_draft_sweep",
-        resource="job:semantic-auto-draft-sweep",
-        params=result,
-    )
+    await run_in_threadpool(_log_sweep, result)
     return result
 
 
