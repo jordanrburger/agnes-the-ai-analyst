@@ -21,7 +21,7 @@ const draft = {
   env: JSON.stringify({ MODE: 'draft' }),
 } as unknown as DataAppDetail
 
-function stubServer(posted: unknown[]) {
+function stubServer(posted: unknown[], redeploy = false) {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
@@ -31,8 +31,12 @@ function stubServer(posted: unknown[]) {
         copied_variables: ['REGION'],
         copied_secrets: ['API_KEY'],
         skipped: [],
-        redeploy_required: false,
+        redeploy_required: redeploy,
       })
+    }
+    if (request.method === 'POST' && pathname === '/api/data-apps/demo--zs/deploy') {
+      posted.push({ deploy: await request.json() })
+      return json({})
     }
     if (pathname === '/api/data-apps/demo/secrets')
       return json({
@@ -54,6 +58,19 @@ function stubServer(posted: unknown[]) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+function mount(onRestart = () => undefined) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <CopyFromLiveNote
+        api={createApiClient('csrf', 'http://localhost')}
+        app={draft}
+        onRestart={onRestart}
+      />
+    </QueryClientProvider>,
+  )
+}
+
 describe('CopyFromLiveNote', () => {
   it('counts what the draft lacks and copies the ticked names', async () => {
     const posted: unknown[] = []
@@ -71,5 +88,20 @@ describe('CopyFromLiveNote', () => {
     expect(await screen.findByText(SECRETS_WARNING)).toBeTruthy()
     await userEvent.click(screen.getAllByRole('button', { name: 'Copy from live' }).at(-1)!)
     await waitFor(() => expect(posted).toEqual([{ variables: ['REGION'], secrets: ['API_KEY'] }]))
+  })
+
+  it('offers to restart the draft when the copy needs it', async () => {
+    const posted: unknown[] = []
+    stubServer(posted, true)
+    const onRestart = vi.fn()
+    mount(onRestart)
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy from live' }))
+    await userEvent.click(
+      (await screen.findAllByRole('button', { name: 'Copy from live' })).at(-1)!,
+    )
+    expect(await screen.findByText('Copied. The draft uses them after it restarts.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Restart the draft' }))
+    await waitFor(() => expect(posted.at(-1)).toEqual({ deploy: { mode: 'dev' } }))
+    expect(onRestart).toHaveBeenCalled()
   })
 })

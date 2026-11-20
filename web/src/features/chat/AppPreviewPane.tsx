@@ -101,6 +101,8 @@ function CodePane({
   const turn = useTurnChanges({ api, slug: session.slug, turnInFlight })
   const [tab, setTab] = useState<'preview' | 'code' | 'changes'>('preview')
   const [restarting, setRestarting] = useState(false)
+  const [restartNonce, setRestartNonce] = useState(0)
+  const seenNonce = useRef(0)
   const [confirmClose, setConfirmClose] = useState(false)
   const onDraft = Boolean(app.is_draft) || session.slug !== app.slug
   const liveSlug = app.parent_slug ?? (app.is_draft ? null : app.slug)
@@ -151,12 +153,14 @@ function CodePane({
     previewRef.current = preview
   })
   useEffect(() => {
-    if (!saved) return
+    const forced = restartNonce !== seenNonce.current
+    seenNonce.current = restartNonce
+    if (!saved && !forced) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const target = latest.current.slug
     const switching = target !== previewRef.current.state?.slug
-    const restart = saved.reload === 'restart' || switching
+    const restart = forced || saved?.reload === 'restart' || switching
     if (!restart) {
       previewRef.current.refresh()
       return
@@ -190,7 +194,7 @@ function CodePane({
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [saved, detailApi])
+  }, [saved, restartNonce, detailApi])
 
   const tabs: SidePanelTabs = {
     label: 'App view',
@@ -249,7 +253,9 @@ function CodePane({
         <div
           className={tab === 'preview' ? 'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col' : 'tw:hidden'}
         >
-          {onDraft ? <CopyFromLiveNote api={api} app={app} /> : null}
+          {onDraft ? (
+            <CopyFromLiveNote api={api} app={app} onRestart={() => setRestartNonce((n) => n + 1)} />
+          ) : null}
           <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
         </div>
         {tab !== 'preview' ? (

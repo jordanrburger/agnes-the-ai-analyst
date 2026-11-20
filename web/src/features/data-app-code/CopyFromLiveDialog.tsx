@@ -7,7 +7,7 @@ import { DialogShell, Note, Timestamp } from '../../patterns'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY, SECRETS_QUERY_KEY } from '../data-app-detail/keys'
 import type { DataAppDetail } from '../data-app-detail/types'
-import { dataAppCodeApi } from './api'
+import { dataAppCodeApi, type CopyFromLiveResult } from './api'
 
 export const SECRETS_WARNING =
   'A draft job or page that uses these writes to the real systems they open.'
@@ -108,11 +108,13 @@ export function CopyFromLiveDialog({
   draftSlug,
   missing,
   onClose,
+  onCopied,
 }: {
   api: ApiClient
   draftSlug: string
   missing: MissingFromDraft
   onClose: () => void
+  onCopied: (result: CopyFromLiveResult) => void
 }) {
   const queryClient = useQueryClient()
   const client = useMemo(() => dataAppCodeApi(api), [api])
@@ -136,7 +138,8 @@ export function CopyFromLiveDialog({
     mutationFn: () =>
       client.copyFromLive(draftSlug, { variables: pickedVariables, secrets: pickedSecrets }),
     meta: { success: 'Copied from live', errorShownInline: true },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      onCopied(result)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: SECRETS_QUERY_KEY(draftSlug) }),
         queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(draftSlug) }),
@@ -177,21 +180,51 @@ export function CopyFromLiveDialog({
   )
 }
 
-export function CopyFromLiveNote({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+export function CopyFromLiveNote({
+  api,
+  app,
+  onRestart,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  onRestart?: () => void
+}) {
   const missing = useMissingFromDraft(api, app)
+  const detailClient = useMemo(() => dataAppDetailApi(api), [api])
   const [open, setOpen] = useState(false)
-  if (!missing || missing.variables.length + missing.secrets.length === 0) return null
+  const [needsRestart, setNeedsRestart] = useState(false)
+  const restart = useMutation({
+    mutationFn: () => detailClient.deploy(app.slug, true),
+    meta: { success: 'Restarting the draft' },
+    onSuccess: () => {
+      setNeedsRestart(false)
+      onRestart?.()
+    },
+  })
+  if (needsRestart)
+    return (
+      <Note
+        tone="neutral"
+        actions={[{ label: 'Restart the draft', onClick: () => restart.mutate() }]}
+      >
+        Copied. The draft uses them after it restarts.
+      </Note>
+    )
+  const lacking = missing ? missing.variables.length + missing.secrets.length : 0
   return (
     <>
-      <Note tone="neutral" actions={[{ label: 'Copy from live', onClick: () => setOpen(true) }]}>
-        {`The live app has ${missing.variables.length} variables and ${missing.secrets.length} secrets this draft doesn't.`}
-      </Note>
-      {open ? (
+      {missing && lacking > 0 ? (
+        <Note tone="neutral" actions={[{ label: 'Copy from live', onClick: () => setOpen(true) }]}>
+          {`The live app has ${missing.variables.length} variables and ${missing.secrets.length} secrets this draft doesn't.`}
+        </Note>
+      ) : null}
+      {open && missing ? (
         <CopyFromLiveDialog
           api={api}
           draftSlug={app.slug}
           missing={missing}
           onClose={() => setOpen(false)}
+          onCopied={(result) => setNeedsRestart(result.redeploy_required)}
         />
       ) : null}
     </>

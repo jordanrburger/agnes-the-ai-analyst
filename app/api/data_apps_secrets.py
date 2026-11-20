@@ -78,12 +78,15 @@ def _load(row: dict) -> tuple[dict[str, str], dict[str, str]]:
         raise HTTPException(status_code=409, detail="secrets_unreadable") from exc
 
 
-def _store(row: dict, values: dict[str, str], updated: dict[str, str]) -> None:
+def _encrypt(values: dict[str, str], updated: dict[str, str]) -> str:
     try:
-        enc = encrypt_secret(secret_blob.dump(values, updated))
+        return encrypt_secret(secret_blob.dump(values, updated)).decode("ascii")
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(status_code=409, detail=_VAULT_KEY_MISSING) from exc
-    data_apps_repo().update(row["id"], secrets_enc=enc.decode("ascii"))
+
+
+def _store(row: dict, values: dict[str, str], updated: dict[str, str]) -> None:
+    data_apps_repo().update(row["id"], secrets_enc=_encrypt(values, updated))
 
 
 def _validated_name(name: str) -> str:
@@ -207,18 +210,24 @@ def copy_data_app_secrets_from_live(
         var_names, var_skipped = _picked(payload.variables, set(live_env), set(my_env))
         secret_names, secret_skipped = _picked(payload.secrets, set(live_values), set(my_values))
         try:
-            if var_names:
-                merged = merge_env(row.get("env"), {name: live_env[name] for name in var_names}, [])
-                data_apps_repo().update(row["id"], env=json.dumps(merged))
+            merged_env = (
+                json.dumps(merge_env(row.get("env"), {name: live_env[name] for name in var_names}, []))
+                if var_names
+                else None
+            )
             if secret_names:
                 stamp = datetime.now(UTC).isoformat()
                 for name in secret_names:
                     secret_blob.check_capacity(my_values, name)
                     my_values[name] = live_values[name]
                     my_updated[name] = live_updated.get(name) or stamp
-                _store(row, my_values, my_updated)
         except SettingsError as exc:
             raise HTTPException(status_code=422, detail=exc.code) from exc
+        encrypted = _encrypt(my_values, my_updated) if secret_names else None
+        if encrypted is not None:
+            data_apps_repo().update(row["id"], secrets_enc=encrypted)
+        if merged_env is not None:
+            data_apps_repo().update(row["id"], env=merged_env)
     finally:
         release_op_lease(slug, holder)
     log_safe(

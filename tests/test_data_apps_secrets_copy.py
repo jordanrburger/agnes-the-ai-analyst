@@ -15,10 +15,10 @@ PARENT_VALUE = "parent-value-9f3a"
 DRAFT_VALUE = "draft-value-77b1"
 
 
-def _seed(api_env, client):
+def _seed(env, client):
     from src.data_apps.git_repos import fast_forward_live
 
-    _seed_app_with_commit(api_env["data_dir"], slug="wac")
+    _seed_app_with_commit(env["data_dir"], slug="wac")
     fast_forward_live("wac")
     assert client.post("/api/data-apps/wac/drafts", json={"branch": "zs"}).status_code == 201
     assert client.put("/api/data-apps/wac/secrets/API_KEY", json={"value": PARENT_VALUE}).status_code == 200
@@ -91,3 +91,13 @@ def test_viewer_cannot_copy(api_env, client_as_user, client_as_other_user):  # n
     )
     assert r.status_code == 403
     assert "API_KEY" not in _draft_state("wac--zs")[0]
+
+
+def test_copy_from_live_writes_nothing_when_capacity_is_exceeded(api_env, client_as_user, monkeypatch):  # noqa: F811
+    _seed(api_env, client_as_user)
+    monkeypatch.setattr(secret_blob, "MAX_SECRETS", 1)
+    before = _draft_state("wac--zs")
+    r = client_as_user.post("/api/data-apps/wac--zs/secrets/copy-from-live", json={"variables": None, "secrets": None})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "too_many_secrets"
+    assert _draft_state("wac--zs") == before
