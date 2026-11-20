@@ -55,6 +55,7 @@ export interface ResourceChipMoreProps {
 export interface ResourceGroupProps {
   label: string
   icon?: ReactNode
+  bare?: boolean
   children: ReactNode
 }
 
@@ -222,8 +223,16 @@ function ResourceChipMore({ count, onClick, href, expanded, size = 'md' }: Resou
 
 export const ResourceChip = Object.assign(ResourceChipBase, { More: ResourceChipMore })
 
-export function ResourceGroup({ label, icon, children }: ResourceGroupProps) {
+export function ResourceGroup({ label, icon, bare, children }: ResourceGroupProps) {
   const id = useId()
+  if (bare)
+    return (
+      <div className="resource-group">
+        <ul className="resource-group__chips" aria-label={label}>
+          {Children.map(children, (child) => (child ? <li>{child}</li> : null))}
+        </ul>
+      </div>
+    )
   return (
     <div className="resource-group">
       <div className="resource-group__row">

@@ -11,7 +11,9 @@ import {
   personHref,
   personName,
   personStatusLabel,
+  unitHref,
   unitLabel,
+  unitScopeText,
   type PeopleGroupMember,
 } from './model'
 import { PersonFace } from './PeopleTable'
@@ -59,6 +61,16 @@ export function useGroupPage({
         </>
       ) : undefined,
     },
+    intro:
+      first?.origin === 'directory' && first.unit_path && first.unit_path.length > 0 ? (
+        <>
+          Members follow the directory:{' '}
+          {unitScopeText(first.unit_path, first.include_below !== false)}.{' '}
+          <AppLink href={unitHref(first.unit_path)}>
+            Open {unitLabel(first.unit_path)} in People
+          </AppLink>
+        </>
+      ) : undefined,
     secondaryAction: first
       ? { label: 'Show on the org chart', href: chartGroupHref(first.id) }
       : undefined,
