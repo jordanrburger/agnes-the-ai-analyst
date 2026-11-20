@@ -585,7 +585,7 @@ it stopped.
 **First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
 has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
 libraries that are already in sync.
-With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+With `features.sharepoint_scope_load` on (the default; an admin can turn it off in the admin server config),
 `agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
 library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
 listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing
