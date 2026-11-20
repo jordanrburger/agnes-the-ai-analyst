@@ -1494,11 +1494,31 @@ def _registered_tool(mcp: Any, name: str) -> Any:
     return manager.get_tool(name) if manager is not None else None
 
 
+TOOL_ERROR_LIMIT = 600
+_ECHOED_NAME_LIMIT = 64
+_ECHOED_NAMES_SHOWN = 5
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[: max(limit - 1, 0)]}…"
+
+
+def _listed(names: list[str], separator: str = ", ") -> str:
+    shown = separator.join(_clip(name, _ECHOED_NAME_LIMIT) for name in names[:_ECHOED_NAMES_SHOWN])
+    hidden = len(names) - _ECHOED_NAMES_SHOWN
+    return f"{shown} and {hidden} more" if hidden > 0 else shown
+
+
+def schema_is_closed(schema: Any) -> bool:
+    return (
+        isinstance(schema, dict)
+        and isinstance(schema.get("properties"), dict)
+        and schema.get("additionalProperties") in (None, False)
+    )
+
+
 def _schema_is_closed(tool: Any) -> bool:
-    schema = getattr(tool, "parameters", None)
-    if not isinstance(schema, dict) or not isinstance(schema.get("properties", {}), dict):
-        return False
-    if schema.get("additionalProperties") not in (None, False):
+    if not schema_is_closed(getattr(tool, "parameters", None)):
         return False
     try:
         signature = inspect.signature(tool.fn)
@@ -1507,35 +1527,40 @@ def _schema_is_closed(tool: Any) -> bool:
     return not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
 
 
-def _tool_takes(tool: Any) -> str:
-    schema = tool.parameters
+def _tool_takes(schema: Mapping[str, Any]) -> str:
     required = set(schema.get("required") or [])
-    names = [f"{key} (required)" if key in required else key for key in schema.get("properties") or {}]
+    names = [
+        f"{_clip(key, _ECHOED_NAME_LIMIT)} (required)" if key in required else _clip(key, _ECHOED_NAME_LIMIT)
+        for key in schema.get("properties") or {}
+    ]
     return f"It takes {', '.join(names)}." if names else "It takes no arguments."
 
 
-def _unknown_arguments_message(tool: Any, arguments: Mapping[str, Any]) -> str | None:
-    properties = tool.parameters.get("properties") or {}
-    unknown = [key for key in arguments if key not in properties]
+def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> str | None:
+    properties = schema.get("properties") or {}
+    unknown = [str(key) for key in arguments if key not in properties]
     if not unknown:
         return None
-    required = tool.parameters.get("required") or []
-    missing = [key for key in required if key not in arguments]
+    required = schema.get("required") or []
+    missing = [key for key in required if key in properties and key not in arguments]
     open_names = [key for key in properties if key not in arguments]
     guesses: dict[str, str] = {}
     if len(missing) == 1 and len(unknown) == 1:
         guesses[unknown[0]] = missing[0]
-    for key in unknown:
-        if key in guesses:
+    for key in unknown[:_ECHOED_NAMES_SHOWN]:
+        if key in guesses or len(key) > _ECHOED_NAME_LIMIT:
             continue
         close = difflib.get_close_matches(key, [n for n in open_names if n not in guesses.values()], n=1)
         if close:
             guesses[key] = close[0]
-    message = f"{tool.name} does not take: {', '.join(unknown)}. {_tool_takes(tool)}"
+    name = _clip(tool_name, _ECHOED_NAME_LIMIT)
+    head = f"{name} does not take: {_listed(unknown)}."
+    hint = ""
     if guesses:
-        pairs = " and ".join(f"{right} instead of {wrong}" for wrong, right in guesses.items())
-        message += f" Did you mean {pairs}?"
-    return message
+        pairs = [f"{right} instead of {wrong}" for wrong, right in guesses.items()]
+        hint = f" Did you mean {_listed(pairs, ' and ')}?"
+    room = TOOL_ERROR_LIMIT - len(head) - len(hint) - 1
+    return _clip(f"{head} {_clip(_tool_takes(schema), max(room, 0))}{hint}", TOOL_ERROR_LIMIT)
 
 
 def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
@@ -1546,13 +1571,17 @@ def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> st
         if item.get("type") == "missing" and len(item.get("loc") or ()) == 1:
             missing.append(where)
         else:
-            invalid.append(f"{where} ({item.get('msg')})")
+            invalid.append(f"{_clip(where, _ECHOED_NAME_LIMIT)} ({_clip(str(item.get('msg')), 120)})")
+    name = _clip(tool.name, _ECHOED_NAME_LIMIT)
     parts = []
     if missing:
-        parts.append(f"{tool.name} is missing {', '.join(missing)}.")
+        parts.append(f"{name} is missing {_listed(missing)}.")
     if invalid:
-        parts.append(f"{tool.name} got an invalid value for {'; '.join(invalid)}.")
-    return " ".join(parts + [_tool_takes(tool)])
+        parts.append(f"{name} got an invalid value for {_listed(invalid, '; ')}.")
+    head = " ".join(parts)
+    return _clip(
+        f"{head} {_clip(_tool_takes(tool.parameters), max(TOOL_ERROR_LIMIT - len(head) - 1, 0))}", TOOL_ERROR_LIMIT
+    )
 
 
 def _argument_model_name(tool: Any) -> str | None:
@@ -1567,7 +1596,7 @@ def surface_tool_failure_reasons(mcp: Any) -> None:
         tool = _registered_tool(mcp, name)
         checked = tool is not None and _schema_is_closed(tool)
         if checked and isinstance(arguments, Mapping):
-            refusal = _unknown_arguments_message(tool, arguments)
+            refusal = unknown_arguments_message(name, tool.parameters, arguments)
             if refusal:
                 raise ToolError(refusal)
         try:

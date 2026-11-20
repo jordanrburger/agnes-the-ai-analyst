@@ -1,6 +1,7 @@
 ### Fixed
 - **An agent that calls an Agnes MCP tool wrongly is told how to call it.** An
-  argument the tool does not take is refused instead of silently dropped, and
+  argument the tool does not take is refused instead of silently dropped (on
+  Agnes tools and on tools of connected sources whose schema is closed), and
   the error lists the arguments the tool takes, marks the required ones and
   suggests the likely intended name (`tool_docs does not take: tool. It takes
   tool_name (required). Did you mean tool_name instead of tool?`). A missing or

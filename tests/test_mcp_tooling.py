@@ -1065,6 +1065,13 @@ class TestSurfaceToolFailureReasons:
         is_error, text = self._failure_text(self._wrapped_server(), tool, arguments)
         assert (is_error, text) == (True, expected)
 
+    def test_an_oversized_wrong_call_gets_a_bounded_refusal(self):
+        arguments = {"k" * 100_001: 1, **{f"extra{i}": 1 for i in range(7)}}
+        is_error, text = self._failure_text(self._wrapped_server(), "lookup", arguments)
+        assert is_error is True
+        assert text.startswith(f"lookup does not take: {'k' * 63}…, extra0, extra1, extra2, extra3 and 3 more.")
+        assert len(text) <= 600
+
     @pytest.mark.parametrize(
         ("tool", "arguments", "expected"),
         [

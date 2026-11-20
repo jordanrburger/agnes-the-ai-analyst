@@ -49,26 +49,33 @@ def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
     assert mutating.annotations.destructive_hint is True
 
 
-def test_arguments_keep_only_schema_properties_and_drop_none():
+def test_an_unadvertised_argument_is_refused_naming_what_the_tool_takes():
     schema = {"type": "object", "properties": {"q": {"type": "string"}, "n": {"type": "integer"}}}
-    assert tg.passthrough_arguments(schema, {"q": "Alice", "n": None, "stray": 1}) == {"q": "Alice"}
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments(schema, {"q": "Alice", "nn": 1}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: nn. It takes q, n. Did you mean n instead of nn?"
 
 
 def test_a_missing_required_argument_is_refused_naming_only_the_field():
     schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
     with pytest.raises(ToolError) as excinfo:
-        tg.passthrough_arguments(schema, {"other": "secret-value"})
+        tg.passthrough_arguments(schema, {"other": "secret-value"}, "lookup")
     assert "q" in str(excinfo.value)
     assert "secret-value" not in str(excinfo.value)
 
 
 def test_a_schema_with_a_non_identifier_property_passes_arguments_through():
     schema = {"type": "object", "properties": {"weird-key": {"type": "string"}}}
-    assert tg.passthrough_arguments(schema, {"weird-key": "v", "x": None}) == {"weird-key": "v", "x": None}
+    assert tg.passthrough_arguments(schema, {"weird-key": "v", "x": None}, "lookup") == {"weird-key": "v", "x": None}
 
 
-def test_an_empty_schema_drops_every_argument():
-    assert tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}) == {}
+def test_an_empty_schema_refuses_any_argument_and_an_open_one_does_not():
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: a. It takes no arguments."
+    assert tg.passthrough_arguments(None, {"a": 1}, "lookup") == {}
+    open_schema = {"type": "object", "properties": {"q": {}}, "additionalProperties": True}
+    assert tg.passthrough_arguments(open_schema, {"q": "x", "a": 1}, "lookup") == {"q": "x"}
 
 
 def _capture_call_tool_async(monkeypatch):

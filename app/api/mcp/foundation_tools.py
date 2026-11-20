@@ -45,6 +45,7 @@ from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
+    TOOL_ERROR_LIMIT,
     compact_aggregate_result,
     compact_graph_result,
     compact_listing,
@@ -263,7 +264,7 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-_ERROR_BODY_LIMIT = 600
+_ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
 
 
 def _message_error(detail: dict, message: str) -> str:
