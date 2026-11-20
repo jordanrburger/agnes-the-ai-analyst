@@ -568,7 +568,7 @@ def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) ->
     return set(GRAPH_TOOL_NAMES)
 
 
-def current_admin_hidden_tool_names() -> set[str]:
+def current_admin_hidden_tool_names(mcp_instance: Optional[MCPServer] = None) -> set[str]:
     try:
         from app.api.mcp_streamable import _admin_gate_closed, _admin_reads_only, _current_caller_id
 
@@ -576,7 +576,10 @@ def current_admin_hidden_tool_names() -> set[str]:
             return _admin_hidden_tool_names(None)
         caller_user_id = _current_caller_id()
         if caller_user_id and _admin_gate_reads_only(_admin_reads_only):
-            return _lifted_admin_hidden_tool_names(caller_user_id)
+            writes = (
+                _admin_write_tool_names(mcp_instance) if mcp_instance is not None else _admin_hidden_tool_names(None)
+            )
+            return _lifted_admin_hidden_tool_names(caller_user_id) | writes
         if caller_user_id:
             return _admin_hidden_tool_names(caller_user_id)
     except Exception:

@@ -859,7 +859,7 @@ def test_the_opening_needs_a_read_a_chat_identity_token_and_the_switch(monkeypat
 def test_switch_on_an_admins_own_chat_lists_and_runs_admin_read_tools_but_no_admin_write_tool(
     live_foundation_stack, chat_admin_reads_on
 ):
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, TOOL_DOCS
 
     with live_foundation_stack["client"] as client:
         headers = _ticket(_native_session("admin@test.com"), "foundation_mcp")
@@ -872,3 +872,12 @@ def test_switch_on_an_admins_own_chat_lists_and_runs_admin_read_tools_but_no_adm
             _rpc(client, headers, "tools/call", {"name": "admin_config_surface", "arguments": {}}, rpc_id=2),
         )
         assert called["result"].get("isError") is not True
+        write = sorted((set(ADMIN_TOOL_NAMES) & set(TOOL_DOCS)) - read_only - {t["name"] for t in tools})[0]
+        docs = {
+            name: _rpc_result(
+                _rpc(client, headers, "tools/call", {"name": "tool_docs", "arguments": {"tool_name": name}}, rpc_id=3)
+            )["result"].get("isError")
+            is True
+            for name in ("admin_config_surface", write)
+        }
+        assert docs == {"admin_config_surface": False, write: True}
