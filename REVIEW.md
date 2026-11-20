@@ -158,9 +158,9 @@ exists, when it is written into the `instance.yaml` overlay only while that
 file does not exist yet, adds no `.env` line, and its key is listed as
 `first-boot-seed` in
 [`docs/CONFIGURATION.md` → "Config ownership map"](docs/CONFIGURATION.md#config-ownership-map).
-Such an input gives a new instance its day-1 value and nothing else:
-`/admin/server-config` owns the setting from then on, and no later apply can
-re-assert it. An input that is written on every boot, or that introduces a
+Such an input gives a new instance its day-1 value and nothing else: no later
+apply can re-assert it, and the setting is changed afterwards the way it
+always was. An input that is written on every boot, or that introduces a
 setting, is still flagged.
 
 ## 4. Paved paths
