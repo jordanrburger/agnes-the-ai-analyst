@@ -65,6 +65,24 @@ def _lock_grant(conn: sa.Connection, client_id: str, subject: str) -> None:
     )
 
 
+def _end_grant(conn: sa.Connection, client_id: str, subject: str, now: datetime) -> None:
+    for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
+        conn.execute(
+            sa.text(
+                f"UPDATE {quote_ident(table)} SET revoked_at = :now "
+                "WHERE client_id = :c AND subject = :s AND revoked_at IS NULL"
+            ),
+            {"now": now, "c": client_id, "s": subject},
+        )
+    conn.execute(
+        sa.text(
+            "UPDATE oauth_refresh_tokens SET rotated_at = NULL "
+            "WHERE client_id = :c AND subject = :s AND rotated_at IS NOT NULL"
+        ),
+        {"c": client_id, "s": subject},
+    )
+
+
 class OAuthClientsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -299,7 +317,10 @@ class OAuthClientsPgRepository:
         with self._engine.begin() as conn:
             _lock_grant(conn, client_id, subject)
             claimed = conn.execute(
-                sa.text("UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE token = :t AND revoked_at IS NULL"),
+                sa.text(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = :now, rotated_at = :now "
+                    "WHERE token = :t AND revoked_at IS NULL"
+                ),
                 {"now": datetime.now(timezone.utc), "t": _hash(old_token)},
             ).rowcount
             if claimed != 1:
@@ -311,6 +332,42 @@ class OAuthClientsPgRepository:
                 conn, "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
             )
         return True
+
+    def claim_refresh_token_reuse(
+        self, token: str, client_id: str, grace_seconds: int, end_grant: bool
+    ) -> Optional[dict[str, Any]]:
+        token_hash = _hash(token)
+        with self._engine.begin() as conn:
+            subject = conn.execute(
+                sa.text(
+                    "SELECT subject FROM oauth_refresh_tokens "
+                    "WHERE token = :t AND client_id = :c AND subject IS NOT NULL AND rotated_at IS NOT NULL"
+                ),
+                {"t": token_hash, "c": client_id},
+            ).scalar()
+            if subject is None:
+                return None
+            _lock_grant(conn, client_id, subject)
+            rotated_at = conn.execute(
+                sa.text(
+                    "SELECT rotated_at FROM oauth_refresh_tokens "
+                    "WHERE token = :t AND client_id = :c AND subject = :s AND rotated_at IS NOT NULL FOR UPDATE"
+                ),
+                {"t": token_hash, "c": client_id, "s": subject},
+            ).scalar()
+            if rotated_at is None:
+                return None
+            now = datetime.now(timezone.utc)
+            seconds_since_rotation = int((now - rotated_at).total_seconds())
+            if seconds_since_rotation <= grace_seconds:
+                return None
+            conn.execute(
+                sa.text("UPDATE oauth_refresh_tokens SET rotated_at = NULL WHERE token = :t"),
+                {"t": token_hash},
+            )
+            if end_grant:
+                _end_grant(conn, client_id, subject, now)
+        return {"subject": subject, "seconds_since_rotation": seconds_since_rotation}
 
     def save_token_pair(
         self,
@@ -333,14 +390,6 @@ class OAuthClientsPgRepository:
             )
 
     def revoke_client_grant(self, client_id: str, subject: str) -> None:
-        now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             _lock_grant(conn, client_id, subject)
-            for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
-                conn.execute(
-                    sa.text(
-                        f"UPDATE {quote_ident(table)} SET revoked_at = :now "
-                        "WHERE client_id = :c AND subject = :s AND revoked_at IS NULL"
-                    ),
-                    {"now": now, "c": client_id, "s": subject},
-                )
+            _end_grant(conn, client_id, subject, datetime.now(timezone.utc))

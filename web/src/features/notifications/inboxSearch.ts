@@ -4,6 +4,7 @@ export interface InboxSearch {
   tab?: InboxTab
   item?: string
   type?: string
+  find?: string
   from?: 'admin'
 }
 
@@ -16,6 +17,8 @@ export function validateInboxSearch(raw: Record<string, unknown>): InboxSearch {
     search.item = raw.item
   if (typeof raw.type === 'string' && raw.type.length > 0 && raw.type.length <= MAX_TYPE)
     search.type = raw.type
+  if (typeof raw.find === 'string' && raw.find.length > 0 && raw.find.length <= 200)
+    search.find = raw.find
   if (raw.from === 'admin') search.from = 'admin'
   return search
 }

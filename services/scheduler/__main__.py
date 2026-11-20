@@ -582,6 +582,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -766,6 +779,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
         return None
     return "every 1h"
+
+
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
 
 
 def _issue_connector_maintenance_schedule() -> "str | None":
@@ -1259,6 +1284,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1375,6 +1401,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -1953,6 +1983,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
+            )
+        )
+
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
         jobs.append(
@@ -2191,6 +2234,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 

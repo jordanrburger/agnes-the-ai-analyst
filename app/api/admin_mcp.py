@@ -169,6 +169,13 @@ def _validate_auth_method(v: str | None) -> str | None:
 _validate_oauth_scope_coupling = validate_oauth_scope_coupling
 
 
+class MCPCatalogEndpointParam(BaseModel):
+    key: str
+    label: str
+    placeholder: str
+    help: str
+
+
 class MCPCatalogEntryResponse(BaseModel):
     """One catalog entry (``src/mcp_catalog_data.json``) merged with live
     connection state — the shape ``GET /mcp-catalog`` returns per entry."""
@@ -178,6 +185,7 @@ class MCPCatalogEntryResponse(BaseModel):
     description: str
     category: str
     endpoint: str
+    endpoint_params: list[MCPCatalogEndpointParam] = []
     transport: str
     auth_type: str
     docs_url: str
@@ -1431,21 +1439,15 @@ async def list_mcp_catalog(
     from src import mcp_catalog
 
     sources = mcp_sources_repo().list_all()
-    by_normalized_url: dict[str, dict[str, Any]] = {}
-    for s in sources:
-        if s.get("transport") == "stdio":
-            continue
-        norm = mcp_catalog.normalize_endpoint(s.get("url"))
-        if norm and norm not in by_normalized_url:
-            by_normalized_url[norm] = s
+    http_sources = [s for s in sources if s.get("transport") != "stdio"]
 
     entries = []
     for entry in mcp_catalog.load_catalog():
-        norm = mcp_catalog.normalize_endpoint(entry["endpoint"])
-        matched = by_normalized_url.get(norm)
+        matched = next((s for s in http_sources if mcp_catalog.endpoint_matches(entry, s.get("url"))), None)
         entries.append(
             {
                 **entry,
+                "endpoint_params": entry.get("endpoint_params") or [],
                 "has_icon": (_CATALOG_ICON_DIR / f"{entry['slug']}.svg").is_file(),
                 "connected": matched is not None,
                 "connected_source_id": matched["id"] if matched else None,

@@ -489,7 +489,7 @@ function ViewTabsBody({
             <span key={view.id} className="tab-strip__item">
               {view.saved && <Layers size={14} />}
               <ViewLabel view={view} />
-              {view.saved && <span className="tw:inline-block" style={{ width: 24 }} />}
+              {view.saved && <span className="tw:inline-block tw:w-6" />}
             </span>
           ))}
         </div>

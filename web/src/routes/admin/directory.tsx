@@ -276,12 +276,12 @@ function AdminDirectoryRoute() {
                       <CorrectionsPanel client={client} query={corrections} />
                     </CorrectionReports>
                   )}
-                  <PersonLookupSection api={api} />
-                  <DifferencesSection api={api} />
+                  {peopleOn && <PersonLookupSection api={api} />}
+                  <DifferencesSection api={api} peopleOn={peopleOn} />
                   {peopleOn && <OnlyInProviderSection />}
                   {peopleOn && <ProviderNoticesSection />}
-                  <UnmatchedSection shown={identityLists} />
-                  <DepartedSection api={api} shown={identityLists} />
+                  <UnmatchedSection shown={peopleOn && identityLists} />
+                  <DepartedSection api={api} shown={peopleOn && identityLists} />
                 </div>
               ),
             },

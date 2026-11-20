@@ -1396,8 +1396,13 @@ def _email_checks(
         from src.workflows import reply_mailbox as routing
 
         if si.REPLIES_CONTRACT not in used:
-            problem = routing.routing_problem()
-            if problem:
+            if not routing.reply_address_template():
+                run.ok(
+                    "replies_not_received",
+                    "no reply address is set, so emails go out without one: replies reach only the sender and "
+                    "Agnes does not receive them",
+                )
+            elif problem := routing.routing_problem():
                 run.red("replies_template_invalid", problem)
             else:
                 run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
@@ -1419,13 +1424,17 @@ def _email_checks(
         live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
         row = si.live_sender_row(live, req)
         recipients = ", ".join(req.recipients)
+        replies = (
+            f"replies are received and processed by Agnes at {req.reply_domain}"
+            if req.reply_domain
+            else "replies are not received by Agnes"
+        )
         if row is None:
             run.red(
                 "sender_consent_missing",
                 f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
-                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
-                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
-                f"{req.disclosure_digest} of the data that can reach the email",
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that {replies} "
+                f"and the digest {req.disclosure_digest} of the data that can reach the email",
                 subject=email,
                 person=email,
             )

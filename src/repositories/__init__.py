@@ -350,6 +350,9 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_reader_drafts_repo",
+    "artifact_response_receipts_repo",
+    "artifact_thumbs_repo",
     "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
@@ -403,6 +406,7 @@ __all__ = [
     "agent_execution_profiles_repo",
     "computers_repo",
     "render_jobs_repo",
+    "artifact_previews_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -427,6 +431,7 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_classification_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
     "voice_outbound_calls_repo",
@@ -1455,6 +1460,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
+    "artifact_reader_drafts": {
+        PG: ("src.repositories.artifact_reader_drafts_pg", "ArtifactReaderDraftsPgRepository"),
+    },
+    "artifact_response_receipts": {
+        PG: ("src.repositories.artifact_response_receipts_pg", "ArtifactResponseReceiptsPgRepository"),
+    },
+    "artifact_thumbs": {
+        PG: ("src.repositories.artifact_thumbs_pg", "ArtifactThumbsPgRepository"),
+    },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
@@ -1540,6 +1554,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
+    "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1595,6 +1610,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
+    },
+    "session_classification": {
+        PG: ("src.repositories.session_classification_pg", "SessionClassificationPgRepository"),
     },
     "session_topic_findings": {
         PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
@@ -2678,6 +2696,18 @@ def artifact_sheet_drafts_repo() -> Any:
     return _build("artifact_sheet_drafts")
 
 
+def artifact_reader_drafts_repo() -> Any:
+    return _build("artifact_reader_drafts")
+
+
+def artifact_response_receipts_repo() -> Any:
+    return _build("artifact_response_receipts")
+
+
+def artifact_thumbs_repo() -> Any:
+    return _build("artifact_thumbs")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2885,6 +2915,10 @@ def render_jobs_repo() -> Any:
     return _build("render_jobs")
 
 
+def artifact_previews_repo() -> Any:
+    return _build("artifact_previews")
+
+
 def computer_logins_repo() -> Any:
     return _build("computer_logins")
 
@@ -2957,6 +2991,10 @@ def session_taxonomy_repo() -> Any:
 
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
+
+
+def session_classification_repo() -> Any:
+    return _build("session_classification")
 
 
 def session_topic_findings_repo() -> Any:

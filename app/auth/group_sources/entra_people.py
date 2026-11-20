@@ -174,25 +174,25 @@ def list_users(
                 raise ListingError("bad_response") from None
             full = True
             users, new_link = _read_all(client, None, deadline, sleep)
-    except retry.OutOfTime as exc:
-        if isinstance(exc.cause, GraphUnavailable):
-            raise _listing_error(exc.cause) from exc
-        raise
     except GraphUnavailable as exc:
         raise _listing_error(exc) from exc
     next_state = {"delta": new_link, "full_at": now.isoformat() if full else full_at, "at": now.isoformat()}
     return Listing(users=users, full=full, cursor=json.dumps(next_state))
 
 
-def read_person(email: str) -> ListedUser | ProfileGone:
+def read_person(email: str, external_id: str | None = None) -> ListedUser | ProfileGone:
     client = _client()
     try:
-        hits = client.find_by_login(email)
-        if not hits:
-            return ProfileGone()
-        if len(hits) > 1:
-            raise ListingError("ambiguous_login")
-        item = client.get_listing_record(hits[0].id)
+        if external_id:
+            object_id = external_id
+        else:
+            hits = client.find_by_login(email)
+            if not hits:
+                return ProfileGone()
+            if len(hits) > 1:
+                raise ListingError("ambiguous_login")
+            object_id = hits[0].id
+        item = client.get_listing_record(object_id)
     except GraphNotFound:
         return ProfileGone()
     except GraphUnavailable as exc:

@@ -12,6 +12,7 @@ export interface ConfirmActionProps {
   busyLabel?: string
   busy: boolean
   confirmDisabled?: boolean
+  confirmDisabledReason?: string
   tone?: 'danger' | 'primary'
   onCancel: () => void
   onConfirm: () => void
@@ -30,6 +31,7 @@ export function ConfirmAction({
   busyLabel,
   busy,
   confirmDisabled = false,
+  confirmDisabledReason,
   tone = 'danger',
   onCancel,
   onConfirm,
@@ -53,6 +55,7 @@ export function ConfirmAction({
             type="button"
             variant={tone === 'danger' ? 'danger' : 'primary'}
             disabled={busy || confirmDisabled}
+            disabledReason={!busy && confirmDisabled ? confirmDisabledReason : undefined}
             onClick={onConfirm}
           >
             {busy && busyLabel ? busyLabel : confirmLabel}

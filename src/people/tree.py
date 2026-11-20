@@ -10,7 +10,7 @@ from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.directory.units import placed_unit, unit_branches
 from src.people import snapshot
-from src.people.search import _in_scope, _visible_agents, accounts_preferring_active, agent_status
+from src.people.search import _in_scope, _starts_with, _visible_agents, accounts_preferring_active, agent_status
 from src.people.status import DEACTIVATED, NOT_REPORTED, not_reported_by_email, status_fields
 from src.people.text import fold
 from src.repositories import directory_repo, users_repo
@@ -366,7 +366,7 @@ def _operations(graph: _Graph) -> set[str]:
     for user_id, count in received.items():
         info = infos.get(user_id)
         email = normalize_email((info or {}).get("email"))
-        if info and info.get("active") and email and PERSON + email in graph.ids:
+        if info and email and PERSON + email in graph.ids:
             graph.operations[PERSON + email] = graph.operations.get(PERSON + email, 0) + count
     return set(graph.operations)
 
@@ -429,7 +429,7 @@ def _highlight(
     else:
         matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
     if unit:
-        matches = {nid for nid in matches if _in_scope(placed[nid], [unit])}
+        matches = {nid for nid in matches if _starts_with(placed[nid]["_path"], unit)}
         reasons = {nid: why for nid, why in reasons.items() if nid in matches}
         graph.operations = {nid: n for nid, n in graph.operations.items() if nid in matches}
     return matches, reasons
@@ -453,17 +453,16 @@ def _count_below(graph: _Graph, starts: list[str], matches: set[str]) -> dict[st
     return below
 
 
-def _in_tree_order(graph: _Graph, starts: list[str], matches: set[str], *, drawn: bool) -> list[str]:
-    if drawn:
-        graph.ensure(_walk(graph, starts))
+def _in_tree_order(graph: _Graph, starts: list[str], matches: set[str], below: dict[str, int]) -> list[str]:
     ordered: list[str] = []
     stack = list(reversed(starts))
     while stack:
         nid = stack.pop()
         if nid in matches:
             ordered.append(nid)
-        kids = graph.children[nid]
-        stack.extend(reversed(_sorted(graph, kids) if drawn else kids))
+        kids = [kid for kid in graph.children[nid] if kid in matches or below.get(kid, 0) > 0]
+        graph.ensure(kids)
+        stack.extend(reversed(_sorted(graph, kids)))
     return ordered
 
 
@@ -574,8 +573,7 @@ def reporting_lines(
         expand(focus_id, 1)
     revealed = 0
     if reveal and matches:
-        drawn = highlight_total > REVEAL_PAGE
-        for match in _in_tree_order(graph, scope, matches, drawn=drawn)[reveal_offset : reveal_offset + REVEAL_PAGE]:
+        for match in _in_tree_order(graph, scope, matches, below)[reveal_offset : reveal_offset + REVEAL_PAGE]:
             chain = _chain(graph, match)
             if root_id:
                 chain = chain[chain.index(root_id) :]

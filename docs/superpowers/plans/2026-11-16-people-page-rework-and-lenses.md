@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Everything sits under the existing `people` rollout switch; no new switch, no migration.
-- No comments in code (rule 2); one `changelog.d/` fragment; user docs, GLOSSARY "Needs fixing" and D83 in the same PR.
+- No comments in code (rule 2); one `changelog.d/` fragment; user docs, GLOSSARY "Needs fixing" and D84 in the same PR.
 - Lens names on the wire: `my_unit`, `leads`, `agents`, `needs_fixing`. UI words: Everyone, My unit, Leads, Agents, Needs fixing. Tabs: Org chart, List.
 - `REVEAL_PAGE = 200`. Unit paths use ` / ` between levels, exactly as `GET /api/directory/people?unit=`.
 - `needs_fixing` is allowed only when `app.auth.access.is_admin_session(user)` is true (admin rights active), not `sees_private_agents`.
@@ -172,7 +172,7 @@
 ### Task 7: Docs, glossary, decision, changelog
 
 **Files:**
-- Modify: `app/user_docs/people.md`, `docs/people.md` (if it describes the page), `GLOSSARY.md` ("Needs fixing"), `.claude/rules/frontend-decisions.md` (D83, superseding D79's tabs and D82's focus view), `web/src/patterns/views-tabs-guard.test.ts` (People entry points at D83)
+- Modify: `app/user_docs/people.md`, `docs/people.md` (if it describes the page), `GLOSSARY.md` ("Needs fixing"), `.claude/rules/frontend-decisions.md` (D84, superseding D79's tabs and D83's focus view), `web/src/patterns/views-tabs-guard.test.ts` (People entry points at D84)
 - Create: `changelog.d/teag-1705-people-page-rework.md`
 
 - [ ] **Step 1:** Rewrite the People user doc for two tabs, the views, Unit, lenses with Show where, the person panel and export; keep the "never changes who may reach what" sentence.

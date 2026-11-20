@@ -37,7 +37,6 @@ from typing import Any
 import duckdb
 
 from src.duckdb_sql_lexer import duckdb_lex
-from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
@@ -510,7 +509,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
+            "Own rows only — a reporter sees the issues they filed and the issues they take part "
             "in as a participant (except the restricted ones below); an admin sees all from the browser or "
             "`agnes init --as-admin`, "
             "except the issues session analysis filed with conversation links (source_surface session_analysis) and "
@@ -1406,7 +1405,7 @@ def build_filter_clause(
         own = f"({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
     else:
         own = f"{table.filter_column} = '{safe}'"
-    if table.participant_rows is not None and participants_on():
+    if table.participant_rows is not None:
         own = f"({own} OR {table.participant_rows.replace(_PARTICIPANT, safe)})"
     if shared:
         return _shared_filter_clause(table, own)

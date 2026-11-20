@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def google_identity() -> tuple[str | None, str | None]:
     from app.auth.group_sources import google_config
 
-    key = google_config.service_account_key()
+    key = google_config.service_account_key() if google_config.load().managed else None
     if key:
         return str(key["client_email"]), (str(key["client_id"]) if key.get("client_id") else None)
     return google_config.load().sa_email or None, None

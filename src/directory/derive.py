@@ -194,7 +194,7 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
                 "held_empty": frozenset(r[4] or ()),
             }
         )
-    for r in (
+    for sync_row in (
         conn.execute(
             sa.text(
                 "SELECT r.person_id, r.source, r.unit, r.unit_path, r.manager_email, r.title, r.name, "
@@ -207,9 +207,9 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         .mappings()
         .all()
     ):
-        held = row_of(r)
-        held["source_rank"] = r["source_rank"]
-        held["held_empty"] = frozenset(r["source_held_empty"] or ())
+        held = row_of(sync_row)
+        held["source_rank"] = sync_row["source_rank"]
+        held["held_empty"] = frozenset(sync_row["source_held_empty"] or ())
         found[held["person_id"]].syncs.append(held)
     for contribution in found.values():
         contribution.syncs.sort(key=sync_precedence)

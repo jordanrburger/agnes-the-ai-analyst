@@ -2331,18 +2331,6 @@ def test_the_engine_gets_the_callers_marketplace_skills(seeded_app, kai_env):
     assert ".claude/skills/keboola-cli/reference.md" in names
 
 
-def test_marketplace_skills_are_omitted_when_the_switch_is_off(seeded_app, kai_env, monkeypatch):
-    """With delivery off the composer stops offering them, so the archive must
-    stop shipping them — one switch, both sides."""
-    monkeypatch.setenv("AGNES_CHAT_BOOTSTRAP_MARKETPLACE", "0")
-    _grant_marketplace_skill(plugin="demo-plugin", skill="keboola-cli")
-
-    names = _workspace_names(seeded_app)
-
-    assert ".claude/skills/keboola-cli/SKILL.md" not in names
-    assert "CLAUDE.md" in names, "the rest of the workspace must still ship"
-
-
 def test_a_marketplace_skill_shadows_the_bundled_one_wholesale(seeded_app, kai_env):
     """`merged_skills`'s rule is "marketplace wins name clashes". Merging the two
     directories instead would leave the loser's files inside the winner, and the

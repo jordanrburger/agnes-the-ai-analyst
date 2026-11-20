@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0602_directory_main_source"
-_THIS = "0603_directory_person_read_error"
+_PREV = "0617_directory_main_source"
+_THIS = "0618_directory_person_read_error"
 _COLUMNS = {"person_error", "person_error_detail", "person_error_at"}
 
 

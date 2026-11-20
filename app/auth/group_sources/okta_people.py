@@ -125,10 +125,6 @@ def list_users(
     search = "lastUpdated gt " + json.dumps(EPOCH if due_full else since)
     try:
         users = _read_all(client, search, deadline, sleep)
-    except retry.OutOfTime as exc:
-        if isinstance(exc.cause, OktaUnavailable):
-            return _refused_listing(cfg, signing_key, exc.cause)
-        raise
     except OktaUnavailable as exc:
         return _refused_listing(cfg, signing_key, exc)
     next_state = {
@@ -139,15 +135,19 @@ def list_users(
     return Listing(users=users, full=due_full, cursor=json.dumps(next_state))
 
 
-def read_person(email: str) -> ListedUser | ProfileGone:
+def read_person(email: str, external_id: str | None = None) -> ListedUser | ProfileGone:
     client = _client()
     try:
-        hits = client.find_by_login(email)
-        if not hits:
-            return ProfileGone()
-        if len(hits) > 1:
-            raise ListingError("ambiguous_login")
-        raw = client.get_raw_user(hits[0].id)
+        if external_id:
+            user_id = external_id
+        else:
+            hits = client.find_by_login(email)
+            if not hits:
+                return ProfileGone()
+            if len(hits) > 1:
+                raise ListingError("ambiguous_login")
+            user_id = hits[0].id
+        raw = client.get_raw_user(user_id)
     except OktaNotFound:
         return ProfileGone()
     except OktaUnavailable as exc:

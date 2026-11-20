@@ -70,3 +70,18 @@ def test_refusals_name_the_reason_and_a_hidden_person_is_never_returned(tmp_path
     _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
     hidden = _resolve(client, analyst, "manager:analyst@test.com")
     assert (hidden.status_code, hidden.json()["detail"]["error"]) == (404, "role_unresolved")
+
+
+def test_the_manager_of_a_hidden_person_is_not_revealed(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+    _seed_directory(client, admin_token)
+    analyst = create_access_token("analyst1", "analyst@test.com")
+    assert _resolve(client, analyst, "manager:petra@test.com").status_code == 200
+
+    group = user_groups_repo().create("Guests", "guests", created_by="test")
+    user_group_members_repo().add_member("petra1", group["id"], source="admin")
+    _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+    hidden = _resolve(client, analyst, "manager:petra@test.com")
+    assert (hidden.status_code, hidden.json()["detail"]["error"]) == (404, "role_unresolved")

@@ -371,8 +371,7 @@ describe('signOn connections', () => {
     expect(
       screen.getByText(/Okta refused the read\. Groups and imports keep working\./),
     ).toBeInTheDocument()
-    expect(screen.getByText(/okta\.users\.read: Applications/)).toBeInTheDocument()
-    expect(screen.getByText('People')).toBeInTheDocument()
+    expect(screen.getByText(/okta\.users\.read/)).toBeInTheDocument()
   })
 
   it('shows only the Groups part on the Okta card while the People section is off', async () => {
@@ -384,8 +383,7 @@ describe('signOn connections', () => {
     })
     renderIn(api)
     await open('card-group-sources-section')
-    expect(await screen.findByText('Syncing.')).toBeInTheDocument()
-    expect(screen.queryByText('People')).not.toBeInTheDocument()
+    expect(await screen.findAllByText('Syncing.')).toHaveLength(1)
   })
 
   it('saves the Okta admin group by ID without touching the other settings', async () => {

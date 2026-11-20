@@ -5,6 +5,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
+  coverageWords,
   lineCounts,
   linesMissing,
   linesName,
@@ -12,6 +13,7 @@ import {
   personHref,
   personName,
   personStatusLabel,
+  questionsWord,
   type PersonRef,
   type LinesNode,
   type LinesTree,
@@ -56,30 +58,9 @@ export function fixWords(node: LinesNode): string | undefined {
   return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
 }
 
-const COVERAGE_WORDS: Record<string, string> = {
-  agent_no_backup: 'No backup for this agent',
-  owner_deactivated: 'Its owner is no longer active',
-  no_backup: 'Responsibilities without a backup',
-}
-
-export function coverageWords(node: LinesNode): string | undefined {
-  const reason = node.coverage_reason
-  if (!reason) return undefined
-  if (reason === 'only_holder')
-    return node.coverage_detail
-      ? `Only person holding ${node.coverage_detail}`
-      : 'Only person holding a topic'
-  return COVERAGE_WORDS[reason]
-}
-
 export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
   if (!count || count < 1) return undefined
   return count >= 10 ? 3 : count >= 3 ? 2 : 1
-}
-
-export function questionsWord(node: LinesNode): string | undefined {
-  const count = node.operations_count
-  return count ? `${pluralize(count, 'question', 'questions')} this week` : undefined
 }
 
 export function accountable(node: LinesNode): PersonRef | null {

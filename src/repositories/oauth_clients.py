@@ -264,6 +264,11 @@ class OAuthClientsRepository:
             self.conn.execute("COMMIT")
         return True
 
+    def claim_refresh_token_reuse(
+        self, token: str, client_id: str, grace_seconds: int, end_grant: bool
+    ) -> Optional[dict[str, Any]]:
+        return None
+
     def save_token_pair(
         self,
         client_id: str,

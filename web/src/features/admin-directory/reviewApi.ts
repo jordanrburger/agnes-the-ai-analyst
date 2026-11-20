@@ -27,9 +27,6 @@ const PAGE = 200
 
 const personPath = (person: string) => `${BASE}/people/${encodeURIComponent(person)}`
 
-export const differences = (): Promise<DirectoryDifferences> =>
-  call('GET', `${BASE}/differences?limit=${PAGE}`)
-
 export const releaseEdit = (person: string, field: string): Promise<unknown> =>
   call('DELETE', `${personPath(person)}/edits/${encodeURIComponent(field)}`)
 
@@ -75,6 +72,9 @@ export async function unmatched(): Promise<UnmatchedRecord[] | null> {
     throw error
   }
 }
+
+export const differences = (): Promise<DirectoryDifference[]> =>
+  everyPage<DirectoryDifferences>(`${BASE}/differences`) as Promise<DirectoryDifference[]>
 
 export const departed = (): Promise<DepartedPerson[]> =>
   everyPage<DirectoryDeparted>(`${BASE}/departed`) as Promise<DepartedPerson[]>

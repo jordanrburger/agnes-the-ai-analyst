@@ -11,7 +11,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "vertex_request_labels"
 HEADER = "X-Vertex-AI-Labels"
 OBSERVABILITY_HEADER_PREFIX = "x-goog-agent-platform-observability-label-"
 INSTANCE_LABEL = "agnes_instance"
@@ -186,6 +185,14 @@ def prefetch_gcp_project() -> None:
         _gcp_project = (None, None)
 
 
+def prefetch_gcp_project_if_vertex() -> None:
+    from app.instance_config import get_value
+
+    providers = (get_value("ai", "provider", default=""), get_value("chat", "llm", "provider", default=""))
+    if any(str(provider or "").strip().lower() == "vertex" for provider in providers):
+        prefetch_gcp_project()
+
+
 def gcp_project() -> tuple[str | None, str | None]:
     project = _gcp_project
     if project is None:
@@ -197,10 +204,6 @@ def gcp_project() -> tuple[str | None, str | None]:
 def request_labels(workload: str | None = None) -> dict[str, str]:
     try:
         from app.instance_config import get_value
-        from app.switches import switch_value
-
-        if not switch_value(SWITCH):
-            return {}
         from src.observability.llm_context import current_llm_context
 
         extra = get_value("ai", "vertex", "request_labels", default={})
@@ -219,25 +222,20 @@ def request_labels(workload: str | None = None) -> dict[str, str]:
 
 
 def label_headers(workload: str | None = None) -> dict[str, str]:
-    return encode_headers(request_labels(workload))
-
-
-def labels_enabled() -> bool:
     try:
-        from app.switches import switch_value
-
-        return bool(switch_value(SWITCH))
+        return encode_headers(request_labels(workload))
     except Exception:
-        logger.warning("vertex request labels switch could not be read; treated as off", exc_info=True)
-        return False
+        logger.warning("vertex request labels could not be encoded; the call goes out unlabelled", exc_info=True)
+        return {}
 
 
 def label_request(request: Any) -> None:
-    if not labels_enabled():
-        return
-    for name in [name for name in request.headers if is_label_header(name)]:
-        del request.headers[name]
-    request.headers.update(label_headers())
+    try:
+        for name in [name for name in request.headers if is_label_header(name)]:
+            del request.headers[name]
+        request.headers.update(label_headers())
+    except Exception:
+        logger.warning("vertex request labels could not be attached; the call goes out as it is", exc_info=True)
 
 
 async def label_request_async(request: Any) -> None:
@@ -245,7 +243,11 @@ async def label_request_async(request: Any) -> None:
 
 
 def labelled_google_settings(model_settings: Any) -> Any:
-    labels = request_labels()
-    if not labels:
+    try:
+        labels = request_labels()
+        if not labels:
+            return model_settings
+        return {**(model_settings or {}), "google_labels": labels}
+    except Exception:
+        logger.warning("vertex request labels could not be attached; the call goes out as it is", exc_info=True)
         return model_settings
-    return {**(model_settings or {}), "google_labels": labels}

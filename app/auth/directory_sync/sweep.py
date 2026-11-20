@@ -78,6 +78,15 @@ def sweep_provider(
 
     source = source_for(provider)
     repo = directory_repo()
+    with repo.sweep_lock(source) as acquired:
+        if not acquired:
+            busy = _tally(provider, skipped=True)
+            busy["message"] = "A sweep of this provider is already running."
+            return busy
+        return _sweep_locked(provider, source, repo, force_full=force_full, budget_seconds=budget_seconds)
+
+
+def _sweep_locked(provider: str, source: str, repo: Any, *, force_full: bool, budget_seconds: float) -> dict[str, Any]:
     settings = source_settings(provider)
     tally = _tally(provider, skipped=False)
     if settings.base_url_invalid:
@@ -157,6 +166,7 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
     from app.auth.directory_sync.resync import provider_configured
     from src.repositories import directory_repo
 
+    directory_repo().expire_departures()
     if not directory_sync_enabled():
         return {"skipped": "directory_sync_off"}
     now = datetime.now(UTC)
@@ -196,7 +206,7 @@ def read_one(provider: str, email: str) -> dict[str, Any]:
     tally = _tally(provider, skipped=False)
     tally["read"] = 1
     try:
-        found = _module(provider).read_person(email)
+        found = _module(provider).read_person(email, directory_repo().sync_external_id(source_for(provider), email))
     except ListingError as error:
         permission.note_person_read_error(provider, error)
         tally.update(

@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
+import { outsideDomainRefusal } from '../admin-users/refusals'
 import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
 import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
 import { groupName } from './model'
@@ -48,6 +49,7 @@ export function GroupMembers({
   const [term, setTerm] = useState('')
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
+  const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
   const editable = canEditMembers(group)
@@ -81,10 +83,15 @@ export function GroupMembers({
     }
   }
 
-  const invite = async (email: string) => {
+  const invite = async (email: string, confirmOutside = false) => {
     setBusy(true)
     try {
-      const response = await client.invite(email)
+      const response = await client.invite(email, confirmOutside)
+      const refusal = confirmOutside ? null : outsideDomainRefusal(response.error)
+      if (refusal) {
+        setOutside({ email, message: refusal })
+        return
+      }
       if (rawDetail(response.error) === 'link_needs_super_admin')
         throw new Error(
           'email is not configured on this server, so only a super admin can invite someone',
@@ -108,17 +115,6 @@ export function GroupMembers({
         return
       }
       await reload()
-      const warning = response.data?.domain_warning
-      if (warning) {
-        toast.error(
-          `${email} is now in ${name}, but: ${warning}${
-            response.data?.invite_email_sent
-              ? ''
-              : ' No email was sent; share the sign-in link from People.'
-          }`,
-        )
-        return
-      }
       toast.success(
         response.response.status === 409
           ? `${email} already had an account and is now in ${name}`
@@ -131,6 +127,7 @@ export function GroupMembers({
     } finally {
       setBusy(false)
       setAdding(null)
+      if (confirmOutside) setOutside(null)
     }
   }
 
@@ -264,6 +261,17 @@ export function GroupMembers({
         busy={busy}
         onCancel={() => setAdding(null)}
         onConfirm={() => adding && void (adding.invite ? invite(adding.email) : add(adding.email))}
+      />
+      <ConfirmAction
+        open={outside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={outside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setOutside(null)}
+        onConfirm={() => outside && void invite(outside.email, true)}
       />
       <ConfirmAction
         open={removing !== null}

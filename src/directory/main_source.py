@@ -203,7 +203,9 @@ def _plan_id(source: str | None, current: str | None, ids: dict[str, list[Any]])
 
 
 def _target_kind(conn: sa.Connection, target: str) -> str:
-    kind = conn.execute(sa.text("SELECT kind FROM org_sources WHERE source = :s"), {"s": target}).scalar()
+    kind = conn.execute(
+        sa.text("SELECT kind FROM org_sources WHERE source = :s AND removed_at IS NULL"), {"s": target}
+    ).scalar()
     if kind is None:
         raise MainSourceError("directory_source_not_found", f"No source named {target!r}.", 404)
     if kind not in MAIN_KINDS:

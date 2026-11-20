@@ -1044,7 +1044,12 @@ class TestCorrectionsAndOrphans:
         bob = create_access_token("bob1", "bob@test.com")
         report = client.post(
             "/api/directory/corrections",
-            json={"about_email": "analyst@test.com", "field": "title", "proposed": "Senior Analyst"},
+            json={
+                "about_email": "analyst@test.com",
+                "field": "title",
+                "proposed": "Senior Analyst",
+                "note": "for admins only",
+            },
             headers=_auth(carol),
         ).json()
         assert report["confirmed_by"] is None
@@ -1072,6 +1077,7 @@ class TestCorrectionsAndOrphans:
         confirmed = client.post(url, headers=_auth(bob))
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["confirmed_by"]["email"] == "bob@test.com"
+        assert confirmed.json()["note"] is None
         again = client.post(url, headers=_auth(bob))
         assert (again.status_code, again.json()["confirmed_at"]) == (200, confirmed.json()["confirmed_at"])
 
@@ -1086,6 +1092,33 @@ class TestCorrectionsAndOrphans:
         assert decided.status_code == 200 and decided.json()["confirmed_by"]["email"] == "bob@test.com"
         late = client.post(url, headers=_auth(bob))
         assert (late.status_code, late.json()["detail"]["error"]) == (409, "directory_correction_decided")
+
+    def test_a_manager_known_by_a_linked_account_with_another_email_can_confirm(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import directory_repo, notifications_inbox_repo, users_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        users = users_repo()
+        users.create(id="lead1", email="lead@test.com", name="Lead")
+        users.create(id="carol1", email="carol@test.com", name="Carol")
+        rows = [{"email": "analyst@test.com", "unit": "Data", "manager_email": "lead@hr.test", "title": "Analyst"}]
+        assert _import(client, admin_token, rows).status_code == 200
+        person_id = directory_repo().ensure_person("lead@hr.test")
+        assert directory_repo().link_account(person_id, "lead1") == "linked"
+        report = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "analyst@test.com", "field": "title", "proposed": "Senior Analyst"},
+            headers=_auth(create_access_token("carol1", "carol@test.com")),
+        ).json()
+        offered = [
+            n for n in notifications_inbox_repo().list_for_user("lead1") if n["kind"] == "directory_correction_confirm"
+        ]
+        assert [n["target_id"] for n in offered] == [report["id"]]
+        confirmed = client.post(
+            f"/api/directory/corrections/{report['id']}/confirm",
+            headers=_auth(create_access_token("lead1", "lead@test.com")),
+        )
+        assert confirmed.status_code == 200, confirmed.text
 
     def test_an_applied_correction_survives_a_reimport_and_reaches_the_reporter(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import directory_repo, notifications_inbox_repo, users_repo
@@ -1678,6 +1711,10 @@ class TestReportingLinesHighlights:
         body, _ = self._lines(client, amb, depth=5, highlight="my_unit")
         counts = client.get("/api/directory/people", headers=_auth(amb)).json()["view_counts"]
         assert body["highlight_total"] == counts["my_unit"]
+        body, nodes = self._lines(client, amb, depth=5, unit="Finance / A / Ops")
+        listed = client.get("/api/directory/people", params={"unit": "Finance / A / Ops"}, headers=_auth(amb)).json()
+        assert "person:amb@test.com" not in {i for i, n in nodes.items() if n["highlight_match"]}
+        assert body["highlight_total"] == listed["view_counts"]["everyone"]
 
         agents_repo().create(id="ag_t", owner_user_id="petra1", name="T", slug="t", status="ready")
         agent_place_repo().set_place("ag_t", parent_agent_id=None, unit_path=["Finance", "Treasury"], owner_id="petra1")
@@ -1843,6 +1880,69 @@ class TestUnitHomeAndLenses:
         assert ("no_backup", "petra@test.com", None) in reasons
         assert home["owned"] == [] and home["owned_hidden_count"] == 0
         assert "of a unit failed" not in caplog.text
+
+        import sqlalchemy as sa
+
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_question_hops (question_id, seq, user_id, role, handed_at) "
+                    "VALUES ('q_open', 0, 'petra1', 'owner', now())"
+                )
+            )
+            conn.execute(sa.text("UPDATE agent_questions SET addressee_user_id = 'analyst1' WHERE id = 'q_open'"))
+        handed = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
+        assert handed["operations"]["questions"] == 2
+
+    def test_the_unit_responsibilities_are_searched_across_all_of_them(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        monkeypatch.setattr("src.people.unit_home.RESPONSIBILITIES_SHOWN", 1)
+        lines = [{"text": "Routine"}, {"text": "Quarterly tax filing"}]
+        assert (
+            client.put(
+                "/api/directory/me/job-description", json={"text": "", "responsibilities": lines}, headers=_auth(petra)
+            ).status_code
+            == 200
+        )
+        found = client.get(
+            self.UNIT, params={"name": "Finance / Treasury", "responsibilities": "quarterly tax"}, headers=_auth(petra)
+        ).json()
+        assert [r["text"] for r in found["responsibilities"]] == ["Quarterly tax filing"]
+        assert found["responsibility_count"] == 1
+
+    def test_an_agent_led_unit_opens_as_a_unit_panel(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        led = client.put("/api/v1/agents/ag_fin", json={"leads_unit": "Bots"}, headers=_auth(petra))
+        assert led.status_code == 200, led.text
+
+        opened = client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra))
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["unit_path"] == ["Finance", "Treasury", "Bots"]
+        assert opened.json()["lead_agent"]["id"] == "ag_fin"
+        from src.repositories import agents_repo
+
+        agents_repo().create(id="ag_rev", owner_user_id="petra1", name="Reviewer", slug="reviewer", status="ready")
+        assert (
+            client.put(
+                "/api/v1/agents/ag_rev",
+                json={"parent_agent_id": "ag_fin", "leads_unit": "Reviews"},
+                headers=_auth(petra),
+            ).status_code
+            == 200
+        )
+        assert client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra)).json()[
+            "sub_units"
+        ] == ["Reviews"]
+        agents_repo().create(id="ag_two", owner_user_id="petra1", name="Other", slug="other", status="ready")
+        assert (
+            client.put("/api/v1/agents/ag_two", json={"leads_unit": "Reviews"}, headers=_auth(petra)).status_code == 200
+        )
+        twice = client.get(self.UNIT, params={"name": "Reviews"}, headers=_auth(petra))
+        assert (twice.status_code, twice.json()["detail"]["error"]) == (409, "directory_unit_ambiguous")
+        missing = client.get(self.UNIT, params={"name": "Finance / Treasury / Nope"}, headers=_auth(petra))
+        assert missing.status_code == 404
 
     def test_the_unit_home_is_absent_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)

@@ -18,7 +18,7 @@ export interface RemoveSourceDialogProps {
 export function scimRemovalBody(source: string, people: number): string {
   const who =
     people > 0
-      ? `${pluralize(people, 'person', 'people')} leave the directory, unless another source or sync still reports them`
+      ? `${pluralize(people, 'person', 'people')} depart with the grace period, unless another source or sync still reports them`
       : `${source} holds nobody, so nobody leaves`
   return `${who}. Agnes also drops the SCIM source’s settings and its token, so your identity provider is refused until you issue another one. Admin edits stay. This cannot be reverted from History, because the SCIM source was pushed, not imported from a file. To bring it back, add ${source} again and let your identity provider push everyone.`
 }
@@ -26,7 +26,7 @@ export function scimRemovalBody(source: string, people: number): string {
 function removalBody(source: string, people: number, scim?: boolean): string {
   if (scim) return scimRemovalBody(source, people)
   if (people > 0)
-    return `${pluralize(people, 'person', 'people')} leave the directory, unless directory sync still reports them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
+    return `${pluralize(people, 'person', 'people')} depart with the grace period and show in the Departed list, unless another source or directory sync still holds them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
   return `${source} holds nobody, so nobody leaves. The source is removed from the list.`
 }
 

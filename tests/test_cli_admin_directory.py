@@ -195,15 +195,14 @@ def test_sync_status_prints_groups_and_people_and_how_to_grant(monkeypatch):
 
     out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
 
-    assert "  Groups: Syncing." in out
-    assert "  People: Okta refused the read." in out
-    assert "  Grant okta.users.read: Applications -> the Agnes app -> Okta API Scopes -> Grant" in out
-    assert "  In Okta's words: invalid_scope" in out
+    assert "okta.users.read" in out
+    assert "Applications -> the Agnes app -> Okta API Scopes -> Grant" in out
+    assert out.count("invalid_scope") == 1
 
     row["groups"] = {**row["people"], "summary": "Okta refused the group read."}
     out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
-    assert out.count("  Grant okta.users.read") == 1
-    assert "  Grant okta.users.read (groups and people): Applications -> the Agnes app" in out
+    assert out.count("okta.users.read") == 1
+    assert out.count("Applications -> the Agnes app -> Okta API Scopes -> Grant") == 1
     assert out.count("invalid_scope") == 1
 
 

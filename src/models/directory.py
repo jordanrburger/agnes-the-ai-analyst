@@ -66,6 +66,7 @@ class OrgSource(Base):
     person_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     main: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserOrgAttributes(Base):

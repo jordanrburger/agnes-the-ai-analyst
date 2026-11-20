@@ -56,6 +56,23 @@ def manager_line(email: str, hidden: dict[str, str]) -> list[dict[str, Any]]:
     return line
 
 
+def _eligible_person(row: dict[str, Any]) -> bool:
+    return (
+        row["kind"] == "person"
+        and row.get("status") == ACTIVE
+        and row.get("matched_responsibility") is not None
+        and bool(row.get("user_id"))
+    )
+
+
+def _eligible_agent(row: dict[str, Any]) -> bool:
+    return (
+        row["kind"] == "agent"
+        and row.get("matched_responsibility") is not None
+        and (row.get("agent") or {}).get("status") == "ready"
+    )
+
+
 def _topic_hits(agent: dict[str, Any], wanted: list[str]) -> int:
     folded = fold(" ".join(str(agent.get(field) or "") for field in ("name", "role", "description")))
     return sum(1 for term in wanted if term in folded)
@@ -90,26 +107,26 @@ def _hours() -> int:
 def route(topic: str, caller: dict[str, Any], *, agents_visible: bool = True) -> dict[str, Any]:
     caller_id = str(caller.get("id") or "")
     hidden = hidden_people()
-    found = people_search.search(
-        caller,
-        q=topic,
-        view="everyone",
-        unit=None,
-        include_agents=True,
-        limit=SEARCH_LIMIT,
-        offset=0,
-        agents_visible=agents_visible,
-    )
-    rows = found["items"]
+    rows: list[dict[str, Any]] = []
+    while True:
+        found = people_search.search(
+            caller,
+            q=topic,
+            view="everyone",
+            unit=None,
+            include_agents=True,
+            limit=SEARCH_LIMIT,
+            offset=len(rows),
+            agents_visible=agents_visible,
+        )
+        rows.extend(found["items"])
+        if not found["items"] or len(rows) >= found["total"]:
+            break
+        if any(_eligible_person(r) for r in rows) and any(_eligible_agent(r) for r in rows):
+            break
     people = [r for r in rows if r["kind"] == "person" and r.get("status") == ACTIVE]
-    matched_people = [r for r in people if r.get("matched_responsibility") is not None and r.get("user_id")]
-    matched_agents = [
-        r
-        for r in rows
-        if r["kind"] == "agent"
-        and r.get("matched_responsibility") is not None
-        and (r.get("agent") or {}).get("status") == "ready"
-    ]
+    matched_people = [r for r in people if _eligible_person(r)]
+    matched_agents = [r for r in rows if _eligible_agent(r)]
     answer: dict[str, Any] = {
         "topic": topic,
         "answers_for": None,

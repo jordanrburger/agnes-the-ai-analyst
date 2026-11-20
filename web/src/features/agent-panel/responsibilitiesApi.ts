@@ -10,9 +10,13 @@ const agentPath = (agentId: string) => `/api/v1/agents/${encodeURIComponent(agen
 
 export const responsibilitiesApi = {
   save: (agentId: string, responsibilities: string[]) =>
-    call<{ responsibilities?: AgentResponsibility[] }>('PUT', agentPath(agentId), {
-      responsibilities,
-    }),
+    call<{ responsibilities?: AgentResponsibility[]; responsibilities_change_id?: string }>(
+      'PUT',
+      agentPath(agentId),
+      { responsibilities },
+    ),
+  undo: (changeId: string) =>
+    call<unknown>('POST', `/api/v1/agent-settings-changes/${encodeURIComponent(changeId)}/undo`),
 }
 
 export function provenance(item: AgentResponsibility): string | undefined {
@@ -44,7 +48,7 @@ export function useResponsibilitiesSave(agentId: string) {
   const save = useMutation({
     mutationFn: ({ texts }: SaveInput) => responsibilitiesApi.save(agentId, texts),
     meta: { errorShownInline: true },
-    onSuccess: (_saved, { before, said, undo }) => {
+    onSuccess: (saved, { before, said, undo }) => {
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: responsibilitiesKey(agentId) }),
         queryClient.invalidateQueries({ queryKey: PEOPLE_KEY }),
@@ -56,11 +60,23 @@ export function useResponsibilitiesSave(agentId: string) {
       toast.success(said, {
         action: {
           label: 'Undo',
-          onClick: () =>
-            save.mutate(
-              { texts: before, before: [], said: '', undo: true },
-              { onError: (failure) => toast.error(responsibilitiesRefusal(failure)) },
-            ),
+          onClick: () => {
+            const failed = (failure: unknown) => toast.error(responsibilitiesRefusal(failure))
+            if (saved.responsibilities_change_id) {
+              responsibilitiesApi
+                .undo(saved.responsibilities_change_id)
+                .then(() => {
+                  void Promise.all([
+                    queryClient.invalidateQueries({ queryKey: responsibilitiesKey(agentId) }),
+                    queryClient.invalidateQueries({ queryKey: PEOPLE_KEY }),
+                  ])
+                  toast.success('Put back where it was.')
+                })
+                .catch(failed)
+              return
+            }
+            save.mutate({ texts: before, before: [], said: '', undo: true }, { onError: failed })
+          },
         },
       })
     },

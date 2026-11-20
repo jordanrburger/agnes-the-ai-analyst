@@ -1,5 +1,6 @@
 import { FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { AppLink, Note } from '../../patterns'
+import { passwordTooShort } from '../password/policy'
 import type { DataSource, SourceSettings } from './api'
 
 export const DEFAULT_SOURCE: SourceSettings = {
@@ -64,7 +65,8 @@ export function AdminStep({
 
 export function checkAdmin({ email, password }: AdminFields): string | null {
   if (!email.trim()) return 'Enter the admin email address.'
-  if (password.length < 8) return 'The password needs at least 8 characters.'
+  if (passwordTooShort(password))
+    return 'The password needs at least 8 characters, not counting spaces at the start or end.'
   return null
 }
 

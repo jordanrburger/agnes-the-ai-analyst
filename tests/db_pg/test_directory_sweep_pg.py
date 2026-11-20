@@ -215,6 +215,21 @@ def test_a_rate_limit_is_waited_out_with_the_advised_delay(world):
     assert 1.0 <= world.sleeps[0] < 2.0
 
 
+def test_a_blank_account_reference_is_refused_not_ignored(world):
+    world.sweep("entra")
+    holder = world.scalar("SELECT id FROM directory_people LIMIT 1")
+    blank = world.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"user_id": "   "}, headers=_auth(world.token)
+    )
+    assert blank.status_code == 404 and blank.json()["detail"]["error"] == "directory_user_not_found"
+
+
+def test_a_provider_that_outlasts_the_budget_reports_a_timeout(world):
+    world.mock.scenario("rate_limit", vendor="entra", params={"count": 1, "retry_after": 30})
+    done = world.sweep("entra", budget_seconds=1.0)
+    assert done["failed"] == 1 and done["timed_out"] is True
+
+
 def test_a_leaver_is_marked_at_once_and_dropped_after_the_grace_period(world):
     world.sweep("entra")
     leaver = world.member("platform", 1)
@@ -525,10 +540,20 @@ def test_two_records_with_one_email_wait_for_an_admin_until_linked_and_unlinked(
         world.scalar("SELECT count(*) FROM directory_identities WHERE kind = 'entra' AND person_id = :p", p=holder) == 2
     )
 
+    original = world.scalar(
+        "SELECT external_id FROM directory_sync_rows WHERE source = 'sync:entra' AND person_id = :p", p=holder
+    )
+    assert original and original != item["external_id"]
     gone = world.client.delete(
         f"/api/admin/directory/people/{holder}/link", params={"unmatched_id": item["id"]}, headers=_auth(world.token)
     )
     assert gone.status_code == 200 and gone.json()["linked"] == []
+    assert (
+        world.scalar(
+            "SELECT external_id FROM directory_sync_rows WHERE source = 'sync:entra' AND person_id = :p", p=holder
+        )
+        == original
+    )
     back = world.client.get("/api/admin/directory/unmatched", headers=_auth(world.token)).json()["data"]
     assert [r["id"] for r in back] == [item["id"]]
     again = world.client.delete(

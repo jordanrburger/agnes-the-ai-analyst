@@ -56,6 +56,13 @@ example `grp_foundryai_`.
   then pages each group's members with `GET /api/v1/groups/{id}/users`.
   Discovery repeats on every refresh (every 15 minutes while someone is active),
   so a group the Okta admin creates later appears without any change in Agnes.
+- With the `okta_groups_upfront` switch on, every discovered group is also
+  created in Agnes right after the listing, with no members yet, so access can be
+  granted to it before any of its members signs in. The listing runs during the
+  group sync of any signed-in person, not only a member, at most every 15 minutes
+  per process. Existing groups are left as they are and nothing is deleted. With
+  the switch off a group appears only when its first member is synced, so an
+  instance few people use (a dev instance) lacks the groups nobody there belongs to.
 - Discovery needs a prefix: it never lists every group. With an empty prefix only
   the fallback group IDs are read, with no listing call. A prefix with a quote,
   backslash or control character is refused when saved (`422`) and answers

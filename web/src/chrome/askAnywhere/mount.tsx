@@ -57,6 +57,9 @@ function AskAnywhere() {
           .then((session) =>
             askInChat(withAskContext(text, context), [], undefined, false, session),
           )
+          .then((sent) => {
+            if (sent) setOpen(false)
+          })
       }
     />
   )

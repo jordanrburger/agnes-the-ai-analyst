@@ -97,7 +97,7 @@ def load_holdings(conn: sa.Connection, person_ids: Iterable[str] | None = None) 
 
 
 def purge_expired_removals(conn: sa.Connection, source: str | None = None) -> set[str]:
-    return {
+    purged = {
         r[0]
         for r in conn.execute(
             sa.text(
@@ -108,3 +108,10 @@ def purge_expired_removals(conn: sa.Connection, source: str | None = None) -> se
             {"grace": departure_grace_days(), "source": source},
         ).all()
     }
+    conn.execute(
+        sa.text(
+            "DELETE FROM org_sources o WHERE o.removed_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM directory_source_rows r WHERE r.source = o.source)"
+        )
+    )
+    return purged

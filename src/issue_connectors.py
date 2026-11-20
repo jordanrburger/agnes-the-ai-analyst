@@ -7,7 +7,6 @@ import secrets
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-SWITCH = "issue_connectors"
 ID_PREFIX = "icn_"
 NAME_MAX_LENGTH = 80
 MAX_DOMAINS = 50
@@ -27,12 +26,6 @@ CAP_WINDOW_SECONDS = 60
 BREAKER_WINDOW_SECONDS = 600
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
-
-
-def connectors_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def new_connector_id() -> str:
@@ -135,8 +128,6 @@ def withheld_from_connectors(row: Mapping[str, Any]) -> bool:
 
 
 def requests_threads(*, source_surface: str, page_url: str | None) -> bool:
-    if source_surface == SOURCE_SURFACE:
-        return False
-    if withheld_from_connectors({"source_surface": source_surface, "page_url": page_url}):
-        return False
-    return connectors_on()
+    return source_surface != SOURCE_SURFACE and not withheld_from_connectors(
+        {"source_surface": source_surface, "page_url": page_url}
+    )

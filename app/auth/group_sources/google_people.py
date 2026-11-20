@@ -197,10 +197,6 @@ def list_users(
                 raise
             current = _read_pages(client, {}, deadline, sleep, deleted=False)
         removed = _read_pages(client, {"showDeleted": "true"}, deadline, sleep, deleted=True)
-    except retry.OutOfTime as exc:
-        if isinstance(exc.cause, GoogleUnavailable):
-            raise _listing_error(exc.cause) from exc
-        raise
     except GoogleUnavailable as exc:
         raise _listing_error(exc) from exc
     seen = {u.external_id for u in current}
@@ -208,10 +204,10 @@ def list_users(
     return Listing(users=users, full=True, cursor=json.dumps({"at": datetime.now(UTC).isoformat()}))
 
 
-def _read_one(email: str) -> ListedUser | None:
+def _read_one(email: str, external_id: str | None = None) -> ListedUser | None:
     client = _client()
     try:
-        raw = client.get_user(email)
+        raw = client.get_user(external_id or email)
     except GoogleNotFound:
         return None
     except GoogleUnavailable as exc:
@@ -222,8 +218,8 @@ def _read_one(email: str) -> ListedUser | None:
         raise ListingError("bad_response") from exc
 
 
-def read_person(email: str) -> ListedUser | ProfileGone:
-    found = _read_one(email)
+def read_person(email: str, external_id: str | None = None) -> ListedUser | ProfileGone:
+    found = _read_one(email, external_id)
     return ProfileGone() if found is None else found
 
 
