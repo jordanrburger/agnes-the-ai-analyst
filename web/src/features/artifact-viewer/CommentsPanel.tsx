@@ -622,7 +622,12 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
       }))}
       status={
-        [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || undefined
+        [
+          [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || null,
+          t.anchor_stale ? 'The text changed since this comment.' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined
       }
       muted={!open}
       active={isActive}
