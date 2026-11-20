@@ -14,6 +14,7 @@ import {
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
+  lensNote,
   needsWord,
   matchedCapability,
   personName,
@@ -111,7 +112,7 @@ function PersonPreview({ row }: { row: PeopleSearchRow }) {
 }
 
 function agentMeta(row: PeopleSearchRow, links: PeopleLinks): ReactNode {
-  const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
+  const facts = [row.agent?.role, row.agent?.trust, lensNote(row)].filter(Boolean).join(' · ')
   const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
   const chip = lead ? (
     <>
@@ -159,7 +160,9 @@ function NameCell({ row, links }: { row: PeopleSearchRow; links: PeopleLinks }) 
       mark={<PersonPreview row={row} />}
       title={rowName(row)}
       href={href}
-      meta={[row.title, personStatusLabel(row)].filter(Boolean).join(' · ') || undefined}
+      meta={
+        [row.title, personStatusLabel(row), lensNote(row)].filter(Boolean).join(' · ') || undefined
+      }
     />
   )
 }

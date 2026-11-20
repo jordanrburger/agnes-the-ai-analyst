@@ -12,3 +12,9 @@
   why; everyone it reached may answer, the first answer counts and who
   answered is recorded. See People and Tasks an agent keeps for you in the
   user docs.
+
+### Fixed
+- **Question handover and route.** A paused agent's question keeps its remaining handover
+  time when the agent resumes; a handover never names a manager in a hidden group; a reminder
+  for a recipient without a card no longer links the previous recipient's chat; route reads
+  every page of matches, so a Responsibility past the first 200 rows is still found.

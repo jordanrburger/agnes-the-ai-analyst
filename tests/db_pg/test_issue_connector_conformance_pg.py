@@ -36,7 +36,6 @@ def _features(tmp_path, monkeypatch, **flags: bool) -> None:
 
 @pytest.fixture
 def env(seeded_app_both, tmp_path, monkeypatch):
-    _features(tmp_path, monkeypatch, issue_connectors=True)
     s = seeded_app_both
     client, admin = s["client"], auth(s["admin_token"])
     body = {"name": "The fake connector", "opens_threads": True, "match_email_domains": ["test.com"]}
@@ -150,7 +149,7 @@ def _responders_on(env, monkeypatch, *, answer_first: bool = False, sensitive: b
 
     users_repo().create(id="member1", email="member@test.com", name="Member")
     users_repo().create(id="coord1", email="coord@x.org", name="Coordinator")
-    env["flags"](issue_connectors=True, issue_triage=True, issue_responders=True, issue_answer_first=answer_first)
+    env["flags"](issue_triage=True)
     picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
     monkeypatch.setattr("src.issue_triage._extractor_cache", None)

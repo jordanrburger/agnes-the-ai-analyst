@@ -102,6 +102,22 @@ def pair_person(
 ) -> Applied:
     identity = IDENTITY_KIND[kind]
     person_id = _holder(conn, identity, row.key, source)
+    if person_id is not None and not linked:
+        linked = (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM directory_unmatched WHERE source = :s AND external_id = :e "
+                    "AND person_id IS NOT NULL LIMIT 1"
+                ),
+                {"s": source, "e": row.key},
+            ).first()
+            is not None
+        )
+    if person_id is not None and row.employee_id and not linked:
+        owner = _holder(conn, "employee_id", row.employee_id)
+        if owner is not None and owner != person_id:
+            flag_row(conn, source, row, merged, DUPLICATE_EMPLOYEE_ID, [owner])
+            return Applied("unmatched", reason=DUPLICATE_EMPLOYEE_ID)
     created = False
     renamed_from: str | None = None
     if person_id is None and row.employee_id:

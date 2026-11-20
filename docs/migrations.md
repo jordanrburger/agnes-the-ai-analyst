@@ -992,7 +992,7 @@ These run on every PR and protect against the most dangerous mistakes:
 ## The People and Directory downgrade stash
 
 Rolling back to `0586_session_analysis_snapshots`, or to any revision between it and
-`0599_agent_responsibilities`, keeps what people and admins wrote. Each of these
+`0614_agent_responsibilities`, keeps what people and admins wrote. Each of these
 downgrades copies every row and value it drops or rewrites into the table
 `directory_downgrade_stash (field, key, value jsonb)`, and the matching upgrade
 restores them with the same ids:
@@ -1001,16 +1001,16 @@ restores them with the same ids:
   Capabilities and their evidence and asks, agent units, agent placement
   (`unit_path`, `parent_agent_id`), the contact flags and the correction field
   `name`;
-- `0594`: the per-source rows, the admin edits, the stable person ids and the
+- `0606`: the per-source rows, the admin edits, the stable person ids and the
   source settings;
-- `0595`: the import history;
-- `0596`: linked unmatched records and the aliases an admin added;
-- `0597`: HR and SCIM sources with their headers, their source rows, unmatched
+- `0607`: the import history;
+- `0608`: linked unmatched records and the aliases an admin added;
+- `0609`: HR and SCIM sources with their headers, their source rows, unmatched
   records, SCIM resources, webhook events, vendor identities and the people only
   those sources held;
-- `0598`: the managers' confirmations of corrections (`confirmed_by`,
+- `0613`: the managers' confirmations of corrections (`confirmed_by`,
   `confirmed_at`);
-- `0599`: the agents' approved Responsibilities, with who proposed and who
+- `0614`: the agents' approved Responsibilities, with who proposed and who
   approved each line.
 
 References such as `directory_admin_edits.report_id` and
@@ -1020,14 +1020,16 @@ with nothing to keep leaves no stash table behind, and each upgrade drops it onc
 it is empty. Main's code at `0586` runs on a rolled-back database that still
 holds the stash table.
 
-A rollback below `0596_directory_identity_sync` drops provider data that the
-next full read brings back: the sync rows' `manager_external_id`, `aliases` and
-`account_status`, the sync cursors and `last_sweep_at`, and the photo cache.
+A rollback below `0608_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0608` upgrade once `0606` has rebuilt
+`directory_identities`) and drops provider data that the next full read brings
+back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
+sync cursors and `last_sweep_at`, and the photo cache.
 
 Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
 `downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and
 a `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, no import from `src.` or
-`app.` (freeze any app logic in the migration, as `0594` does with its
+`app.` (freeze any app logic in the migration, as `0606` does with its
 re-derive), and a round-trip test on data named after what it keeps, such as
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 

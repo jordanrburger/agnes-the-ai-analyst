@@ -68,6 +68,7 @@ export interface OpenRequest {
   isAdmin?: boolean
   usable?: boolean
   linkUrl?: string | null
+  linkTitle?: string | null
   publicLinks?: boolean
   instanceName?: string | null
   editPeople?: boolean
@@ -232,6 +233,30 @@ export function setPersonEnds(m: Model, id: string, endsAt: string | null): Mode
 function personEndChanged(m: Model, p: SharePerson): boolean {
   const before = m.peopleAtOpen.find((held) => held.id === p.id)
   return (p.endsAt ?? null) !== (before?.endsAt ?? null)
+}
+
+export function endChangeOf(m: Model): { name: string; endsAt: string | null } | null {
+  const c = changes(m)
+  const other =
+    c.asks +
+    c.gives +
+    c.removes +
+    c.withdraws +
+    c.levels +
+    c.peopleAdded +
+    c.peopleRemoved +
+    c.peopleLevels
+  const people = m.people.filter(
+    (p) => m.peopleAtOpen.some((held) => held.id === p.id) && personEndChanged(m, p),
+  )
+  const groups = Object.entries(groupEndsBody(m) ?? {})
+  if (other > 0 || people.length + groups.length !== 1) return null
+  const person = people[0]
+  if (person) return { name: person.name, endsAt: person.endsAt ?? null }
+  const group = groups[0]
+  if (!group) return null
+  const [key, endsAt] = group
+  return { name: key === EVERYONE ? 'Everyone' : (groupName(m, key) ?? 'this group'), endsAt }
 }
 
 export function groupName(m: Model, id: string): string | null {

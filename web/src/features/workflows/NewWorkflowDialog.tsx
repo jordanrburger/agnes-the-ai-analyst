@@ -6,6 +6,7 @@ import { ChoiceList, FactList, Note, StateView, type ChoiceListItem } from '../.
 import { DialogShell } from '../../patterns/DialogShell'
 import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
+import { INSTANCE } from './instanceJob'
 import { TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
 import { DESCRIBE, missingText, startMessage, templateFacts, WRITE } from './templateGallery'
 import type { WorkflowTemplate } from './types'
@@ -53,14 +54,18 @@ export function NewWorkflowDialog({
   open,
   client,
   email,
+  canInstance,
   onClose,
   onWrite,
+  onInstance,
 }: {
   open: boolean
   client: WorkflowsApi
   email: string
+  canInstance: boolean
   onClose: () => void
   onWrite: (goal: string) => void
+  onInstance: (goal: string) => void
 }) {
   const notesId = useId()
   const hintId = useId()
@@ -76,6 +81,7 @@ export function NewWorkflowDialog({
   })
   const rows = templates.data?.templates ?? []
   const writing = choice === WRITE
+  const instance = choice === INSTANCE
   const chosen = rows.find((t) => t.id === choice) ?? null
   const message = startMessage(chosen, notes)
   const items: ChoiceListItem<string>[] = [
@@ -92,6 +98,17 @@ export function NewWorkflowDialog({
         'Write or paste the definition in YAML, in an editor that checks it as you type.',
       group: 'Start from scratch',
     },
+    ...(canInstance
+      ? [
+          {
+            value: INSTANCE,
+            title: 'Run a service app job',
+            description:
+              'An instance workflow: it runs as Agnes and starts one job of an app bound to a service account, on a schedule or when an admin starts it.',
+            group: 'For admins',
+          },
+        ]
+      : []),
     ...rows.map((t) => ({
       value: t.id,
       title: t.title,
@@ -113,6 +130,13 @@ export function NewWorkflowDialog({
     setNotes('')
     setFailed(undefined)
     onWrite(goal)
+  }
+  const setUp = () => {
+    const goal = notes
+    setChoice(DESCRIBE)
+    setNotes('')
+    setFailed(undefined)
+    onInstance(goal)
   }
   const start = () => {
     if (!message) return
@@ -139,7 +163,11 @@ export function NewWorkflowDialog({
           <Button type="button" variant="invisible" onClick={close}>
             Cancel
           </Button>
-          {writing ? (
+          {instance ? (
+            <Button type="button" onClick={setUp}>
+              Set it up
+            </Button>
+          ) : writing ? (
             <Button type="button" onClick={write}>
               Open the editor
             </Button>
@@ -167,9 +195,11 @@ export function NewWorkflowDialog({
         onValueChange={setNotes}
       />
       <p id={hintId}>
-        {writing
-          ? 'It becomes the goal line of the definition you write. Nothing runs until you activate it.'
-          : 'The designer turns it into a workflow in a new chat: it asks what it still needs, checks the definition and saves a version for you to review. Nothing runs until you activate it.'}
+        {instance
+          ? 'It becomes the goal of the instance workflow. Nothing runs until an admin activates it.'
+          : writing
+            ? 'It becomes the goal line of the definition you write. Nothing runs until you activate it.'
+            : 'The designer turns it into a workflow in a new chat: it asks what it still needs, checks the definition and saves a version for you to review. Nothing runs until you activate it.'}
       </p>
       {templates.isPending ? (
         <StateView state="loading" message="Loading templates…" />

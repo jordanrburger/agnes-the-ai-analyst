@@ -664,3 +664,27 @@ def test_the_extraction_fingerprint_does_not_move_with_a_real_sweep_and_an_ontol
         assert conn.execute(sa.text("SELECT count(*) FROM claims")).scalar() >= 3
     assert fingerprint() == off
     assert len(_ontology_models()) == 1
+
+
+def test_a_table_or_metric_answer_says_data_apps_are_unknown_once_switched_on(repo):
+    from app.api.graph import GraphEdgesRequest, GraphNeighborsRequest, facts_edges, facts_neighbors
+
+    _route_on()
+    _table("revenue")
+    _metric("m_rev", tables=["revenue"])
+    _sweep(kinds=("table", "metric"))
+    admin = _user(ADMIN, is_admin=True)
+    scope = read_scope_for_user(admin)
+    around_table = GraphNeighborsRequest(subject_id=_node("table", "revenue"))
+
+    assert "not_tracked" not in facts_neighbors(around_table, user=admin, scope=scope)
+
+    _write_config(True, extra="  record_route: true\n  record_unknown_sources: true\n")
+    for answer in (
+        facts_neighbors(around_table, user=admin, scope=scope),
+        facts_edges(GraphEdgesRequest(edge_type="computed_from"), user=admin, scope=scope),
+    ):
+        untracked = {entry["kind"]: entry["dependents"] for entry in answer["not_tracked"]}
+        assert untracked["data_app"] == "unknown"
+        assert set(untracked.values()) == {"unknown"}
+    assert "not_tracked" not in facts_edges(GraphEdgesRequest(edge_type="mentions"), user=admin, scope=scope)

@@ -351,7 +351,7 @@ turning `maintainer_ops` off does not stop it.
 - **LLM provisioning.** The same bootstrap token also authorizes `POST
   /auth/llm/provision`, which points chat and the main AI provider at a Vertex
   project. It writes only `chat.llm` and `ai` provider, Vertex project and
-  region, Vertex request labels, the `vertex_request_labels` switch and
+  region, Vertex request labels, the instance slug and
   `chat.enabled = true` (it can turn chat on, never off) and, only while
   unset, `chat.llm.model`, `ai.model` and `chat.vertex_background_model`, through
   the server-config save with its validation and audit; it cannot replace a

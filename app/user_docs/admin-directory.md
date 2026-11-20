@@ -724,7 +724,7 @@ and the record returns to the list. `link EMAIL --account USER` links an
 from the account's. The admin MCP tools are `admin_directory_unmatched`,
 `admin_directory_link` and `admin_directory_unlink`.
 
-The list holds records from SCIM pushes as well as from the identity providers; each item has a `kind` (`sync` or `scim`). Linking a SCIM record binds the SCIM user's id to the person within that source and stores the record in that source, not in an identity provider's rows; unlinking removes both. A SCIM id means something only inside its own source, so two SCIM sources may reuse the same id without merging two people.
+The list holds records from SCIM pushes as well as from the identity providers; each item has a `kind` (`sync` or `scim`). Linking a SCIM record binds the SCIM user's id to the person within that source and stores the record in that source, not in an identity provider's rows; unlinking removes both. A person holds one record per SCIM source: linking a second one answers that the person already has a record, so unlink or delete the first. A SCIM id means something only inside its own source, so two SCIM sources may reuse the same id without merging two people.
 
 A person whose email changes in the provider stays the same person: their
 admin edits, Job Description and place in the chart stay, the old address

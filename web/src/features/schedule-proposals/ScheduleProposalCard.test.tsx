@@ -86,7 +86,7 @@ describe('ScheduleProposalCard', () => {
   it('creates the schedule from the card and then links to it', async () => {
     const { confirm } = renderCard('pending')
     await screen.findByText('Daily report')
-    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
     await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
@@ -102,9 +102,9 @@ describe('ScheduleProposalCard', () => {
       before: terms('daily 09:00', 'Every day at 09:00'),
       after: terms('daily 08:16', 'Every day at 08:16'),
     })
-    await screen.findByText('Every day at 08:16')
-    expect(screen.getByText('Every day at 09:00')).toBeTruthy()
-    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
+    await screen.findByRole('img', { name: /^New: .* at 8:16/ })
+    expect(screen.getByRole('img', { name: /^Now: .* at 9:00/ })).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
   })
 

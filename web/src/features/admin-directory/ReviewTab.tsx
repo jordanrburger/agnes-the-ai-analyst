@@ -3,7 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { AppLink, IndexSection, ResourceName, Timestamp, type Column } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  IndexSection,
+  ResourceName,
+  Timestamp,
+  type Column,
+} from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import type { PersonOption } from '../../patterns/PersonPicker'
@@ -60,10 +67,12 @@ const differenceKey = (row: DirectoryDifference) => `${row.email}:${row.field}`
 
 function DifferenceActions({ row }: { row: DirectoryDifference }) {
   const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
   const release = useMutation({
     mutationFn: () => releaseEdit(row.email, row.field),
     meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: () => {
+      setConfirming(false)
       toast.success(
         `Released the admin edit of ${fieldLabel(row.field).toLowerCase()} for ${row.email}. The sources speak for it again.`,
       )
@@ -71,18 +80,29 @@ function DifferenceActions({ row }: { row: DirectoryDifference }) {
       void queryClient.invalidateQueries({ queryKey: sourcesKey })
       void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
     },
-    onError: (error) => toast.error(directoryFailure(error)),
+    onError: (error) => {
+      setConfirming(false)
+      toast.error(directoryFailure(error))
+    },
   })
   return (
-    <Button
-      type="button"
-      size="small"
-      variant="secondary"
-      isLoading={release.isPending}
-      onClick={() => release.mutate()}
-    >
-      Release
-    </Button>
+    <>
+      <Button type="button" size="small" variant="secondary" onClick={() => setConfirming(true)}>
+        Release
+      </Button>
+      <ConfirmAction
+        open={confirming}
+        title={`Release the admin edit of ${fieldLabel(row.field).toLowerCase()}?`}
+        body={`${row.email} goes back to ${
+          row.source ? `what ${row.source} says` : 'what the sources say'
+        }: ${valueText(row.source_value)}. The admin edit, ${valueText(row.admin_value)}, is removed and cannot be restored here.`}
+        confirmLabel="Release"
+        busyLabel="Releasing…"
+        busy={release.isPending}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => release.mutate()}
+      />
+    </>
   )
 }
 
@@ -137,11 +157,16 @@ const DIFFERENCE_COLUMNS: Column<DirectoryDifference>[] = [
   },
 ]
 
-export function DifferencesSection({ api }: { api: ApiClient }) {
+export function DifferencesSection({
+  api,
+  peopleOn = true,
+}: {
+  api: ApiClient
+  peopleOn?: boolean
+}) {
   const { term, setTerm } = useUrlSearchTerm('differences')
   const [opened, setOpened] = useState<DirectoryDifference | null>(null)
-  const found = useQuery({ queryKey: differencesKey, queryFn: differences })
-  const query = { ...found, data: found.data?.data }
+  const query = useQuery({ queryKey: differencesKey, queryFn: differences })
   return (
     <>
       <IndexSection
@@ -163,12 +188,16 @@ export function DifferencesSection({ api }: { api: ApiClient }) {
         body={{
           columns: DIFFERENCE_COLUMNS,
           rowKey: differenceKey,
-          rowActions: {
-            label: (row: DirectoryDifference) => `Actions for ${row.email}`,
-            menu: (row: DirectoryDifference) => [
-              { label: 'Aliases and account', onSelect: () => setOpened(row) },
-            ],
-          },
+          ...(peopleOn
+            ? {
+                rowActions: {
+                  label: (row: DirectoryDifference) => `Actions for ${row.email}`,
+                  menu: (row: DirectoryDifference) => [
+                    { label: 'Aliases and account', onSelect: () => setOpened(row) },
+                  ],
+                },
+              }
+            : {}),
           messages: {
             loading: 'Loading differences…',
             empty: '',

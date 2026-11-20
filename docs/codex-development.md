@@ -39,7 +39,7 @@ one-time setup and what differs.
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
 | the `PostToolUse` PR hook (`pr_next_step.py --hook` after a push or `gh pr …`) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call |
 | the UI review gate (`ui_review_gate.py`): a first UI edit refused until the catalogue and UI playbook are read, a turn that changed UI files held until `agnes-reviewer-ui` reviews them | the same script, through `scripts/codex_hook.py` on edits, shell commands, `Stop` and `SubagentStop` |
-| the `UserPromptSubmit` feature-switch reminder (`scripts/dev/feature_switch_prompt_hook.py`: a prompt that mentions an issue or a feature gets a line telling the agent to decide the rollout switch first) | the same script, from `.codex/hooks.json` |
+| the `UserPromptSubmit` feature-switch reminder (`scripts/dev/feature_switch_prompt_hook.py`: prompts about issues or features get a reminder of the rollout policy) | the same script, from `.codex/hooks.json` |
 | path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
 | `Task`, `TeamCreate`, a named agent | the Codex subagent of the same name |
 | `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |

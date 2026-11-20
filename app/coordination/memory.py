@@ -155,6 +155,19 @@ class MemoryCoordinationBackend(CoordinationBackend):
             self._kv[key] = (str(new_value), expiry)
             return new_value
 
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float:
+        with self._lock:
+            now = self._now()
+            self._sweep_locked(now)
+            entry = self._kv.get(key)
+            due = float(entry[0]) if entry is not None and entry[1] > now else now
+            due = max(due, now)
+            wait = due - now - (capacity - 1) * refill_s
+            if wait > 0:
+                return wait
+            self._kv[key] = (repr(due + refill_s), now + ttl_s)
+            return 0.0
+
     # -- Leases -------------------------------------------------------------------
 
     def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:

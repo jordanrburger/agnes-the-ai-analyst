@@ -363,7 +363,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     tuesday_resume = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
     _run(
         world,
-        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d WHERE id = :i",
+        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d, handover_at = :d WHERE id = :i",
         d=monday_deadline,
         i=question_id,
     )
@@ -373,6 +373,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     assert _scalar(world, "SELECT expires_at FROM agent_questions WHERE id = :i", i=question_id) == datetime(
         2026, 10, 21, 3, 0, tzinfo=UTC
     )
+    assert _scalar(world, "SELECT handover_at > :t FROM agent_questions WHERE id = :i", t=tuesday_resume, i=question_id)
 
 
 def test_two_answers_racing_resolve_once_and_an_answer_racing_expiry_agrees_with_the_stored_state(world):
@@ -513,6 +514,21 @@ def _close_with_engine_error(world, run_id, code="engine_error"):
     return world.runs.get(run_id)
 
 
+def _engine_end_reasons(world, run_id):
+    from src.agent_runs import end_reason
+
+    session_id = f"sess_{run_id}"
+    detail = {"engine": "copilot", "final": True, "terminal_observed": True, "is_error": True}
+    _run(
+        world,
+        "UPDATE agent_runs SET session_id = :s, end_detail = CAST(:d AS JSON) WHERE id = :r",
+        s=session_id,
+        d=json.dumps({**detail, "terminal_reason": "aborted_streaming"}),
+        r=run_id,
+    )
+    return end_reason(world.runs.get(run_id)), end_reason(world.runs.latest_run_ends([session_id])[session_id])
+
+
 def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     run_id, task = _hold(world)
     assert _add_contact(world).status_code == 200
@@ -524,6 +540,7 @@ def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "question"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+    assert _engine_end_reasons(world, run_id) == ("waiting_for_input", "waiting_for_input")
 
 
 def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
@@ -593,6 +610,7 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "findings"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "done"
+    assert _engine_end_reasons(world, run_id) == ("completed", "completed")
 
 
 @pytest.mark.parametrize("code", ["engine_error", "task_yielded"])
@@ -633,6 +651,7 @@ def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     assert row["status"] == "failed"
     assert row["error_code"] == "engine_error"
     assert row["report_kind"] == "problem"
+    assert _engine_end_reasons(world, run_id) == ("error", "error")
 
 
 BOSS = "boss@test.com"
@@ -667,6 +686,34 @@ def _owner_question(world):
 
 def _make_due(world, question_id):
     _run(world, "UPDATE agent_questions SET handover_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
+
+
+def test_the_subject_of_a_handover_is_never_a_hidden_manager(world):
+    from src.agent_tasks.handover import _manager_of
+    from src.repositories import users_repo
+
+    top, top_id = "top@test.com", "top1"
+    users_repo().create(id=BOSS_ID, email=BOSS, name="Bea Boss")
+    users_repo().create(id=top_id, email=top, name="Tom Top")
+    imported = world.client.put(
+        "/api/admin/directory/sources/hr",
+        json={
+            "generated_at": "2026-11-07T08:00:00Z",
+            "rows": [
+                {"email": top, "unit_path": ["Finance"], "title": "CEO"},
+                {"email": BOSS, "unit_path": ["Finance"], "manager_email": top, "title": "CFO"},
+                {"email": OWNER, "unit_path": ["Finance"], "manager_email": BOSS, "title": "Controller"},
+            ],
+        },
+        headers=world.admin,
+    )
+    assert imported.status_code == 200, imported.text
+
+    found = _manager_of(OWNER, {OWNER_ID}, {BOSS: BOSS_ID})
+    assert found is not None
+    account, subject = found
+    assert account["email"] == top
+    assert subject == OWNER
 
 
 def test_a_question_to_a_contact_has_no_handover(world):

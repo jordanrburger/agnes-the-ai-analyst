@@ -13,7 +13,7 @@ from src.directory.hr_pairing import _merged, flag_row, pair_person, resolve_man
 from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
 from src.directory.sources.hr import SCIM_KIND, HrRow, clean_row_text
 from src.directory.unmatched import DUPLICATE_EMAIL
-from src.repositories.directory_scim_pg import delete_in, insert_in, update_in
+from src.repositories.directory_scim_pg import ResourceGone, StaleResource, delete_in, insert_in, update_in
 from src.repositories.directory_pg import (
     _RANKED_KINDS_SQL,
     _ranked_imports,
@@ -110,14 +110,8 @@ class DirectoryHrPgRepository:
             if created:
                 ordered = _ranked_imports(conn)
                 ordered.remove(source)
-                scim = [s for s in ordered if self._kind(conn, s) == SCIM_KIND]
-                rest = [s for s in ordered if s not in scim]
-                _renumber_imports(conn, [*rest, *scim, source])
+                _renumber_imports(conn, [*ordered, source])
         return bool(created)
-
-    @staticmethod
-    def _kind(conn: sa.Connection, source: str) -> str:
-        return conn.execute(sa.text("SELECT kind FROM org_sources WHERE source = :s"), {"s": source}).scalar_one()
 
     @staticmethod
     def _apply_chunk(
@@ -164,10 +158,23 @@ class DirectoryHrPgRepository:
         user_name: str,
         active: bool,
         raw: dict[str, Any],
+        expected_version: int | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
         tally = _new_tally()
         with self._engine.begin() as conn:
             lock_all(conn)
+            if existing:
+                current = conn.execute(
+                    sa.text(
+                        "SELECT meta_version FROM directory_scim_resources "
+                        "WHERE source = :s AND scim_id = CAST(:i AS uuid)"
+                    ),
+                    {"s": source, "i": row.key},
+                ).scalar()
+                if current is None:
+                    raise ResourceGone(row.key)
+                if expected_version is not None and current != expected_version:
+                    raise StaleResource(row.key)
             cleaned = clean_row_text(row)
             batch = {cleaned.key: cleaned.email} if cleaned.email else {}
             self._apply_chunk(conn, source, SCIM_KIND, [cleaned], batch, set(), tally)
@@ -194,6 +201,7 @@ class DirectoryHrPgRepository:
                 else insert_in(conn, source, row.key, person_id, **fields)
             )
             conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
+            _write_import_counts(conn, source)
             return stored, None
 
     def scim_remove(self, source: str, scim_id: str) -> None:

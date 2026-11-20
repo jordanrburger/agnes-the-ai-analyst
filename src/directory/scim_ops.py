@@ -7,6 +7,9 @@ from sqlalchemy.exc import IntegrityError
 from src.directory import scim
 from src.directory.scim import ScimError
 from src.directory.unmatched import DUPLICATE_EMPLOYEE_ID
+from src.repositories.directory_scim_pg import ResourceGone, StaleResource
+
+PATCH_ATTEMPTS = 5
 
 
 def _repos():
@@ -27,7 +30,14 @@ def _clean(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
-def _store(source: str, scim_id: str, raw: dict[str, Any], *, existing: dict[str, Any] | None) -> dict[str, Any]:
+def _store(
+    source: str,
+    scim_id: str,
+    raw: dict[str, Any],
+    *,
+    existing: dict[str, Any] | None,
+    expected_version: int | None = None,
+) -> dict[str, Any]:
     hr, repo = _repos()
     raw = _clean(raw)
     clash_total, clash = repo.find(source, user_name=raw["userName"], count=2)
@@ -43,7 +53,10 @@ def _store(source: str, scim_id: str, raw: dict[str, Any], *, existing: dict[str
             user_name=raw["userName"],
             active=bool(raw.get("active", True)),
             raw=raw,
+            expected_version=expected_version,
         )
+    except ResourceGone as exc:
+        raise _not_found(scim_id) from exc
     except IntegrityError as exc:
         raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness") from exc
     if stored is None:
@@ -87,8 +100,19 @@ def replace_user(source: str, scim_id: str, body: Any) -> dict[str, Any]:
 
 
 def patch_user(source: str, scim_id: str, body: Any) -> dict[str, Any]:
-    existing = get_user(source, scim_id)
-    return _store(source, scim_id, scim.apply_patch(existing["raw"], body), existing=existing)
+    for _ in range(PATCH_ATTEMPTS):
+        existing = get_user(source, scim_id)
+        try:
+            return _store(
+                source,
+                scim_id,
+                scim.apply_patch(existing["raw"], body),
+                existing=existing,
+                expected_version=existing["meta_version"],
+            )
+        except StaleResource:
+            continue
+    raise ScimError(409, "The user keeps changing; try the patch again.", "mutability")
 
 
 def delete_user(source: str, scim_id: str) -> None:

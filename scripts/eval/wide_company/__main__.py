@@ -89,6 +89,13 @@ def _parser() -> argparse.ArgumentParser:
     plain.add_argument("--answer-budget-usd", type=float, required=True, help="The most one answer may spend")
     plain.add_argument("--out", type=Path, required=True, help="Keeps checkpoint.jsonl; rerun to resume")
     plain.add_argument("--settings", type=Path, default=None, help="The plain arm's frozen settings file")
+    plain.add_argument(
+        "--facts",
+        type=Path,
+        default=None,
+        help="A merged facts export from export-facts; adds each asker's readable facts as tables. "
+        "Defaults the settings to plain_arm_prepared.yaml",
+    )
     plain.add_argument("--api-key-env", default="ANTHROPIC_API_KEY")
     plain.add_argument("--claude-bin", default="claude")
     plain.add_argument(
@@ -145,6 +152,14 @@ def _parser() -> argparse.ArgumentParser:
     layer.add_argument("--lock", type=Path, required=True)
     layer.add_argument("--base-url", default="http://127.0.0.1:8765")
     layer.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    export = sub.add_parser(
+        "export-facts",
+        help="Export a loaded build's merged graph, and check each asker sees in it what Agnes shows them. Calls no model.",
+    )
+    export.add_argument("--lock", type=Path, required=True)
+    export.add_argument("--base-url", default="http://127.0.0.1:8765")
+    export.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    export.add_argument("--out", type=Path, required=True, help="The folder to write merged_facts.duckdb into")
     controls = sub.add_parser("judge-controls", help="Write planted answers whose scores are known, to score as arm J.")
     controls.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     controls.add_argument("--out", type=Path, required=True, help="The controls.jsonl to write")
@@ -226,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
             from scripts.eval.wide_company.plain import (
                 DEFAULT_ESTIMATE_USD,
                 DEFAULT_SETTINGS,
+                PREPARED_SETTINGS,
                 PlainRequest,
                 PlainStopped,
                 run_plain,
@@ -239,7 +255,8 @@ def main(argv: list[str] | None = None) -> int:
                         max_usd=args.max_usd,
                         answer_budget_usd=args.answer_budget_usd,
                         out=args.out,
-                        settings_file=args.settings or DEFAULT_SETTINGS,
+                        settings_file=args.settings or (PREPARED_SETTINGS if args.facts else DEFAULT_SETTINGS),
+                        facts=args.facts,
                         runs=args.runs,
                         per_tier=args.per_tier,
                         sample_seed=args.sample_seed,
@@ -294,6 +311,16 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 report = load_layer(args.lock, args.base_url, args.instance_dir)
+            except (CheckRefused, LockMismatch) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif args.command == "export-facts":
+            from scripts.eval.checks import CheckRefused
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.wide_company.facts_export import export_facts
+
+            try:
+                report = export_facts(args.lock, args.base_url, args.instance_dir, args.out)
             except (CheckRefused, LockMismatch) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1

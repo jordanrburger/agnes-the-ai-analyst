@@ -849,14 +849,6 @@ def refresh_waiting_counts() -> None:
     request_refresh()
 
 
-def request_linked_report_refresh() -> None:
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    if use_pg() and switch_value("admin_queue_skips_linked_reports"):
-        request_refresh()
-
-
 def refreshes_admin_queue(func: _F) -> _F:
     if inspect.iscoroutinefunction(func):
 

@@ -151,6 +151,12 @@ def workflow_authoring_available() -> bool:
     return exposure.visible() and artifacts_enabled() and app_state_is_pg()
 
 
+def instance_workflow_authoring_available(user: Any) -> bool:
+    from src.workflows import exposure
+
+    return exposure.authoring_on_for(user, instance=True) and artifacts_enabled() and app_state_is_pg()
+
+
 def app_state_is_pg() -> bool:
     from src.repositories import use_pg
 

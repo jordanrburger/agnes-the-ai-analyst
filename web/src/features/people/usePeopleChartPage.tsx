@@ -63,13 +63,13 @@ export function usePeopleChartPage({
   const openPerson = (picked: string | undefined) =>
     void navigate({
       href: personPanelHref(search, 'chart', picked),
-      replace: true,
+      replace: picked === undefined,
       resetScroll: false,
     })
   const openAgent = (picked: string | undefined) =>
     void navigate({
       href: agentPanelHref(search, 'chart', picked),
-      replace: true,
+      replace: picked === undefined,
       resetScroll: false,
     })
   const openUnit = (picked: string | undefined) =>
@@ -151,6 +151,7 @@ export function usePeopleChartPage({
         viewer={email ?? undefined}
         isAdmin={isAdmin}
         onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
+        onResetDisplay={() => go({ levels: undefined, agents: undefined })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}
         onFind={(focus) => go({ from: undefined, focus, person: focus, agent: undefined }, true)}

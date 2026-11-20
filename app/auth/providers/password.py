@@ -22,7 +22,7 @@ from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from app.web.csrf import link_page_csrf_refusal
-from src.password_policy import MIN_PASSWORD_LEN
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -505,8 +505,8 @@ async def password_setup(
     if not bool(user.get("active", True)) or not identity_active:
         raise HTTPException(status_code=403, detail="Account deactivated")
 
-    if len(request_body.password) < MIN_PASSWORD_LEN:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LEN} characters")
+    if password_too_short(request_body.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
 
     ph = PasswordHasher()
     hashed = ph.hash(request_body.password)
@@ -682,8 +682,10 @@ async def reset_confirm(
             u
             for u in colliding
             if bool(u.get("active", True))
-            and u.get("reset_token") == hashed
-            and _token_is_fresh(u.get("reset_token_created"), RESET_TOKEN_TTL)
+            and any(
+                u.get(column) == hashed and _token_is_fresh(u.get(f"{column}_created"), RESET_TOKEN_TTL)
+                for column in ("reset_token", "admin_reset_token")
+            )
         ),
         None,
     )
@@ -717,8 +719,8 @@ async def reset_confirm(
     reason = _forced_rotation_reason(user)
     if password != confirm_password:
         return _form_error("Passwords do not match.", reason)
-    if len(password) < MIN_PASSWORD_LEN:
-        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.", reason)
+    if password_too_short(password):
+        return _form_error(f"{PASSWORD_TOO_SHORT_MESSAGE}.", reason)
 
     # Atomic compare-and-swap to consume the reset token. Mirrors the
     # magic-link CAS in app/auth/providers/email.py::_consume_token (issue
@@ -733,7 +735,9 @@ async def reset_confirm(
     # failed on Postgres deployments — the token was written to PG by the factory
     # but the CAS read DuckDB, so every reset / forced-rotation login 'expired'.)
     try:
-        won = repo.consume_reset_token(email=email, token=hash_token(token), cutoff=cutoff, consume_id=consume_id)
+        won = repo.consume_password_reset_token(
+            email=email, token=hash_token(token), cutoff=cutoff, consume_id=consume_id
+        )
         # `won` is the id of the stamped row — the account the token belongs to.
     except Exception as exc:
         err = str(exc).lower()
@@ -882,8 +886,8 @@ async def setup_confirm(
         return _redirect(request, door.path, status_code=303)
     if password != confirm_password:
         return _form_error("Passwords do not match.")
-    if len(password) < MIN_PASSWORD_LEN:
-        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
+    if password_too_short(password):
+        return _form_error(f"{PASSWORD_TOO_SHORT_MESSAGE}.")
 
     repo = users_repo()
     # Resolved by the token, not the oldest-row tie-break — see
@@ -1005,8 +1009,8 @@ async def password_change(
         logger.exception("Unexpected error verifying current password during change")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-    if len(body.new_password) < MIN_PASSWORD_LEN:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LEN} characters")
+    if password_too_short(body.new_password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
 
     repo.update(
         id=user["id"],
@@ -1017,6 +1021,8 @@ async def password_change(
         # password it would have set no longer matters.
         reset_token=None,
         reset_token_created=None,
+        admin_reset_token=None,
+        admin_reset_token_created=None,
         must_change_password=False,
     )
     # Set the floor BEFORE minting the caller's replacement cookie below —

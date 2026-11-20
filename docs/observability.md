@@ -89,6 +89,7 @@ Retention, per trail:
 | `client_sessions`, `client_session_events` and `client_session_projections` (sessions received over OTLP or uploaded into the session store, and the incremental projection's checkpoint, deleted with its session) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 | `otlp_inbox` (OTLP request bodies stored by the store-first receiver; a row is removed when the worker has processed it) | — | failed rows 7 days from receipt, fixed; pending rows are never expired | daily `retention-prune` deletes failed rows older than the window |
+| Content of an analyst session or chat whose sensitivity decision is `erase` (analyst: messages, tool results and raw telemetry batches through the private-session path; chat: message text and parts, title, agent run prompt, summary and outcome, turn outputs, uploads and export; both: facets, memory signals, proposal evidence and the provider's chunk details and extras) | `session_analysis.sensitivity.erase_hold_days` | 7 days after the session ended (quiet for `triggers.quiet_minutes`); a session that continued is moved to its new end; an `erase` override starts its own period; with `session_sensitivity` off the sweep runs only while an erase is still waiting | daily `retention-prune` (trail `session_not_saved`), in pages of 200 until every due session was tried; a session that cannot be erased now is retried next sweep. The `session_classification` row stays with its scores, decision, versions and chunk hashes, `purged_at` set; usage metadata and a chat's message rows (role, time, token usage) stay |
 | `session_facets`, `memory_signals`, `memory_signal_captures` and `improvement_proposal_evidence` with `source='analyst'` whose source is gone (no session-store session, no usage summary and no transcript file holds the session id) | — | 7 days after the analysis was written, fixed, on every instance | daily `retention-prune` (trail `session_analysis_orphans`) deletes them, up to 10,000 sessions a run; it catches analysis left behind before account purge and session-store retention deleted it themselves. When a usage summary or the processor ledger records an uploaded transcript but `<DATA_DIR>/user_sessions` (or a set `SESSION_DATA_DIR`) cannot be read, or holds no transcript file, it deletes nothing and reports `failed: ["transcript_files"]`, and so does the account-purge and retention step that deletes a removed session's analysis; an instance that has only telemetry needs no folder |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
@@ -1046,11 +1047,11 @@ cost evidence as partial or unavailable instead of replacing it with zero.
 ### Vertex billing labels
 
 The ledger prices calls from token counts; Google's own bill is the other half.
-With the `vertex_request_labels` switch on, every Claude call an instance
+Every Claude call an instance
 sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
 object, the only form Vertex accepts for Anthropic models on `rawPredict` and
 `streamRawPredict`; a `labels` field in the body is rejected), and every
-Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+Gemini generation call through `genai.Client(vertexai=True)` carries the same labels in
 the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
 Billing export, so one Vertex project shared by several instances can still be
 split per instance:
@@ -1067,7 +1068,7 @@ split per instance:
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
 metadata server is asked once per process, in the background at startup when
-the switch is on or on the first labelled call otherwise, with a one-second
+`ai.provider` or `chat.llm.provider` is `vertex` or on the first labelled call otherwise, with a one-second
 timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
 longer than 256 bytes, or not shaped like a project id or a project number is
 treated as no answer. The result is kept for the life of the process,
@@ -1080,11 +1081,14 @@ Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
 characters, a key starting with a letter, at most 32 labels): a character
 outside them becomes `-` (`_` in a key), and a label left with no valid key or
 value is dropped, because Vertex answers an invalid header with a 400 that
-would fail the call. The switch and the map are read on every call, so turning
-labels on or changing a value in Instance settings or through the
+would fail the call. Labels are sent on every instance and no setting turns
+them off; a `features.vertex_request_labels` value left over from the release
+that gated them is ignored. Building the labels never fails a call and never waits for the network:
+it reads only configuration (as every call does) and the cached metadata
+answer, and an error there is logged and the call goes out without labels. The map is read on every call, so changing a value in Instance settings or through the
 server-config API (the writable overlay) needs no restart; an edit to the
 static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
-that name sent by a sandbox whether or not the switch is on, so a label always
+that name sent by a sandbox, so a label always
 comes from the instance.
 
 Before several instances share one Vertex project, give each an explicit
@@ -1094,8 +1098,8 @@ the host fallback is sanitised, so two hosts that differ only in `.` versus
 
 The same labels also go out as one
 `x-goog-agent-platform-observability-label-<key>: <value>` header each, on
-the same Claude calls (broker and server-side clients), under the same switch
-and the same sanitising. Billing labels never reach the inference request
+the same Claude calls (broker and server-side clients), under the same
+sanitising. Billing labels never reach the inference request
 metadata log and observability headers never reach billing; with that log
 turned on for the Vertex project (`inferenceEventLoggingConfig`), each
 Claude request's token usage appears per `agnes_instance` and
@@ -1115,7 +1119,17 @@ Google does not bill and whose config pydantic-ai builds without labels), the
 OpenAI-compatible Vertex endpoint
 (`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
 provider through `app/api/broker_openai.py`), for which Google documents no
-label support, and anything not on Vertex.
+label support, and anything not on Vertex. The labels travel with the
+Vertex client: where the operator's `ANTHROPIC_VERTEX_BASE_URL` environment
+variable points a server-side Claude client at another endpoint (a private
+Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
+client pins Google's endpoint and ignores it, except the clients built by
+`src/llm_client_select.py` and the chat readiness probe, which leave the
+endpoint to the SDK), that endpoint receives the label headers along with the
+request. The Gemini client follows the Google SDK's `GOOGLE_VERTEX_BASE_URL`
+in the same way: an endpoint named there receives the labels in the request
+body. A redirect from such an endpoint to another host carries the Claude
+label headers there.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
@@ -1441,6 +1455,11 @@ sample identically — see the table below.
 | `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
 | `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
 | `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
+| `agnes_artifact_preview_queue_depth` | Gauge | `status` (`queued`, `running`) | **Global.** Artifact preview queue rows, sampled at scrape time. | `max() by (status)`; never `sum()`. |
+| `agnes_artifact_preview_oldest_queued_age_seconds` | Gauge | — | **Global.** Age of the oldest queued preview row, 0 when none waits; keeps rising while the preview service makes no progress. | `max()`. |
+| `agnes_artifact_preview_render_seconds` | Histogram | `outcome` | Per-replica | `sum() by (...)` — additive. |
+| `agnes_artifact_preview_outcomes_total` | Counter | `reason` (`new_version`, `backfill`), `outcome` | Per-replica | `sum() by (...)` — additive. |
+| `agnes_artifact_preview_recycles_total` | Counter | `reason` | Per-replica | `sum() by (...)` — additive. |
 
 Request-id → job log correlation (not a Prometheus series, but part of the
 same observability wave): `app/job_correlation.py` stamps the originating

@@ -21,19 +21,21 @@ def _admin_ids() -> list[str]:
     return sorted({r["id"] for r in admin_recipients()})
 
 
-def _domain_owner_ids(domain_id: str) -> list[str]:
+def owners_by_domain() -> dict[str, list[str]]:
     from src.repositories import resource_grants_repo, user_group_members_repo
     from src.service_accounts import is_person
 
-    owners: set[str] = set()
+    owners: dict[str, set[str]] = {}
     members = user_group_members_repo()
     for grant in resource_grants_repo().list_all(resource_type=ResourceType.DECISION_DOMAIN.value):
-        if grant["resource_id"] != domain_id:
-            continue
         for member in members.list_members_for_group(grant["group_id"]):
             if member.get("active", True) is not False and is_person(member):
-                owners.add(member["id"])
-    return sorted(owners)
+                owners.setdefault(str(grant["resource_id"]), set()).add(str(member["id"]))
+    return {domain_id: sorted(user_ids) for domain_id, user_ids in owners.items()}
+
+
+def _domain_owner_ids(domain_id: str) -> list[str]:
+    return owners_by_domain().get(domain_id, [])
 
 
 def owners_for(domain_id: str | None) -> RoutingResult:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,6 +8,11 @@ from src.people.text import fold
 from src.repositories import agent_responsibilities_repo, capabilities_repo
 from src.repositories.capabilities_pg import LISTED_STATES
 from src.repository_errors import CapabilityNameTaken
+
+
+class CapabilityLimitReached(Exception):
+    pass
+
 
 MAX_RESPONSIBILITIES = 10
 RESPONSIBILITY_MAX = 300
@@ -84,15 +90,30 @@ def held_capabilities(agent_id: str) -> list[dict[str, Any]]:
     return [{"name": r["name"], "description": r.get("description")} for r in rows]
 
 
-def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: str) -> None:
+def proposed_capability_names(agent_id: str) -> list[str]:
+    rows = capabilities_repo().for_holders([("agent", agent_id)], ("proposed",)).get(("agent", agent_id), [])
+    return [str(r["name"]) for r in rows]
+
+
+def apply_capabilities(
+    agent_id: str, wanted: list[dict[str, Any]], owner_id: str, proposed_before: Iterable[str] = ()
+) -> list[dict[str, Any]]:
+    from src.people.capabilities import MAX_ACTIVE
+
     repo = capabilities_repo()
+    promoted: list[dict[str, Any]] = []
     held = {
         r["name"].lower(): r
         for r in repo.for_holders([("agent", agent_id)], LISTED_STATES).get(("agent", agent_id), [])
     }
     keep = {item["name"].lower() for item in wanted}
+    restore = {name.lower() for name in proposed_before}
     for key, row in held.items():
-        if key not in keep:
+        if key in keep:
+            continue
+        if key in restore:
+            repo.update(row["id"], expect_states=LISTED_STATES, state="proposed", confirmed_by_holder_at=None)
+        else:
             repo.update(row["id"], expect_states=LISTED_STATES, state="retired")
     now = datetime.now(UTC)
     for item in wanted:
@@ -110,6 +131,10 @@ def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: st
             "confirmed_by_holder_at": now,
             "created_by_user_id": owner_id,
         }
+        if repo.count_active("agent", agent_id) >= MAX_ACTIVE:
+            proposed = repo.for_holders([("agent", agent_id)], ("proposed",)).get(("agent", agent_id), [])
+            if not any(r["name"].lower() == item["name"].lower() for r in proposed):
+                raise CapabilityLimitReached(item["name"])
         try:
             repo.create(fields)
         except CapabilityNameTaken:
@@ -117,10 +142,13 @@ def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: st
             match = next((r for r in proposed if r["name"].lower() == item["name"].lower()), None)
             if match is None:
                 raise
-            repo.update(
+            updated = repo.update(
                 match["id"],
                 expect_states=("proposed",),
                 state="declared",
                 confirmed_by_holder_at=now,
                 description=item.get("description"),
             )
+            if updated is not None:
+                promoted.append(updated)
+    return promoted

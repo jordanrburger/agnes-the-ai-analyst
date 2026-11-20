@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0595_directory_imports"
-_THIS = "0596_directory_identity_sync"
+_PREV = "0607_directory_imports"
+_THIS = "0608_directory_identity_sync"
 
 
 def _cfg(db_url: str):

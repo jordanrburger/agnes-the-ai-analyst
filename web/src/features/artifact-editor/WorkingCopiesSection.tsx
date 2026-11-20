@@ -115,7 +115,7 @@ export function WorkingCopiesSection({
   const listBody = (
     <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
       {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
-        <div style={{ margin: '0 0 8px' }}>
+        <div className="tw:m-0 tw:mb-2">
           <ListSearch
             count={all.length}
             noun={{ one: 'working copy', other: 'working copies' }}
@@ -129,7 +129,7 @@ export function WorkingCopiesSection({
           No working copy matches. Clear the search to see them all.
         </p>
       )}
-      <div style={{ display: 'grid', gap: 4 }}>
+      <div className="tw:grid tw:gap-1">
         {shown.map((row) => (
           <ListRow
             key={row.id}
@@ -141,7 +141,7 @@ export function WorkingCopiesSection({
             }
             sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
             action={
-              <span style={{ display: 'flex', gap: 8 }}>
+              <span className="tw:flex tw:gap-2">
                 {!row.access_lost && (
                   <Button
                     type="button"
@@ -240,7 +240,7 @@ export function WorkingCopiesSection({
         background: 'var(--ds-surface-sunken)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <div className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
         <h2
           id="working-copies-heading"
           style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}

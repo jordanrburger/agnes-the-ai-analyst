@@ -40,6 +40,7 @@ export interface components {
             allow_session?: boolean | null;
             attended?: boolean | null;
             command: string;
+            command_cut?: boolean | null;
             id?: string | null;
             plan?: string | null;
             preview?: {

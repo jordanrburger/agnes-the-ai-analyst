@@ -1187,8 +1187,31 @@ async def answer_session_question(
     return _answer_response(result)
 
 
+def _created_by_reader(session: Any, user: dict) -> bool:
+    from app.auth.session_sensitivity import real_actor
+
+    email = str(real_actor(user).get("email") or "")
+    return bool(email) and str(session.user_email or "").lower() == email.lower()
+
+
+def _sensitivity_shown(user: dict, session: Any, msgs: list) -> tuple[list, dict[str, Any]]:
+    from app.auth.session_sensitivity import sensitivity_on, visible_chat
+
+    if not sensitivity_on() or _created_by_reader(session, user):
+        return msgs, {}
+    vis, shown = visible_chat(user, session.id, via="agent_session")
+    if vis.whole:
+        return msgs, {}
+    if vis.kind == "none":
+        return [], {"content_hidden": True}
+    by_id = {message.id: message for message in shown}
+    kept = [by_id[message.id] for message in msgs if message.id in by_id]
+    return kept, {"content_hidden_after": vis.through_key} if vis.kind == "partial" else {}
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(
+    request: Request,
     cursor: str | None = Query(None),
     direction: Literal["forward", "backward"] = Query("forward"),
     limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
@@ -1226,6 +1249,9 @@ async def get_session(
         rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
         reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
         msgs = rows[:HISTORY_ROW_LIMIT]
+    if agent_id_from_request(request) is None:
+        msgs, hidden = await asyncio.to_thread(_sensitivity_shown, principal.user, session, list(msgs))
+        body.update(hidden)
     if reaches_newest:
         body["agent_post_seq"] = agent_post_seq
     body["messages"] = [

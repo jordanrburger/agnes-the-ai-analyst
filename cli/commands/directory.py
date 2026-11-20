@@ -100,6 +100,9 @@ def person(
 @directory_app.command("unit", rich_help_panel=_SECTION_FIND)
 def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
+    responsibilities: str = typer.Option(
+        "", "--responsibilities", help="Only the Responsibilities containing these words, searched across all of them"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show one unit: its place in the tree, its sub-units and its own people.
@@ -108,7 +111,10 @@ def unit(
     the output ends with `source: server`. With the People section on it also shows the unit's derived
     lead, agents, Responsibilities, last week's agent questions, coverage gaps and what the unit owns.
     """
-    resp = api_get("/api/directory/unit", params={"name": name})
+    params = {"name": name}
+    if responsibilities:
+        params["responsibilities"] = responsibilities
+    resp = api_get("/api/directory/unit", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -140,6 +146,9 @@ _GAP_WORDS = {
 
 
 def _unit_home(body: dict) -> None:
+    led = body.get("lead_agent")
+    if led:
+        typer.echo(f"  led by agent {led['name']}")
     lead = body.get("lead")
     if lead:
         who = _ref_name(lead.get("person")) or "tie: " + ", ".join(_ref_name(c) for c in lead.get("candidates") or [])
@@ -299,6 +308,9 @@ def route(
     The answer names the person who answers for the topic and why, an agent you may run for it, their
     backup and the line above. The topic is matched against Responsibilities the way `agnes directory search` ranks them. When nothing
     matches, the answer says so and lists people whose title or unit matched. The output ends with `source: server`.
+
+    This command is server-only: the directory, Responsibilities and the agents you may run live in the server's app data,
+    which `agnes pull` never copies, so there is no local copy to search and no `--scope` flag.
     """
     resp = api_get("/api/directory/route", params={"topic": topic})
     if resp.status_code != 200:
@@ -339,6 +351,9 @@ def resolve_role(
     The address is `lead:<unit path>`, `manager:<email>` or `responsible:<topic>`.
     `since` is when the directory row behind the answer was last written, not a hire or promotion date.
     A role nobody holds or two people tie for is an error that says so. The output ends with `source: server`.
+
+    This command is server-only: the directory and the Job Descriptions behind a role live in the server's app data,
+    which `agnes pull` never copies, so there is no local copy to search and no `--scope` flag.
     """
     resp = api_get("/api/directory/resolve", params={"address": address})
     if resp.status_code != 200:
@@ -367,15 +382,21 @@ def _since_value(value: str | None) -> str | None:
 def changes(
     since: str = typer.Option("", "--since", help="A date or time, or 7d, 2w, 12h ago; the last 7 days when left out"),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes at most"),
+    cursor: str = typer.Option("", "--cursor", help="next_cursor of the previous page, with the same --since"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List what changed in the directory, newest first.
 
     Shows who joined, left, moved unit, changed manager or title.
-    An admin with admin rights active also sees agents whose owner was deactivated in the period. The output ends
-    with `source: server`.
+    An admin with admin rights active also sees agents whose owner was deactivated in the period. When older changes
+    remain, the output says so and gives the --cursor that reads them. The output ends with `source: server`.
+
+    This command is server-only: the directory and its change log live in the server's app data, which `agnes pull`
+    never copies, so there is no local copy to search and no `--scope` flag.
     """
     params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
     start = _since_value(since)
     if start:
         params["since"] = start
@@ -386,7 +407,7 @@ def changes(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    rows = body.get("changes") or []
+    rows = body.get("data") or []
     if not rows:
         typer.echo("No changes in this period.")
     for row in rows:
@@ -399,6 +420,8 @@ def changes(
         else:
             detail = ""
         typer.echo(f"{str(row['at'])[:10]} {who} {kind}{detail}")
+    if body.get("has_more"):
+        typer.echo(f"More changes: --cursor {body['next_cursor']}")
     _source()
 
 

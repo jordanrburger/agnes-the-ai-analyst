@@ -52,8 +52,8 @@
 ### Task 1: Schema for main source, held fields, provider ranks, removed rows and review edits
 
 **Files:**
-- Create: `migrations/versions/0602_directory_main_source.py`
-- Create: `migrations/shipped/0602_directory_main_source` (empty)
+- Create: `migrations/versions/0617_directory_main_source.py`
+- Create: `migrations/shipped/0617_directory_main_source` (empty)
 - Modify: `migrations/HEAD`
 - Modify: `src/models/directory.py` (`OrgSource`, `DirectorySourceRow`, `DirectoryAdminEdit`)
 - Test: `tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py`
@@ -63,7 +63,7 @@
 
 - [ ] **Step 1: Write the failing roundtrip test**
 
-Mirror `tests/db_pg/test_alembic_0583_directory_source_kinds_roundtrip.py` (`_cfg`, `command.upgrade/downgrade`), `_PREV = "0601_directory_changes"`, `_THIS = "0602_directory_main_source"`.
+Mirror `tests/db_pg/test_alembic_0583_directory_source_kinds_roundtrip.py` (`_cfg`, `command.upgrade/downgrade`), `_PREV = "0601_directory_changes"`, `_THIS = "0617_directory_main_source"`.
 
 ```python
 def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgrade_and_come_back_on_the_upgrade(pg_engine):
@@ -89,11 +89,11 @@ def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgra
 - [ ] **Step 2: Run it to verify it fails**
 
 Run: `AGNES_SKIP_DISK_CHECK=1 PYTHONPATH=$PWD PATH=$V/bin:$PATH $V/bin/python -m pytest tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py -q -p no:cacheprovider`
-Expected: FAIL, `Can't locate revision identified by '0602_directory_main_source'`.
+Expected: FAIL, `Can't locate revision identified by '0617_directory_main_source'`.
 
-- [ ] **Step 3: Write `migrations/versions/0602_directory_main_source.py`**
+- [ ] **Step 3: Write `migrations/versions/0617_directory_main_source.py`**
 
-`revision = "0602_directory_main_source"`, `down_revision = "0601_directory_changes"`. Upgrade: the columns, index and checks above; backfill `UPDATE org_sources SET rank = n` for `kind = 'sync'` with `row_number() OVER (ORDER BY array_position(ARRAY['sync:entra','sync:okta','sync:google'], source), source)`; then restore from `directory_downgrade_stash` (create it with the same `CREATE TABLE IF NOT EXISTS` as `ENSURE_STASH` in `0597_directory_source_kinds.py`) the stash fields `w11a_main` (key source), `w11a_held_empty` (key source, value array), `w11a_sync_rank` (key source), `w11a_removed_row` (key `source|person_id`, value `to_jsonb(row)`, re-inserted with `ON CONFLICT (source, person_id) DO UPDATE SET removed_at = EXCLUDED.removed_at`) and `w11a_edit` (key `person_id|field`), then delete those stash rows. Downgrade, in order: stash all five kinds, delete `directory_admin_edits` with field `included`/`ignored`, restore the old field check, delete source rows with `removed_at IS NOT NULL`, drop the index and the column, set `rank = NULL` for `kind = 'sync'`, drop the two checks, the index and the two `org_sources` columns. Write `migrations/HEAD` = `0602_directory_main_source` and the empty marker. Mirror every object in `src/models/directory.py` (`OrgSource.main`, `OrgSource.held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))`, the index and checks in `__table_args__`; `DirectorySourceRow.removed_at`; the widened check on `DirectoryAdminEdit`).
+`revision = "0617_directory_main_source"`, `down_revision = "0616_directory_changes"`. Upgrade: the columns, index and checks above; backfill `UPDATE org_sources SET rank = n` for `kind = 'sync'` with `row_number() OVER (ORDER BY array_position(ARRAY['sync:entra','sync:okta','sync:google'], source), source)`; then restore from `directory_downgrade_stash` (create it with the same `CREATE TABLE IF NOT EXISTS` as `ENSURE_STASH` in `0597_directory_source_kinds.py`) the stash fields `w11a_main` (key source), `w11a_held_empty` (key source, value array), `w11a_sync_rank` (key source), `w11a_removed_row` (key `source|person_id`, value `to_jsonb(row)`, re-inserted with `ON CONFLICT (source, person_id) DO UPDATE SET removed_at = EXCLUDED.removed_at`) and `w11a_edit` (key `person_id|field`), then delete those stash rows. Downgrade, in order: stash all five kinds, delete `directory_admin_edits` with field `included`/`ignored`, restore the old field check, delete source rows with `removed_at IS NOT NULL`, drop the index and the column, set `rank = NULL` for `kind = 'sync'`, drop the two checks, the index and the two `org_sources` columns. Write `migrations/HEAD` = `0617_directory_main_source` and the empty marker. Mirror every object in `src/models/directory.py` (`OrgSource.main`, `OrgSource.held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))`, the index and checks in `__table_args__`; `DirectorySourceRow.removed_at`; the widened check on `DirectoryAdminEdit`).
 
 - [ ] **Step 4: Run the migration tests**
 
@@ -103,7 +103,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add migrations/versions/0602_directory_main_source.py migrations/shipped/0602_directory_main_source migrations/HEAD src/models/directory.py tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py
+git add migrations/versions/0617_directory_main_source.py migrations/shipped/0617_directory_main_source migrations/HEAD src/models/directory.py tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py
 git commit -m "W11a: schema for the main source, held fields, provider ranks and removed rows"
 ```
 

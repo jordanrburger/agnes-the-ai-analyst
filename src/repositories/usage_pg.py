@@ -368,6 +368,24 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    def summary_mcp_clients(self, cutoff: datetime, limit: int = 20) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT params->>'client' AS client,
+                              COUNT(*) AS n,
+                              COUNT(DISTINCT user_id) AS users,
+                              SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END) AS failed
+                       FROM audit_log
+                       WHERE timestamp >= :cutoff AND action = 'mcp.tool_call'
+                       GROUP BY params->>'client' ORDER BY n DESC, client LIMIT :lim"""
+                ),
+                {"cutoff": cutoff, "lim": limit},
+            ).fetchall()
+        return [
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+        ]
+
     def summary_dau(self, start_date: date) -> dict[date, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -2332,6 +2350,17 @@ class UsagePgRepository:
                 .all()
             )
         return [dict(row) for row in rows]
+
+    def session_files_for_owner(self, session_id: str, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT session_file FROM usage_session_summary "
+                    "WHERE session_id = :session_id AND user_id = :user_id ORDER BY session_file"
+                ),
+                {"session_id": session_id, "user_id": user_id},
+            ).all()
+        return [r[0] for r in rows]
 
     def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
         ids = [i for i in dict.fromkeys(session_ids) if i]

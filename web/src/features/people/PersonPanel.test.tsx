@@ -145,7 +145,7 @@ describe('the person panel', () => {
     expect(screen.getByText('Roadmap')).toBeTruthy()
     expect(screen.queryByText('Hiring')).toBeNull()
     expect(screen.getByText('What colleagues can come to Alex for')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Show 1 more Responsibility' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 4 Responsibilities' }))
     expect(screen.getByText('Hiring')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open profile' }).getAttribute('href')).toContain(
       'alex%40x.test',

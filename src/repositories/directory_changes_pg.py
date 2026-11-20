@@ -11,16 +11,33 @@ class DirectoryChangesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def since(self, since: datetime, limit: int, skip_emails: list[str] | None = None) -> list[dict[str, Any]]:
+    def since(
+        self,
+        since: datetime,
+        limit: int,
+        skip_emails: list[str] | None = None,
+        *,
+        before_at: datetime | None = None,
+        before_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        after_cursor = ""
+        params: dict[str, Any] = {"since": since, "limit": limit, "skip": sorted(skip_emails or [])}
+        if before_at is not None:
+            params["bat"] = before_at
+            if before_id is None:
+                after_cursor = "AND at < :bat "
+            else:
+                params["bid"] = before_id
+                after_cursor = "AND (at < :bat OR (at = :bat AND id < :bid)) "
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT id, email, kind, before, after, source, at FROM directory_changes "
-                        "WHERE at >= :since AND NOT (lower(email) = ANY(:skip)) "
+                        f"WHERE at >= :since AND NOT (lower(email) = ANY(:skip)) {after_cursor}"
                         "ORDER BY at DESC, id DESC LIMIT :limit"
                     ),
-                    {"since": since, "limit": limit, "skip": sorted(skip_emails or [])},
+                    params,
                 )
                 .mappings()
                 .all()

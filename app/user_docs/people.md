@@ -70,10 +70,11 @@ purpose by the People settings does not count.
 
 **Operations** marks the people agents asked in the last 7 days: a card says "12
 questions this week" and is tinted darker the more it got (on the List it keeps
-those people, most questions first). **Coverage** marks the gaps in who covers
+those people, most questions first, and each row says how many). A question counts for everyone it was
+handed to, so it stays with the person first asked after a handover. **Coverage** marks the gaps in who covers
 whom: an agent without a backup, an agent whose owner is no longer active (admins
 only), a person whose Responsibilities have no backup, and a person who is the
-only one holding a topic; each card says which. Both are for everyone and show
+only one holding a topic; each card and each List row says which. Both are for everyone and show
 only agents and Capabilities you may see.
 
 **Expand all** and **Collapse all** (which returns to your line) sit above the
@@ -122,7 +123,7 @@ median time to an answer), **Coverage gaps**, the people, sub-units and agents,
 and what they **own** that you may open (artifacts, data apps, Metric Owner
 metrics, decision and curated domains); what you may not open is only counted.
 A click on a row moves the panel to that person, agent or unit, and **Filter by
-this unit** sets the Unit filter. The open unit is part of the address.
+this unit** sets the Unit filter. The open unit is part of the address. A unit an agent leads opens the same way, names its lead agent and the agent-led units below it, and a bare name that several units share asks you to choose by path. The search box over a unit's Responsibilities looks through all of them, also when the panel lists only the first 100. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
 
 ### The person panel
 
@@ -131,7 +132,9 @@ panel beside it instead of a new page: their unit, title and email, whom they
 report to, what colleagues can come to them for (their Responsibilities, right under the
 details, or a line saying they have not written them yet), their Capabilities, who reports
 to them and who shares their manager (their colleagues, up to 20), and the agents they answer
-for; **Show N more** opens the rest of a list in place. Click a name in the panel to move
+for; **Show all N** opens the rest of a list in place, and a list of more than six has a search
+box. If the colleagues of someone cannot be read, the panel says so and a click tries again.
+Click a name in the panel to move
 to that person. **Open profile** opens their full page, **Start chart here**
 starts the chart from them (only for someone in the directory), and **Report a
 correction** opens the correction form right there. Esc or × closes the
@@ -208,7 +211,7 @@ the value you think is right; you hear back in your Inbox when they apply or
 decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
 ten reports a day. When a report is about someone who has a manager in the
-directory, the manager gets it first as an Inbox item and can press
+directory, the manager (including one linked to an Agnes account under another email) gets it first as an Inbox item and can press
 **Confirm**; the admins then see "Confirmed by ‹manager›" on the report. The
 manager sees your name and the value you propose; only the admins read your
 note. You cannot confirm a report you sent yourself. Confirming changes nothing
@@ -498,6 +501,9 @@ changed manager or title, newest first, with the old and the new value. Admins
 also see the agents whose owner was deactivated in the period. The list begins
 when this record was introduced, so earlier changes are not in it. From the
 command line: `agnes directory changes --since 7d` (a date or `7d`, `2w`, `12h`).
+A long period is read a page at a time: when older changes remain the list says so and gives a
+`--cursor` for the next page. A manager in a group the People settings keep out of the listing shows as
+nobody, and a name is the account's first, then the directory's.
 
 ## For admins: corrections and orphaned agents
 

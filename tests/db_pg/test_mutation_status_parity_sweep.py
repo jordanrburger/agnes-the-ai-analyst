@@ -140,11 +140,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "(0377_directory_attributes, A3 ratchet); the gate resolves before the lookup"
     ),
     "POST /api/admin/directory/main-source/preview": (
-        "the main source lives in `org_sources`, a PG-only table (0602_directory_main_source, A3 ratchet); "
+        "the main source lives in `org_sources`, a PG-only table (0617_directory_main_source, A3 ratchet); "
         "the gate resolves before body validation"
     ),
     "PUT /api/admin/directory/main-source": (
-        "the main source lives in `org_sources`, a PG-only table (0602_directory_main_source, A3 ratchet); "
+        "the main source lives in `org_sources`, a PG-only table (0617_directory_main_source, A3 ratchet); "
         "the gate resolves before body validation"
     ),
     "POST /api/admin/directory/sync/run": (

@@ -342,6 +342,12 @@ _RecordAndKey = tuple[dict[str, Any], tuple[datetime, str]]
 _BatchItem = tuple[dict[str, Any], Any]
 
 
+def _chat_readiness(chat_ids: list[str]) -> dict[str, str]:
+    from app.auth.session_sensitivity import chat_analysis_readiness
+
+    return chat_analysis_readiness(chat_ids)
+
+
 def _records(
     bundle: ConversationExportRepoBundle,
     *,
@@ -365,7 +371,13 @@ def _records(
         page, next_cursor, keys = iter_conversations(
             bundle, since=since, until=until, surfaces=surfaces or None, limit=PAGE_LIMIT, cursor=cursor
         )
-        yield from zip(page, keys, strict=True)
+        readiness = _chat_readiness([str(record.get("thread_id") or "") for record in page])
+        for record, key in zip(page, keys, strict=True):
+            state = readiness.get(str(record.get("thread_id") or ""), "ready")
+            if state == "wait":
+                return
+            if state == "ready":
+                yield record, key
         if next_cursor is None:
             return
         cursor = next_cursor
@@ -546,6 +558,8 @@ def _sweep_feedback_updates(
         )
 
     session_ids = [sid for sid, _updated_at in rows if sid not in exclude and _settled(sid)]
+    rated = _chat_readiness(session_ids)
+    session_ids = [sid for sid in session_ids if rated.get(sid, "ready") == "ready"]
     records = records_for_session_ids(bundle, session_ids) if session_ids else []
     refreshed = 0
     for batch in _batches((record, None) for record in records):

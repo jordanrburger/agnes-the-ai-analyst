@@ -236,3 +236,28 @@ def test_plain_folder_holds_only_the_askers_rows_and_offers_the_sql_tool(company
     )
     assert "--mcp-config" in command
     assert command[command.index("--allowedTools") + 1].endswith(",mcp__data__query")
+
+
+def test_merged_facts_show_each_reader_only_their_claims_and_the_endpoints_they_evidence(tmp_path: Path) -> None:
+    from scripts.eval.wide_company.facts_export import visible_facts, write_export
+
+    rows = {
+        "facts": [("s:1", "supplier"), ("m:1", "material"), ("m:2", "material")],
+        "aliases": [("s:1", "acme"), ("m:1", "canvas"), ("m:2", "wool")],
+        "edges": [("e:1", "s:1", "supplies", "m:1"), ("e:2", "s:1", "supplies", "m:2")],
+        "alias_sources": [("s:1", "acme", "Everyone"), ("m:1", "canvas", "Finance"), ("m:2", "wool", "Finance")],
+        "claims": [
+            ("c:1", "s:1", None, "Everyone", "a.md", "2024-01-01", '{"country": "UK"}', "Acme, UK"),
+            ("c:2", None, "e:1", "Everyone", "a.md", "2024-01-01", "{}", "Acme supplies canvas"),
+            ("c:3", "m:2", None, "Finance", "b.md", "2024-02-01", '{"grade": "A"}', "wool grade A"),
+            ("c:4", None, "e:2", "Finance", "b.md", "2024-02-01", "{}", "Acme supplies wool"),
+        ],
+    }
+    export = write_export(rows, tmp_path)
+    everyone = visible_facts(export, ["Everyone"])
+    assert [(r[0], r[2]) for r in everyone["fact_entities"][1]] == [("m:1", None), ("s:1", "acme")]
+    assert [(r[0], r[2], r[3]) for r in everyone["fact_attributes"][1]] == [("s:1", "country", "UK")]
+    assert [(r[0], r[2]) for r in everyone["fact_relations"][1]] == [("s:1", "m:1")]
+    finance = visible_facts(export, ["Everyone", "Finance"])
+    assert [r[2] for r in finance["fact_entities"][1]] == ["canvas", "wool", "acme"]
+    assert len(finance["fact_relations"][1]) == 2

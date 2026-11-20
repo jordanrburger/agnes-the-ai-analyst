@@ -82,8 +82,13 @@ export const peopleApi = {
   units: (): Promise<UnitTree> => call('GET', '/api/directory/units'),
   person: (email: string): Promise<DirectoryPerson> =>
     call('GET', `/api/directory/person?email=${encodeURIComponent(email)}`),
-  unit: (name: string): Promise<DirectoryUnit> =>
-    call('GET', `/api/directory/unit?name=${encodeURIComponent(name)}`),
+  unit: (name: string, responsibilities?: string): Promise<DirectoryUnit> =>
+    call(
+      'GET',
+      `/api/directory/unit?name=${encodeURIComponent(name)}${
+        responsibilities ? `&responsibilities=${encodeURIComponent(responsibilities)}` : ''
+      }`,
+    ),
   agent: (id: string): Promise<AgentBrief> =>
     call('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
   jobDescription: (): Promise<JobDescriptionOut> =>

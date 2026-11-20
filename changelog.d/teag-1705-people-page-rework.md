@@ -13,3 +13,10 @@
   breadcrumb and the focus view are gone. `agnes directory reporting-lines` and
   the `directory_reporting_lines` MCP tool take the same `highlight`, `unit` and
   `reveal` options. See People in the user docs.
+
+### Fixed
+- **People list and chart.** Not in the directory reads up to 10,000 accounts and says when
+  it stopped; the chart's Reset to default restores both the levels and the agents; opening a
+  chart panel is a step Back returns to; an agent's panel lists every agent under it; a unit
+  filter keeps the same people on both tabs; reveal offsets follow the order the chart draws;
+  an exported branch keeps its connectors and the title of an agent-led unit.
