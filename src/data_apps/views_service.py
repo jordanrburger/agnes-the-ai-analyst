@@ -141,6 +141,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "charts": [],
             "views": [],
             "tabs": [],
+            "allowed_agents": None,
             "_sha": None,
             "_declaration": None,
         }
@@ -185,9 +186,30 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "charts": [c.public() for c in declaration.charts] if declaration else [],
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
+        "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "_sha": sha,
         "_declaration": declaration,
     }
+
+
+def _allowed_agent_details(agent_ids: Any) -> list[dict[str, Any]] | None:
+    if agent_ids is None:
+        return None
+    from src.repositories import agents_repo
+
+    ids = [str(i) for i in agent_ids]
+    found = agents_repo().get_by_ids(ids, include_managed=True)
+    return [
+        {"id": i, "slug": (found.get(i) or {}).get("slug"), "name": (found.get(i) or {}).get("name") or i} for i in ids
+    ]
+
+
+def agent_is_allowed(row: Mapping[str, Any], agent_id: str | None) -> bool:
+    if unsupported_row(row):
+        return True
+    stored = _repo().get(str(row["id"])) or {}
+    allowed = stored.get("allowed_agent_ids")
+    return allowed is None or (agent_id is not None and agent_id in allowed)
 
 
 def public_state(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -216,9 +238,26 @@ def require_agent_ready(row: Mapping[str, Any]) -> ViewsDeclaration:
     )
 
 
-def set_agent_access(row: Mapping[str, Any], enabled: bool, user_id: str) -> dict[str, Any]:
+UNSET: Any = object()
+
+
+def set_agent_access(
+    row: Mapping[str, Any], enabled: bool | None, user_id: str, *, agents: Any = UNSET
+) -> dict[str, Any]:
     _refuse_unsupported(row)
-    _repo().set_enabled(str(row["id"]), enabled, user_id)
+    if agents is not UNSET and agents is not None:
+        from src.repositories import agents_repo
+
+        ids = list(dict.fromkeys(str(a) for a in agents))
+        found = agents_repo().get_by_ids(ids, include_managed=True)
+        missing = [i for i in ids if i not in found or found[i].get("deleted_at") is not None]
+        if missing:
+            raise ViewAccessError("agent_not_found", 422, {"agents": missing})
+        agents = ids
+    if enabled is not None:
+        _repo().set_enabled(str(row["id"]), enabled, user_id)
+    if agents is not UNSET:
+        _repo().set_allowed_agents(str(row["id"]), agents, user_id)
     return public_state(agent_access_state(row))
 
 
@@ -293,7 +332,10 @@ def caller_can_reach_app(caller: Any, row: Mapping[str, Any]) -> bool:
     if not can_view_data_app(person_id, row):
         return False
     if isinstance(caller, AgentPrincipal):
-        return can_view_data_app(caller.owner_user_id, row)
+        if not can_view_data_app(caller.owner_user_id, row):
+            return False
+        if not agent_is_allowed(row, caller.agent_id):
+            raise ViewAccessError("agent_not_allowed", 403)
     return True
 
 

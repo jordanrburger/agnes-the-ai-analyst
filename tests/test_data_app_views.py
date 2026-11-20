@@ -121,6 +121,20 @@ class TestDeclaration:
             assert _code(json.dumps(tab)) == "tab_invalid", path
 
 
+class TestAgentAllowlist:
+    def test_only_the_listed_agents_may_read(self, monkeypatch):
+        store: dict = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1"]}}
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
+        row = {"id": "a1", "slug": "demo"}
+        assert views_service.agent_is_allowed(row, "ag1")
+        assert not views_service.agent_is_allowed(row, "ag2")
+        assert not views_service.agent_is_allowed(row, None)
+        store["a1"]["allowed_agent_ids"] = None
+        assert views_service.agent_is_allowed(row, "ag2")
+        store["a1"]["allowed_agent_ids"] = []
+        assert not views_service.agent_is_allowed(row, "ag1")
+
+
 class TestBinding:
     def _view(self):
         return parse_views_file(
@@ -298,6 +312,9 @@ class _FakeAccessRepo:
 
     def set_enabled(self, app_id, enabled, updated_by):
         self.store.setdefault(app_id, {})["enabled"] = enabled
+
+    def set_allowed_agents(self, app_id, agent_ids, updated_by):
+        self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
 
     def mark_synced(self, app_id, manifest_sha, synced_by):
         entry = self.store.setdefault(app_id, {"enabled": False})
@@ -566,7 +583,29 @@ class TestAgentAccessRoutes:
             "charts",
             "views",
             "tabs",
+            "allowed_agents",
         }
+
+    def test_agent_list_is_set_by_the_owner_and_defaults_to_every_agent(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).json()["allowed_agents"] is None
+        none_yet = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": []}, headers=h).json()
+        assert none_yet["allowed_agents"] == [] and none_yet["enabled"] is False
+        every = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": None}, headers=h).json()
+        assert every["allowed_agents"] is None
+        refused = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": ["no-such-agent"]}, headers=h)
+        assert refused.status_code == 422
+        assert api.put("/api/data-apps/demo/agent-access", json={}, headers=h).status_code == 422
+
+    def test_a_stranger_cannot_set_the_agent_list(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        r = api.put(
+            "/api/data-apps/demo/agent-access",
+            json={"allowed_agents": []},
+            headers=_auth("u2", "stranger@test.com"),
+        )
+        assert r.status_code in (403, 404)
 
     def test_a_deploy_that_changes_the_file_needs_a_new_sync(self, api, monkeypatch):
         _switch(monkeypatch, True)

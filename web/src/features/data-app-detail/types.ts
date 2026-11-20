@@ -165,8 +165,15 @@ export interface AgentAccessTab {
   description?: string | null
 }
 
+export interface AgentRef {
+  id: string
+  slug: string | null
+  name: string
+}
+
 export interface AgentAccess {
   enabled: boolean
+  allowed_agents?: AgentRef[] | null
   status: AgentAccessStatus
   problems: AgentAccessProblem[]
   synced_at: string | null

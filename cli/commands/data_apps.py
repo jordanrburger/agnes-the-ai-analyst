@@ -1388,8 +1388,27 @@ def _echo_agent_access(body: dict) -> None:
     typer.echo(f"Agent access: {body.get('status')}")
     if body.get("synced_at"):
         typer.echo(f"Synced: {body['synced_at']}")
+    allowed = body.get("allowed_agents")
+    if "allowed_agents" in body:
+        names = "every agent" if allowed is None else ", ".join(a.get("slug") or a["id"] for a in allowed) or "none"
+        typer.echo(f"Agents: {names}")
     for problem in body.get("problems") or []:
         typer.echo(f"  {problem.get('code')}: {problem.get('detail')}")
+
+
+def _resolve_agent_ids(refs: list[str]) -> list[str]:
+    resp = api_get("/api/v1/agents", params={"view": "picker"})
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json().get("data") or []
+    by_ref = {str(r["id"]): str(r["id"]) for r in rows}
+    by_ref.update({str(r["slug"]): str(r["id"]) for r in rows if r.get("slug")})
+    unknown = [ref for ref in refs if ref not in by_ref]
+    if unknown:
+        typer.echo(f"Error: no agent you can reach matches: {', '.join(unknown)}", err=True)
+        typer.echo("Try: agnes agent list", err=True)
+        raise typer.Exit(2)
+    return list(dict.fromkeys(by_ref[ref] for ref in refs))
 
 
 def _echo_agent_item(kind: str, item: dict, indent: str) -> None:
@@ -1458,22 +1477,37 @@ def agent_access(
     on: bool = typer.Option(False, "--on", help="Turn agent access on"),
     off: bool = typer.Option(False, "--off", help="Turn agent access off"),
     sync: bool = typer.Option(False, "--sync", help="Re-read the app description from the deployed version"),
+    agent: list[str] = typer.Option(
+        [], "--agent", help="Let only this agent (slug or id) read the app; repeat for several"
+    ),
+    all_agents: bool = typer.Option(False, "--all-agents", help="Let every agent read the app"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show or change whether agents may read an app.
 
     Without a flag it shows the status: off, needs_description, needs_sync or ready. Owner or Admin only for
-    --on, --off and --sync. --sync stores the deployed agnes-config/views.json as the description agents see;
-    run it after each deploy that changes the file.
+    --on, --off, --sync, --agent and --all-agents. --sync stores the deployed agnes-config/views.json as the
+    description agents see; run it after each deploy that changes the file. --agent (repeatable) limits reading
+    to those agents; --all-agents lifts the limit.
 
     Server-only: the state lives on the server, so there is no --scope. Text output ends with `source: server`.
     """
     if on and off:
         typer.echo("Error: use only one of --on and --off", err=True)
         raise typer.Exit(2)
+    if agent and all_agents:
+        typer.echo("Error: use only one of --agent and --all-agents", err=True)
+        raise typer.Exit(2)
     body = None
+    change: dict = {}
     if on or off:
-        resp = api_put(f"/api/data-apps/{slug}/agent-access", json={"enabled": on})
+        change["enabled"] = on
+    if all_agents:
+        change["allowed_agents"] = None
+    elif agent:
+        change["allowed_agents"] = _resolve_agent_ids(agent)
+    if change:
+        resp = api_put(f"/api/data-apps/{slug}/agent-access", json=change)
         if resp.status_code != 200:
             _agent_access_fail(resp, slug)
         body = resp.json()

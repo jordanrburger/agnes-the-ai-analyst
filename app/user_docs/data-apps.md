@@ -617,7 +617,10 @@ in the app page's **Data identity** section (it is missing while this feature is
 off). Turn it on and agents can read the app; it saves at once and is off by
 default. A person asking an agent is read as that person; a schedule or an agent
 working alone is read as the app's owner; it never sees more than the app would
-show them. A status line says whether the app is ready, has no description for
+show them. Under it, **Only some agents** limits reading to the agents you pick
+from a list of the agents you can reach; with it off, every agent that can open
+the app may read it, and an agent that is not on the list is refused with
+`403 agent_not_allowed`. A status line says whether the app is ready, has no description for
 agents yet, or has a changed description to sync. **Sync description** reads the
 description again after a deploy, and **More info** shows what agents know about
 the app and what they can read.
@@ -633,7 +636,8 @@ invalid, has no `about` text, or declares no views or metrics), `needs_sync`
 From a terminal, `agnes app views list <slug>` shows an app's views,
 `agnes app views read <slug> <view> --param region=EMEA` reads one,
 `agnes app agent-info <slug>` shows the description an agent learns from, and
-`agnes app agent-access <slug> --on`, `--off` or `--sync` changes it. An agent
+`agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
+`--all-agents` changes it. An agent
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 

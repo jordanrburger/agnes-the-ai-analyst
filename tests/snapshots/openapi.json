@@ -5999,6 +5999,22 @@
             "title": "About",
             "type": "string"
           },
+          "allowed_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agents allowed to read the app; null means every agent.",
+            "title": "Allowed Agents"
+          },
           "app": {
             "title": "App",
             "type": "string"
@@ -173478,14 +173494,33 @@
       },
       "_AgentAccessBody": {
         "properties": {
+          "allowed_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
+            "title": "Allowed Agents"
+          },
           "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
           }
         },
-        "required": [
-          "enabled"
-        ],
         "title": "_AgentAccessBody",
         "type": "object"
       },

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import sqlalchemy as sa
@@ -19,7 +20,7 @@ class DataAppAgentAccessPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT app_id, enabled, synced_at, synced_by, manifest_sha "
+                        "SELECT app_id, enabled, synced_at, synced_by, manifest_sha, allowed_agent_ids "
                         "FROM data_app_agent_access WHERE app_id = :id"
                     ),
                     {"id": app_id},
@@ -52,4 +53,17 @@ class DataAppAgentAccessPgRepository:
                     "manifest_sha = EXCLUDED.manifest_sha, updated_by = EXCLUDED.updated_by, updated_at = now()"
                 ),
                 {"id": app_id, "sha": manifest_sha, "by": synced_by},
+            )
+
+    def set_allowed_agents(self, app_id: str, agent_ids: list[str] | None, updated_by: str | None) -> None:
+        payload = None if agent_ids is None else json.dumps(agent_ids)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_agent_access (app_id, enabled, allowed_agent_ids, updated_by, updated_at) "
+                    "VALUES (:id, false, CAST(:ids AS jsonb), :by, now()) "
+                    "ON CONFLICT (app_id) DO UPDATE SET allowed_agent_ids = EXCLUDED.allowed_agent_ids, "
+                    "updated_by = EXCLUDED.updated_by, updated_at = now()"
+                ),
+                {"id": app_id, "ids": payload, "by": updated_by},
             )

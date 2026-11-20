@@ -28,6 +28,7 @@ import type {
   DataAppUsage,
   AgentAccess,
   AgentAccessSync,
+  AgentRef,
   QueryCostPeriod,
 } from './types'
 import { sessionFetch } from '../../api/sessionExpiry'
@@ -288,6 +289,29 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
+    setAllowedAgents: (slug: string, allowedAgents: string[] | null): Promise<AgentAccess> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/agent-access', {
+          params: { path: { slug } },
+          body: { allowed_agents: allowedAgents },
+        } as never) as unknown as Promise<{
+          data?: AgentAccess
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    agentOptions: async (): Promise<AgentRef[]> => {
+      const out = (await unwrap(
+        api.GET('/api/v1/agents', {
+          params: { query: { view: 'picker' } },
+        } as never) as unknown as Promise<{
+          data?: { data?: AgentRef[] }
+          error?: unknown
+          response: Response
+        }>,
+      )) as { data?: AgentRef[] } | undefined
+      return out?.data ?? []
+    },
     syncAgentAccess: (slug: string): Promise<AgentAccessSync> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/agent-access/sync', {

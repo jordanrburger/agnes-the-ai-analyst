@@ -28546,6 +28546,9 @@ export interface components {
         };
         AgentAccessStateOut: {
             about: string;
+            allowed_agents?: {
+                [key: string]: unknown;
+            }[] | null;
             app: string;
             charts?: {
                 [key: string]: unknown;
@@ -53200,7 +53203,8 @@ export interface components {
             title: string;
         };
         _AgentAccessBody: {
-            enabled: boolean;
+            allowed_agents?: string[] | null;
+            enabled?: boolean | null;
         };
         _AppendRowsBody: {
             idempotency_key?: string | null;

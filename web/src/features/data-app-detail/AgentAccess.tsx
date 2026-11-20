@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Switch, Tabs, TabsContent } from '@keboola/design'
+import { Button, MultiCombobox, Switch, Tabs, TabsContent } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
@@ -14,6 +14,7 @@ import {
 } from '../../patterns'
 import { applyFacets, type Facet, type FacetSelection } from '../../patterns/facets'
 import { DialogShell } from '../../patterns/DialogShell'
+import { multiPicker, type PickerGroup } from '../../patterns/EditableRows'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { SettingRow } from '../../patterns/SettingRow'
@@ -377,6 +378,96 @@ function StatusLine({ access, problems }: { access: AgentAccess; problems: Agent
   return null
 }
 
+function AgentAudience({
+  api,
+  slug,
+  access,
+}: {
+  api: ApiClient
+  slug: string
+  access: AgentAccess
+}) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const queryClient = useQueryClient()
+  const key = AGENT_ACCESS_QUERY_KEY(slug)
+  const allowed = access.allowed_agents ?? null
+  const [limit, setLimit] = useState(allowed !== null)
+  const options = useQuery({
+    queryKey: ['data-app-agent-options'],
+    queryFn: () => client.agentOptions(),
+    retry: false,
+  })
+  const save = useMutation({
+    meta: { errorShownInline: true },
+    mutationFn: (ids: string[] | null) => client.setAllowedAgents(slug, ids),
+    onSuccess: (data, ids) => {
+      toast(
+        ids === null
+          ? 'Every agent can read this app.'
+          : 'The agents that can read this app are saved.',
+        'success',
+      )
+      if (data) queryClient.setQueryData(key, data)
+      void queryClient.invalidateQueries({ queryKey: key })
+    },
+    onError: (error) => toast.error(`Couldn't change the agents. ${humanError(error)} Try again.`),
+  })
+  const picker = useMemo(
+    () =>
+      multiPicker([
+        ...(options.data ?? []).map((a) => ({
+          value: a.id,
+          label: a.name,
+          detail: a.slug ?? undefined,
+        })),
+        ...(allowed ?? [])
+          .filter((a) => !(options.data ?? []).some((o) => o.id === a.id))
+          .map((a) => ({ value: a.id, label: a.name })),
+      ]),
+    [options.data, allowed],
+  )
+  const selected = (allowed ?? []).map((a) => a.id)
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <SettingRow
+        label="Only some agents"
+        description="Off: every agent that can open this app may read it. On: only the agents you pick."
+        control={({ controlId, descriptionId }) => (
+          <Switch
+            id={controlId}
+            aria-describedby={descriptionId}
+            checked={limit}
+            disabled={save.isPending}
+            onCheckedChange={(next) => {
+              setLimit(next)
+              if (!next && allowed !== null) save.mutate(null)
+            }}
+          />
+        )}
+      />
+      {limit && (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <MultiCombobox<string, PickerGroup>
+            {...picker}
+            aria-label="Agents that can read this app"
+            value={selected}
+            disabled={save.isPending || options.isPending}
+            placeholder={selected.length ? 'Add another agent' : 'Search agents, then pick'}
+            allowClear
+            onValueChange={(next: string[]) => save.mutate(next)}
+          />
+          {selected.length === 0 && (
+            <Note tone="neutral">No agent can read this app until you pick at least one.</Note>
+          )}
+          {options.isError && (
+            <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -461,6 +552,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
           />
         )}
       />
+      {access.enabled && <AgentAudience api={api} slug={slug} access={access} />}
       {access.enabled && <StatusLine access={access} problems={problems} />}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
         <Button
