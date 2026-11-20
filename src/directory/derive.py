@@ -7,7 +7,8 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from src.directory.sync import SYNC_FIELDS, SYNC_SOURCES
+from src.directory.changes import entries_for, record
+from src.directory.sync import SYNC_FIELDS, SYNC_SOURCES, departure_grace_days
 from src.directory.units import unit_path_of
 
 ADMIN_SOURCE = "admin"
@@ -54,10 +55,22 @@ def field_value(row: dict[str, Any], name: str) -> Any:
     return value if value else None
 
 
-def sync_precedence(row: dict[str, Any]) -> tuple[bool, int]:
+def sync_precedence(row: dict[str, Any]) -> tuple[bool, int, int, int]:
     source = row["source"]
-    rank = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
-    return (row.get("stale_since") is not None, rank)
+    index = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
+    ranked = row.get("source_rank")
+    return (row.get("stale_since") is not None, 0 if ranked is not None else 1, ranked or 0, index)
+
+
+def sync_rank(source: str) -> int | None:
+    from src.directory.sync import SYNC_PREFIX, source_settings
+
+    if not source.startswith(SYNC_PREFIX):
+        return None
+    try:
+        return source_settings(source[len(SYNC_PREFIX) :]).rank
+    except ValueError:
+        return None
 
 
 def edit_columns(name: str, value: Any) -> dict[str, Any]:
@@ -85,6 +98,7 @@ class Contribution:
     edits: dict[str, Any] = field(default_factory=dict)
     imports: list[dict[str, Any]] = field(default_factory=list)
     syncs: list[dict[str, Any]] = field(default_factory=list)
+    past_grace: bool = False
 
 
 def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -106,7 +120,7 @@ def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple
 
 def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str, Any] | None:
     edits = contribution.edits if with_edits else {}
-    if edits.get(HIDDEN_FIELD):
+    if contribution.past_grace or edits.get(HIDDEN_FIELD):
         return None
     edited = {name for name in edits if name != HIDDEN_FIELD}
     if contribution.imports:
@@ -141,9 +155,15 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     if not wanted:
         return {}
     found = {
-        r[0]: Contribution(email=r[1])
+        r[0]: Contribution(email=r[1], past_grace=bool(r[2]))
         for r in conn.execute(
-            sa.text("SELECT id, lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": wanted}
+            sa.text(
+                "SELECT id, lower(primary_email), "
+                "(status = 'departed' AND departed_at IS NOT NULL "
+                "AND departed_at + make_interval(days => :grace) <= now()) "
+                "FROM directory_people WHERE id = ANY(:ids)"
+            ),
+            {"ids": wanted, "grace": departure_grace_days()},
         ).all()
     }
     for person_id, name, value in conn.execute(
@@ -161,6 +181,7 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     ).all():
         fields = json.loads(r[2]) if isinstance(r[2], str) else r[2] or {}
         found[r[0]].imports.append({"source": r[1], "fields": fields, "present_fields": set(r[3] or ())})
+    ranks: dict[str, int | None] = {}
     for sync_row in (
         conn.execute(
             sa.text(
@@ -173,6 +194,9 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         .all()
     ):
         held = row_of(sync_row)
+        if held["source"] not in ranks:
+            ranks[held["source"]] = sync_rank(held["source"])
+        held["source_rank"] = ranks[held["source"]]
         found[held["person_id"]].syncs.append(held)
     for contribution in found.values():
         contribution.syncs.sort(key=sync_precedence)
@@ -204,6 +228,26 @@ _UPSERT = """INSERT INTO user_org_attributes
      updated_at = CASE WHEN :touched THEN now() ELSE user_org_attributes.updated_at END"""
 
 
+def canonical_managers(conn: sa.Connection, emails: Iterable[str]) -> dict[str, str]:
+    wanted = sorted({e for e in emails if e})
+    if not wanted:
+        return {}
+    return {
+        r[0]: r[1]
+        for r in conn.execute(
+            sa.text(
+                "SELECT lower(i.value), lower(p.primary_email) FROM directory_identities i "
+                "JOIN directory_people p ON p.id = i.person_id "
+                "WHERE i.kind = 'alias' AND lower(i.value) = ANY(:wanted) "
+                "AND lower(p.primary_email) <> lower(i.value) "
+                "AND NOT EXISTS (SELECT 1 FROM directory_identities e "
+                "WHERE e.kind = 'email' AND lower(e.value) = lower(i.value))"
+            ),
+            {"wanted": wanted},
+        ).all()
+    }
+
+
 def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = False) -> dict[str, list[str]]:
     contributions = load_contributions(conn, person_ids)
     if not contributions:
@@ -224,10 +268,15 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
     }
     changed: dict[str, list[str]] = {}
     writes: list[dict[str, Any]] = []
+    logged: list[dict[str, Any]] = []
     removals: list[str] = []
+    resolved = {c.email: resolve(c) for c in contributions.values()}
+    canonical = canonical_managers(conn, (r["manager_email"] for r in resolved.values() if r and r["manager_email"]))
     for contribution in sorted(contributions.values(), key=lambda c: c.email):
         email = contribution.email
-        new = resolve(contribution)
+        new = resolved[email]
+        if new is not None and new["manager_email"] in canonical:
+            new["manager_email"] = canonical[new["manager_email"]]
         old = visible.get(email)
         if new is None:
             if old is not None:
@@ -244,6 +293,8 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
             and (old.get("filled_from") or None) == new["filled_from"]
         ):
             continue
+        if old is None or fields:
+            logged.extend(entries_for(email, old, new, new["source"]))
         writes.append(
             {
                 "email": email,
@@ -265,6 +316,7 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
         if any(w["source"] == ADMIN_SOURCE for w in writes):
             ensure_admin_source(conn)
         conn.execute(sa.text(_UPSERT), writes)
+    record(conn, logged)
     return changed
 
 

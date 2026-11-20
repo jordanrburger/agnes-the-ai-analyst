@@ -94,7 +94,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app import instance_config
-from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts import covers, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -806,7 +806,7 @@ def list_artifacts(
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
             row["access_label"] = signed_in_label
-        row.update(covers.cover_fields(row))
+        row.update(covers.cover_fields(previews.apply_rendered(dict(row), audience=previews.MEMBER)))
         row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0) if governed else 0
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
@@ -827,6 +827,9 @@ def list_artifacts(
             _drop_manager_only(row)
     if _spaces_on():
         _add_space_fields(user, rows, svc)
+    _add_thumbs(user, rows, svc)
+    for row in rows:
+        previews.drop_fields(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -851,6 +854,21 @@ def list_artifacts(
                 }
             )
     return body
+
+
+def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.artifacts import thumbs
+
+    for row in rows:
+        row["thumb"] = None
+    if not rows or not thumbs.enabled():
+        return
+    stored = [row for row in rows if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
 
 
 def _spaces_on() -> bool:
@@ -1226,7 +1244,7 @@ def get_artifact(
     user, pub, level = ctx
     seen = as_seen_at(pub, level)
     out = {**svc._decorated(seen), **svc.head_summary(seen)}
-    out.update(svc.cover_view(out))
+    out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     _add_ownership_transfer(out, pub, user)
@@ -1433,23 +1451,37 @@ def get_cover(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
     w: int | None = Query(
-        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+        default=None,
+        description="480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width "
+        "(the widths in render.previews.sizes); any other value serves the 1200 one.",
     ),
 ) -> Response:
-    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
-    _user, pub, _level = ctx
+    user, pub, level = ctx
+    from src.artifacts import thumbs
+
+    stored = thumbs.stored_copy(user, pub, w, level=level) if w is not None else None
     try:
-        data, content_type = svc.cover_bytes(pub)
+        row = svc.cover_row(pub, audience=previews.MEMBER)
+        if stored is not None:
+            data, content_type = stored, "image/webp"
+        else:
+            data, content_type = svc.cover_bytes(row, audience=previews.MEMBER)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    if w == covers.THUMBNAIL_WIDTH:
+    if stored is None and w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
     from app.artifacts.access import access_end_rows
 
-    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
+    if access_end_rows(str(pub["id"])):
+        cache = "private, no-store"
+    elif covers.cover_source_of(row) == "rendered":
+        cache = "private, no-cache"
+    else:
+        cache = "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,

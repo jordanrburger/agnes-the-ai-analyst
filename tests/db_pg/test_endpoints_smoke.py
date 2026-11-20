@@ -277,6 +277,58 @@ class TestRecentArtifactsSmoke:
 
 
 @pytest.mark.pg_only
+class TestArtifactThumbsSmoke:
+    def test_list_thumb_and_bundle_revalidation(self, seeded_app_both, monkeypatch):
+        import base64
+        from io import BytesIO
+
+        from PIL import Image
+
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "artifact_static_previews" else real(name)
+        )
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        buffer = BytesIO()
+        Image.new("RGB", (1200, 630), (40, 120, 200)).save(buffer, format="PNG")
+        cover = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke", "cover": cover}, headers=h)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
+        assert row["thumb"]["widths"] == [480, 240]
+        assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
+        bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
+        assert bundle.status_code == 200, bundle.text
+        assert set(bundle.json()) == {artifact_id}
+        assert bundle.headers["cache-control"] == "private, no-cache"
+        assert bundle.json()[artifact_id]["sha"] == row["thumb"]["sha"]["480"]
+        assert base64.b64decode(bundle.json()[artifact_id]["webp"])[8:12] == b"WEBP"
+        again = c.get(
+            "/api/artifacts/thumbs",
+            params={"w": 480, "ids": f"missing,{artifact_id}"},
+            headers={**h, "If-None-Match": bundle.headers["etag"]},
+        )
+        assert again.status_code == 304 and again.content == b""
+        from src.repositories import audit_repo
+
+        audited, _ = audit_repo().query(action="artifact.thumbs.read", limit=10)
+        assert sorted(row["params"]["not_modified"] for row in audited) == [False, True]
+        assert all(artifact_id not in str(row["params"]) for row in audited)
+        anonymous = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": artifact_id})
+        assert anonymous.status_code == 401 and anonymous.headers["cache-control"] == "no-store"
+        cover_copy = c.get(f"/api/artifacts/{artifact_id}/cover", params={"w": 480}, headers=h)
+        assert cover_copy.headers["content-type"] == "image/webp"
+
+
+@pytest.mark.pg_only
 class TestArtifactViewerStateSmoke:
     def test_viewer_state_routes_answer(self, seeded_app_both, monkeypatch):
         from app import switches
@@ -742,6 +794,9 @@ class TestPeopleAndCapabilitiesSmoke:
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
             "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "route": c.get("/api/directory/route", params={"topic": "analyst"}, headers=analyst),
+            "resolve": c.get("/api/directory/resolve", params={"address": "manager:analyst@test.com"}, headers=analyst),
+            "changes": c.get("/api/directory/changes", headers=analyst),
             "job": c.get("/api/directory/me/job-description", headers=analyst),
             "help": c.get("/api/v1/help-records", headers=analyst),
             "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
@@ -750,6 +805,15 @@ class TestPeopleAndCapabilitiesSmoke:
             "corrections": c.get("/api/admin/directory/corrections", headers=admin),
             "orphans": c.get("/api/admin/directory/orphans", headers=admin),
             "differences": c.get("/api/admin/directory/differences", headers=admin),
+            "unmatched": c.get("/api/admin/directory/unmatched", headers=admin),
+            "departed": c.get("/api/admin/directory/departed", headers=admin),
+            "alias": c.post(
+                "/api/admin/directory/people/analyst@test.com/aliases", json={"email": "ana.old@test.com"}, headers=admin
+            ),
+            "unalias": c.delete("/api/admin/directory/people/analyst@test.com/aliases/ana.old@test.com", headers=admin),
+            "link": c.post("/api/admin/directory/people/analyst@test.com/link", json={}, headers=admin),
+            "unlink": c.delete("/api/admin/directory/people/analyst@test.com/link", headers=admin),
+            "photo": c.get("/api/directory/people/analyst@test.com/photo", headers=analyst),
             "edit": c.patch("/api/admin/directory/people/analyst@test.com", json={"title": "Lead"}, headers=admin),
             "release": c.delete("/api/admin/directory/people/analyst@test.com/edits/title", headers=admin),
             "rank": c.patch("/api/admin/directory/sources/hr", json={"rank": 1}, headers=admin),
@@ -764,8 +828,27 @@ class TestPeopleAndCapabilitiesSmoke:
             for r in reads.values():
                 assert r.status_code == 501, r.text
             return
-        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans", "differences"):
+        for name in (
+            "people",
+            "units",
+            "lines",
+            "route",
+            "changes",
+            "job",
+            "help",
+            "find",
+            "mine",
+            "corrections",
+            "orphans",
+            "differences",
+            "unmatched",
+            "departed",
+        ):
             assert reads[name].status_code == 200, (name, reads[name].text)
+        assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
+        assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
+        assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
+        assert reads["photo"].status_code == 404
         assert reads["edit"].status_code == 200, reads["edit"].text
         assert reads["edit"].json()["record"]["title"] == "Lead"
         assert reads["release"].status_code == 200, reads["release"].text

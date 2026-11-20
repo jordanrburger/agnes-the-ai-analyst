@@ -2015,6 +2015,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/departed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_departed_people_api_admin_directory_departed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/differences": {
         parameters: {
             query?: never;
@@ -2054,13 +2070,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_directory_person_record_api_admin_directory_people__person__get"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch: operations["set_directory_person_api_admin_directory_people__person__patch"];
+        trace?: never;
+    };
+    "/api/admin/directory/people/{person}/aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_directory_alias_api_admin_directory_people__person__aliases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/people/{person}/aliases/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_directory_alias_api_admin_directory_people__person__aliases__email__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/directory/people/{person}/edits/{field}": {
@@ -2079,6 +2127,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/people/{person}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["link_directory_person_api_admin_directory_people__person__link_post"];
+        delete: operations["unlink_directory_person_api_admin_directory_people__person__link_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sources": {
         parameters: {
             query?: never;
@@ -2088,7 +2152,7 @@ export interface paths {
         };
         get: operations["list_directory_sources_api_admin_directory_sources_get"];
         put?: never;
-        post?: never;
+        post: operations["add_directory_source_api_admin_directory_sources_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2102,7 +2166,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_directory_source_api_admin_directory_sources__source__get"];
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
         delete: operations["remove_directory_source_api_admin_directory_sources__source__delete"];
@@ -2175,6 +2239,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/sources/{source}/scim-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["issue_scim_token_api_admin_directory_sources__source__scim_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sync": {
         parameters: {
             query?: never;
@@ -2201,6 +2281,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/unmatched": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_unmatched_people_api_admin_directory_unmatched_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9023,6 +9119,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/thumbs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_thumbs_api_artifacts_thumbs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies": {
         parameters: {
             query?: never;
@@ -13519,6 +13631,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_changes_api_directory_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/corrections": {
         parameters: {
             query?: never;
@@ -13529,6 +13657,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["report_directory_correction_api_directory_corrections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/corrections/{correction_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_directory_correction_api_directory_corrections__correction_id__confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13599,6 +13743,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/people/{person}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_person_photo_api_directory_people__person__photo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/person": {
         parameters: {
             query?: never;
@@ -13623,6 +13783,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_resolve_api_directory_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_route_api_directory_route_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25407,6 +25599,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-runs/{run_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rerun_failed_run_api_workflow_runs__run_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks": {
         parameters: {
             query?: never;
@@ -28132,6 +28340,10 @@ export interface components {
             slots: components["schemas"]["BuilderSlotOut"][];
             suggestions: string[];
         };
+        AgentCapabilityItem: {
+            description?: string | null;
+            name: string;
+        };
         AgentComputerOut: {
             computer: components["schemas"]["ComputerOut"] | null;
             source: "own" | "shared" | "owner_default" | "none";
@@ -28341,6 +28553,7 @@ export interface components {
             paused: boolean;
             question_id: string;
             state: string;
+            why?: string | null;
         };
         AgentReachResponse: {
             acts_as_owner: components["schemas"]["ReachActor"][];
@@ -28388,6 +28601,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             timeout_s: number;
+        };
+        AgentResponsibility: {
+            approved_at?: string | null;
+            approved_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            proposed_by_agent: boolean;
+            text: string;
         };
         AgentRow: {
             agent_id: string;
@@ -28619,6 +28838,7 @@ export interface components {
         AgentSettingsChangeRequest: {
             agent_id?: string | null;
             patch: components["schemas"]["AgentSettingsPatch"];
+            reason?: string | null;
         };
         AgentSettingsPatch: {
             action_policy?: {
@@ -28627,6 +28847,7 @@ export interface components {
                 } | null;
             } | null;
             backup_user_id?: string | null;
+            capabilities?: components["schemas"]["AgentCapabilityItem"][] | null;
             channels_allowed?: boolean | null;
             check_before?: ("writes" | "outside" | "deletes" | "every_step") | null;
             computer?: string | null;
@@ -28643,6 +28864,7 @@ export interface components {
             parent_agent_id?: string | null;
             paused?: boolean | null;
             plugins?: string[] | null;
+            responsibilities?: string[] | null;
             role?: string | null;
             run_review?: string | null;
             runtime?: string | null;
@@ -29195,7 +29417,7 @@ export interface components {
             nodes: components["schemas"]["ArtifactContextNode"][];
         };
         ArtifactCover: {
-            cover_source: "author" | "extracted" | "generated";
+            cover_source: "author" | "extracted" | "rendered" | "generated";
             cover_url: string;
         };
         ArtifactCreate: {
@@ -29466,7 +29688,7 @@ export interface components {
             comments_visible?: boolean | null;
             content_kind: "document" | "sheet";
             content_system_ref?: string | null;
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             created_at?: string | null;
             created_by_agent_id?: string | null;
@@ -29912,7 +30134,7 @@ export interface components {
             comments_visible?: boolean | null;
             content_kind: "document" | "sheet";
             content_system_ref?: string | null;
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             created_at?: string | null;
             created_by_agent_id?: string | null;
@@ -29993,6 +30215,7 @@ export interface components {
             space_preview?: string[] | null;
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             status?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title?: string | null;
             trashed_at?: string | null;
             updated_at?: string | null;
@@ -30379,6 +30602,17 @@ export interface components {
         ArtifactTagsUpdateResponse: {
             artifact_id: string;
             tags: string[];
+        };
+        ArtifactThumb: {
+            placeholder: string;
+            sha: {
+                [key: string]: string;
+            };
+            widths: number[];
+        };
+        ArtifactThumbImage: {
+            sha: string;
+            webp: string;
         };
         ArtifactUnavailableReason: {
             kind: "artifact_unavailable";
@@ -33757,6 +33991,8 @@ export interface components {
         };
         CorrectionOut: {
             about: components["schemas"]["app__api__people_models__PersonRefOut"];
+            confirmed_at?: string | null;
+            confirmed_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             created_at: string;
             current?: string | null;
             current_manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
@@ -35282,6 +35518,20 @@ export interface components {
             response_status: number | null;
             truncated: boolean;
         };
+        DepartedPerson: {
+            departed_at: string;
+            email: string;
+            grace_ends_at: string;
+            name?: string | null;
+            past_grace: boolean;
+            person_id: string;
+            providers: components["schemas"]["DepartedProvider"][];
+            user_id?: string | null;
+        };
+        DepartedProvider: {
+            account_status: "active" | "suspended" | "disabled" | "deleted";
+            source: string;
+        };
         DeployRequest: {
             mode?: string | null;
             sha?: string | null;
@@ -35452,6 +35702,29 @@ export interface components {
             timezone: string;
             unavailable_count: number;
         };
+        DirectoryAliasIn: {
+            email: string;
+        };
+        DirectoryChangeOut: {
+            after?: unknown | null;
+            at: string;
+            before?: unknown | null;
+            email: string;
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            name?: string | null;
+            source?: string | null;
+        };
+        DirectoryChanges: {
+            data: components["schemas"]["DirectoryChangeOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+            since: string;
+        };
+        DirectoryDeparted: {
+            data: components["schemas"]["DepartedPerson"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+        };
         DirectoryDifference: {
             admin_value: unknown;
             email: string;
@@ -35553,12 +35826,23 @@ export interface components {
             unmatched_count: number;
             version: number;
         };
+        DirectoryLinkIn: {
+            unmatched_id?: string | null;
+            user_id?: string | null;
+        };
+        DirectoryLinkedRecord: {
+            email: string;
+            external_id: string;
+            id: string;
+            source: string;
+        };
         DirectoryPerson: {
             agents?: components["schemas"]["PersonAgent"][];
             also_owns?: components["schemas"]["AlsoOwnsItem"][];
             ask_agent?: components["schemas"]["AgentRefOut"] | null;
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            colleagues?: components["schemas"]["PersonColleagueOut"][];
             email: string;
             escalation?: components["schemas"]["EscalationStepOut"][];
             field_sources?: {
@@ -35605,9 +35889,11 @@ export interface components {
             user_id?: string | null;
         };
         DirectoryPersonOut: {
+            aliases?: string[];
             edits: components["schemas"]["DirectoryEdit"][];
             email: string;
             hidden: boolean;
+            linked?: components["schemas"]["DirectoryLinkedRecord"][];
             person_id: string;
             record: components["schemas"]["DirectoryRecord"] | null;
             status: string;
@@ -35633,6 +35919,17 @@ export interface components {
             unit?: string | null;
             unit_path?: string[] | null;
             updated_at?: string | null;
+        };
+        DirectoryRoute: {
+            answers_for?: components["schemas"]["RouteAnswersFor"] | null;
+            backup?: components["schemas"]["RouteBackup"] | null;
+            can_do_now?: components["schemas"]["RouteCanDoNow"] | null;
+            escalation?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            near?: components["schemas"]["RouteNear"][];
+            sources?: {
+                [key: string]: string;
+            };
+            topic: string;
         };
         DirectoryRowIn: {
             email?: string | null;
@@ -35663,6 +35960,21 @@ export interface components {
             unmatched_count: number;
             version: number;
         };
+        DirectorySourceConfig: {
+            kind: string;
+            last_event_at?: string | null;
+            name: string;
+            rank?: number | null;
+            row_count: number;
+            scim_endpoint: string;
+            scim_users: number;
+            unmatched: number;
+        };
+        DirectorySourceCreate: {
+            kind: "scim";
+            name: string;
+            rank?: number | null;
+        };
         DirectorySourcePatch: {
             columns?: {
                 [key: string]: string | null;
@@ -35672,7 +35984,7 @@ export interface components {
             stale_after_hours?: number | null;
         };
         DirectorySourceRemoved: {
-            plan_id: string;
+            plan_id?: string | null;
             removed_count: number;
             removed_emails: string[];
             removed_truncated: boolean;
@@ -35683,21 +35995,27 @@ export interface components {
             sources: components["schemas"]["DirectorySource"][];
         };
         DirectorySyncCounts: {
+            departures_pending: number;
             filled: number;
             owned: number;
             people: number;
             shadowed: number;
             stale: number;
+            unmatched: number;
         };
         DirectorySyncProvider: {
             configured: boolean;
             counts: components["schemas"]["DirectorySyncCounts"];
+            cursor_age_seconds?: number | null;
             hint?: string | null;
+            interval_minutes: number;
             label: string;
             last_error?: string | null;
             last_error_at?: string | null;
+            last_error_message?: string | null;
             last_run_at?: string | null;
             last_success_at?: string | null;
+            last_sweep_at?: string | null;
             missing_scope?: string | null;
             provider: "entra" | "okta" | "google";
             scope: "ok" | "missing" | "unknown";
@@ -35731,13 +36049,28 @@ export interface components {
             providers: components["schemas"]["DirectorySyncProvider"][];
         };
         DirectoryUnit: {
+            agent_count?: number | null;
+            agents?: components["schemas"]["UnitAgent"][] | null;
+            coverage?: components["schemas"]["UnitCoverageGap"][] | null;
             direct_member_count?: number | null;
             direct_members?: components["schemas"]["DirectoryPersonCard"][];
+            lead?: components["schemas"]["UnitLead"] | null;
+            lead_agent?: components["schemas"]["UnitLeadAgent"] | null;
             member_count: number;
             members?: components["schemas"]["DirectoryPersonCard"][];
+            operations?: components["schemas"]["UnitOperations"] | null;
+            owned?: components["schemas"]["UnitOwnedItem"][] | null;
+            owned_hidden_count?: number | null;
+            responsibilities?: components["schemas"]["UnitResponsibility"][] | null;
+            responsibility_count?: number | null;
             sub_units: string[];
             unit: string;
             unit_path: string[];
+        };
+        DirectoryUnmatched: {
+            data: components["schemas"]["UnmatchedRecord"][];
+            has_more: boolean;
+            next_cursor?: string | null;
         };
         DisablePluginRequest: {
             revoke_grants: boolean;
@@ -43253,6 +43586,8 @@ export interface components {
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             email?: string | null;
             in_directory: boolean;
             key: string;
@@ -43263,7 +43598,8 @@ export interface components {
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
-            responsibilities?: components["schemas"]["Responsibility"][];
+            operations_count?: number | null;
+            responsibilities?: (components["schemas"]["AgentResponsibility"] | components["schemas"]["Responsibility"])[];
             status?: ("active" | "deactivated" | "not_reported") | null;
             title?: string | null;
             under?: components["schemas"]["AgentRefOut"] | null;
@@ -43273,9 +43609,11 @@ export interface components {
         };
         PeopleViewCounts: {
             agents: number;
+            coverage?: number | null;
             everyone: number;
             leads: number;
             my_unit?: number | null;
+            operations?: number | null;
         };
         PerUserSecretCoverage: {
             email?: string | null;
@@ -43317,6 +43655,12 @@ export interface components {
             trust?: string | null;
             under?: string | null;
             unit_path?: string[] | null;
+        };
+        PersonColleagueOut: {
+            email: string;
+            name?: string | null;
+            title?: string | null;
+            user_id?: string | null;
         };
         PersonOut: {
             email?: string | null;
@@ -44859,6 +45203,8 @@ export interface components {
         ReportingLines: {
             directory_empty: boolean;
             focus_id?: string | null;
+            highlight_revealed: number;
+            highlight_total: number;
             nodes: components["schemas"]["ReportingLinesNode"][];
             outside_directory_count: number;
             root_ids: string[];
@@ -44877,14 +45223,21 @@ export interface components {
             agent_count?: number | null;
             children_count: number;
             children_included: boolean;
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             descendants_count: number;
             email?: string | null;
+            fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
+            has_photo: boolean;
+            highlight_below: number;
+            highlight_match: boolean;
             id: string;
             kind: "person" | "agent";
             level: number;
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
+            operations_count?: number | null;
             parent_id?: string | null;
             reports_count?: number | null;
             root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
@@ -45040,6 +45393,45 @@ export interface components {
         RereadEvidenceOut: {
             kept: number;
             withdrawn: number;
+        };
+        RerunOut: {
+            activation_id: string;
+            artifact_id: string;
+            cancel_requested_at?: string | null;
+            created?: boolean | null;
+            created_at: string;
+            error?: string | null;
+            finished_at?: string | null;
+            id: string;
+            initiator_user_id?: string | null;
+            mode: string;
+            owner_user_id: string;
+            parent_run_id?: string | null;
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
+            seeded_from_run_id?: string | null;
+            started_at?: string | null;
+            state: string;
+            takes_over?: components["schemas"]["RerunStepOut"][];
+            trigger_kind: string;
+        };
+        RerunProblemOut: {
+            code: string;
+            message: string;
+        };
+        RerunStateOut: {
+            allowed: boolean;
+            problem?: components["schemas"]["RerunProblemOut"] | null;
+            run_id?: string | null;
+            takes_over?: string[];
+        };
+        RerunStepOut: {
+            branch: string;
+            iteration: number;
+            step_path: string;
         };
         RescopeSurfaceResponse: {
             email: string;
@@ -45244,6 +45636,13 @@ export interface components {
         RevokeBody: {
             reason: string;
         };
+        RoleAddressAnswer: {
+            address: string;
+            kind: "lead" | "manager" | "responsible";
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            since?: string | null;
+            why: string;
+        };
         RotateChallengeKeyResponse: {
             rotated: boolean;
         };
@@ -45252,6 +45651,20 @@ export interface components {
         };
         RotateSecretRequest: {
             secret?: string | null;
+        };
+        RouteAnswersFor: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            source: components["schemas"]["RouteSource"];
+            title?: string | null;
+            why: string;
+        };
+        RouteBackup: {
+            after_hours: number;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+        };
+        RouteCanDoNow: {
+            accountable: components["schemas"]["app__api__people_models__PersonRefOut"];
+            agent: components["schemas"]["AgentRefOut"];
         };
         RouteCompareBody: {
             confirm: boolean;
@@ -45309,6 +45722,15 @@ export interface components {
             wall_ms_max: number;
             wall_ms_mean: number;
             wall_ms_sum: number;
+        };
+        RouteNear: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            title?: string | null;
+            unit?: string | null;
+        };
+        RouteSource: {
+            by: "self";
+            updated_at?: string | null;
         };
         RubricBody: {
             coordinators_group_id?: string | null;
@@ -45431,6 +45853,7 @@ export interface components {
             };
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
+            rerun?: components["schemas"]["RerunStateOut"] | null;
             version_test: boolean;
         };
         RunConsoleOut: {
@@ -45453,6 +45876,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -45535,6 +45959,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -45793,6 +46218,18 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScimTokenIn: {
+            expires_in_days: number;
+        };
+        ScimTokenOut: {
+            expires_at: string;
+            note: string;
+            scim_endpoint: string;
+            scope: string;
+            source: string;
+            token: string;
+            token_id: string;
         };
         ScopeCollectionRef: {
             id: string;
@@ -48493,13 +48930,14 @@ export interface components {
             label: string | null;
         };
         SpaceIndexItem: {
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             group_label?: string | null;
             id: string;
             locked: boolean;
             request_access_url?: string | null;
             summary?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title: string;
             updated_at?: string | null;
             url?: string | null;
@@ -49345,6 +49783,9 @@ export interface components {
             asked_at: string;
             asked_of?: string | null;
             expires_at: string;
+            handed_to?: {
+                [key: string]: string | null;
+            }[] | null;
             note?: string | null;
             question: string;
             question_id: string;
@@ -50286,6 +50727,27 @@ export interface components {
         UnfreezeBody: {
             reason?: string | null;
         };
+        UnitAgent: {
+            id: string;
+            name: string;
+            owner?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            role?: string | null;
+        };
+        UnitCoverageGap: {
+            agent?: components["schemas"]["AgentRefOut"] | null;
+            detail?: string | null;
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
+        };
+        UnitLead: {
+            candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            why: string;
+        };
+        UnitLeadAgent: {
+            id: string;
+            name: string;
+        };
         UnitNode: {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent_count: number;
@@ -50296,6 +50758,23 @@ export interface components {
             name: string;
             unit_id?: string | null;
             unit_path: string[];
+        };
+        UnitOperations: {
+            median_answer_seconds?: number | null;
+            people_asked: number;
+            questions: number;
+        };
+        UnitOwnedItem: {
+            href?: string | null;
+            id: string;
+            kind: "artifact" | "data_app" | "metric" | "decision_domain" | "curated_domain";
+            name: string;
+        };
+        UnitResponsibility: {
+            cadence?: string | null;
+            note?: string | null;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            text: string;
         };
         UnitTree: {
             units: components["schemas"]["UnitNode"][];
@@ -50312,6 +50791,29 @@ export interface components {
         UnmappedDatasetsOut: {
             orphaned_links: components["schemas"]["OrphanedLinkOut"][];
             unmapped: components["schemas"]["UnmappedDatasetOut"][];
+        };
+        UnmatchedCandidate: {
+            email: string;
+            person_id: string;
+            user_id?: string | null;
+        };
+        UnmatchedRecord: {
+            account_status: "active" | "suspended" | "disabled" | "deleted";
+            aliases?: string[];
+            candidates: components["schemas"]["UnmatchedCandidate"][];
+            email: string;
+            external_id: string;
+            first_seen_at: string;
+            id: string;
+            kind: "sync" | "idp:entra" | "idp:okta" | "idp:google" | "scim";
+            last_seen_at: string;
+            manager_email?: string | null;
+            name?: string | null;
+            provider: "entra" | "okta" | "google" | "scim";
+            reason: "duplicate_email" | "ambiguous" | "email_taken" | "no_email" | "duplicate_employee_id";
+            source: string;
+            title?: string | null;
+            unit_path?: string[] | null;
         };
         UnreadCount: {
             admin_signals?: number | null;
@@ -50353,6 +50855,7 @@ export interface components {
             parent_agent_id?: string | null;
             plugins?: string[] | null;
             plugins_mode?: string | null;
+            responsibilities?: string[] | null;
             role?: string | null;
             run_review?: string | null;
             runtime?: string | null;
@@ -51600,6 +52103,18 @@ export interface components {
             job_name: string;
             service_account_id: string;
         };
+        WorkflowJobGrantShown: {
+            app_id: string;
+            app_name?: string | null;
+            app_slug: string;
+            granted_at: string;
+            granted_by: string;
+            granted_by_email?: string | null;
+            granted_by_name?: string | null;
+            job_name: string;
+            service_account_id: string;
+            service_account_name?: string | null;
+        };
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
@@ -51665,9 +52180,7 @@ export interface components {
             deputy_view: boolean;
             instance: boolean;
             instance_operations?: string[];
-            job_grant?: {
-                [key: string]: unknown;
-            } | null;
+            job_grant?: components["schemas"]["WorkflowJobGrantShown"] | null;
             needs_reactivation: boolean;
             owner_email?: string | null;
             owner_name?: string | null;
@@ -58087,6 +58600,50 @@ export interface operations {
             };
         };
     };
+    list_departed_people_api_admin_directory_departed_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryDeparted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_directory_differences_api_admin_directory_differences_get: {
         parameters: {
             query?: {
@@ -58172,6 +58729,49 @@ export interface operations {
             };
         };
     };
+    get_directory_person_record_api_admin_directory_people__person__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_directory_person_api_admin_directory_people__person__patch: {
         parameters: {
             query?: never;
@@ -58188,6 +58788,97 @@ export interface operations {
                 "application/json": components["schemas"]["DirectoryPersonPatch"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_directory_alias_api_admin_directory_people__person__aliases_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryAliasIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_directory_alias_api_admin_directory_people__person__aliases__email__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                email: string;
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -58263,6 +58954,98 @@ export interface operations {
             };
         };
     };
+    link_directory_person_api_admin_directory_people__person__link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryLinkIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_directory_person_api_admin_directory_people__person__link_delete: {
+        parameters: {
+            query?: {
+                unmatched_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_directory_sources_api_admin_directory_sources_get: {
         parameters: {
             query?: never;
@@ -58280,6 +59063,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_directory_source_api_admin_directory_sources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectorySourceCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_source_api_admin_directory_sources__source__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
                 };
             };
             401: {
@@ -58681,6 +59552,53 @@ export interface operations {
             };
         };
     };
+    issue_scim_token_api_admin_directory_sources__source__scim_token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ScimTokenIn"] | null;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     directory_sync_status_api_admin_directory_sync_get: {
         parameters: {
             query?: never;
@@ -58743,6 +59661,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySyncRunResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unmatched_people_api_admin_directory_unmatched_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUnmatched"];
                 };
             };
             401: {
@@ -82483,6 +83445,58 @@ export interface operations {
             };
         };
     };
+    get_thumbs_api_artifacts_thumbs_get: {
+        parameters: {
+            query: {
+                w: number;
+                ids?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["ArtifactThumbImage"];
+                    };
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_working_copies_api_artifacts_working_copies_get: {
         parameters: {
             query?: {
@@ -98238,6 +99252,51 @@ export interface operations {
             };
         };
     };
+    get_changes_api_directory_changes_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryChanges"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_directory_correction_api_directory_corrections_post: {
         parameters: {
             query?: never;
@@ -98262,6 +99321,49 @@ export interface operations {
                 };
             };
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_directory_correction_api_directory_corrections__correction_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                correction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -98562,7 +99664,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents";
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -98583,6 +99685,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PeopleSearchResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_person_photo_api_directory_people__person__photo_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -98657,6 +99808,10 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage") | null;
+                unit?: string;
+                reveal?: boolean;
+                reveal_offset?: number;
             };
             header?: {
                 authorization?: string | null;
@@ -98672,6 +99827,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_resolve_api_directory_resolve_get: {
+        parameters: {
+            query: {
+                address: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAddressAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_route_api_directory_route_get: {
+        parameters: {
+            query: {
+                topic: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryRoute"];
                 };
             };
             401: {
@@ -98747,6 +99988,7 @@ export interface operations {
         parameters: {
             query: {
                 name: string;
+                responsibilities?: string;
             };
             header?: {
                 authorization?: string | null;
@@ -137030,6 +138272,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReconcileOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_failed_run_api_workflow_runs__run_id__rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunOut"];
                 };
             };
             401: {

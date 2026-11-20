@@ -129,6 +129,10 @@ def _resolve_queue_item(row: dict[str, Any], admin: dict[str, Any]) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(
+        "directory_correction_confirm", "directory_correction", row["id"], "An admin decided this report"
+    )
+
+    resolve_target_notifications(
         ADMIN_QUEUE_KIND,
         QUEUE_KEY,
         row["id"],

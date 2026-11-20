@@ -1,5 +1,4 @@
 import { Button } from '@keboola/design'
-import { stringifySearch } from '../../searchParams'
 import { AppLink, Note, type Facet, type FacetSelection, type StateMessage } from '../../patterns'
 import {
   flattenUnits,
@@ -10,15 +9,12 @@ import {
   type PeopleViewCounts,
   type UnitNode,
 } from './model'
-
-export interface PeopleSearch {
-  q?: string
-  view?: Exclude<PeopleView, 'everyone'>
-  unit?: string
-  agents?: true
-}
-
-export const PEOPLE_PATH = '/people/list'
+import {
+  NOT_IN_DIRECTORY,
+  NOT_IN_DIRECTORY_PARAM,
+  peopleHref,
+  type PeopleSearch,
+} from './peopleView'
 
 export const PEOPLE_SUBTITLE =
   'Who is who, who reports to whom and what each person answers for. Someone the directory does not know yet reads “Not in the directory”.'
@@ -33,10 +29,12 @@ export const PEOPLE_VIEWS: readonly { id: PeopleView; label: string }[] = [
   { id: 'my_unit', label: 'My unit' },
   { id: 'leads', label: 'Leads' },
   { id: 'agents', label: 'Agents' },
+  { id: 'operations', label: 'Operations' },
+  { id: 'coverage', label: 'Coverage' },
 ]
 
-export function peopleViewHref(search: PeopleSearch, view: PeopleView): string {
-  return PEOPLE_PATH + stringifySearch({ ...search, view: view === 'everyone' ? undefined : view })
+export function peopleGroupHref(search: PeopleSearch, group: PeopleView): string {
+  return peopleHref({ ...search, group: group === 'everyone' ? undefined : group }, 'list')
 }
 
 export function viewCount(
@@ -52,18 +50,22 @@ export function peopleFacets(
   search: PeopleSearch,
 ): { list: Facet<PeopleSearchRow>[]; selection: FacetSelection } {
   const unitSelection = search.unit ? [search.unit] : []
-  const agentSelection = search.agents ? [SHOW_AGENTS] : []
-  const options = flattenUnits(units).map((unit) => unitParam(unit.unit_path))
+  const agentSelection = search.agents === false ? [] : [SHOW_AGENTS]
+  const options = [
+    ...flattenUnits(units).map((unit) => unitParam(unit.unit_path)),
+    NOT_IN_DIRECTORY_PARAM,
+  ]
   return {
     list: [
       {
         key: 'unit',
         label: 'Unit',
         values: () => unitSelection,
-        options: options.length > 0 ? options : unitSelection,
+        options,
         single: true,
+        display: (value: string) => (value === NOT_IN_DIRECTORY_PARAM ? NOT_IN_DIRECTORY : value),
       },
-      ...(search.view === 'agents' || search.view === 'leads'
+      ...(search.group === 'agents' || search.group === 'leads'
         ? []
         : [
             {

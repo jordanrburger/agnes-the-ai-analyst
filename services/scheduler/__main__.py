@@ -649,6 +649,18 @@ def _capability_evidence_schedule() -> "str | None":
     return "every 6h"
 
 
+def _directory_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no directory-sweep row")
+        return None
+    return "every 5m"
+
+
 def _computers_idle_sweep_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -767,6 +779,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
         return None
     return "every 1h"
+
+
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
 
 
 def _issue_connector_maintenance_schedule() -> "str | None":
@@ -1350,6 +1374,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "capability-evidence",
         "idempotency_key": "capability-evidence",
     },
+    "directory-sweep": {
+        "kind": "directory-sweep",
+        "idempotency_key": "directory-sweep",
+    },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
@@ -1373,6 +1401,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -2101,6 +2133,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    directory_sweep_sched = _directory_sweep_schedule()
+    if directory_sweep_sched is not None:
+        jobs.append(
+            (
+                "directory-sweep",
+                directory_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["directory-sweep"],
+            )
+        )
+
     computers_sweep_sched = _computers_idle_sweep_schedule()
     if computers_sweep_sched is not None:
         jobs.append(
@@ -2189,6 +2234,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 

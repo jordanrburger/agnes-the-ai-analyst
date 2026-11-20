@@ -738,6 +738,14 @@ _Avoid_: Beta, experiment, feature switch (a UI preview is one page, and the rat
 The page in Agnes where an Artifact is read and managed: the document on the whole screen with a slim bar of actions, one notice area and a side panel of Comments, Versions, Decisions and Details. It frames the Artifact's own reading session, so live data works and the open counts as a read. Not the reader host, which serves the document at its own link.
 _Avoid_: Details page (the classic page it replaces), reading page, preview
 
+**Artifact cover**:
+The picture of an Artifact on its card in the list and in a Space and in a public link's preview. It comes, in order, from the image the author uploaded, the image taken from the version (its own preview image or the web editor's snapshot), the picture Agnes photographed with the Preview service, or the generated card with the title and summary.
+_Avoid_: Thumbnail (a smaller size of the cover), og image
+
+**Preview service**:
+The system service that photographs an Artifact version without a cover of its own and stores the screenshot with the version as its `rendered` cover. Nobody can call it, and it never photographs reader-identity data, live tool data or a password-protected Artifact.
+_Avoid_: Render service (the one people and agents call for screenshots), screenshot job
+
 **Quick look**:
 A look at an Artifact from the Artifacts list without leaving it, opened with Space or a row's expand button, stepping through the list with the arrow keys. It shows the current version as a preview, without live data, and does not count as a read.
 _Avoid_: Peek, preview pane, popup
@@ -840,6 +848,10 @@ _Avoid_: Valid until, expiry, expiration, revoke date
 A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
+**Push address**:
+A git address of one App's repository with a credential in it, for pushing the App's code. The owner, a Collaborator or an Admin gets one in the Code section of the App's page or with `agnes app git-credential`; it works for 24 hours and only for that App's repository, and each one is a new credential. Not the App's address, which opens the App.
+_Avoid_: Git credential, clone URL, push token
+
 **Build apps**:
 The permission that lets a group create, deploy and change its own Apps; without it a person can still open Apps shared with them. Granted to a group in Access, where it is listed among the capabilities, and offered as a step in the admin overview. Not the right to open an App (that is sharing) and not an Admin's tools for every App.
 _Avoid_: App authoring, publish apps, developer role
@@ -861,7 +873,7 @@ A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (
 _Avoid_: Cron job, task, scheduled task, worker job, background job
 
 **Job run**:
-One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When the last finished Job run of a Service app's Job did not succeed, every Admin gets a Service problem notification until the Job's next good run; a run started by an Instance Workflow shares that workflow's failure notification.
+One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When a Job run of a Service app's Job does not succeed, every Admin gets a Service problem notification once, when that run ends, and it stays open until the Job's next good run; a later run of another Job never announces an older failure again. A run started by an Instance Workflow shares that workflow's failure notification.
 _Avoid_: Execution, build, deployment, job (alone)
 
 **Job right**:
@@ -1670,8 +1682,16 @@ What Agnes knows about where people sit in the company: each person's Unit and t
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 
 **Directory sync**:
-Reading each signed-in person's manager, title and unit from the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace) into the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It reads people as they use Agnes, never deletes, and grants nothing.
+A scheduled sweep of the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace): it lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
 _Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
+
+**Departure**:
+A person the identity provider says has left (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure.
+_Avoid_: deletion, offboarding, deactivation (that is the account), termination
+
+**SCIM source**:
+A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It is the lowest explicit source in the Source order, never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.
+_Avoid_: SCIM sync, provisioning app, HR source
 
 **Source order**:
 The ranking of the imported sources of the Directory: for each field of a person, the first source in the order that speaks for the field (has that column in its file) decides it, after an Admin Edit and before sync. A new source goes last; an admin reorders them.
@@ -1690,20 +1710,40 @@ One part of the company a person belongs to, named as the Directory's source nam
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
 **Reporting Lines**:
-Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent.
-_Avoid_: org chart, hierarchy, chain of command
+Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines.
+_Avoid_: hierarchy, chain of command; org chart for the relationships themselves
+
+**Needs fixing**:
+The People view, for an admin with admin rights active, that marks directory problems an admin can fix: a person whose manager is not in the directory (not one left out on purpose by the People settings), who sits in a reporting loop, whose account is deactivated, whom directory sync stopped reporting, or who is alone at the top with no manager and nobody under them, and an agent whose accountable person is not in the directory. Each match says why on its card.
+_Avoid_: needs attention (a Workflow readiness state), needs you (something waiting on a person), problems
+
+**Unit panel**:
+The panel beside the People chart or List that opens when a unit is clicked in a person's or an agent's panel: the unit's lead (derived, never stored, as the person placed in the unit whose manager is outside it), its people and agents, the Responsibilities from their Job Descriptions, Operations, Coverage and what they own that the viewer may open. It describes the unit and grants nothing; **Filter by this unit** sets the Unit filter.
+_Avoid_: unit page, unit home, team page, department view
+
+**Operations**:
+The People view that marks the people agents asked a question in the last 7 days, tinted by how many, with the count on the card; in the Unit panel, the questions to the unit's people and the median time to an answer.
+_Avoid_: workload, activity, load, queue
+
+**Coverage**:
+The People view that marks the gaps in who covers whom: an agent without a backup or whose owner is no longer active, a person whose Responsibilities have no backup, and a person who is the only one holding a topic. Each match says which gap on its card. It reports gaps and assigns nothing.
+_Avoid_: bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
 
 **People**:
 The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
-_Avoid_: org chart (a drawing of it), employee directory, team page, staff list
+_Avoid_: org chart for the whole section (it is one tab of it), employee directory, team page, staff list
 
 **Job Description**:
-What one person declares they own and should be contacted about, with the topics they do not handle, written by that person and readable by everyone signed in. An agent's job description is the same thing on an agent. It is declared, not inferred; what others have confirmed a person does well is a Capability.
+What one person declares they own and should be contacted about, with the topics they do not handle, written by that person and readable by everyone signed in. An agent has no Job Description: what it answers for is its Responsibilities. It is declared, not inferred; what others have confirmed a person does well is a Capability.
 _Avoid_: profile text, bio, role description, Capability
 
 **Responsibility**:
 One line of a Job Description: a thing the person answers for, with an optional note and how often it comes up. Search ranks a person first when a Responsibility matched.
 _Avoid_: duty, accountability, function, task
+
+**Responsibilities (of an agent)**:
+The ordered lines, up to ten of 300 characters, that say what an agent answers for. The agent proposes them through a Settings Change and its owner applies them, or the owner writes them; each line records who proposed it and who approved it. They are not a Job Description, which only a person has, and the agent's description stays its prose.
+_Avoid_: Job Description of an agent, duties, role, Capability
 
 **Correction Report**:
 A person's report that the Directory shows a wrong manager, unit or title for someone, with the proposed value, which an admin applies as an Admin Edit or declines; the reporter hears back in their Inbox.
@@ -1993,6 +2033,22 @@ _Avoid_: manager (of an agent), sponsor, responsible person, supervisor
 The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
 _Avoid_: deputy, stand-in, second owner, co-owner
 
+**Route**:
+The answer to "who handles this": the active person whose Responsibility matched the topic best and why, an agent the asker may run that can take it now, the Backup with the Handover time, and up to three people up the manager line. Agents and people reach it through the directory (`directory_route`, `GET /api/directory/route`, `agnes directory route`). It describes the organization and grants nothing; with nothing matching it says so instead of naming someone.
+_Avoid_: Routing rule, assignment, dispatch, workflow route
+
+**Role address**:
+A way to name a person by the role they hold instead of by name, resolved to the current holder when it is used: `lead:<unit path>` (the person placed in that unit who reports to someone outside it), `manager:<email>` (that person's manager in the directory) or `responsible:<topic>` (whom the Route says answers for the topic). The answer carries why and since when, or says that nobody active holds the role or that several people tie. A workflow binding of kind `role` carries one and is resolved when the step runs. Members of `people.hidden_groups` are never returned. Exists only where the People section is on.
+_Avoid_: Role binding (that is the workflow binding that carries one), alias, group, position
+
+**Directory change**:
+One entry of the log that says who joined, left, moved unit, changed manager or changed title, with the value before and after and what caused it. It is written where the directory's effective values change (an import, a sync, SCIM, an HR source or an admin edit) and starts when the log was introduced. An admin also sees the agents whose owner was deactivated in the same period. Exists only where the People section is on.
+_Avoid_: Audit entry, history, event
+
+**Handover**:
+An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Approval questions of an Agent Exchange are not handed over. Exists only where the People section is on.
+_Avoid_: Escalation (that is a Decision Request or the line shown on a person card), reassignment, transfer (an admin moving a departed person's agents), delegation
+
 **Agent Question**:
 One question an agent asks one Agent Contact about a task it holds, with what it already tried. The task then waits and the run that asked stops. The contact answers it with a card in their conversation with the agent; it is reminded after one working day and expires after three (Monday to Friday in the contact's time zone, holidays not counted), when the owner is told and the task continues without the answer. The first answer counts, a late answer is kept and shown to the owner without reopening the task, and a pause keeps the working time that was left. Exists only where the autonomous agent switch is on.
 _Avoid_: Approval request (an agent asking its owner to approve a tool use), prompt, inquiry, ticket
@@ -2187,6 +2243,10 @@ _Avoid_: Job, execution, instance
 
 **Workflow Replay**:
 A Test run of the active Workflow Version over an earlier run's input and event time. It copies what the earlier run received, simulates every write, does not touch the live record of events already seen, and links back to the run it replayed. Distinct from running a Workflow again from a step, which reuses saved step results.
+
+**Workflow Rerun**:
+A new live Workflow Run that finishes a failed one: it takes over the outputs of every step that succeeded there, without running or approving them again, and runs the rest, starting at the failed step. The owner or an active deputy starts it with "Run again from the failed step", once per failed run. Distinct from a Workflow Replay and from a Test Run from a step, which only simulate writes.
+_Avoid_: Retry (a step's own attempts), resume, restart
 
 **Workflow Step**:
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.

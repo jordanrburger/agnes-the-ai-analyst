@@ -40,6 +40,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
+from src.repositories.artifact_previews_pg import rendered_lateral
 
 _PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -68,7 +69,8 @@ _REFERENCED_KEYS_SQL = (
     "UNION SELECT html_key AS k FROM artifact_page_versions "
     "UNION SELECT source_key AS k FROM artifact_page_versions "
     "UNION SELECT object_key AS k FROM artifact_data_snapshots "
-    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready')"
+    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready') "
+    "UNION SELECT cover_key AS k FROM artifact_previews WHERE status = 'done' AND cover_key IS NOT NULL"
 )
 
 _IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
@@ -278,6 +280,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: searches. ``head_version`` is NULL on an artifact with no live version, and
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
+_RENDERED_JOIN = rendered_lateral("p")
 
 _TITLE_MATCH_RANK = 100
 
@@ -639,8 +642,11 @@ class ArtifactsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
-                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key, "
+                    "h.cover_sha256 AS index_head_cover_sha256, "
+                    "rendered.* FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+                    f"{rendered_lateral('a')} "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
                 {"ids": artifact_ids},
@@ -1161,6 +1167,25 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def owned_by(self, owner_user_ids: list[str]) -> list[dict[str, Any]]:
+        ids = sorted({o for o in owner_user_ids if o})
+        if not ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT p.id, p.title, p.owner_user_id FROM artifacts p "
+                        "WHERE p.owner_user_id = ANY(:ids) AND p.status <> 'trashed' AND p.import_state IS NULL "
+                        "ORDER BY lower(p.title), p.id"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def live_ids_for_principal(
         self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
     ) -> list[str]:
@@ -1343,6 +1368,7 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   rendered.*,
                    {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
@@ -1356,6 +1382,7 @@ class ArtifactsPgRepository:
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
               LEFT JOIN agents ag ON ag.id = p.created_by_agent_id
+              {_RENDERED_JOIN}
               {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,

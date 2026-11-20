@@ -193,12 +193,20 @@ class ArtifactHeadSummary(_Out):
 
 
 class ArtifactCover(_Out):
-    cover_source: Literal["author", "extracted", "generated"] = Field(
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    cover_source: Literal["author", "extracted", "rendered", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated."
     )
     cover_url: str = Field(
         description="Main-host path of the cover image; the h query parameter changes whenever the image does."
     )
+
+
+class ArtifactThumb(_Out):
+    """Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``."""
+
+    widths: list[int] = Field(description="Widths in pixels that have a delivery copy, largest first.")
+    sha: dict[str, str] = Field(description="The sha256 of each width's WebP, keyed by the width as a string.")
+    placeholder: str = Field(description="A tiny blurred WebP as a data URL, shown until the bundle arrives.")
 
 
 class OwnershipTransferPerson(_Out):
@@ -398,9 +406,9 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
     )
 
-    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = Field(
         default=None,
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
     )
     cover_url: str | None = Field(
         default=None,
@@ -503,6 +511,11 @@ class ArtifactListItem(ArtifactDetail):
     )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
     )
 
 

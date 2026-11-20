@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,15 +8,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.people_gate import acting_user_id, require_people, sees_private_agents
 from app.api.people_models import (
     JobDescriptionIn,
+    DirectoryChanges,
+    DirectoryRoute,
     JobDescriptionOut,
     PeopleSearchResponse,
+    RoleAddressAnswer,
     ReportingLines,
     UnitTree,
 )
+from app.auth.access import is_admin_session
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
+from src.people import changes as people_changes
+from src.people import roles as people_roles
+from src.people import route as people_route
 from src.people import search as people_search
 from src.people import tree as people_tree
 from src.people.text import split_path
@@ -48,9 +56,9 @@ def _job_description(user_id: str, row: dict[str, Any] | None) -> dict[str, Any]
 @router.get("/people", response_model=PeopleSearchResponse)
 def search_people(
     q: str = Query(default="", max_length=200, description="Words to find in a name, title, unit or Responsibility."),
-    view: Literal["everyone", "my_unit", "leads", "agents"] = Query(
+    view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage"] = Query(
         default="everyone",
-        description="`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+        description="`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them.",
     ),
     unit: str = Query(default="", max_length=4000, description="A unit path with ` / ` between the levels."),
     include_agents: bool = Query(default=False, description="Also list the agents you may run or own."),
@@ -88,6 +96,59 @@ def get_units(
     return people_search.unit_tree(str(caller.get("id") or ""), admin=sees_private_agents(user))
 
 
+@router.get("/route", response_model=DirectoryRoute)
+def get_route(
+    topic: str = Query(
+        min_length=1, max_length=200, description="What you need handled, in a few words: an area, a task, a question."
+    ),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Who handles something: the Responsibilities of people and agents are matched against `topic` the way the People search ranks them. `answers_for` is the best matching active person with `why` (the Responsibility line) and `source` (their own Job Description and when it was saved); `can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may run, with the person accountable for it; `backup` is the backup of that agent, else the person's backup from their agents, with `after_hours`, the working hours without an answer after which a question to the owner goes to the backup (`people.handover_after_hours`, default 4); `escalation` is up to three active people up the manager line, members of `people.hidden_groups` left out; `sources` says where each fact comes from. When no Responsibility matched, `answers_for` is null and `near` lists people whose title or unit matched, so the answer can say it does not know. It describes the organization and grants nothing; an agent session sees the agents its person may run only through the person's own sign-in, so `can_do_now` is null for it. While the People section is switched off it answers `409 people_disabled`."""
+    return people_route.route(topic.strip(), _caller(user), agents_visible=isinstance(user, dict))
+
+
+_ROLE_STATUS = {"role_unknown": 400, "role_unresolved": 404, "role_ambiguous": 409}
+
+
+@router.get("/resolve", response_model=RoleAddressAnswer)
+def get_resolve(
+    address: str = Query(
+        min_length=1,
+        max_length=300,
+        description="`lead:<unit path>` (levels joined with ` / ` or `/`), `manager:<email>` or `responsible:<topic>`.",
+    ),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Who holds a role right now. `lead:<unit path>` is the person placed exactly in that unit who reports to someone outside it (with several, the one with the most reports inside it); `manager:<email>` is that person's manager in the directory; `responsible:<topic>` is whom `GET /api/directory/route` says answers for the topic. The answer carries `person`, `why` and `since`: when the directory row that makes them hold the role was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their Job Description), which is the best the data allows and not a hire or promotion date. Refusals: `400 role_unknown` (not an address), `404 role_unresolved` (nobody active holds it; members of `people.hidden_groups` are never returned), `409 role_ambiguous` (`candidates` names the people who tie). While the People section is switched off it answers `409 people_disabled`."""
+    try:
+        return people_roles.resolve(address, _caller(user))
+    except people_roles.RoleRefused as refusal:
+        detail: dict[str, Any] = {"error": refusal.code, "message": refusal.message}
+        if refusal.candidates:
+            detail["candidates"] = refusal.candidates
+        raise HTTPException(status_code=_ROLE_STATUS[refusal.code], detail=detail) from refusal
+
+
+@router.get("/changes", response_model=DirectoryChanges)
+def get_changes(
+    since: datetime | None = Query(
+        default=None, description="Only changes at or after this time; the last 7 days when left out."
+    ),
+    limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`."""
+    start = since or datetime.now(UTC) - timedelta(days=7)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    rows, next_cursor = people_changes.changes(start, limit, admin=is_admin_session(user), cursor=cursor)
+    return {"since": start, "data": rows, "has_more": next_cursor is not None, "next_cursor": next_cursor}
+
+
 @router.get("/reporting-lines", response_model=ReportingLines)
 def get_reporting_lines(
     root: str = Query(
@@ -112,10 +173,24 @@ def get_reporting_lines(
         ge=0,
         description="Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them.",
     ),
+    highlight: Literal["my_unit", "leads", "agents", "needs_fixing", "operations", "coverage"] | None = Query(
+        default=None,
+        description="Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see).",
+    ),
+    unit: str = Query(
+        default="",
+        max_length=4000,
+        description="A unit path with ` / ` between the levels: narrows `highlight` to that unit and below, or, without `highlight`, marks that unit's nodes.",
+    ),
+    reveal: bool = Query(
+        default=False,
+        description="Also include the path from the start to each match, 200 matches at a time in tree order.",
+    ),
+    reveal_offset: int = Query(default=0, ge=0, description="With `reveal`, skip this many matches."),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`); an agent node has `status` null. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    """Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     try:
         return people_tree.reporting_lines(
             _caller(user),
@@ -126,7 +201,14 @@ def get_reporting_lines(
             agents_visible=isinstance(user, dict),
             admin=sees_private_agents(user),
             roots_offset=roots_offset,
+            highlight=highlight,
+            unit=split_path(unit) or None,
+            reveal=reveal,
+            reveal_offset=reveal_offset,
+            fixer=is_admin_session(user),
         )
+    except people_tree.HighlightRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
     except people_tree.TreeNodeNotFound as exc:
         raise HTTPException(
             status_code=404,

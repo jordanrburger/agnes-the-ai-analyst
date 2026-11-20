@@ -4732,6 +4732,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.thumbs.read": AuditEvent(
+        "artifact.thumbs.read",
+        "read",
+        "A bundle of artifact card thumbnails was read; params hold the width and how many ids were asked for "
+        "and returned.",
+    ),
     "artifact.presence.read": AuditEvent(
         "artifact.presence.read",
         "read",
@@ -4977,6 +4983,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run or replay an earlier run's input.",
     ),
+    "workflow.run.rerun": AuditEvent(
+        "workflow.run.rerun",
+        "mutation",
+        "The workflow's owner or an active deputy ran a failed live run again from its failed step: a new live run "
+        "takes over the steps that succeeded and runs the rest; the failed run and the count of steps taken over "
+        "are recorded.",
+    ),
     "workflow.run.form": AuditEvent(
         "workflow.run.form",
         "mutation",
@@ -4993,6 +5006,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow run ended: the run, its workflow version, who it ran as, who activated it, the result and the "
         "references of what it sent (for example the job run it started). Kept after the run's detail is pruned.",
+    ),
+    "workflow.role.resolve": AuditEvent(
+        "workflow.role.resolve",
+        "system",
+        "A workflow run turned a role address in a binding (for example lead:Finance / Controlling) into the person "
+        "it asked: the run, the step, the binding, the address and the person's email.",
     ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
@@ -5483,6 +5502,45 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Directory sync changed a person's unit, manager or title from their identity provider.",
     ),
+    "directory.sweep": AuditEvent(
+        "directory.sweep",
+        "mutation",
+        "A scheduled or manual directory sweep read one identity provider and updated the directory.",
+    ),
+    "directory.link": AuditEvent(
+        "directory.link",
+        "mutation",
+        "An admin linked an account or a provider record to a person in the directory.",
+    ),
+    "directory.unlink": AuditEvent(
+        "directory.unlink",
+        "mutation",
+        "An admin undid the link of an account or a provider record to a person in the directory.",
+    ),
+    "directory.alias": AuditEvent(
+        "directory.alias", "mutation", "An admin added or removed an alias address of a person in the directory."
+    ),
+    "directory.person_record_read": AuditEvent(
+        "directory.person_record_read", "read", "An admin read one person's directory record, aliases and links."
+    ),
+    "directory.unmatched_read": AuditEvent(
+        "directory.unmatched_read", "read", "An admin read the provider records waiting for a decision."
+    ),
+    "directory.departed_read": AuditEvent(
+        "directory.departed_read", "read", "An admin read the people the identity providers report as having left."
+    ),
+    "directory.departure": AuditEvent(
+        "directory.departure", "mutation", "A person was marked as having left because their identity provider says so."
+    ),
+    "directory.source_add": AuditEvent(
+        "directory.source_add", "mutation", "An admin added a SCIM source to the directory."
+    ),
+    "directory.scim_write": AuditEvent(
+        "directory.scim_write", "mutation", "An identity provider changed the directory through SCIM."
+    ),
+    "directory.scim_token_issue": AuditEvent(
+        "directory.scim_token_issue", "mutation", "An admin issued a SCIM bearer token for a source."
+    ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
     ),
@@ -5498,6 +5556,11 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
     ),
+    "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
+    "directory.resolve_read": AuditEvent("directory.resolve_read", "read", "Someone asked who holds a role."),
+    "directory.changes_read": AuditEvent(
+        "directory.changes_read", "read", "Someone read what changed in the directory."
+    ),
     "directory.job_description_read": AuditEvent(
         "directory.job_description_read", "read", "Someone read their own Job Description."
     ),
@@ -5506,6 +5569,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "directory.correction_report": AuditEvent(
         "directory.correction_report", "mutation", "A person reported that the directory has someone's place wrong."
+    ),
+    "directory.correction_confirm": AuditEvent(
+        "directory.correction_confirm",
+        "mutation",
+        "A manager confirmed a correction report about someone on their team.",
     ),
     "directory.correction_decide": AuditEvent(
         "directory.correction_decide", "mutation", "An admin applied or declined a directory correction report."

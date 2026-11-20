@@ -535,6 +535,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_route",
+        "directory_resolve",
+        "directory_changes",
         "find_capability",
         "help_records_list",
     }
@@ -1011,6 +1014,8 @@ _POSTING_TOOLS = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
+        "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
     )

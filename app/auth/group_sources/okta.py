@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
-_clients: dict[tuple[str, str, str, bool], OktaClient] = {}
+_clients: dict[tuple, OktaClient] = {}
 _retired: list[OktaClient] = []
 _RETRY_SECONDS = 60
 

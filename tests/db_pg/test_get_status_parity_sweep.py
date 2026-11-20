@@ -134,6 +134,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "directory_repo() is PG-only (0606_directory_source_rows, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
+    "GET /api/admin/directory/unmatched": (
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/admin/directory/departed": (
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
     "GET /api/directory/person": (
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
@@ -154,6 +162,21 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "switch is at its default (off); see app/api/people.py"
     ),
     "GET /api/directory/reporting-lines": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/route": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/resolve": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/changes": (
         "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
         "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
         "see app/api/people.py"

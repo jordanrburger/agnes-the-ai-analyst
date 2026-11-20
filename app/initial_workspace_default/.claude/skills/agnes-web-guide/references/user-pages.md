@@ -205,15 +205,18 @@ user sees there, and when to send them.
   and the delivery channels (their URL or their agent) change digests go to:
   test, pause or remove a channel, add a new one, and stop following an
   artifact.
-- `/people` — **People**: opens on the reporting lines, who reports to whom
-  across the company as a tree of cards, from the top or from one lead
-  (`?from=`), with an agent under the person who answers for it. Only on an
-  instance with the People section on.
-- `/people/list` — the **People** list: who is who, what they answer for and
-  the agents they run. Search finds a colleague by name, title or a line of
-  their Job Description; "Who handles payouts?" → here. A tab of People.
-- `/people/units` — **Units**: the company's units as a list or a tree, who
-  sits in each and the agents that work there. A tab of People.
+- `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
+  (the default, and the last tab is remembered; a phone opens the list) is the
+  reporting lines, who reports to whom across the company as a tree of cards,
+  from the top or from one lead (`?from=`), with an agent under the person who
+  answers for it and units an agent leads drawn as a frame; `list` is who is who,
+  what they answer for and the agents they run — search finds a colleague by name,
+  title or a line of their Job Description ("Who handles payouts?" → here). Both
+  tabs share the views (Everyone, My unit, Leads, Agents) and a Unit filter that
+  also lists *Not in the directory* on the list. Opening a person or an agent
+  on either tab shows a side panel (`?person=` / `?agent=`); Back closes it. An
+  old `/people/list`, `/people/units` or units link lands in the right tab. Only
+  on an instance with the People section on.
 - `/people/{id}` — a person's page: their title, whom they report to, what
   they answer for, their team, the agents of theirs the user may run, and
   *Report a correction* when something is wrong. Opened from a row on People.

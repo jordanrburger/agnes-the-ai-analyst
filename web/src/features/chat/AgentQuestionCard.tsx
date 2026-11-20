@@ -103,6 +103,7 @@ export const AgentQuestionCard = ({
         title={`${identity.name} asks you`}
         sub={agentQuestionStatus(current)}
       />
+      {current.state === 'open' && current.why && <span>{current.why}</span>}
       {writing ? (
         <>
           <Textarea

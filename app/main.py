@@ -827,6 +827,7 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
+from app.api.admin_directory_sources import router as admin_directory_sources_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
 from app.api.admin_people import router as admin_people_router
 from app.api.admin_doctor import router as admin_doctor_router
@@ -908,6 +909,7 @@ from app.api.agent_runtime import shared_files_router as agent_runtime_shared_fi
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.conversational_agents import router as conversational_agents_router
 from app.api.agent_settings_changes import router as agent_settings_changes_router
+from app.api.agent_settings_changes import undo_router as agent_settings_undo_router
 from app.api.chat_connections import router as chat_connections_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
@@ -942,6 +944,7 @@ from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_guests import router as artifact_guests_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
+from app.api.artifact_thumbs import router as artifact_thumbs_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
@@ -1135,6 +1138,9 @@ from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
+from app.api.scim import router as scim_router
+from app.api.scim import scim_error_handler
+from src.directory.scim import ScimError
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
@@ -3626,6 +3632,7 @@ def create_app() -> FastAPI:
 
     app.state.limiter = _auth_rate_limiter
     app.add_exception_handler(_AuthRateLimitExceeded, _auth_rate_limit_handler)
+    app.add_exception_handler(ScimError, scim_error_handler)
 
     # Session middleware (required for OAuth state)
     from app.secrets import get_session_secret
@@ -4172,6 +4179,7 @@ def create_app() -> FastAPI:
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
     app.include_router(agent_settings_changes_router)
+    app.include_router(agent_settings_undo_router)
     app.include_router(chat_connections_router)
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
@@ -4259,6 +4267,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_router)
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
+    app.include_router(admin_directory_sources_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
     app.include_router(directory_router)
@@ -4273,6 +4282,7 @@ def create_app() -> FastAPI:
     app.include_router(sharepoint_sites_router)
     app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
+    app.include_router(scim_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
     app.include_router(admin_graph_router)
@@ -4417,6 +4427,7 @@ def create_app() -> FastAPI:
     app.include_router(render_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
+    app.include_router(artifact_thumbs_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)

@@ -1003,6 +1003,68 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
         )
 
 
+def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "directory_source_invalid", "field": f"directory.sources.{provider}.{key}", "message": message},
+    )
+
+
+def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sync import (
+        INTERVAL_MAX,
+        INTERVAL_MIN,
+        PROVIDERS,
+        SOURCE_KINDS,
+        base_url_error,
+    )
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
+
+    def block(config: dict) -> Any:
+        directory = config.get("directory")
+        return directory.get("sources") if isinstance(directory, dict) else None
+
+    after = block(prospective)
+    if after is None or after == block(before):
+        return
+    if not isinstance(after, dict):
+        raise _directory_source_refusal("sources", "", "directory.sources must map a provider name to its settings")
+    for provider, settings in after.items():
+        if provider not in PROVIDERS and isinstance(settings, dict) and settings.get("kind") in SCIM_SOURCE_KINDS:
+            problem = validate_source_settings(str(provider), settings)
+            if problem is not None:
+                raise _directory_source_refusal(str(provider), problem[0], problem[1])
+            continue
+        if provider not in PROVIDERS:
+            raise _directory_source_refusal(
+                str(provider), "", f"the provider must be one of {', '.join(PROVIDERS)}, not {provider!r}"
+            )
+        if settings is None:
+            continue
+        if not isinstance(settings, dict):
+            raise _directory_source_refusal(provider, "", "a provider's settings must be an object")
+        for key, value in settings.items():
+            if key not in ("kind", "base_url", "login_url", "interval_minutes", "rank"):
+                raise _directory_source_refusal(
+                    provider, key, f"{key} is not a setting; use kind, base_url, login_url, interval_minutes or rank"
+                )
+            if value is None:
+                continue
+            if key == "kind" and value != SOURCE_KINDS[provider]:
+                raise _directory_source_refusal(provider, key, f"kind of {provider} must be {SOURCE_KINDS[provider]}")
+            if key in ("base_url", "login_url") and (error := base_url_error(value)):
+                raise _directory_source_refusal(provider, key, error.replace("base_url", key))
+            if key == "interval_minutes" and (
+                isinstance(value, bool) or not isinstance(value, int) or not INTERVAL_MIN <= value <= INTERVAL_MAX
+            ):
+                raise _directory_source_refusal(
+                    provider, key, f"interval_minutes must be a whole number from {INTERVAL_MIN} to {INTERVAL_MAX}"
+                )
+            if key == "rank" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise _directory_source_refusal(provider, key, "rank must be a whole number from 1")
+
+
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
@@ -2348,6 +2410,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "task_wait_max_days",
     ):
         rules[("autonomous_agent", key)] = (int, 1, None)
+    rules[("people", "handover_after_hours")] = (int, 1, None)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
         rules[("session_analysis", "clustering", key)] = (int, lo, hi)
     rules[("session_analysis", "clustering", "refit_drift_threshold")] = (
@@ -5192,6 +5255,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "service_accounts",
     "capabilities",
     "people",
+    "directory",
     "computers",
 )
 
@@ -5590,6 +5654,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
+    "directory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -7274,7 +7339,57 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "directory": {
+        "sync": {
+            "kind": "object",
+            "hint": "IdP Directory sync, available while the People section is on.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Sweep the identity provider whose Group Source the instance already uses (Microsoft Entra ID, "
+                        "Okta or Google Workspace) on a schedule: list everyone, add people who never signed in, follow "
+                        "renames and departures, and fill what an import or admin edit leaves empty. Takes effect only "
+                        "while the People section is on. OFF reads nothing from any provider; rows already stored stay "
+                        "stored. Read on every call."
+                    ),
+                },
+                "departure_grace_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days a person the provider reports as having left stays in the chart, counts and search "
+                        "before they are dropped from them. 0 drops them on the next sweep. Their records are kept "
+                        "either way. Read on every call."
+                    ),
+                },
+            },
+        },
+        "sources": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Per identity provider (entra, okta or google): kind (idp:entra, idp:okta or idp:google), an "
+                "optional base_url (https only, with an optional path prefix) for a sovereign cloud, a custom "
+                "domain or a test double, login_url (Entra only, when the sign-in host differs from base_url), "
+                "interval_minutes between sweeps (default 60, 360 for Google) and rank among the providers. "
+                "A provider with a Group Source and no entry here sweeps with the defaults. Read on every call."
+            ),
+        },
+    },
     "people": {
+        "handover_after_hours": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Working hours (Monday to Friday in the addressee's time zone) after which an unanswered agent "
+                "question to the agent's owner goes to the agent's backup, then up the owner's manager line. "
+                "Read on every call."
+            ),
+        },
         "hidden_groups": {
             "kind": "array",
             "item_kind": "string",
@@ -7330,6 +7445,51 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 256,
             "hint": "Size of the browser container's temporary space, in MiB (64-4096). Read on every call.",
+        },
+        "previews": {
+            "kind": "object",
+            "hint": (
+                "Artifact card pictures. The preview service: Agnes photographs an artifact version that has no "
+                "picture of its own and uses the screenshot on cards and link previews. It runs only with the "
+                "artifact_static_previews switch on and apps-runner on the instance."
+            ),
+            "fields": {
+                "sizes": {
+                    "kind": "array",
+                    "item_kind": "int",
+                    "default": [480, 240],
+                    "hint": (
+                        "Widths in pixels of the small WebP copies of each artifact's cover that cards load, at "
+                        "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "
+                        "it and to older ones as the background fill reaches them. Read on every call."
+                    ),
+                },
+                "enabled": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": "Off stops new screenshots at once and cancels waiting ones. Read on every call.",
+                },
+                "timeout_seconds": {
+                    "kind": "int",
+                    "default": 45,
+                    "hint": "Hard limit for one preview screenshot (10-110 s); past it the try counts as a problem. Read on every call.",
+                },
+                "recycle_after_renders": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "The preview container is thrown away and started again after this many screenshots (1-10000). Read on every call.",
+                },
+                "recycle_after_minutes": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": "The preview container is thrown away and started again after this many minutes (1-1440). Read on every call.",
+                },
+                "backfill_per_hour": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Older artifacts without a picture queued for a screenshot per hour (0-3600, 0 stops it); new versions are not limited. Read on every call.",
+                },
+            },
         },
     },
     "computers": {
@@ -15763,6 +15923,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
         _validate_chat_llm_route(before, prospective)

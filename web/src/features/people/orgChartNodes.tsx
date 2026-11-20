@@ -1,20 +1,94 @@
 import { StatusMark } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
-import { stubCount } from '../../patterns/orgChartLayout'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
-import { Mark, accountable, nodeHref } from './LinesTree'
 import {
+  agentHref,
+  coverageWords,
   lineCounts,
   linesMissing,
   linesName,
   needsWord,
+  personHref,
   personName,
   personStatusLabel,
+  questionsWord,
+  type PersonRef,
   type LinesNode,
   type LinesTree,
 } from './model'
-import { AgentBadge } from './PeopleTable'
+import { AgentBadge, PersonFace } from './PeopleTable'
+import type { PeopleGroup } from './peopleView'
+
+export interface ChartLens {
+  group?: PeopleGroup
+  unit?: string
+  onOpenPerson?: (email: string) => void
+  onOpenAgent?: (id: string) => void
+}
+
+export const lensOn = (lens: ChartLens | undefined): boolean =>
+  Boolean(lens && (lens.group || lens.unit))
+
+export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
+  agents: ['agent', 'agents'],
+  leads: ['lead', 'leads'],
+  my_unit: ['person', 'people'],
+  needs_fixing: ['card to fix', 'cards to fix'],
+  operations: ['person agents asked', 'people agents asked'],
+  coverage: ['gap', 'gaps'],
+  unit: ['person', 'people'],
+}
+
+export function lensNoun(lens: ChartLens | undefined): readonly [string, string] {
+  return LENS_NOUNS[lens?.group ?? 'unit']
+}
+
+const FIX_WORDS: Record<string, string> = {
+  manager_not_listed: "Manager isn't in the directory",
+  manager_cycle: 'Reports in a loop',
+  no_manager: 'No manager and nobody under them',
+  accountable_not_listed: "Accountable person isn't in the directory",
+}
+
+export function fixWords(node: LinesNode): string | undefined {
+  const reason = node.fix_reason
+  if (!reason) return undefined
+  return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
+
+export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
+  if (!count || count < 1) return undefined
+  return count >= 10 ? 3 : count >= 3 ? 2 : 1
+}
+
+export function accountable(node: LinesNode): PersonRef | null {
+  const ref = node.agent?.accountable
+  return ref ? { email: ref.email, user_id: ref.user_id ?? null, name: ref.name ?? null } : null
+}
+
+export function photoHref(email: string): string {
+  return `/api/directory/people/${encodeURIComponent(email)}/photo`
+}
+
+export function nodeHref(node: LinesNode): string {
+  return node.kind === 'agent'
+    ? agentHref(node.id.slice('agent:'.length))
+    : personHref(node.email ?? node.id.slice('person:'.length))
+}
+
+export function Mark({ node }: { node: LinesNode }) {
+  if (node.kind === 'agent')
+    return (
+      <AgentAvatar
+        seed={node.id.slice('agent:'.length)}
+        size={32}
+        outline={node.agent?.status === 'draft'}
+      />
+    )
+  return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
+}
 
 export function chartSub(node: LinesNode): string | undefined {
   if (node.kind === 'agent') {
@@ -54,7 +128,7 @@ export function chartNote(node: LinesNode, open: boolean): string | undefined {
   return open ? count : `+ ${count}`
 }
 
-function moreLabel(node: LinesNode, shown: number, missing: number): string {
+export function moreLabel(node: LinesNode, shown: number, missing: number): string {
   const word = node.kind === 'agent' ? 'agent' : 'direct report'
   return shown > 0
     ? `Show ${formatNumber(missing)} more`
@@ -66,6 +140,7 @@ function chartNode(
   tree: LinesTree,
   you: string | undefined,
   open: boolean,
+  lens: ChartLens | undefined,
 ): OrgChartNode {
   const name = linesName(node)
   const owner = accountable(node)
@@ -73,7 +148,23 @@ function chartNode(
   const word =
     node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
   const sub = chartSub(node)
-  const note = chartNote(node, open || node.children_count === 0)
+  const on = lensOn(lens)
+  const fix =
+    lens?.group === 'needs_fixing'
+      ? fixWords(node)
+      : lens?.group === 'coverage'
+        ? coverageWords(node)
+        : lens?.group === 'operations'
+          ? questionsWord(node)
+          : undefined
+  const [one, many] = lensNoun(lens)
+  const below =
+    on && (node.highlight_below ?? 0) > 0
+      ? ` · ${pluralize(node.highlight_below ?? 0, one, many)} below`
+      : ''
+  const counted = chartNote(node, open || node.children_count === 0)
+  const note =
+    fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -91,11 +182,26 @@ function chartNode(
       </>
     ),
     avatar: <Mark node={node} />,
+    photoUrl:
+      node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
+    unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
-    noteTone: personStatusLabel(node) ? 'warning' : undefined,
+    noteTone:
+      lens?.group === 'operations'
+        ? undefined
+        : fix || personStatusLabel(node)
+          ? 'warning'
+          : undefined,
+    heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
+    muted: on && !node.highlight_match,
+    matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
-    href: nodeHref(node),
+    ...(node.kind === 'person' && node.email && lens?.onOpenPerson
+      ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
+      : node.kind === 'agent' && lens?.onOpenAgent
+        ? { onOpen: () => lens.onOpenAgent?.(node.id.slice('agent:'.length)) }
+        : { href: nodeHref(node) }),
     current: node.id === you,
     group: unit
       ? {
@@ -109,7 +215,6 @@ function chartNode(
     groupLabel: `Under ${name}`,
     loadingLabel: `Loading who is under ${name}`,
     moreLabel: moreLabel(node, shown, missing),
-    stubLabel: `+ ${formatNumber(stubCount({ childCount: node.children_count }))} more here`,
   }
 }
 
@@ -117,12 +222,13 @@ export function toChartTree(
   tree: LinesTree,
   you: string | undefined,
   isOpen: (id: string) => boolean,
+  lens?: ChartLens,
 ): OrgChartTree {
   return {
     nodes: new Map(
       [...tree.nodes].map(([id, node]) => [
         id,
-        chartNode(node, tree, you, node.children_count > 0 && isOpen(id)),
+        chartNode(node, tree, you, node.children_count > 0 && isOpen(id), lens),
       ]),
     ),
     children: tree.children,

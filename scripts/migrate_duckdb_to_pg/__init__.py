@@ -72,8 +72,10 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "agent_responsibilities": ["agent_id", "position"],
     "directory_admin_edits": ["person_id", "field"],
-    "directory_identities": ["person_id", "kind", "value"],
+    "directory_scim_resources": ["source", "scim_id"],
+    "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
@@ -126,6 +128,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_version_parts": ["artifact_id", "number", "role", "name"],
     "artifact_look_locks": ["artifact_id"],
     "render_evidence": ["job_id", "idx"],
+    "artifact_previews": ["artifact_id", "version_number"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -143,6 +146,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_sheet_drafts": ["artifact_id"],
     "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
     "artifact_response_receipts": ["artifact_id", "reader_kind", "reader_id", "ref"],
+    "artifact_thumbs": ["artifact_id", "width"],
     "artifact_link_words": ["words"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
@@ -182,6 +186,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_avatars": ["agent_id"],
     "home_layouts": ["user_id"],
     "agent_contacts": ["agent_id", "user_id"],
+    "agent_question_hops": ["question_id", "seq"],
     "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],

@@ -302,7 +302,7 @@ def _resolve_directory_corrections() -> Optional[Signal]:
         return None
     return Signal(
         count=total,
-        href="/admin/directory",
+        href="/admin/directory?tab=review",
         blurb=f"{_plural(total, 'person reported', 'people reported')} a wrong manager, unit or title.",
     )
 
@@ -318,7 +318,7 @@ def _resolve_orphaned_agents() -> Optional[Signal]:
         return None
     return Signal(
         count=total,
-        href="/admin/directory",
+        href="/admin/directory?tab=review",
         blurb=f"{_plural(total, 'agent has', 'agents have')} an owner who was deactivated.",
     )
 
