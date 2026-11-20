@@ -243,7 +243,9 @@ function describe(
 ): string {
   switch (kind) {
     case 'agent': {
-      const task = describeReferences(str(body.task), loops).replace(/\s+/g, ' ').trim()
+      const task = describeReferences(str(body.task), loops, titlesOf(definition))
+        .replace(/\s+/g, ' ')
+        .trim()
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
@@ -266,7 +268,7 @@ function describe(
         return `Finds the people to contact with a fixed query${most}; the list is approved once per run, ${approvalText(body.approval)}`
       }
       if (call === 'agnes.search_collection') {
-        const query = clip(describeReferences(str(input.query), loops), 80)
+        const query = clip(describeReferences(str(input.query), loops, titlesOf(definition)), 80)
         const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
         return `Searches a document collection${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
       }
@@ -304,6 +306,33 @@ function describe(
 export function stepLabel(name: string, body: Record<string, unknown> | StepBody): string {
   const title = typeof body.title === 'string' ? body.title.trim() : ''
   return title || humanize(name)
+}
+
+export type StepTitles = ReadonlyMap<string, string>
+
+export function stepTitles(definition: Definition | null | undefined): StepTitles {
+  const out = new Map<string, string>()
+  if (!definition) return out
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      const title = stepLabel(name, body)
+      if (title !== humanize(name) && !out.has(name)) out.set(name, title)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return out
+}
+
+const TITLE_CACHE = new WeakMap<object, StepTitles>()
+
+export function titlesOf(definition: Definition): StepTitles {
+  let found = TITLE_CACHE.get(definition)
+  if (!found) {
+    found = stepTitles(definition)
+    TITLE_CACHE.set(definition, found)
+  }
+  return found
 }
 
 function stepNames(steps: unknown): string {
@@ -360,7 +389,8 @@ export function answerFields(schema: unknown): string {
 }
 
 function valueText(definition: Definition, value: unknown, loops: ReadonlySet<string>): string {
-  if (typeof value === 'string') return describeReferences(resolve(definition, value), loops)
+  if (typeof value === 'string')
+    return describeReferences(resolve(definition, value), loops, titlesOf(definition))
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (Array.isArray(value))
     return value.map((item) => valueText(definition, item, loops)).join(', ')
@@ -388,7 +418,7 @@ function details(
 ): StepDetail[] {
   const out: StepDetail[] = []
   if (kind === 'human') {
-    const task = describeReferences(str(body.task), loops).trim()
+    const task = describeReferences(str(body.task), loops, titlesOf(definition)).trim()
     if (task) out.push({ label: 'Asks', text: task })
     out.push({
       label: 'Who answers',
@@ -420,11 +450,14 @@ function details(
       if (columns.length > 0) out.push({ label: 'Columns', text: columns.join(', ') })
     } else if (call === 'agnes.search_collection') {
       const collection = resolve(definition, input.collection)
-      const query = describeReferences(str(input.query), loops)
+      const query = describeReferences(str(input.query), loops, titlesOf(definition))
       if (collection)
         out.push(
           collection.startsWith('$')
-            ? { label: 'Collection', text: describeReferences(collection, loops) }
+            ? {
+                label: 'Collection',
+                text: describeReferences(collection, loops, titlesOf(definition)),
+              }
             : { label: 'Collection', text: collection, collection },
         )
       if (query) out.push({ label: 'Search for', text: query })
@@ -436,7 +469,7 @@ function details(
         .filter(Boolean)
       if (domains.length) out.push({ label: 'Domains', text: domains.join(', ') })
       const pages = list(input.urls)
-        .map((url) => describeReferences(str(url), loops))
+        .map((url) => describeReferences(str(url), loops, titlesOf(definition)))
         .filter(Boolean)
       if (pages.length) out.push({ label: 'Pages', text: pages.join('\n'), lines: pages })
     } else {
@@ -663,9 +696,10 @@ function inStep(
   step: string,
   path: readonly string[] | null | undefined,
   plain = false,
+  titles?: StepTitles,
 ): string {
   const words = plain ? '' : pathWords((path ?? []).slice(1))
-  return `${prefix} ${humanize(step)}${words ? ` (${words})` : ''}`
+  return `${prefix} ${titles?.get(step) ?? humanize(step)}${words ? ` (${words})` : ''}`
 }
 
 export const ORIGINS_LABEL = 'Where the values come from'
@@ -696,7 +730,7 @@ function reworkText(path: readonly string[], plain = false): string {
   return 'from the rework feedback'
 }
 
-export function originText(source: OriginSource, plain = false): string {
+export function originText(source: OriginSource, plain = false, titles?: StepTitles): string {
   const path = source.path ?? []
   switch (source.kind) {
     case 'fixed':
@@ -705,12 +739,13 @@ export function originText(source: OriginSource, plain = false): string {
       return `from the workflow's ${humanize(source.binding ?? '').toLowerCase()} setting`
     case 'step': {
       const step = source.step ?? ''
-      if (path[0] !== 'output') return `from the state of step ${humanize(step)}`
+      if (path[0] !== 'output')
+        return `from the state of step ${titles?.get(step) ?? humanize(step)}`
       if (source.producer === 'agent')
-        return inStep('written by the agent in step', step, path, plain)
+        return inStep('written by the agent in step', step, path, plain, titles)
       if (source.producer === 'person')
-        return inStep('answered by a person in step', step, path, plain)
-      return inStep('from step', step, path, plain)
+        return inStep('answered by a person in step', step, path, plain, titles)
+      return inStep('from step', step, path, plain, titles)
     }
     case 'run_input':
       return !plain && path.length > 0

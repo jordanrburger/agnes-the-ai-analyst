@@ -8,6 +8,7 @@ import {
   resolve,
   stepKind,
   stepLabel,
+  titlesOf,
   str,
   triggerText,
   type Obj,
@@ -345,7 +346,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           lane: 'agents',
           title,
           detail:
-            clip(describeReferences(str(body.task), loops), DETAIL_MAX) ||
+            clip(describeReferences(str(body.task), loops, titlesOf(definition)), DETAIL_MAX) ||
             resolve(definition, body.agent),
           parent,
           openable: true,

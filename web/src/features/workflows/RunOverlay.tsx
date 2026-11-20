@@ -23,7 +23,14 @@ import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
 import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
-import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
+import {
+  fieldOriginFacts,
+  ORIGINS_LABEL,
+  stepTitles,
+  summarizeSteps,
+  type StepDetail,
+  type StepTitles,
+} from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
@@ -130,7 +137,7 @@ export function stepFacts(
   ]
 }
 
-function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
+function instanceFacts(steps: readonly RunStep[], now: Date, titles: StepTitles): Fact[] {
   return steps.map((step) => {
     const started = step.started_at ? new Date(step.started_at).getTime() : null
     const finished = step.finished_at ? new Date(step.finished_at).getTime() : null
@@ -140,7 +147,7 @@ function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
       started !== null && finished !== null ? `took ${durationText(finished - started)}` : null,
     ].filter(Boolean)
     return {
-      label: stepName(step),
+      label: stepName(step, titles),
       title: stepPathText(step),
       value: (
         <>
@@ -242,6 +249,7 @@ export function RunOverlayDiagram({
     [model, rootSteps, finished, invocations],
   )
   const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
+  const titles = useMemo(() => stepTitles(definition), [definition])
   const described = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
 
@@ -341,7 +349,11 @@ export function RunOverlayDiagram({
               }
             />
           ) : (
-            <FactList layout="properties" label="Its instances" facts={instanceFacts(mine, now)} />
+            <FactList
+              layout="properties"
+              label="Its instances"
+              facts={instanceFacts(mine, now, titles)}
+            />
           )}
           {runId && (
             <AppLink
