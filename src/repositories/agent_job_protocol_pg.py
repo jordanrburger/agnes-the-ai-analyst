@@ -735,6 +735,7 @@ class AgentJobProtocolPgRepository:
         llm_duration_ms: int | None = None,
         llm_ttfb_ms: int | None = None,
         model: str | None = None,
+        spend_usd: float | None = None,
         unattended_denials: int | None = None,
         unattended_denied_tool: str | None = None,
         error_kind: str | None = None,
@@ -784,6 +785,7 @@ class AgentJobProtocolPgRepository:
                 sender_email=None,
                 turn_id=turn_id,
                 client_msg_id=None,
+                spend_usd=spend_usd,
             )
             _write_outcome(
                 conn,

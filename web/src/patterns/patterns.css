@@ -4254,6 +4254,7 @@ p.connection__result {
     grid-template-areas:
       'tile text'
       'sub sub'
+      'tags tags'
       'actions actions';
   }
 
