@@ -134,7 +134,7 @@ export function HomeArrangeBar({
       title="Arranging Home"
       hint={
         column
-          ? 'Drag sections and numbers into your order. Numbers that need attention still show first.'
+          ? 'Drag sections and numbers into your order. Home keeps it as you set it.'
           : 'Drag sections and numbers by their handles, hide what you don’t need'
       }
     >

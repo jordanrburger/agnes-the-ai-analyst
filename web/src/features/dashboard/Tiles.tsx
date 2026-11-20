@@ -1188,18 +1188,7 @@ export function Tiles({
   const matchedPins = new Set(
     list.filter((pin) => monitoring?.matchesSearch(pin)).map((pin) => pin.id),
   )
-  const flagged = new Set(
-    byAttention && !editing
-      ? list.filter((pin) => monitoring?.attention(pin)).map((pin) => pin.id)
-      : [],
-  )
-  const ranked = flagged.size
-    ? [
-        ...cells.filter((cell) => flagged.has(cell.key)),
-        ...cells.filter((cell) => !flagged.has(cell.key)),
-      ]
-    : cells
-  const shownCells = ranked.filter(
+  const shownCells = cells.filter(
     (cell) => matchesAllTerms([cell.label], numberSearch) || matchedPins.has(cell.key),
   )
   const shownExtras = monitoredExtras

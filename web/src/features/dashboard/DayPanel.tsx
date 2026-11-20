@@ -20,13 +20,15 @@ import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
-import { dayStamp } from './urgent'
 
 type Client = ReturnType<typeof homeDashboardApi>
 export type PanelItem = Extract<DayItem, { kind: 'meeting' }> | Extract<DayItem, { kind: 'task' }>
 type Meeting = Extract<DayItem, { kind: 'meeting' }>
 
 const PEOPLE_SHOWN = 6
+
+const dayStamp = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 const NUMBERS_SENT = 8
 
 const SOURCE_WORD: Record<PanelItem['kind'], string> = { meeting: 'Calendar', task: 'Linear' }

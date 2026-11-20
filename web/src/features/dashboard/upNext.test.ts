@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DayGroup, DayItem } from './dayModel'
-import { columnOrder, columnReordered } from './homeLayout'
+import { columnOrder, columnReordered, isDefaultLayout } from './homeLayout'
 import { adminOnly, triage, upkeepLinks } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
@@ -156,10 +156,10 @@ describe('What a member can finish', () => {
 })
 
 describe('Column order', () => {
-  it('leads with Done for you, then numbers, what needs you and artifacts until moved, and keeps a moved order', () => {
+  it('leads with numbers, then Done for you, what needs you and artifacts until moved, and keeps a moved order', () => {
     expect(columnOrder({ sections: {}, today: {} })).toEqual([
-      'done',
       'numbers',
+      'done',
       'triage',
       'pickup',
     ])
@@ -171,5 +171,19 @@ describe('Column order', () => {
     ])
     expect(columnOrder(moved)).toEqual(['pickup', 'numbers', 'triage', 'done'])
     expect(moved.order).toEqual(['needs'])
+  })
+
+  it('keeps a one-column order the person set, even when nothing else changed', () => {
+    const moved = columnReordered({ sections: {}, today: {} }, ['done', 'numbers'])
+    expect(isDefaultLayout(moved)).toBe(false)
+  })
+
+  it('counts dragging back to the usual order as the default again', () => {
+    const moved = columnReordered({ sections: {}, today: {}, column: ['done', 'numbers'] }, [
+      'numbers',
+      'done',
+    ])
+    expect(moved.column).toBeUndefined()
+    expect(isDefaultLayout(moved)).toBe(true)
   })
 })

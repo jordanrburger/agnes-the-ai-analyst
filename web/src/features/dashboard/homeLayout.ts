@@ -51,7 +51,7 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
-export const COLUMN_SECTIONS: readonly HomeSection[] = ['done', 'numbers', 'triage', 'pickup']
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'done', 'triage', 'pickup']
 
 const DONE_SECTION = {
   key: 'done' as const,
@@ -226,7 +226,13 @@ export function widened(layout: HomeLayout, key: HomeSection, width: SectionWidt
 
 export function columnReordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
   const rest = columnOrder(layout).filter((key) => !shown.includes(key))
-  return { ...layout, column: [...shown, ...rest] }
+  const column = [...shown, ...rest]
+  if (column.every((key, index) => key === COLUMN_SECTIONS[index])) {
+    return Object.fromEntries(
+      Object.entries(layout).filter(([key]) => key !== 'column'),
+    ) as HomeLayout
+  }
+  return { ...layout, column }
 }
 
 export function reordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
@@ -292,6 +298,7 @@ export function readLayout(userId: string): HomeLayout {
 export const isDefaultLayout = (layout: HomeLayout) =>
   Object.keys(layout.sections).length + Object.keys(layout.today).length === 0 &&
   !layout.order?.length &&
+  !layout.column?.length &&
   !Object.keys(layout.widths ?? {}).length
 
 export function writeLayout(userId: string, layout: HomeLayout) {
