@@ -355,7 +355,7 @@ function fieldsText(schema: Obj, depth: number, separator: string): string {
     .join(separator)
 }
 
-function answerFields(schema: unknown): string {
+export function answerFields(schema: unknown): string {
   return isObj(schema) ? fieldsText(schema, 0, '; ') : ''
 }
 

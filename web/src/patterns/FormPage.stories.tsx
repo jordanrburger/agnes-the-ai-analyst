@@ -625,6 +625,48 @@ export const CodeProblems: Story = {
   },
 }
 
+const BUDGET_TOO_HIGH = ['The budget is at most 50 USD for this workflow.']
+
+function CheckedStep() {
+  const forms = useFormSections()
+  const [shown, setShown] = useState<readonly string[]>(BUDGET_TOO_HIGH)
+  const check = useCallback((values: FormValues) => {
+    const usd = typeof values.usd === 'number' ? values.usd : 0
+    setShown(usd > 50 ? BUDGET_TOO_HIGH : NO_PROBLEMS)
+  }, [])
+  return forms.body(
+    {
+      id: 'checked-step',
+      title: 'Step',
+      fields: [
+        { kind: 'text', name: 'title', label: 'Title', maxLength: 80 },
+        {
+          kind: 'number',
+          name: 'usd',
+          label: 'Budget (USD)',
+          help: 'The most this step may spend.',
+          problems: shown,
+        },
+      ],
+      values: { title: 'Draft summary', usd: 80 },
+      hideSubmit: true,
+      onValuesChange: check,
+      onSubmit: async () => {},
+    },
+    'checked-step',
+  )
+}
+
+export const FieldProblems: Story = {
+  render: () => <CheckedStep />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText('The budget is at most 50 USD for this workflow.')).toBeVisible(),
+    )
+  },
+}
+
 interface Synonym {
   key: string
   word: string

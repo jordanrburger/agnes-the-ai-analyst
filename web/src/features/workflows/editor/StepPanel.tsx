@@ -1,0 +1,177 @@
+import { Button } from '@keboola/design'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { SidePanel, StateView } from '../../../patterns'
+import type { FormSections, FormValues } from '../../../patterns/FormPage'
+import { stepKind, stepLabel, type Obj } from '../present'
+import type { ContractView, Definition, EditOp, EditorCatalogue } from '../types'
+import {
+  catalogueKind,
+  changedFields,
+  initialValues,
+  stepControls,
+  workflowControls,
+  type Control,
+  type FieldChange,
+} from './fields'
+import { stepsOf } from './ops'
+import { problemsAt, type PlacedIssue } from './problems'
+
+export type PanelTarget = { kind: 'workflow' } | { kind: 'step'; name: string; focus?: 'approval' }
+
+export function targetKey(target: PanelTarget): string {
+  return target.kind === 'workflow' ? 'workflow' : `step:${target.name}`
+}
+
+function sectionIdOf(target: PanelTarget): string {
+  return target.kind === 'workflow' ? 'workflow-edit-workflow' : `workflow-edit-step-${target.name}`
+}
+
+function PanelForm({
+  sectionId,
+  title,
+  controls,
+  source,
+  forms,
+  focus,
+  onChange,
+}: {
+  sectionId: string
+  title: string
+  controls: Control[]
+  source: Obj
+  forms: Pick<FormSections, 'body'>
+  focus?: string
+  onChange: (change: FieldChange) => void
+}) {
+  const emitted = useRef(new Map<string, FormValues>())
+  const latest = useRef({ controls, source })
+  latest.current = { controls, source }
+  const onValuesChange = useCallback(
+    (values: FormValues) => {
+      const { controls: now, source: from } = latest.current
+      for (const change of changedFields(now, values, from, emitted.current)) onChange(change)
+    },
+    [onChange],
+  )
+  const fields = useMemo(() => controls.flatMap((control) => control.fields), [controls])
+  const values = useMemo(() => initialValues(controls, source), [controls, source])
+  useEffect(() => {
+    if (!focus) return
+    const prefix = `${sectionId.replace(/[^A-Za-z0-9_-]/g, '-')}__`
+    const element = document.getElementById(`${prefix}${focus}`)
+    element?.scrollIntoView({ block: 'center' })
+    element?.focus({ preventScroll: true })
+  }, [focus, sectionId])
+  return forms.body(
+    {
+      id: sectionId,
+      title,
+      fields,
+      values,
+      hideSubmit: true,
+      onValuesChange,
+      onSubmit: async () => {},
+    },
+    sectionId,
+  )
+}
+
+export interface StepPanelEditor {
+  preview: { definition: Definition } | null
+  revision: number
+  apply: (op: EditOp) => void
+}
+
+export function StepPanel({
+  target,
+  editor,
+  catalogue,
+  contracts,
+  placed,
+  forms,
+  catalogueState,
+  onRetryCatalogue,
+  onClose,
+}: {
+  target: PanelTarget
+  editor: StepPanelEditor
+  catalogue: EditorCatalogue | undefined
+  contracts: ReadonlyMap<string, ContractView>
+  placed: readonly PlacedIssue[]
+  forms: Pick<FormSections, 'body'>
+  catalogueState: 'pending' | 'failed' | 'ready'
+  onRetryCatalogue?: () => void
+  onClose: () => void
+}) {
+  const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
+  const stepName = target.kind === 'step' ? target.name : null
+  const body = useMemo(
+    () => (stepName === null ? definition : stepsOf(definition).get(stepName)),
+    [definition, stepName],
+  )
+  const kind = stepName !== null && body ? catalogueKind(stepKind(body)) : null
+  const controls = useMemo(() => {
+    if (!catalogue || !body) return []
+    const ctx = {
+      definition,
+      contracts,
+      problems: (key: string) => problemsAt(placed, stepName, key),
+    }
+    return kind === null
+      ? workflowControls(catalogue, ctx)
+      : stepControls(catalogue, kind, body, ctx)
+  }, [catalogue, body, kind, definition, contracts, placed, stepName])
+  const { apply } = editor
+  const onChange = useCallback(
+    (change: FieldChange) =>
+      apply({ op: 'set', step: stepName, field: change.key, value: change.value ?? null }),
+    [apply, stepName],
+  )
+  if (!body) return null
+  const title = stepName === null ? 'Workflow' : stepLabel(stepName, body)
+  const kindLabel = kind !== null ? (catalogue?.kinds[kind]?.label ?? 'Step') : null
+  const subtitle =
+    stepName === null ? 'Goal, how it starts, budget and limits' : `${kindLabel}, named ${stepName}`
+  const sectionId = sectionIdOf(target)
+  return (
+    <SidePanel
+      docked
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={title}
+      subtitle={subtitle}
+      closeLabel="Close the step’s settings"
+    >
+      {catalogueState === 'pending' ? (
+        <StateView state="loading" message="Loading the fields…" />
+      ) : catalogueState === 'failed' || !catalogue ? (
+        <StateView
+          state="failed"
+          message="The fields could not be loaded."
+          action={
+            onRetryCatalogue ? (
+              <Button type="button" variant="secondary" size="small" onClick={onRetryCatalogue}>
+                Try again
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <PanelForm
+          key={`${targetKey(target)}:${editor.revision}`}
+          sectionId={sectionId}
+          title={title}
+          controls={controls}
+          source={body}
+          forms={forms}
+          focus={
+            target.kind === 'step' && target.focus === 'approval' ? 'approval-mode' : undefined
+          }
+          onChange={onChange}
+        />
+      )}
+    </SidePanel>
+  )
+}

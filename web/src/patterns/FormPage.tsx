@@ -53,6 +53,7 @@ interface FieldBase {
   help?: ComputedNode
   tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
+  problems?: readonly string[]
 }
 
 export interface FieldPattern {
@@ -110,7 +111,6 @@ export type FormField =
       compareTo?: string
       compareLabel?: string
       tools?: CodeTool[]
-      problems?: readonly string[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
   | (FieldBase & {
@@ -688,6 +688,30 @@ function ShownProblems({ problems }: { problems: readonly string[] }) {
   return null
 }
 
+function FieldProblems({
+  form,
+  name,
+  problems,
+}: {
+  form: SectionForm
+  name: string
+  problems: readonly string[]
+}) {
+  useEffect(() => {
+    const shown = problems.length > 0 ? [...problems] : undefined
+    form.setFieldMeta(name, (meta) =>
+      meta === undefined || (meta.errorMap.onServer === undefined && shown === undefined)
+        ? meta
+        : {
+            ...meta,
+            isBlurred: shown !== undefined || meta.isBlurred,
+            errorMap: { ...meta.errorMap, onServer: shown },
+          },
+    )
+  }, [form, name, problems])
+  return null
+}
+
 function FieldControl({
   spec,
   form,
@@ -714,7 +738,7 @@ function FieldControl({
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
   }
-  return (
+  const control = (
     <form.AppField
       name={scope.field(spec.name)}
       validators={
@@ -902,6 +926,13 @@ function FieldControl({
         }
       }}
     </form.AppField>
+  )
+  if (!spec.problems || spec.kind === 'code') return control
+  return (
+    <>
+      {control}
+      <FieldProblems form={form} name={scope.field(spec.name)} problems={spec.problems} />
+    </>
   )
 }
 
