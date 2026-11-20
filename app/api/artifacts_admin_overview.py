@@ -326,7 +326,10 @@ def _notify_owner(artifact_id: str, owner_id: str, reason: str, ref: str) -> boo
                 "artifact_id": artifact_id,
                 "url": f"/artifacts/{artifact_id}",
                 "title": "An admin turned off your artifact's public link",
-                "body": row_body("Reason", reason)[:INBOX_BODY_MAX],
+                "body": row_body(
+                    "The old link and its link words stop working; you can turn a new public link on",
+                    f"Reason: {reason}",
+                )[:INBOX_BODY_MAX],
                 "event_key": f"{NOTIFY_KIND}:{ref}",
                 "target_type": "artifact",
                 "target_id": artifact_id,
