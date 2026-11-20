@@ -86,6 +86,16 @@ export const Editable: Story = {
   },
 }
 
+export const Highlighted: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    onOpen: fn(),
+    highlighted: new Set(['ask', 'notify']),
+  },
+}
+
 export const SpaceNavigation: Story = {
   args: {
     label: 'Space structure',

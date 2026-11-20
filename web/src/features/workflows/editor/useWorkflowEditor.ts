@@ -42,7 +42,9 @@ export interface WorkflowEditor {
   conflicts: readonly EditConflict[]
   replayed: Replayed | null
   titles: ReadonlyMap<string, string>
+  lastGroup: object | null
   apply: (op: EditOp) => void
+  applyGroup: (ops: readonly EditOp[], key: object, replaces?: object | null) => void
   undo: () => void
   redo: () => void
   drop: (conflict: EditConflict) => void
@@ -53,10 +55,21 @@ export interface WorkflowEditor {
   dismissReplay: () => void
 }
 
+interface Unit {
+  size: number
+  key: object | null
+}
+
+interface Undone {
+  ops: EditOp[]
+  key: object | null
+}
+
 interface Core {
   start: EditorStart
   ops: EditOp[]
-  redo: EditOp[]
+  units: Unit[]
+  redo: Undone[]
   edits: number
   now: boolean
   merge: boolean
@@ -68,6 +81,29 @@ interface Answer {
   edits: number
   preview: EditPreview
   ops: EditOp[]
+}
+
+function without(c: Core, key: object): Pick<Core, 'ops' | 'units'> {
+  let at = 0
+  for (const [index, unit] of c.units.entries()) {
+    if (unit.key === key)
+      return {
+        ops: [...c.ops.slice(0, at), ...c.ops.slice(at + unit.size)],
+        units: c.units.filter((_, other) => other !== index),
+      }
+    at += unit.size
+  }
+  return { ops: c.ops, units: c.units }
+}
+
+function dropAt(units: Unit[], index: number): Unit[] {
+  let at = 0
+  return units.flatMap((unit) => {
+    const inside = index >= at && index < at + unit.size
+    at += unit.size
+    if (!inside) return [unit]
+    return unit.size > 1 ? [{ ...unit, size: unit.size - 1 }] : []
+  })
 }
 
 function named(ops: EditOp[], preview: EditPreview): EditOp[] {
@@ -98,6 +134,7 @@ export function useWorkflowEditor({
   const [core, setCore] = useState<Core>(() => ({
     start,
     ops: [],
+    units: [],
     redo: [],
     edits: 0,
     now: true,
@@ -173,18 +210,47 @@ export function useWorkflowEditor({
   const apply = useCallback((op: EditOp) => {
     setCore((c) => {
       const last = c.ops[c.ops.length - 1]
-      const ops = c.merge && mergeable(last, op) ? [...c.ops.slice(0, -1), op] : [...c.ops, op]
-      return { ...c, ops, redo: [], edits: c.edits + 1, now: false, merge: true }
-    })
-  }, [])
-  const undo = useCallback(() => {
-    setCore((c) => {
-      const last = c.ops[c.ops.length - 1]
-      if (!last) return c
+      const merged = c.merge && mergeable(last, op)
       return {
         ...c,
-        ops: c.ops.slice(0, -1),
-        redo: [last, ...c.redo],
+        ops: merged ? [...c.ops.slice(0, -1), op] : [...c.ops, op],
+        units: merged ? c.units : [...c.units, { size: 1, key: null }],
+        redo: [],
+        edits: c.edits + 1,
+        now: false,
+        merge: true,
+      }
+    })
+  }, [])
+  const applyGroup = useCallback(
+    (ops: readonly EditOp[], key: object, replaces: object | null = null) => {
+      if (ops.length === 0) return
+      setCore((c) => {
+        const kept = replaces ? without(c, replaces) : c
+        return {
+          ...c,
+          ops: [...kept.ops, ...ops],
+          units: [...kept.units, { size: ops.length, key }],
+          redo: [],
+          edits: c.edits + 1,
+          now: true,
+          merge: false,
+          revision: c.revision + 1,
+        }
+      })
+    },
+    [],
+  )
+  const undo = useCallback(() => {
+    setCore((c) => {
+      const unit = c.units[c.units.length - 1]
+      if (!unit) return c
+      const at = c.ops.length - unit.size
+      return {
+        ...c,
+        ops: c.ops.slice(0, at),
+        units: c.units.slice(0, -1),
+        redo: [{ ops: c.ops.slice(at), key: unit.key }, ...c.redo],
         edits: c.edits + 1,
         now: false,
         merge: false,
@@ -198,7 +264,8 @@ export function useWorkflowEditor({
       if (!next) return c
       return {
         ...c,
-        ops: [...c.ops, next],
+        ops: [...c.ops, ...next.ops],
+        units: [...c.units, { size: next.ops.length, key: next.key }],
         redo: rest,
         edits: c.edits + 1,
         now: false,
@@ -214,6 +281,7 @@ export function useWorkflowEditor({
       return {
         ...c,
         ops: c.ops.filter((_, index) => index !== at),
+        units: dropAt(c.units, at),
         edits: c.edits + 1,
         now: true,
         merge: false,
@@ -243,6 +311,7 @@ export function useWorkflowEditor({
     setCore((c) => ({
       start: next,
       ops: [],
+      units: [],
       redo: [],
       edits: c.edits + 1,
       now: true,
@@ -292,7 +361,9 @@ export function useWorkflowEditor({
     conflicts,
     replayed: core.replayed,
     titles: titlesRef.current,
+    lastGroup: core.units[core.units.length - 1]?.key ?? null,
     apply,
+    applyGroup,
     undo,
     redo,
     drop,

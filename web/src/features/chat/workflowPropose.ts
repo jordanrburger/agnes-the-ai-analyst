@@ -11,8 +11,9 @@ export const WORKING_COPY_WAIT_MS = 3_000
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export function proposeChatSrc(artifactId: string): string {
+export function proposeChatSrc(artifactId: string, question?: string | null): string {
   const params = new URLSearchParams({ embedded: '1', workflow: artifactId, [PROPOSE_PARAM]: '1' })
+  if (question) params.set('q', question)
   return `/chat?${params.toString()}`
 }
 

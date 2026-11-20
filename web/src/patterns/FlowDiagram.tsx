@@ -116,6 +116,7 @@ interface CardData extends Record<string, unknown> {
   onOpen: ((id: string) => void) | undefined
   menu: readonly OverflowMenuItem[] | undefined
   problem: FlowProblem | undefined
+  highlighted: boolean
 }
 
 interface BackdropData extends Record<string, unknown> {
@@ -143,6 +144,7 @@ interface HeadData extends Record<string, unknown> {
   selectable: boolean
   menu: readonly OverflowMenuItem[] | undefined
   problem: FlowProblem | undefined
+  highlighted: boolean
 }
 
 type FlowCard = Node<CardData, 'card'>
@@ -261,8 +263,19 @@ function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string |
 }
 
 function CardNode({ data }: NodeProps<FlowCard>) {
-  const { spec, status, unreached, vertical, selected, laneLabel, inLane, onOpen, menu, problem } =
-    data
+  const {
+    spec,
+    status,
+    unreached,
+    vertical,
+    selected,
+    laneLabel,
+    inLane,
+    onOpen,
+    menu,
+    problem,
+    highlighted,
+  } = data
   const classes = ['flow-diagram__node', `flow-diagram__node--${spec.shape}`]
   const label = describe(spec, status, inLane, problem)
   const common = {
@@ -271,6 +284,7 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     'data-unreached': unreached || undefined,
     'data-skipped': status?.skipped || undefined,
     'data-selected': selected || undefined,
+    'data-highlighted': highlighted || undefined,
     'data-menu': menu ? true : undefined,
     title: inLane ? `${spec.title}, in ${inLane}` : undefined,
   }
@@ -346,7 +360,7 @@ function GroupHead({
 }
 
 function GroupNode({ data }: NodeProps<FlowGroup>) {
-  const { spec, status, unreached, vertical, selected, onOpen, menu, problem } = data
+  const { spec, status, unreached, vertical, selected, onOpen, menu, problem, highlighted } = data
   const selectable = Boolean(spec.openable && onOpen)
   const label = describe(spec, status, undefined, problem)
   return (
@@ -355,6 +369,7 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
       data-tone={spec.tone}
       data-unreached={unreached || undefined}
       data-selected={(selectable && selected) || undefined}
+      data-highlighted={highlighted || undefined}
       role="group"
       aria-label={label}
     >
@@ -373,10 +388,15 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
 }
 
 function HeadNode({ data }: NodeProps<FlowHead>) {
-  const { spec, status, selected, selectable, menu, problem } = data
+  const { spec, status, selected, selectable, menu, problem, highlighted } = data
   const label = describe(spec, status, undefined, problem)
   return (
-    <div className="flow-diagram__bracket-head" role="group" aria-label={label}>
+    <div
+      className="flow-diagram__bracket-head"
+      data-highlighted={highlighted || undefined}
+      role="group"
+      aria-label={label}
+    >
       <GroupHead
         spec={spec}
         label={label}
@@ -557,6 +577,7 @@ export interface FlowDiagramProps {
   insertMenu?: (slotId: string) => readonly OverflowMenuItem[]
   cardMenu?: (id: string) => readonly OverflowMenuItem[]
   problems?: Readonly<Record<string, FlowProblem>>
+  highlighted?: ReadonlySet<string>
 }
 
 interface Overlay {
@@ -570,6 +591,7 @@ interface Overlay {
   insertMenu?: FlowDiagramProps['insertMenu']
   cardMenu?: FlowDiagramProps['cardMenu']
   problems?: FlowDiagramProps['problems']
+  highlighted?: FlowDiagramProps['highlighted']
   reading?: ReadonlyMap<string, number>
 }
 
@@ -658,6 +680,7 @@ function toFlow(
         onOpen: props.onOpen,
         menu: filled(props.cardMenu?.(placed.id)),
         problem: props.problems?.[placed.id],
+        highlighted: props.highlighted?.has(placed.id) === true,
       } satisfies CardData,
     }
   })
@@ -688,6 +711,7 @@ function toFlow(
               selectable,
               menu,
               problem,
+              highlighted: props.highlighted?.has(spec.id) === true,
             },
           } satisfies FlowHead,
         ]
@@ -776,6 +800,7 @@ function Canvas({
   insertMenu,
   cardMenu,
   problems,
+  highlighted,
   narrow,
   layout,
   height,
@@ -795,6 +820,7 @@ function Canvas({
   | 'insertMenu'
   | 'cardMenu'
   | 'problems'
+  | 'highlighted'
 > & {
   height: number
   width: number
@@ -829,6 +855,7 @@ function Canvas({
         insertMenu,
         cardMenu,
         problems,
+        highlighted,
         reading,
       }),
     [
@@ -844,6 +871,7 @@ function Canvas({
       insertMenu,
       cardMenu,
       problems,
+      highlighted,
       reading,
     ],
   )
@@ -979,6 +1007,7 @@ function Diagram({
   insertMenu,
   cardMenu,
   problems,
+  highlighted,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
@@ -1071,6 +1100,7 @@ function Diagram({
           insertMenu={insertMenu}
           cardMenu={cardMenu}
           problems={problems}
+          highlighted={highlighted}
           layout={layout}
           height={height}
           width={width}

@@ -31,7 +31,7 @@ import { diagramModel, WORKFLOW_LANES } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import type { Definition, WorkflowShow } from '../types'
-import { useDesignerAsk, type AskDesignerAbout } from './AskDesigner'
+import type { AskDesignerAbout, DesignerAsk } from './AskDesigner'
 import { useBindingEditor } from './BindingsSection'
 import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
@@ -39,6 +39,7 @@ import { placeIssues, problemMarks, sentence } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
 import { useStructure } from './StructureSection'
+import { useDesignerBridge, type DesignerBridge } from './useDesignerBridge'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
 
@@ -83,6 +84,7 @@ export interface DiagramEditorView {
   body: ReactNode
   dialogs: ReactNode
   restart: (start: EditorStart) => void
+  onDesignerMessage: DesignerBridge['onMessage']
 }
 
 export function useDiagramEditor({
@@ -97,6 +99,9 @@ export function useDiagramEditor({
   onSaved,
   onEditAsYaml,
   onAskDesigner,
+  designing = false,
+  onDesignerProposed,
+  onDesignerSaved,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -109,6 +114,9 @@ export function useDiagramEditor({
   onSaved: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
   onAskDesigner?: AskDesignerAbout
+  designing?: boolean
+  onDesignerProposed?: () => void
+  onDesignerSaved?: (version: number | null) => void
 }): DiagramEditorView {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -134,7 +142,7 @@ export function useDiagramEditor({
     id,
     start,
     scopeFor: target?.kind === 'step' ? [target.name] : [],
-    enabled: editing,
+    enabled: editing || designing,
   })
   const live = editing || editor.dirty
   const { rebase, flush, restart } = editor
@@ -151,7 +159,18 @@ export function useDiagramEditor({
     editor,
     onEditAsYaml: onEditAsYaml ? handOver : undefined,
   })
-  const designer = useDesignerAsk(onAskDesigner, editor.preview)
+  const designer = useMemo<DesignerAsk | undefined>(
+    () => (onAskDesigner ? { ask: onAskDesigner } : undefined),
+    [onAskDesigner],
+  )
+  const headYaml = show.version?.version_number === editor.base ? (show.version.yaml ?? null) : null
+  const bridge = useDesignerBridge({
+    artifactId: id,
+    editor,
+    headYaml,
+    onProposed: onDesignerProposed,
+    onSaved: onDesignerSaved,
+  })
   useEffect(() => {
     if (head !== null && head > editor.base) rebase(head)
   }, [head, editor.base, rebase])
@@ -203,6 +222,14 @@ export function useDiagramEditor({
     [model, preview, fromPreview, steps, catalogue],
   )
   const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
+  const changed = bridge.highlighted
+  const highlighted = useMemo(() => {
+    if (!model || changed.size === 0) return undefined
+    const nodes = new Set<string>()
+    for (const [node, meta] of model.info)
+      if (meta.stepKey !== undefined && changed.has(meta.stepKey)) nodes.add(node)
+    return nodes
+  }, [model, changed])
 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | undefined>(undefined)
@@ -407,6 +434,7 @@ export function useDiagramEditor({
               insertMenu={live ? structure.insertMenu : undefined}
               cardMenu={live ? structure.cardMenu : undefined}
               problems={live ? marks : undefined}
+              highlighted={live ? highlighted : undefined}
             />
           </Suspense>
         </div>
@@ -534,5 +562,6 @@ export function useDiagramEditor({
     body,
     dialogs,
     restart,
+    onDesignerMessage: bridge.onMessage,
   }
 }

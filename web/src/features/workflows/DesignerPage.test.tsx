@@ -1,23 +1,41 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DesignerChat } from './DesignerChat'
-import { stepAsk, versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
-import { SHOW, WF_ID } from './testing/fixtures'
 import {
-  bodyOf,
-  json,
-  OWNER,
-  renderAt,
-  requestsTo,
-  stubFetch,
-  type Handler,
-} from './testing/harness'
+  WORKFLOW_FRAME_READY_MESSAGE,
+  WORKFLOW_PROPOSED_MESSAGE,
+  WORKFLOW_WORKING_COPY_MESSAGE,
+} from '../chat/workflowPropose'
+import { stepAsk, WORKFLOW_TURN_END_MESSAGE } from './designer'
+import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
+import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
 stubFetch()
 
 afterEach(() => vi.restoreAllMocks())
+
+const PAGE = `/workflows/${WF_ID}`
+const PREVIEW = `/api/workflows/${WF_ID}/edits/preview`
+
+const EDITING: Record<string, Handler> = {
+  'GET /api/workflows/dsl': () => json({ contracts: [], editor: undefined }),
+  [`POST ${PREVIEW}`]: async (req) => {
+    const body = (await req.json()) as { base_version: number; ops: unknown[] }
+    return json({
+      base_version: body.base_version,
+      head_version: 2,
+      definition: DEFINITION_V2,
+      valid: true,
+      errors: [],
+      warnings: [],
+      yaml: `workflow: support-watch\n# ${body.ops.length} ops\n`,
+      changes: { steps: [], other: body.ops.length > 0 ? ['goal'] : [] },
+      ops: body.ops.map((_, index) => ({ index, applied: true })),
+      scope: {},
+    })
+  },
+}
 
 function post(
   frame: HTMLIFrameElement,
@@ -33,155 +51,83 @@ function post(
   )
 }
 
-describe('Designer chat bridge', () => {
-  it('only refetches, and only for its own frame, origin, shape and workflow', () => {
-    const onChange = vi.fn()
-    const view = render(<DesignerChat artifactId={WF_ID} onChange={onChange} />)
-    const frame = view.container.querySelector('iframe')!
-    expect(frame.getAttribute('src')).toBe(`/chat?embedded=1&workflow=${WF_ID}`)
+const designer = () => screen.queryByRole('region', { name: 'Designer' })
+const bubble = () => screen.queryByRole('button', { name: 'Ask the designer' })
 
-    post(
-      frame,
-      { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID },
-      { origin: 'https://evil.example' },
-    )
-    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID }, { source: window })
-    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: 'other-workflow' })
-    post(frame, { type: 'agnes:something-else', artifactId: WF_ID })
-    post(frame, 'workflow-saved')
-    post(frame, null)
-    expect(onChange).not.toHaveBeenCalled()
+async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
+  const view = renderAt(path, { ...EDITING, ...overrides })
+  const region = await screen.findByRole('region', { name: 'Designer' })
+  const frame = region.querySelector('iframe')!
+  return { view, region, frame }
+}
 
-    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 99 })
-    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
-    expect(onChange).toHaveBeenCalledTimes(2)
-    expect(onChange).toHaveBeenNthCalledWith(1)
-  })
+async function previewOps(): Promise<unknown[][]> {
+  return Promise.all(
+    requestsTo('POST', PREVIEW).map(
+      async (req) => ((await req.clone().json()) as { ops: unknown[] }).ops,
+    ),
+  )
+}
+
+const goal = (value: string) => ({ op: 'set', step: null, field: 'goal', value })
+const proposal = (ops: unknown[], baseVersion = 2) => ({
+  type: WORKFLOW_PROPOSED_MESSAGE,
+  artifactId: WF_ID,
+  ops,
+  baseVersion,
 })
 
 describe('Designer entry', () => {
-  const entry = () => screen.queryAllByRole('button', { name: /designer/i })
-
-  it('is offered to an editor of a live workflow in the header menu, not on the diagram', async () => {
-    renderAt(`/workflows/${WF_ID}`)
+  it('is offered to an editor in the header menu and as a bubble on the diagram', async () => {
+    renderAt(PAGE, EDITING)
     const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
     trigger.focus()
     fireEvent.keyDown(trigger, { key: 'Enter' })
-    expect(await screen.findByRole('menuitem', { name: 'Edit with designer' })).toBeTruthy()
-    expect(entry()).toHaveLength(0)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit with designer' }))
+    expect(await screen.findByRole('region', { name: 'Designer' })).toBeTruthy()
+    expect(bubble()).toBeNull()
   })
 
   it.each([
     ['a reader', { can_manage: false }],
     ['a deputy', { deputy_view: true, can_manage: false, version: null, versions: [] }],
     ['a trashed workflow', { artifact_status: 'trashed' }],
+    ['an instance workflow for someone who is not an admin', { instance: true }],
   ])('is hidden for %s, even through a forged address', async (_name, patch) => {
-    const view = renderAt(`/workflows/${WF_ID}?designer=1`, {
+    const view = renderAt(`${PAGE}?designer=1&ask=notify`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
     })
     await screen.findAllByText(/Support watch|Readiness/)
-    expect(entry()).toHaveLength(0)
     await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('designer'))
-    expect(screen.queryByRole('region', { name: 'Designer chat' })).toBeNull()
+    expect(bubble()).toBeNull()
+    expect(designer()).toBeNull()
+    expect(document.querySelector('iframe')).toBeNull()
   })
 
-  it('opens the designer beside the diagram and says which version is drawn', async () => {
-    renderAt(`/workflows/${WF_ID}?designer=1`)
-    const chat = await screen.findByRole('region', { name: 'Designer chat' })
-    expect(chat.querySelector('iframe')?.getAttribute('src')).toContain(`workflow=${WF_ID}`)
-    expect(screen.getByText('Version 2, not active · version 1 is active')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-  })
-})
-
-describe('Saved version bar', () => {
-  const OTHER = { id: 'u-editor', email: 'editor@example.com' }
-
-  async function openAndSave(
-    data: Record<string, unknown>,
-    viewer = OWNER,
-    overrides: Record<string, Handler> = {},
-  ) {
-    renderAt(`/workflows/${WF_ID}?designer=1`, overrides, viewer)
-    const chat = await screen.findByRole('region', { name: 'Designer chat' })
-    const frame = chat.querySelector('iframe')!
-    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
-    post(frame, data)
-    return frame
-  }
-
-  const savedBar = async () =>
-    waitFor(() => {
-      const found = screen.getAllByRole('status').find((el) => /saved/i.test(el.textContent ?? ''))
-      if (!found) throw new Error('no saved bar')
-      return found
-    })
-  const link = (name: string) => screen.queryByRole('link', { name })
-
-  it('shows nothing before a save event, including after a turn ends or a save without a version', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID })
-    await screen.findByText('Version 2, not active · version 1 is active')
-    expect(
-      screen.queryAllByRole('status').filter((el) => /saved/i.test(el.textContent ?? '')),
-    ).toHaveLength(0)
-  })
-
-  it('names the saved version and leaves the designer for its readiness and activation', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 })
-    expect((await savedBar()).textContent).toContain('2')
-    expect(link('Check readiness')?.getAttribute('href')).toBe(
-      `/workflows/${WF_ID}?tab=readiness&version=2`,
+  it('opens the Diagram tab with the designer open from its address, and minimizes and closes it', async () => {
+    const { view, region } = await openFrame(`${PAGE}?tab=runs&designer=1`)
+    expect(view.router.state.location.searchStr).toBe('')
+    expect(region.querySelector('iframe')?.getAttribute('src')).toBe(
+      `/chat?embedded=1&workflow=${WF_ID}&propose=1`,
     )
-    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
-  })
-
-  it('offers the newer head instead of the saved version', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 1 })
-    await savedBar()
-    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
-    expect(link('Check readiness')?.getAttribute('href')).toBe(
-      `/workflows/${WF_ID}?tab=readiness&version=2`,
-    )
-  })
-
-  it('offers no activation while the workflow is paused, but keeps the readiness check', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OWNER, {
-      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
+    fireEvent.keyDown(within(region).getByRole('button', { name: 'Close the designer' }), {
+      key: 'Escape',
     })
-    expect((await savedBar()).textContent).toMatch(/paused/i)
-    expect(link('Review and activate')).toBeNull()
-    expect(link('Check readiness')?.getAttribute('href')).toBe(
-      `/workflows/${WF_ID}?tab=readiness&version=2`,
-    )
-  })
-
-  it('tells a plain editor on a paused workflow to ask the owner to resume it, with no links', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER, {
-      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
-    })
-    await waitFor(async () => {
-      const text = (await savedBar()).textContent ?? ''
-      expect(text).toMatch(/paused/i)
-      expect(text).toContain('Olga Owner')
-      expect(text).toContain('2')
-    })
-    expect(link('Review and activate')).toBeNull()
-    expect(link('Check readiness')).toBeNull()
-  })
-
-  it('sends a plain editor to the owner instead of offering links', async () => {
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER)
-    await waitFor(async () => expect((await savedBar()).textContent).toContain('Olga Owner'))
-    expect(link('Review and activate')).toBeNull()
-    expect(link('Check readiness')).toBeNull()
+    expect(designer()).toBeNull()
+    expect(document.querySelector('iframe')).not.toBeNull()
+    fireEvent.click(bubble()!)
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize the designer' }))
+    expect(document.querySelector('iframe')).not.toBeNull()
+    fireEvent.click(bubble()!)
+    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(bubble()).not.toBeNull()
   })
 })
 
 describe('Ask the designer', () => {
-  const composerText = (region: HTMLElement) => {
-    const src = region.querySelector('iframe')?.getAttribute('src') ?? ''
-    return new URL(src, window.location.origin).searchParams.get('q')
-  }
+  const composerText = (frame: HTMLIFrameElement) =>
+    new URL(frame.getAttribute('src') ?? '', window.location.origin).searchParams.get('q')
 
   it('names the step by its title and its name', () => {
     expect(stepAsk('notify_finance', 'Notify finance')).toBe(
@@ -189,26 +135,85 @@ describe('Ask the designer', () => {
     )
   })
 
-  it('opens designer mode with the message in the chat composer and drops it from the address', async () => {
-    const view = renderAt(`/workflows/${WF_ID}?designer=1&ask=notify`)
-    const chat = await screen.findByRole('region', { name: 'Designer chat' })
-    await waitFor(() => expect(composerText(chat)).toBe('Change the step “Notify” (`notify`): '))
-    await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('ask'))
-    expect(composerText(chat)).toBe('Change the step “Notify” (`notify`): ')
+  it('opens the designer with the message in the chat composer and drops it from the address', async () => {
+    const { view, frame } = await openFrame(`${PAGE}?designer=1&ask=notify`)
+    expect(composerText(frame)).toBe('Change the step “Notify” (`notify`): ')
+    expect(view.router.state.location.searchStr).not.toContain('ask')
   })
 
   it('puts nothing in the composer for a link that names no step of the newest version', async () => {
-    const view = renderAt(`/workflows/${WF_ID}?designer=1&ask=nope`)
-    const chat = await screen.findByRole('region', { name: 'Designer chat' })
-    await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('ask'))
-    expect(composerText(chat)).toBeNull()
+    const { frame } = await openFrame(`${PAGE}?designer=1&ask=nope`)
+    expect(composerText(frame)).toBeNull()
   })
 })
 
-describe('versionLine', () => {
-  it('separates the drawn version from the active one', () => {
-    expect(versionLine({ ...SHOW, active_version: 2 })).toBe('Version 2 · active')
-    expect(versionLine({ ...SHOW, active_version: null })).toBe('Version 2, not active')
+describe('Designer bridge', () => {
+  it('sends the working copy when the frame is ready and again when it changes', async () => {
+    const { frame } = await openFrame()
+    const sent = vi.spyOn(frame.contentWindow!, 'postMessage')
+    await waitFor(() => expect(requestsTo('POST', PREVIEW).length).toBeGreaterThan(0))
+    await waitFor(() => {
+      post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+      expect(sent).toHaveBeenCalledWith(
+        {
+          type: WORKFLOW_WORKING_COPY_MESSAGE,
+          artifactId: WF_ID,
+          baseVersion: 2,
+          yaml: 'workflow: support-watch\n# 0 ops\n',
+        },
+        window.location.origin,
+      )
+    })
+    post(frame, proposal([goal('G')]))
+    await waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ yaml: 'workflow: support-watch\n# 1 ops\n' }),
+        window.location.origin,
+      ),
+    )
+  })
+
+  it('applies a proposal as one undoable change, replaces it within a turn and stacks the next turn', async () => {
+    const { frame } = await openFrame()
+    await waitFor(() => expect(requestsTo('POST', PREVIEW).length).toBeGreaterThan(0))
+    post(frame, proposal([goal('A'), { op: 'delete', step: 'notify' }]))
+    expect(await screen.findByText('Changes to version 2')).toBeTruthy()
+    await waitFor(async () =>
+      expect((await previewOps()).at(-1)).toEqual([goal('A'), { op: 'delete', step: 'notify' }]),
+    )
+    post(frame, proposal([goal('B')]))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B')]))
+    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
+    const next = [
+      { op: 'delete', step: 'read' },
+      { op: 'set', step: 'notify', field: 'title', value: 'Tell' },
+    ]
+    post(frame, proposal(next))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B'), ...next]))
+    const told = await screen.findByText('The designer changed 2 steps.')
+    fireEvent.click(within(told.closest('li')!).getByRole('button', { name: 'Undo' }))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B')]))
+    const toasts = screen.getByRole('region', { name: /Notifications/ })
+    const bar = (name: string) =>
+      screen.getAllByRole('button', { name }).find((button) => !toasts.contains(button))!
+    fireEvent.click(bar('Redo'))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B'), ...next]))
+    fireEvent.click(bar('Undo'))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B')]))
+  })
+
+  it('ignores proposals from another frame, origin, workflow or version', async () => {
+    const { frame } = await openFrame()
+    await waitFor(() => expect(requestsTo('POST', PREVIEW).length).toBeGreaterThan(0))
+    post(frame, proposal([goal('X')]), { source: window })
+    post(frame, proposal([goal('X')]), { origin: 'https://evil.example' })
+    post(frame, { ...proposal([goal('X')]), artifactId: 'wf-other' })
+    post(frame, proposal([goal('X')], 1))
+    post(frame, proposal([{ op: 'drop_table', step: 'read' }]))
+    post(frame, { ...proposal([goal('X')]), baseVersion: undefined })
+    post(frame, proposal([goal('Y')]))
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('Y')]))
+    expect((await previewOps()).flat()).not.toContainEqual(goal('X'))
   })
 })
 
@@ -217,7 +222,7 @@ describe('Restore version K', () => {
   const withTarget = () => json({ ...SHOW, undo_target: 1 })
 
   it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
-    renderAt(`/workflows/${WF_ID}?designer=1`, {
+    await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
@@ -230,7 +235,7 @@ describe('Restore version K', () => {
   })
 
   it('lists the problems of a version that no longer validates and saves nothing', async () => {
-    renderAt(`/workflows/${WF_ID}?designer=1`, {
+    await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () =>
         json(
@@ -250,8 +255,7 @@ describe('Restore version K', () => {
   })
 
   it('is not offered when there is nothing to go back to', async () => {
-    renderAt(`/workflows/${WF_ID}?designer=1`)
-    await screen.findByRole('region', { name: 'Designer chat' })
+    await openFrame()
     expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
   })
 })

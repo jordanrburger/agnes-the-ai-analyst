@@ -442,6 +442,17 @@ a.flow-diagram__node:focus-visible {
   height: 100%;
 }
 
+.flow-diagram__node[data-highlighted],
+.flow-diagram__group[data-highlighted],
+.flow-diagram__bracket-head[data-highlighted] {
+  outline: 2px solid var(--ai-light-b, var(--ds-ai-violet, var(--ds-primary)));
+  outline-offset: 2px;
+}
+
+.flow-diagram__bracket-head[data-highlighted] {
+  border-radius: var(--ds-radius-card);
+}
+
 .flow-diagram__bracket-head .flow-diagram__group-head {
   right: var(--flow-lane-pad);
   left: var(--flow-lane-pad);

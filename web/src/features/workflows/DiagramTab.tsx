@@ -1,6 +1,6 @@
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { Button, Label, Select } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { FactList, IconButton, Note, StateView, useNarrow, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -8,8 +8,9 @@ import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
 import { diagramModel, stepAnchor } from './diagram'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
-import { withDesignerAsk } from './designer'
-import { DEFINITION_KEY } from './keys'
+import { DesignerBubble, type DesignerQuestion, type DesignerView } from './DesignerBubble'
+import { stepAsk } from './designer'
+import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
@@ -20,6 +21,11 @@ import { pluralize } from '../../patterns/pluralize'
 import type { AskDesignerAbout } from './editor/AskDesigner'
 import { useDiagramEditor } from './editor/DiagramEditor'
 import { SavedVersionNote } from './SavedVersionNote'
+import { UndoControl } from './UndoControl'
+
+export interface DesignerRequest {
+  text: string | null
+}
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -56,24 +62,25 @@ export function DiagramTab({
   show,
   api,
   viewerId,
-  panel = false,
-  onDesign,
   canEdit = false,
+  designable = false,
+  designerRequest = null,
+  onDesignerRequestTaken,
   onActivate,
   blockedReason,
-  onAskDesigner,
 }: {
   show: WorkflowShow
   api: ApiClient
   viewerId?: string
-  panel?: boolean
-  onDesign?: () => void
   canEdit?: boolean
+  designable?: boolean
+  designerRequest?: DesignerRequest | null
+  onDesignerRequestTaken?: () => void
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
-  onAskDesigner?: AskDesignerAbout
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
   const [previewing, setPreviewing] = useState<string | null>(null)
   const isOwner = viewerId !== undefined && show.owner_user_id === viewerId
   const router = useRouter()
@@ -90,7 +97,7 @@ export function DiagramTab({
   const [yamlStart, setYamlStart] = useState<EditStart | null>(null)
   const [held, setHeld] = useState(false)
   const explicit = pick && pick.basis === basis ? pick.version : null
-  const base = panel ? [] : versionChoices(active, head)
+  const base = versionChoices(active, head)
   const extras = [pick?.version ?? null].filter(
     (version): version is number => version !== null && !base.some((c) => c.value === version),
   )
@@ -98,11 +105,7 @@ export function DiagramTab({
     ...base,
     ...extras.map((version) => ({ value: version, label: `Version ${version}` })),
   ]
-  const wanted = panel
-    ? (show.version?.version_number ?? null)
-    : held
-      ? head
-      : (explicit ?? active ?? head)
+  const wanted = held ? head : (explicit ?? active ?? head)
   const loaded = wanted !== null && show.version?.version_number === wanted
   const fetched = useQuery({
     queryKey: DEFINITION_KEY(id, wanted),
@@ -127,7 +130,7 @@ export function DiagramTab({
   const mayEdit = canEdit && !trashed && head !== null
   const onHead = wanted !== null && wanted === head
   const editHere = mayEdit && onHead
-  const overlay = !panel && (show.can_manage === true || fromUrl)
+  const overlay = show.can_manage === true || fromUrl
   const runPicked = overlay && (chosenRun !== null ? chosenRun !== NO_RUN : fromUrl)
   const editing = editHere && !narrow && !runPicked && yamlStart === null
   const finish = (next: number) => {
@@ -136,14 +139,50 @@ export function DiagramTab({
     setSelected(null)
     setPick({ version: next, basis: `${active}:${next}` })
   }
-  const askDesigner: AskDesignerAbout | undefined =
-    onAskDesigner ??
-    (onDesign
-      ? (name) => {
-          const { pathname, searchStr } = router.state.location
-          void router.navigate({ href: withDesignerAsk(pathname, searchStr, name) })
-        }
-      : undefined)
+  const [designer, setDesigner] = useState<{
+    view: DesignerView
+    ask: DesignerQuestion | null
+  }>({ view: 'closed', ask: null })
+  const openDesigner = useCallback(
+    (text: string | null) =>
+      setDesigner((prev) => ({
+        view: 'open',
+        ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1 } : prev.ask,
+      })),
+    [],
+  )
+  useEffect(() => {
+    if (!designerRequest) return
+    onDesignerRequestTaken?.()
+    if (designable) openDesigner(designerRequest.text)
+  }, [designerRequest, designable, onDesignerRequestTaken, openDesigner])
+  const askAboutStep = useCallback(
+    (name: string, title: string) => openDesigner(stepAsk(name, title)),
+    [openDesigner],
+  )
+  const askDesigner: AskDesignerAbout | undefined = designable ? askAboutStep : undefined
+  const showDraft = useCallback(() => {
+    setChosenRun(NO_RUN)
+    const { pathname, searchStr } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    if (!params.has('run')) return
+    params.delete('run')
+    const rest = params.toString()
+    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
+  }, [router])
+  const designerSaved = useCallback(
+    (version: number | null) => {
+      void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
+      void queryClient.invalidateQueries({ queryKey: [...ALL_OF(id), 'version'] })
+      void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+      void queryClient.invalidateQueries({ queryKey: LIST_KEY })
+      if (version === null) return
+      setSaved(version)
+      setPick({ version, basis: `${active}:${version}` })
+    },
+    [queryClient, id, active],
+  )
+  const designing = designable && designer.view !== 'closed'
   const surface = useDiagramEditor({
     api,
     show,
@@ -156,6 +195,9 @@ export function DiagramTab({
     onSaved: finish,
     onEditAsYaml: setYamlStart,
     onAskDesigner: askDesigner,
+    designing: designing && head !== null,
+    onDesignerProposed: showDraft,
+    onDesignerSaved: designerSaved,
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
@@ -202,18 +244,31 @@ export function DiagramTab({
       />
     )
   }
+  const bubble = designable ? (
+    <DesignerBubble
+      artifactId={id}
+      view={designer.view}
+      ask={designer.ask}
+      onOpen={() => openDesigner(null)}
+      onMinimize={() => setDesigner((prev) => ({ ...prev, view: 'minimized' }))}
+      onClose={() => setDesigner({ view: 'closed', ask: null })}
+      onMessage={surface.onDesignerMessage}
+    />
+  ) : null
   if (wanted === null) {
     return (
-      <StateView
-        state="empty"
-        message="This workflow has no saved version yet, so there is nothing to draw."
-      />
+      <>
+        <StateView
+          state="empty"
+          message="This workflow has no saved version yet, so there is nothing to draw."
+        />
+        {bubble}
+      </>
     )
   }
   const choice = choices.find((entry) => entry.value === wanted)
   const label = choice?.label ?? `Version ${wanted}`
-  const newer =
-    !panel && !mayEdit && active !== null && head !== null && head > active && wanted === active
+  const newer = !mayEdit && active !== null && head !== null && head > active && wanted === active
   const picker = (
     <>
       {choices.length > 1 && (
@@ -312,10 +367,10 @@ export function DiagramTab({
     }
     content = (
       <>
-        {!panel && about.length > 0 && (
+        {about.length > 0 && (
           <FactList facts={about} layout="properties" label="About this workflow" />
         )}
-        {!panel && description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
+        {description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
         <div ref={surface.frame}>
           <SectionCard id="workflow-diagram" {...header}>
             {surface.lead}
@@ -347,7 +402,7 @@ export function DiagramTab({
               <>
                 {step.line} <CollectionName api={api} id={collectionOf(step)!} />
               </>
-            ) : isOwner && !panel && !dirty && step.call === RECIPIENTS ? (
+            ) : isOwner && !dirty && step.call === RECIPIENTS ? (
               <>
                 {step.line}{' '}
                 <Button
@@ -383,6 +438,7 @@ export function DiagramTab({
           onDismiss={() => setSaved(null)}
         />
       )}
+      {designing && <UndoControl api={api} show={show} />}
       {picker}
       {content}
       {surface.dialogs}
@@ -396,6 +452,7 @@ export function DiagramTab({
           onClose={() => setPreviewing(null)}
         />
       ) : null}
+      {bubble}
     </div>
   )
 }

@@ -148,6 +148,36 @@ describe('useWorkflowEditor', () => {
     expect(calls.at(-1)!.body.ops).toEqual([setTitle('notify', 'N')])
   })
 
+  it('applies a set of changes as one undoable change and replaces it in place', async () => {
+    const { calls, hook } = mount()
+    await settle(calls[0], previewOf([]))
+    act(() => hook.result.current.apply(setTitle('draft', 'D')))
+    const first = { key: 'first' }
+    const proposal = [setTitle('draft', 'Dr'), { op: 'delete', step: 'notify' } as EditOp]
+    act(() => hook.result.current.applyGroup(proposal, first))
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.body.ops).toEqual([setTitle('draft', 'D'), ...proposal])
+    expect(hook.result.current.lastGroup).toBe(first)
+
+    act(() => hook.result.current.apply(setTitle('notify', 'N')))
+    const second = { key: 'second' }
+    act(() => hook.result.current.applyGroup([setTitle('draft', 'Final')], second, first))
+    expect(hook.result.current.ops).toEqual([
+      setTitle('draft', 'D'),
+      setTitle('notify', 'N'),
+      setTitle('draft', 'Final'),
+    ])
+    act(() => hook.result.current.apply(setTitle('draft', 'Typed')))
+    expect(hook.result.current.ops).toHaveLength(4)
+    act(() => hook.result.current.undo())
+    expect(hook.result.current.lastGroup).toBe(second)
+    act(() => hook.result.current.undo())
+    expect(hook.result.current.ops).toEqual([setTitle('draft', 'D'), setTitle('notify', 'N')])
+    act(() => hook.result.current.redo())
+    expect(hook.result.current.ops.at(-1)).toEqual(setTitle('draft', 'Final'))
+    expect(hook.result.current.lastGroup).toBe(second)
+  })
+
   it('writes the name the server picked back into an insert', async () => {
     const { calls, hook } = mount()
     await settle(calls[0], previewOf([]))

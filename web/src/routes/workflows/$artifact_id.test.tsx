@@ -1107,14 +1107,13 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull())
   })
 
-  it('consumes an activation link that arrives with the designer and exits the designer', async () => {
+  it('opens both the activation and the designer from one link, and consumes both', async () => {
     const rendered = renderAt(`${PAGE}?designer=1&activate=2`)
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('activate'))
-    expect(rendered.router.state.location.searchStr).not.toContain('designer')
-    expect(
-      await screen.findByText(/The designer was closed and the activation link was not used/),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
+    await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('region', { name: 'Designer' })).toBeInTheDocument()
   })
 
   it('says when a run of another version is drawn and drops the run when the version is switched', async () => {
