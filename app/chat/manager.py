@@ -327,12 +327,6 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
 )
 
 
-def _is_budget_refusal(kind: str) -> bool:
-    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
-
-    return kind in BUDGET_REFUSAL_CODES
-
-
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -1766,6 +1760,14 @@ def _step_read_tool(live: Any, frame: dict) -> str | None:
     if not is_workflow_step_session(live):
         return None
     return admitted_read_tool(live.chat_id, frame.get("tool"))
+
+
+def _counts_as_answer(interrupted_reason: str, message: dict[str, Any]) -> bool:
+    from app.chat.headless import _answered_before_failure
+
+    calls = message.get("tool_calls") or []
+    marker = next((c for c in calls if isinstance(c, dict) and c.get("interrupted")), {})
+    return _answered_before_failure({**marker, "reason": interrupted_reason}, message.get("content"))
 
 
 class ChatManager:
@@ -9023,11 +9025,7 @@ class ChatManager:
                         {"interrupted": True, "reason": interrupted_reason},
                         *(frame.get("tool_calls") or []),
                     ]
-                elif (
-                    live.turn_error_kind
-                    and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS
-                    and (not str(frame.get("content") or "").strip() or _is_budget_refusal(live.turn_error_kind))
-                ):
+                elif live.turn_error_kind and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS:
                     interrupted_reason = TURN_FAILED_REASON
                     frame["tool_calls"] = [
                         {
@@ -14278,7 +14276,7 @@ class ChatManager:
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
     ) -> bool:
         stored = await self._store_assistant(live, interrupted_reason=interrupted_reason, **message)
-        if stored and not interrupted_reason:
+        if stored and (not interrupted_reason or _counts_as_answer(interrupted_reason, message)):
             await self._note_away_reply(live)
         return stored
 
