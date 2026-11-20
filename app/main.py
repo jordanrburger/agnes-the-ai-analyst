@@ -4651,12 +4651,20 @@ def create_app() -> FastAPI:
                 openapi_build = build
             return openapi_build
 
+    async def _await_openapi_build(build: _Future[bytes]) -> bytes:
+        waiter = asyncio.wrap_future(build)
+        try:
+            return await asyncio.shield(waiter)
+        except asyncio.CancelledError:
+            waiter.add_done_callback(lambda done: done.cancelled() or done.exception())
+            raise
+
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
         body = _current_openapi_body()
         if body is None:
             pending = _start_or_join_openapi_build()
-            body = pending if isinstance(pending, bytes) else await asyncio.shield(asyncio.wrap_future(pending))
+            body = pending if isinstance(pending, bytes) else await _await_openapi_build(pending)
         return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
