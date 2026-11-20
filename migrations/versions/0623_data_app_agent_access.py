@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0622_data_app_agent_access"
-down_revision = "0621_semantic_translator_version"
+revision = "0623_data_app_agent_access"
+down_revision = "0622_sp_label_observations"
 branch_labels = None
 depends_on = None
 

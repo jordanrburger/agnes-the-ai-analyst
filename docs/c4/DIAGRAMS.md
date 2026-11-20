@@ -1538,7 +1538,7 @@ flowchart LR
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
-  e_apiCollectionsApi -->|"Site and drive listing; change subscriptions [Microsoft Graph]"| e_sharepoint
+  e_apiCollectionsApi -->|"Site and drive listing; change subscriptions; live sensitivity-label probe of…"| e_sharepoint
   e_apiCollectionsApi -->|"Purges and rebuilds derived tables when the process holds the worker role…"| e_analytics
   e_apiCollectionsApi -->|"Uploaded collection files [File]"| e_stateDisk
   e_apiCollectionsApi -->|"Corpora, chunks, the fact graph and ontology drafts [SQL]"| e_appState

@@ -339,7 +339,12 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
+from src.models.sharepoint_state import (
+    SharepointConnectionState,
+    SharepointCrawlItem,
+    SharepointFactsDoc,
+    SharepointLabelObservation,
+)
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -789,6 +794,7 @@ __all__ = [
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",
+    "SharepointLabelObservation",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",

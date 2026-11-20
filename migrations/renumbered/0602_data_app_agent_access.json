@@ -19,7 +19,8 @@
     "0618_directory_person_read_error",
     "0619_chat_message_spend_usd",
     "0620_remove_maintainer_ops",
-    "0621_semantic_translator_version"
+    "0621_semantic_translator_version",
+    "0622_sp_label_observations"
   ],
-  "stamp": "0622_data_app_agent_access"
+  "stamp": "0623_data_app_agent_access"
 }

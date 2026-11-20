@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0621_semantic_translator_version"
+    "0621_semantic_translator_version",
+    "0622_sp_label_observations"
   ],
-  "stamp": "0623_nav_pins"
+  "stamp": "0624_nav_pins"
 }
