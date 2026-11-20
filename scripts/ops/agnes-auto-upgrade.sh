@@ -1114,10 +1114,10 @@ recreate_role_split() {
 }
 
 proxy_up_and_serving() {
-    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" || return 1
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" </dev/null || return 1
     local waited=0
     while :; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} exec -T "$1" wget -qO /dev/null -T 3 http://127.0.0.1:2019/config/ 2>/dev/null && return 0
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} exec -T "$1" wget -qO /dev/null -T 3 http://127.0.0.1:2019/config/ </dev/null 2>/dev/null && return 0
         [ "$waited" -ge "$PROXY_READY_TIMEOUT" ] && return 1
         sleep 1
         waited=$((waited + 1))
@@ -1125,6 +1125,9 @@ proxy_up_and_serving() {
 }
 
 PROXY_READY_TIMEOUT="${AGNES_AUTO_UPGRADE_PROXY_TIMEOUT:-20}"
+case "$PROXY_READY_TIMEOUT" in
+    ''|*[!0-9]*) PROXY_READY_TIMEOUT=20 ;;
+esac
 converge_proxy_alone() {
     local proxy
     while IFS= read -r proxy; do

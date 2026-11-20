@@ -1434,7 +1434,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   and at least one service named `api` followed by digits: it recreates
   `worker` and `gateway`, then each `api<N>` replica on its own, starting the
   next only after the previous one answers `/readyz`, and then converges the
-  remaining services. Without that shape it recreates everything at once.
+  remaining services. Without that shape it recreates everything at once. Before that last step it restarts each proxy (`caddy`, `caddy-mtier`) on
+  its own and waits until the proxy answers its admin endpoint
+  (`127.0.0.1:2019` inside the container, as the shipped Caddyfiles leave
+  it); a proxy with the admin API turned off stops the rollout there.
 - **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1` and
   `WEB_CONCURRENCY=1` (uvicorn reads `WEB_CONCURRENCY` when `--workers` is
   absent), and drop a `--workers N` inherited from the old service's command
