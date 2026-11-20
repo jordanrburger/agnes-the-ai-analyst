@@ -1,22 +1,29 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { peopleApi, unitsKey } from './api'
+import { GroupsKey } from './GroupsKey'
+import { PeopleDisplay } from './PeopleDisplay'
 import { PeopleFind } from './PeopleFind'
-import { PeopleHighlightMenu } from './PeopleHighlightMenu'
 import { PeopleTabs } from './PeopleTabs'
-import { PeopleWhoMenu } from './PeopleWhoMenu'
 import { peopleHref, type PeopleSearch, type PeopleViewId } from './peopleView'
+import type { GroupsLayer } from './useGroupsLayer'
 
 export function PeopleToolbar({
   view,
   search,
   isAdmin,
+  layer,
+  hovered,
+  onHover,
   onFindPerson,
   onGroup,
 }: {
   view: PeopleViewId
   search: PeopleSearch
   isAdmin: boolean
+  layer: GroupsLayer
+  hovered?: string
+  onHover?: (id: string | undefined) => void
   onFindPerson: (email: string) => void
   onGroup: (id: string) => void
 }) {
@@ -41,17 +48,15 @@ export function PeopleToolbar({
           onUnit={(unit) => go({ who: 'unit', unit, q: undefined })}
           onGroup={onGroup}
         />
-        <PeopleWhoMenu
+        <PeopleDisplay
+          view={view}
           search={search}
-          units={units.data?.units ?? []}
-          outsideOption={view === 'list'}
-          onChange={(next) => go(next)}
-        />
-        <PeopleHighlightMenu
-          value={search.hl}
           isAdmin={isAdmin}
-          onChange={(hl) => go({ hl, groups: hl === 'groups' ? search.groups : undefined })}
+          units={units.data?.units ?? []}
+          layer={layer}
+          onChange={go}
         />
+        {layer.active && <GroupsKey layer={layer} hovered={hovered} onHover={onHover} />}
       </div>
     </>
   )

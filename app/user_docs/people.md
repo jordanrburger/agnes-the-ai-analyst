@@ -37,17 +37,27 @@ same choice made.
 
 Both tabs share one toolbar under the tab switch, in the same place on both, so
 the page does not move when you change tab. It has one search, **Find a person,
-unit or group**, and two choices:
+unit or group**, and one **Display** button. The button says what is applied,
+such as **Display · My unit · Groups**, and a dot marks it when that is not the
+default. Display holds, from the top:
 
 - **Who** picks whose cards or rows to show: **Whole company**, **My unit**, or
-  **A unit you pick** (the unit and the units below it; on the List the picker
-  also offers **Not in the directory**, the accounts the directory does not know
-  yet). **Include agents** adds the agents you may see; it is on by default.
-  If you are in no unit, **My unit** on the List says so and offers **Show the
-  whole company**.
-- **Highlight** picks what to light up: **Nothing**, **Leads**, **Agents**,
+  **A unit…**, which shows a field where you type to find the unit (the unit and
+  the units below it). On the List it also offers **Not in the directory**, the
+  accounts the directory does not know yet. **Include agents** adds the agents
+  you may see; it is on by default, and a highlight that always shows agents
+  says so beside it. If you are in no unit, **My unit** on the List says so and
+  offers **Show the whole company**.
+- **Light up** has a switch for each highlight: **Leads**, **Agents**,
   **Groups**, **Agent questions**, **Coverage gaps** and, for an admin with admin
-  rights active, **Needs fixing**. Each option says in the menu what it shows.
+  rights active, **Needs fixing**, each with a line on what it shows. One at a
+  time is on: turning one on turns the previous one off, and turning it off
+  leaves nothing highlighted. With **Groups** on, the groups to colour open right
+  under its switch (see [Groups](#groups)).
+- **Levels shown**, on the Org chart only, sets how many levels open (2 to 5, 3
+  by default).
+- **Reset to default** goes back to **My unit**, no highlight, agents included
+  and 3 levels.
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
@@ -92,7 +102,7 @@ only one holding a topic; each card and each List row says which. Both are for e
 only agents and Capabilities you may see.
 
 The chart has its own bar: **Expand all** and **Collapse all** (which returns to your line) sit above the
-chart with **Display**, which sets how many levels open (2 to 5, 3 by default). **Expand all** opens branches level by level up to
+chart. **Expand all** opens branches level by level up to
 about 150 cards, keeps the card you were looking at where it was on screen, and
 then says "Showing N of M people" with **Expand more**. When the chart starts
 from someone else (**Start chart here** in a person's panel), a **From:** chip
@@ -101,7 +111,7 @@ level up, so you can climb the line above them a step at a time.
 
 The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
-**+**, **Fit**, **100%** and **My place** above it; the minimap beside the chart
+**+**, **Fit** and **100%** above it (to find your own card, search for your name); the minimap beside the chart
 shows where you are and a click on it moves there. **Export…** opens a dialog:
 PNG or SVG, the whole chart as it is open, only what is on screen, or the branch
 from the selected card, with or without agents and photos, only the highlighted
@@ -176,23 +186,25 @@ for the rest. A chip opens the **group page**: the group's name, where it comes
 from (a manual group, a directory sync or an identity provider) and its members
 as People rows. **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
-reached from the chips. **Highlight → Groups** colours groups on both tabs. On
+reached from the chips. **Groups** under **Light up** in **Display** colours groups on both tabs. On
 the Org chart each person's card shows a dot per coloured group they belong to
 (up to four, then **+N**; hover a dot for the group's name), each colour always
 in the same place on the card, and cards outside every coloured group fade.
 While Groups is on, cards drop their unit colour, so a colour on a card always
-means a group. A legend beside the chart, and beside the table on the List
-(under them on a narrow screen), names each group's colour, counts its members,
-switches it on or off and offers **Add a group…** with a search; it also lists
-where the coloured groups overlap, such as "Platform guild ∩ CS leads · 1",
-the first three and **Show N more** for the rest. Hover a group in the legend to
-light up only its members. A group you switch off stays in the legend, and the
-other groups keep their colours. At most eight groups are coloured at once:
+means a group. In **Display**, under the **Groups** switch, each group has its
+own switch with its colour and member count, and **Add a group…** adds one with a
+search; under them, **Overlaps** lists the people the coloured groups share,
+such as "Platform guild ∩ CS leads · 1": the first three, then **Show N more**
+for the rest. A slim key under
+the toolbar, on both tabs, names each coloured group with its colour and member
+count; on the Org chart, hover a group in it (or move to it with Tab) to light up
+only its members. A group you switch off stays in Display, and the other groups
+keep their colours. At most eight groups are coloured at once:
 **Add a group…** says so when eight are on, and a ninth picked in the search
 shows a message instead. To begin with they are your own groups; if you are in
 no group, nothing is coloured until you add one. A very large group colours its
 first 1,000 members and says so ("first 1,000 of 3,214 members"). On the List,
-Highlight → Groups keeps only the members of the coloured groups and adds a
+the Groups highlight keeps only the members of the coloured groups and adds a
 **Groups** column. The groups are in the address (`?hl=groups&groups=ID,ID`).
 
 Who sees which group:
@@ -220,11 +232,11 @@ answers for. Case and accents do not matter, and every word has to match. When
 a word matches a line of someone's Job Description, that person comes first and
 the matching line is highlighted on their row.
 
-**Who** picks who is listed: the whole company, your own unit, or a unit you
-pick with the units below it, and **Include agents** adds the agents you may run
-or own to the same list, each with the Agent mark, what it does, and the person
-who answers for it. **Highlight → Leads** keeps everyone who is somebody's
-manager and **Agents** only the agents you may run or own.
+**Who** in **Display** picks who is listed: the whole company, your own unit, or
+a unit you pick with the units below it, and **Include agents** adds the agents
+you may run or own to the same list, each with the Agent mark, what it does, and
+the person who answers for it. Under **Light up**, **Leads** keeps everyone who
+is somebody's manager and **Agents** only the agents you may run or own.
 
 The whole row opens the person's page. Settled rows carry nothing; a row says
 **Needs you** only for an agent of yours that is waiting for you, and **Needs

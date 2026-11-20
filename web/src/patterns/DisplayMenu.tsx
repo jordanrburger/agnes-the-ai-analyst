@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 import {
   Button,
   ButtonInline,
@@ -44,7 +44,15 @@ export interface DisplayField {
   hint?: string
 }
 
+export interface DisplaySection {
+  key: string
+  label: string
+  content: ReactNode
+}
+
 export interface DisplayMenuProps {
+  summary?: string
+  sections?: readonly DisplaySection[]
   layout?: DisplayLayoutChoice
   ordering?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
   grouping?: {
@@ -70,18 +78,26 @@ function toItems(choices: readonly DisplayChoice[]): SelectItem[] {
   return choices.map((c) => ({ value: c.value, label: c.label }))
 }
 
+function Label({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <span id={id} className="tw:text-sm" style={{ color: 'var(--ds-text-secondary)' }}>
+      {children}
+    </span>
+  )
+}
+
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-      <span id={id} className="tw:text-sm" style={{ color: 'var(--ds-text-secondary)' }}>
-        {label}
-      </span>
+      <Label id={id}>{label}</Label>
       {children}
     </div>
   )
 }
 
 function DisplayMenuBody({
+  summary,
+  sections,
   layout,
   ordering,
   grouping,
@@ -94,6 +110,9 @@ function DisplayMenuBody({
   const narrow = useNarrow()
   const compact = compactProp ?? narrow
   const focus = usePointerOpen()
+  const sectionId = useId()
+  const name = summary ? `Display · ${summary}` : 'Display'
+  const builtIn = Boolean(layout || ordering || grouping || fields)
   const trigger = (
     <Popover.Trigger asChild>
       <Button
@@ -101,11 +120,11 @@ function DisplayMenuBody({
         variant="invisible"
         size={compact ? 'icon-sm' : 'small'}
         disabled={disabled}
-        aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
+        aria-label={compact ? `${name}${changed ? ' (changed)' : ''}` : undefined}
         {...focus.triggerProps}
       >
         <SlidersHorizontal aria-hidden size={16} />
-        {compact ? null : 'Display'}
+        {compact ? null : name}
         {changed && !compact && <span className="tw:sr-only">(changed)</span>}
         {changed && (
           <span
@@ -125,7 +144,7 @@ function DisplayMenuBody({
   return (
     <Popover>
       {compact ? (
-        <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
+        <Tooltip tooltip={changed ? `${name} (changed)` : name} triggerAsChild>
           {trigger}
         </Tooltip>
       ) : (
@@ -135,10 +154,24 @@ function DisplayMenuBody({
         align="end"
         aria-label="Display"
         collisionPadding={16}
-        className="tw:w-80 tw:p-4"
+        className={sections ? 'tw:w-96 tw:p-4' : 'tw:w-80 tw:p-4'}
         onCloseAutoFocus={focus.onCloseAutoFocus}
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
+          {sections?.map((section, index) => (
+            <Fragment key={section.key}>
+              {index > 0 && <Separator orientation="horizontal" />}
+              <div
+                role="group"
+                aria-labelledby={`${sectionId}-${section.key}`}
+                className="tw:flex tw:flex-col tw:gap-2"
+              >
+                <Label id={`${sectionId}-${section.key}`}>{section.label}</Label>
+                {section.content}
+              </div>
+            </Fragment>
+          ))}
+          {sections && sections.length > 0 && builtIn && <Separator orientation="horizontal" />}
           {layout && (
             <Row id="display-layout" label="Layout">
               <Segmented
@@ -193,13 +226,7 @@ function DisplayMenuBody({
             <>
               {(layout || ordering || grouping) && <Separator orientation="horizontal" />}
               <div className="tw:flex tw:flex-col tw:gap-2">
-                <span
-                  id="display-fields"
-                  className="tw:text-sm"
-                  style={{ color: 'var(--ds-text-secondary)' }}
-                >
-                  {fields.label}
-                </span>
+                <Label id="display-fields">{fields.label}</Label>
                 <div
                   role="group"
                   aria-labelledby="display-fields"

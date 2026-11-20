@@ -84,8 +84,6 @@ export function ReportingTree({
   focus,
   viewer,
   isAdmin,
-  onLevels,
-  onResetDisplay,
   onFrom,
   onFocus,
 }: {
@@ -105,8 +103,6 @@ export function ReportingTree({
   focus: string | undefined
   viewer: string | undefined
   isAdmin: boolean
-  onLevels: (levels: number) => void
-  onResetDisplay?: () => void
   onFrom: (email: string | undefined) => void
   onFocus: (email: string | undefined) => void
 }) {
@@ -240,7 +236,7 @@ export function ReportingTree({
       return framed(
         <StateView
           state="nothing_found"
-          message="You are not in the directory yet, so there is no unit of yours to highlight. Pick a unit in Who, or show the whole company."
+          message="You are not in the directory yet, so there is no unit of yours to highlight. Pick a unit under Who in Display, or show the whole company."
           action={
             onClearWho ? <Button onClick={onClearWho}>Show the whole company</Button> : undefined
           }
@@ -320,10 +316,6 @@ export function ReportingTree({
           onMore: moreRoots,
         }
       : undefined
-  const mine =
-    viewer && you && !first.data.viewer_outside_directory
-      ? { id: you, label: 'My place', onFar: () => onFocus(viewer) }
-      : undefined
   const active = focusId ?? (!paths && you && tree.nodes.has(you) ? you : undefined)
   const [one, many] = lensNoun(lens)
   const where =
@@ -393,12 +385,9 @@ export function ReportingTree({
         up={
           from && above ? { name: personName(above), onUp: () => onFrom(above.email) } : undefined
         }
-        levels={levels}
         onTop={goTop}
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
-        onLevels={onLevels}
-        onResetDisplay={onResetDisplay}
       />
       {notice}
       <OrgChart
@@ -423,7 +412,6 @@ export function ReportingTree({
           if (node) openStub(node)
         }}
         top={topMore}
-        mine={mine}
         exportName="org-chart"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         summary={line}

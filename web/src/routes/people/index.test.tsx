@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -31,6 +32,8 @@ const ME = {
 }
 
 const requested: URL[] = []
+
+const lines: { match: boolean } = { match: false }
 
 const MEMBER = (email: string, name: string) => ({
   email,
@@ -72,6 +75,7 @@ function json(body: unknown, status = 200) {
 beforeEach(() => {
   localStorage.clear()
   requested.length = 0
+  lines.match = false
   search.body = SEARCH
   me.body = ME
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -118,6 +122,7 @@ beforeEach(() => {
             descendants_count: 0,
             children_included: true,
             status: 'active',
+            ...(lines.match && { highlight_match: true }),
           },
         ],
         root_ids: ['person:ada@example.com'],
@@ -171,20 +176,22 @@ describe('the People route', () => {
 })
 
 describe('the People toolbar', () => {
-  it('shows one search, Who and Highlight, and no views row', async () => {
+  it('shows one search and one Display that says what is applied, and no views row', async () => {
     mount('/people?view=chart&who=mine')
     expect(
       await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Who: My unit' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Highlight: Nothing' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^(Who|Highlight)/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'My place' })).toBeNull()
     expect(document.querySelector('.view-tabs')).toBeNull()
   })
 
-  it('reads an old group link as a Highlight', async () => {
+  it('reads an old group link as a highlight', async () => {
     mount('/people?view=chart&group=leads')
-    expect(await screen.findByRole('button', { name: 'Highlight: Leads' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Who: Whole company' })).toBeTruthy()
+    expect(
+      await screen.findByRole('button', { name: /^Display · Whole company · Leads/ }),
+    ).toBeTruthy()
     await waitFor(() =>
       expect(
         requested.some(
@@ -211,6 +218,77 @@ describe('the People toolbar', () => {
   })
 })
 
+describe('the People Display', () => {
+  it('lights up with switches, at most one at a time, and has no Nothing', async () => {
+    mount('/people?view=chart&who=mine&hl=leads')
+    await userEvent.click(await screen.findByRole('button', { name: /^Display · My unit · Leads/ }))
+    const light = await screen.findByRole('group', { name: 'Light up' })
+    expect(within(light).queryByText('Nothing')).toBeNull()
+    expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
+    await userEvent.click(within(light).getByRole('switch', { name: /^Agents/ }))
+    expect(await screen.findByRole('button', { name: /^Display · My unit · Agents/ })).toBeTruthy()
+    expect(within(light).getByRole('switch', { name: /^Leads/ })).not.toBeChecked()
+    await userEvent.click(within(light).getByRole('switch', { name: /^Agents/ }))
+    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(within(light).queryAllByRole('switch', { checked: true })).toEqual([])
+  })
+
+  it('picks a unit by typing its name under Who', async () => {
+    mount('/people?view=chart&who=mine')
+    await userEvent.click(await screen.findByRole('button', { name: 'Display · My unit' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'A unit…' }))
+    await userEvent.type(screen.getByRole('combobox', { name: 'Unit' }), 'sal')
+    await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
+    expect(await screen.findByRole('button', { name: /^Display · Sales/ })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Who' })).toBeTruthy()
+  })
+
+  it('keeps Display open while a group is added from it', async () => {
+    mount('/people?view=list&hl=groups&groups=g1')
+    await screen.findByText('Ana Group')
+    await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a group…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add a group' })
+    await userEvent.click(within(dialog).getByRole('searchbox'))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a group' })).toBeNull())
+    expect(screen.getByRole('group', { name: 'Groups to colour' })).toBeTruthy()
+  })
+
+  it('unfolds the groups under the Groups switch', async () => {
+    mount('/people?view=list&hl=groups&groups=g1%2Cg2')
+    await screen.findByText('Ana Group')
+    await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    const groups = await screen.findByRole('group', { name: 'Groups to colour' })
+    expect(within(groups).getByRole('switch', { name: /^Platform guild/ })).toBeChecked()
+    expect(within(groups).getByRole('switch', { name: /^CS leads/ })).toBeChecked()
+    expect(within(groups).getByRole('button', { name: 'Add a group…' })).toBeTruthy()
+    expect(within(groups).getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
+    await userEvent.click(screen.getByRole('switch', { name: /^Groups/ }))
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Groups to colour' })).toBeNull(),
+    )
+  })
+
+  it('lights a group’s members while its chip in the key is hovered', async () => {
+    lines.match = true
+    mount('/people?view=chart&hl=groups&groups=g1')
+    const key = await screen.findByRole('list', { name: 'Coloured groups' })
+    const ada = await screen.findByRole('treeitem', { name: /^Ada/ })
+    await waitFor(() => expect(within(key).getByText('Platform guild')).toBeTruthy())
+    expect(ada.closest('[data-muted]')).toBeNull()
+    const chip = within(key).getByText('Platform guild')
+    fireEvent.mouseEnter(chip)
+    await waitFor(() =>
+      expect(screen.getByRole('treeitem', { name: /^Ada/ }).closest('[data-muted]')).toBeTruthy(),
+    )
+    fireEvent.mouseLeave(chip)
+    await waitFor(() =>
+      expect(screen.getByRole('treeitem', { name: /^Ada/ }).closest('[data-muted]')).toBeNull(),
+    )
+  })
+})
+
 describe('the List highlighted', () => {
   it('asks the directory for the highlighted view and the unit it is narrowed to', async () => {
     mount('/people?view=list&who=unit&unit=Sales&hl=leads')
@@ -226,22 +304,28 @@ describe('the List highlighted', () => {
     )
   })
 
-  it('lists only the members of the coloured groups, with the legend beside the table', async () => {
+  it('lists only the members of the coloured groups, with their key under the toolbar', async () => {
     mount('/people?view=list&hl=groups&groups=g1%2Cg2')
     expect(await screen.findByText('Ana Group')).toBeTruthy()
     expect(screen.getByText('Ben Group')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Groups' })).toBeTruthy()
     expect(screen.getByText('Platform guild, CS leads')).toBeTruthy()
-    const legend = screen.getByRole('complementary', { name: 'Groups in the list' })
-    expect(legend.closest('.index-beside__aside')).toBeTruthy()
-    expect(within(legend).getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
+    const key = screen.getByRole('list', { name: 'Coloured groups' })
+    expect(key.closest('.index-toolbar')).toBeTruthy()
+    expect(
+      within(key)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Platform guild2 members', 'CS leads1 member'])
+    expect(within(key).queryByRole('switch')).toBeNull()
     expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(false)
   })
 
   it('colours the reader’s own groups when the address names none, and never guesses others', async () => {
     mount('/people?view=list&hl=groups')
     expect(await screen.findByText('Ana Group')).toBeTruthy()
-    expect(screen.getByRole('switch', { name: /^Platform guild/ })).toBeChecked()
+    const key = screen.getByRole('list', { name: 'Coloured groups' })
+    expect(within(key).getByText('Platform guild')).toBeTruthy()
     expect(requested.some((url) => url.pathname === '/api/directory/groups')).toBe(false)
   })
 
@@ -249,16 +333,19 @@ describe('the List highlighted', () => {
     me.body = { ...ME, groups: [] }
     mount('/people?view=list&hl=groups')
     expect(
-      await screen.findByText('You are in no groups yet. Add a group to colour its members.'),
+      await screen.findByText(
+        'You are in no groups yet. Add one in Display to colour its members.',
+      ),
     ).toBeTruthy()
     expect(requested.some((url) => url.pathname.startsWith('/api/directory/groups'))).toBe(false)
   })
 
   it('says when a group has more members than were loaded', async () => {
     mount('/people?view=list&hl=groups&groups=g3')
-    expect(await screen.findByText(/first 1 of 3,214 members/)).toBeTruthy()
-    expect(screen.getByText('Cy Group')).toBeTruthy()
+    expect(await screen.findByText('Cy Group')).toBeTruthy()
     expect(screen.getByText('1+')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    expect(await screen.findByText(/first 1 of 3,214 members/)).toBeTruthy()
   })
 
   it('shows the no-unit state for Groups on My unit when the reader has no unit', async () => {

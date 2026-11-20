@@ -12,7 +12,6 @@ import {
   emptyMessage,
   emptyAdminAction,
 } from './PeopleIndex'
-import { GroupsLegend } from './GroupsLegend'
 import { peopleColumns } from './PeopleTable'
 import { PeopleToolbar } from './PeopleToolbar'
 import { GROUPS_PATH, personHref, unitPathOf, unitParam, type PeopleSearchRow } from './model'
@@ -184,6 +183,7 @@ export function usePeopleListPage({
         view="list"
         search={search}
         isAdmin={isAdmin}
+        layer={layer}
         onFindPerson={(picked) =>
           void navigate({
             href: personPanelHref({ ...search, q: undefined }, 'list', picked),
@@ -197,10 +197,6 @@ export function usePeopleListPage({
     notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
     aside,
     chrome: 'none',
-    beside:
-      hl === 'groups' && !nobody ? (
-        <GroupsLegend layer={layer} label="Groups in the list" />
-      ) : undefined,
     query: {
       data: shown,
       isPending: scope.waiting === true || clientPending || (clientRows ? false : source.isPending),

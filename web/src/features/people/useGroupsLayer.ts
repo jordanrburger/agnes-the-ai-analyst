@@ -292,7 +292,7 @@ export function useGroupsLayer({
     if (coloured.includes(id)) return onChange(extra)
     if (full) {
       toast.info(
-        `${pluralize(MAX_COLOURED_GROUPS, 'group is', 'groups are')} coloured already. Turn one off in the legend to colour ${label ?? groups.find((group) => group.id === id)?.label ?? 'this group'}.`,
+        `${pluralize(MAX_COLOURED_GROUPS, 'group is', 'groups are')} coloured already. Turn one off in Display to colour ${label ?? groups.find((group) => group.id === id)?.label ?? 'this group'}.`,
       )
       return onChange(extra)
     }

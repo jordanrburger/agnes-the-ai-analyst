@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { GroupsLegend } from './GroupsLegend'
+import { GroupsControls } from './GroupsControls'
 import { EMPTY_VISIT, nextVisit, type GroupsLayer, type LayerVisit } from './useGroupsLayer'
 
 const slotsOf = (visit: LayerVisit) => Object.fromEntries(visit.slots)
@@ -57,12 +57,12 @@ function layerWithAllOff(): GroupsLayer {
   }
 }
 
-describe('the groups legend', () => {
+describe('the groups in Display', () => {
   it('keeps a group that was turned off as a row the reader can turn back on', () => {
     const layer = layerWithAllOff()
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <GroupsLegend layer={layer} label="Groups on the chart" />
+        <GroupsControls layer={layer} />
       </QueryClientProvider>,
     )
     const row = screen.getByRole('switch', { name: /^Platform guild/ })

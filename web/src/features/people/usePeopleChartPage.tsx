@@ -4,7 +4,6 @@ import type { IndexPageBase, IndexPageSections } from '../../patterns'
 import { OrgChartReserve } from '../../patterns/OrgChart'
 import { StateView } from '../../patterns'
 import { DEFAULT_LEVELS } from './chartLevels'
-import { GroupsLegend } from './GroupsLegend'
 import { GROUPS_PATH, personHref, unitParam } from './model'
 import { PEOPLE_SUBTITLE } from './PeopleIndex'
 import { PeopleToolbar } from './PeopleToolbar'
@@ -47,6 +46,7 @@ export function usePeopleChartPage({
   const [hovered, setHovered] = useState<string | undefined>(undefined)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
   const groups = effectiveHighlight(search, isAdmin) === 'groups'
+  const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
   const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
   const waiting = scope.waiting === true || (groups && layer.deciding)
   const openPerson = (picked: string | undefined) =>
@@ -98,6 +98,9 @@ export function usePeopleChartPage({
         view="chart"
         search={search}
         isAdmin={isAdmin}
+        layer={layer}
+        hovered={lit}
+        onHover={setHovered}
         onFindPerson={(focus) =>
           go({ from: undefined, focus, person: focus, agent: undefined, q: undefined }, true)
         }
@@ -105,14 +108,6 @@ export function usePeopleChartPage({
       />
     ),
     aside,
-    beside: groups ? (
-      <GroupsLegend
-        layer={layer}
-        label="Groups on the chart"
-        hovered={hovered}
-        onHover={setHovered}
-      />
-    ) : undefined,
     sections: waiting ? (
       <OrgChartReserve>
         <StateView state="loading" message="Loading the org chart" />
@@ -124,7 +119,7 @@ export function usePeopleChartPage({
         accessGroups={scope.accessGroups}
         unit={scope.unit}
         layer={groups ? layer : undefined}
-        hovered={hovered}
+        hovered={lit}
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
@@ -135,8 +130,6 @@ export function usePeopleChartPage({
         focus={search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
-        onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
-        onResetDisplay={() => go({ levels: undefined })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}
       />

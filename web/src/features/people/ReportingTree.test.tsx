@@ -105,7 +105,6 @@ describe('Reporting lines after Expand all', () => {
             focus={undefined}
             viewer="ana@x.test"
             isAdmin={false}
-            onLevels={() => undefined}
             onFrom={() => undefined}
             onFocus={() => undefined}
           />
@@ -140,7 +139,6 @@ describe('Reporting lines with a view', () => {
           focus={undefined}
           viewer="ana@x.test"
           isAdmin={false}
-          onLevels={() => undefined}
           onFrom={() => undefined}
           onFocus={() => undefined}
         />
@@ -178,7 +176,6 @@ function mountView(group: 'my_unit' | 'leads', onClearWho = vi.fn()) {
         viewer="ana@x.test"
         isAdmin={false}
         onClearWho={onClearWho}
-        onLevels={() => undefined}
         onFrom={() => undefined}
         onFocus={() => undefined}
       />
@@ -201,7 +198,6 @@ describe('Reporting lines with a view from one person down', () => {
           focus={undefined}
           viewer="ana@x.test"
           isAdmin={false}
-          onLevels={() => undefined}
           onFrom={() => undefined}
           onFocus={() => undefined}
         />
@@ -224,7 +220,6 @@ describe('Reporting lines with a view from one person down', () => {
           focus={undefined}
           viewer="ana@x.test"
           isAdmin={false}
-          onLevels={() => undefined}
           onFrom={from}
           onFocus={() => undefined}
         />
@@ -277,7 +272,6 @@ function mountGroup(accessGroup: string | string[], onClearGroup = vi.fn()) {
         focus={undefined}
         viewer="ana@x.test"
         isAdmin={false}
-        onLevels={() => undefined}
         onFrom={() => undefined}
         onFocus={() => undefined}
       />
@@ -373,7 +367,6 @@ describe('the Groups highlight on the chart', () => {
           focus={undefined}
           viewer="ana@x.test"
           isAdmin={false}
-          onLevels={() => undefined}
           onFrom={() => undefined}
           onFocus={() => undefined}
         />

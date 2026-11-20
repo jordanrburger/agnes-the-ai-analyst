@@ -248,22 +248,6 @@ export const Sections: Story = {
   ),
 }
 
-export const Beside: Story = {
-  render: () => (
-    <IndexPage
-      header={{ eyebrow: 'Admin', title: 'Data packages' }}
-      beside={
-        <aside aria-label="Legend">
-          <p>
-            A legend for what the list draws sits here on wide screens and under it on narrow ones.
-          </p>
-        </aside>
-      }
-      sections={<PackageSection title="In use" rows={ACTIVE} />}
-    />
-  ),
-}
-
 export const HeaderActions: Story = {
   render: () => (
     <IndexPage
