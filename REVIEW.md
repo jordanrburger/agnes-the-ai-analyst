@@ -353,10 +353,11 @@ opening a PR through a bot account still follows this rule.
 
 ## 10. No blocking work on the event loop
 
-**Rule.** CPU-heavy or blocking work does not run on the asyncio event loop of a
-uvicorn server process (`app`, `api`, `gateway`, `worker`); it is
-offloaded to a worker thread (or a subprocess for work that holds the GIL),
-and the PR description lists what moving it off the loop changes.
+**Rule.** On the asyncio event loop of a uvicorn server process (`app`, `api`,
+`gateway`, `worker`), a synchronous wait never runs, and CPU work that can take
+more than 10 ms on production-size input does not either; both are offloaded
+to a worker thread (or a subprocess for work that holds the GIL), and the PR
+description lists what moving it off the loop changes.
 Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
 
 **Flag** an added or changed line that runs on the loop — in an `async def`
@@ -367,19 +368,20 @@ an offload — and:
   repository method included: the Postgres engine is synchronous), makes an
   HTTP call through a synchronous client, waits on a subprocess, or acquires a
   `threading.Lock` other threads hold;
-- builds or serializes a structure whose total size is not bounded small
-  (`jsonable_encoder`, `json.dumps`, `model_dump`, the OpenAPI schema);
-- reads or writes a file, or parses, compresses or hashes content that is not
-  bounded small, a request body included (FastAPI decodes and validates body
-  parameters on the loop even for a `def` handler, so such a body has a small
-  limit);
-- loops in Python where the total work has no small bound;
+- does CPU work that can take more than 10 ms on the largest input production
+  can send it — building or serializing (`jsonable_encoder`, `json.dumps`,
+  `model_dump`, the OpenAPI schema), parsing, compressing or hashing (a request
+  body included: FastAPI decodes and validates body parameters on the loop
+  even for a `def` handler), a Python loop over data — when the PR gives no
+  measurement on production-size input showing it stays under 10 ms;
+- reads or writes a file;
 
 and also flag:
 
-- an offload to a thread of work that holds the GIL for long stretches (a long
-  `re` match over input the caller controls, pure-Python pack generation, a
-  one-shot `json.dumps` of a very large object), which still starves the loop;
+- an offload to a thread of work that holds the GIL for more than 10 ms at a
+  stretch (a long `re` match over input the caller controls, pure-Python pack
+  generation, a one-shot `json.dumps` of a very large object), which still
+  starves the loop;
 - an offload added without the PR description stating, for each guarantee the
   loop gave that applies (atomicity between awaits, ordering, lock scope, where
   a wait blocks, cancellation, context), how it holds after the move or what
@@ -396,9 +398,10 @@ and also flag:
   refusal order, response validation and filtering, headers, cookies, bodyless
   statuses, the OpenAPI operation).
 
-**Do not flag:** cheap in-memory work whose total cost is bounded small
-(formatting a short string, a small dict already in memory, a page whose item
-count and per-item size are both capped small); a synchronous wait or other
+**Do not flag:** CPU work that cannot reach 10 ms by construction (formatting
+a short string, a small dict already in memory, a page whose item count and
+per-item size are both capped small) or that the PR measured under 10 ms on
+production-size input; a synchronous wait or other
 blocking call in the body of a plain `def` HTTP route or dependency, which
 FastAPI already runs in the threadpool (the GIL, context, response and on-loop
 serialization checks above still apply there); code that never runs on a

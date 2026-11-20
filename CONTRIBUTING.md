@@ -231,133 +231,33 @@ asyncio event loop, and the default instance is a single
 process ([runtime shape](docs/architecture.md#runtime-shape)).
 While synchronous code runs on that loop nothing else on the process moves:
 other requests, health probes, WebSockets, streamed chat and background loops
-all wait. So **CPU-heavy or blocking work never runs on the loop** — not in an
-`async def` route, a dependency, middleware, a lifespan hook or a background
-coroutine. That covers:
+all wait. Two rules decide what leaves the loop — in an `async def` route, a
+dependency, middleware, a lifespan hook or a background coroutine:
 
-- any synchronous wait, whatever the input size: a DuckDB or Postgres call
-  (the Postgres engine is synchronous, and waiting for a pooled connection
-  blocks too), an HTTP call through a synchronous client, waiting on a
-  subprocess, acquiring a contended `threading.Lock`;
-- building or serializing a large structure: the OpenAPI schema,
-  `jsonable_encoder` or `json.dumps` over megabytes, validating a large
-  payload;
-- file I/O, and parsing, compressing or hashing anything that is not small
-  (YAML, Markdown, ZIP, Parquet);
-- a Python loop whose work grows with the data.
+1. **A synchronous wait always leaves the loop, whatever a benchmark says:** a
+   DuckDB or Postgres call (the Postgres engine is synchronous, and waiting for
+   a pooled connection blocks too), an HTTP call through a synchronous client,
+   waiting on a subprocess, acquiring a contended `threading.Lock`, file I/O.
+   How long it takes depends on the state of the system (an exhausted pool, a
+   database lock, a slow disk), not on the code, so a local measurement of
+   1 ms says nothing about the 20 s it can take in production.
+2. **CPU work leaves the loop when it can take more than 10 ms** on the
+   largest input production can send it, not on development data: building or
+   serializing a structure (the OpenAPI schema, `jsonable_encoder` or
+   `json.dumps`, validating a payload), parsing, compressing or hashing
+   (YAML, Markdown, ZIP, Parquet), a Python loop whose work grows with the
+   data. The PR states the measured time and the input size it was measured
+   on. Below about 1 ms an offload costs more than it saves (a thread hop is
+   roughly 0.05-0.1 ms); between 1 and 10 ms the work may stay.
 
-Cheap work bounded by construction (a short string, a small dict already in
-memory) stays on the loop.
+10 ms on the loop delays every concurrent request on the process by as much
+(ten concurrent requests: up to 100 ms each), and it leaves a tenfold margin
+below the 100 ms at which asyncio's debug mode reports a slow callback.
 
-Offload it:
+How to offload without breaking anything, what the move changes and must be
+listed in the PR description, how to find offenders and the incidents behind
+this rule: [`docs/event-loop.md`](docs/event-loop.md).
 
-- An HTTP route or a dependency that does blocking work and needs nothing from
-  the running loop (no `await`, no `asyncio.create_task`, no loop-local state,
-  no `ContextVar` binding) is a plain `def`, which FastAPI runs in the AnyIO
-  threadpool; cheap code that needs the loop stays `async def`. A WebSocket
-  endpoint stays `async def` (FastAPI awaits it directly, so a `def`
-  one runs on the loop and then fails) and offloads its blocking steps; its
-  `def` dependencies are still offloaded. A `ContextVar.set()` in a `def`
-  dependency changes only the worker's copy of the context and is lost on
-  return (`app/auth/view_as.py`), so a `ContextVar` later code reads is set in
-  the request's own task; mutating the shared `request.state` from a `def`
-  dependency is fine (`get_current_user` does it). Before turning an
-  `async def` route into `def`, find its direct Python callers: one that
-  awaits it or passes it to `asyncio.run` breaks (`update_agent` in
-  `app/api/agents_admin.py` has three). A sync `yield` dependency
-  runs its setup and its teardown in separate worker calls, so it keeps a thread-affine resource (a
-  `threading.RLock`, a thread-local) inside one of them.
-- FastAPI reads, decodes and validates a JSON request body on the loop,
-  before a `def` handler starts, and `await request.body()` also joins every
-  chunk into one buffer there. A body FastAPI buffers and parses this way gets
-  a small byte limit that also holds without `Content-Length`. An endpoint
-  that supports large uploads keeps its configured limit, enforces it as the
-  bytes arrive (as `upload_asset` in `app/api/artifact_assets.py` does), and
-  offloads writing and parsing the chunks (that handler still writes its spool
-  file on the loop, which is not the pattern to copy); moving parsing into the
-  handler is an API contract change (see below).
-- Otherwise offload the blocking part with `run_in_threadpool`
-  (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
-  threadpool, or `asyncio.to_thread`, which uses the loop's default executor
-  instead.
-- A background loop that should wait for an in-flight call at shutdown uses
-  `to_thread_drain_on_cancel` (`app/api/health_probes.py`). Its wait is bounded
-  by the shared shutdown budget and then abandons the thread, so a resource it
-  closes afterwards must survive a call that is still running.
-- Work that holds the GIL for long stretches starves the loop from a worker
-  thread too: a long `re` match, dulwich pack generation, a one-shot
-  `json.dumps` of a very large object (the C encoder keeps the GIL for the
-  whole call). Run it as a subprocess, bound the algorithm, or encode in
-  steps (`app/marketplace_server/git_router.py`,
-  `app/chat/structured_output.py`).
-- FastAPI serializes and renders a response on the loop even for a `def`
-  route. A route that returns a materialized body of megabytes encodes it in
-  the thread and returns a `Response` built there; a streamed response stays
-  streamed, with the blocking read or the encoding of each chunk offloaded
-  where the chunk is produced (`app/api/data_apps_proxy.py`).
-- Replacing FastAPI's own request parsing or response handling with your own
-  (a raw `Request` instead of a body parameter, a returned `Response` instead
-  of a model) is an API contract change, because FastAPI no longer does that
-  work for you. The PR compares, before and after: status codes and error
-  envelopes for valid, malformed, wrongly typed and invalid input (including
-  a route's own validation handler), accepted content types, the order of
-  refusals against auth dependencies, `response_model` validation and
-  filtering, status code, headers, cookies, no body for `1xx`/`204`/`205`/`304`,
-  and the operation in `tests/snapshots/openapi.json`. A large invalid body can
-  also produce a large error response, built by the app's async validation
-  handler on the loop.
-
-**Moving work off the loop is a behaviour change.** The PR description lists
-what the loop guaranteed and how each holds after the move:
-
-- atomicity: code between two `await`s ran without interleaving with other
-  tasks on that loop; in a thread it runs alongside them and other threads, so
-  state shared with those needs its own synchronization or stays on the loop;
-- ordering of its side effects against other tasks;
-- lock scope: an `asyncio.Lock` held across `await run_in_threadpool(...)`
-  still serializes the calls when every caller goes through it, until the
-  owning task leaves the `async with`. AnyIO shields the wait for a started
-  worker from its own cancel scopes, but a direct `Task.cancel()` can unwind
-  the lock while the worker still runs. The lock does not guard state that
-  other threads touch directly, and the loop never waits on a
-  `threading.Lock`;
-- where a wait blocks: Agnes sets the AnyIO threadpool to 200 threads by
-  default (`AGNES_THREADPOOL_SIZE` in `app/main.py`; AnyIO's own default is
-  40), and `asyncio.to_thread` uses a separately sized executor; once the
-  default limiter's tokens are taken, every later call that shares it queues
-  (the teardown of a sync `yield` dependency has its own limiter and does
-  not). A fresh Postgres checkout moved off the
-  loop waits for a worker slot when the pool keeps connections reserved for
-  the loop (`src/db_pg.py`), and can now time out there. Inside
-  `bound_transaction()` an offloaded call instead borrows the transaction's
-  connection from the inherited context, and the owner can close it while the
-  worker still uses it, so the whole transaction moves into the worker;
-- cancellation: cancelling the awaiting task does not stop the thread, so its
-  side effects can land after the caller gave up;
-- context: `ContextVar` values flow into the worker but changes made there do
-  not flow back, and objects bound to the loop or the request (asyncio
-  primitives, a connection that is not thread-safe) stay on the loop side.
-
-To find offenders, read the per-route loop CPU (`loop_cpu_ms_sum` in
-`worker_route_minutes`) and the per-process loop lag (`worker_load_minutes`)
-through `agnes admin telemetry worker-load`
-([API worker load](docs/observability.md#api-worker-load)). The
-`worker_load_metrics` switch is off by default and the metrics are
-Postgres-only, so turn it on before the window you want to observe. A
-synchronous wait can show as loop lag while the route's loop CPU stays low,
-but lag is sampled every 250 ms, so a short wait between samples may not show
-at all.
-
-Instances of this mistake so far: the first `GET /openapi.json` of each
-process stalled its loop for 20-24 s on a production instance (fix proposed
-in [#7936](https://github.com/keboola/agnes-the-ai-analyst/pull/7936); until
-it lands, `openapi_spec` in `app/main.py` is the anti-pattern, not an example), the
-hourly semantic auto-draft sweep for 7-11 s
-([#7885](https://github.com/keboola/agnes-the-ai-analyst/pull/7885)), a
-Library bundle dry-run for 2-3 s per request
-([#7824](https://github.com/keboola/agnes-the-ai-analyst/pull/7824)), and
-`GET /api/library` counting facts on the loop
-([#6683](https://github.com/keboola/agnes-the-ai-analyst/pull/6683)).
 `tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
 of routes as plain `def`, and targeted regression tests cover a few more paths
 (`tests/test_blocking_routes_run_in_threadpool.py`,
@@ -1069,7 +969,7 @@ mirror is missing.
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
-| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | CPU-heavy or blocking work is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `tests/test_event_loop_offload_guard.py` and targeted regression tests cover named paths; the rest is review only |
+| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `tests/test_event_loop_offload_guard.py` and targeted regression tests cover named paths; the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
 | A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |

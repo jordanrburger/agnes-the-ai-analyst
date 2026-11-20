@@ -34,8 +34,9 @@ def detail(plugin_id: str,
 
 ## `def` or `async def`
 
-An HTTP handler that does blocking work (reads app-state, touches files) and
-needs nothing from the running loop is a plain `def`, which FastAPI runs in the
+An HTTP handler that does blocking work (reads app-state, touches files, or
+CPU work that can exceed 10 ms on production-size input) and needs nothing
+from the running loop is a plain `def`, which FastAPI runs in the
 threadpool; FastAPI still serializes its return value on the loop, so a large
 materialized response is encoded in the thread and returned as a `Response`.
 Before converting an `async def` handler, check that no code awaits it
@@ -46,7 +47,7 @@ every blocking or CPU-heavy step. Replacing a body parameter with a raw
 `Request` or a model return with a returned `Response` is an API contract
 change. `tests/test_event_loop_offload_guard.py` pins the auth dependencies
 and listed routes as `def`
-([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free)).
+([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free), [`docs/event-loop.md`](../../../../docs/event-loop.md)).
 
 ## New resource type? (one file: `app/resource_types.py`)
 

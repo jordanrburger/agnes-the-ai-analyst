@@ -1,0 +1,124 @@
+# Keeping the event loop free
+
+The rule, its two parts (a synchronous wait always leaves the loop; CPU work
+that can exceed 10 ms on production-size input leaves it) and its enforcement
+live in [`CONTRIBUTING.md` → "Keep the event loop free"](../CONTRIBUTING.md#keep-the-event-loop-free);
+reviewers apply [`REVIEW.md` section 10](../REVIEW.md#10-no-blocking-work-on-the-event-loop).
+This page is the how-to.
+
+## How to offload
+
+- An HTTP route or a dependency that does blocking work and needs nothing from
+  the running loop (no `await`, no `asyncio.create_task`, no loop-local state,
+  no `ContextVar` binding) is a plain `def`, which FastAPI runs in the AnyIO
+  threadpool; cheap code that needs the loop stays `async def`. A WebSocket
+  endpoint stays `async def` (FastAPI awaits it directly, so a `def` one runs
+  on the loop and then fails) and offloads its blocking steps; its
+  `def` dependencies are still offloaded. A `ContextVar.set()` in a `def`
+  dependency changes only the worker's copy of the context and is lost on
+  return (`app/auth/view_as.py`), so a `ContextVar` later code reads is set in
+  the request's own task; mutating the shared `request.state` from a `def`
+  dependency is fine (`get_current_user` does it). Before turning an
+  `async def` route into `def`, find its direct Python callers: one that
+  awaits it or passes it to `asyncio.run` breaks (`update_agent` in
+  `app/api/agents_admin.py` has three). A sync `yield` dependency runs its
+  setup and its teardown in separate worker calls, so it keeps a thread-affine
+  resource (a `threading.RLock`, a thread-local) inside one of them.
+- FastAPI reads, decodes and validates a JSON request body on the loop,
+  before a `def` handler starts, and `await request.body()` also joins every
+  chunk into one buffer there. A body FastAPI buffers and parses this way gets
+  a small byte limit that also holds without `Content-Length`. An endpoint
+  that supports large uploads keeps its configured limit, enforces it as the
+  bytes arrive (as `upload_asset` in `app/api/artifact_assets.py` does), and
+  offloads writing and parsing the chunks (that handler still writes its spool
+  file on the loop, which is not the pattern to copy); moving parsing into the
+  handler is an API contract change (see below).
+- Otherwise offload the blocking part with `run_in_threadpool`
+  (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
+  threadpool, or `asyncio.to_thread`, which uses the loop's default executor
+  instead.
+- A background loop that should wait for an in-flight call at shutdown uses
+  `to_thread_drain_on_cancel` (`app/api/health_probes.py`). Its wait is bounded
+  by the shared shutdown budget and then abandons the thread, so a resource it
+  closes afterwards must survive a call that is still running.
+- Work that holds the GIL for more than 10 ms at a stretch starves the loop
+  from a worker thread too: a long `re` match, dulwich pack generation, a one-shot
+  `json.dumps` of a very large object (the C encoder keeps the GIL for the
+  whole call). Run it as a subprocess, bound the algorithm, or encode in
+  steps (`app/marketplace_server/git_router.py`,
+  `app/chat/structured_output.py`).
+- FastAPI serializes and renders a response on the loop even for a `def`
+  route. A route that returns a materialized body of megabytes encodes it in
+  the thread and returns a `Response` built there; a streamed response stays
+  streamed, with the blocking read or the encoding of each chunk offloaded
+  where the chunk is produced (`app/api/data_apps_proxy.py`).
+- Replacing FastAPI's own request parsing or response handling with your own
+  (a raw `Request` instead of a body parameter, a returned `Response` instead
+  of a model) is an API contract change, because FastAPI no longer does that
+  work for you. The PR compares, before and after: status codes and error
+  envelopes for valid, malformed, wrongly typed and invalid input (including
+  a route's own validation handler), accepted content types, the order of
+  refusals against auth dependencies, `response_model` validation and
+  filtering, status code, headers, cookies, no body for `1xx`/`204`/`205`/`304`,
+  and the operation in `tests/snapshots/openapi.json`. A large invalid body can
+  also produce a large error response, built by the app's async validation
+  handler on the loop.
+
+## What the move changes
+
+**Moving work off the loop is a behaviour change.** The PR description lists
+what the loop guaranteed and how each holds after the move:
+
+- atomicity: code between two `await`s ran without interleaving with other
+  tasks on that loop; in a thread it runs alongside them and other threads, so
+  state shared with those needs its own synchronization or stays on the loop;
+- ordering of its side effects against other tasks;
+- lock scope: an `asyncio.Lock` held across `await run_in_threadpool(...)`
+  still serializes the calls when every caller goes through it, until the
+  owning task leaves the `async with`. AnyIO shields the wait for a started
+  worker from its own cancel scopes, but a direct `Task.cancel()` can unwind
+  the lock while the worker still runs. The lock does not guard state that
+  other threads touch directly, and the loop never waits on a
+  `threading.Lock`;
+- where a wait blocks: Agnes sets the AnyIO threadpool to 200 threads by
+  default (`AGNES_THREADPOOL_SIZE` in `app/main.py`; AnyIO's own default is
+  40), and `asyncio.to_thread` uses a separately sized executor; once the
+  default limiter's tokens are taken, every later call that shares it queues
+  (the teardown of a sync `yield` dependency has its own limiter and does
+  not). A fresh Postgres checkout moved off the
+  loop waits for a worker slot when the pool keeps connections reserved for
+  the loop (`src/db_pg.py`), and can now time out there. Inside
+  `bound_transaction()` an offloaded call instead borrows the transaction's
+  connection from the inherited context, and the owner can close it while the
+  worker still uses it, so the whole transaction moves into the worker;
+- cancellation: cancelling the awaiting task does not stop the thread, so its
+  side effects can land after the caller gave up;
+- context: `ContextVar` values flow into the worker but changes made there do
+  not flow back, and objects bound to the loop or the request (asyncio
+  primitives, a connection that is not thread-safe) stay on the loop side.
+
+## Finding offenders
+
+To find offenders, read the per-route loop CPU (`loop_cpu_ms_sum` in
+`worker_route_minutes`) and the per-process loop lag (`worker_load_minutes`)
+through `agnes admin telemetry worker-load`
+([API worker load](observability.md#api-worker-load)). The
+`worker_load_metrics` switch is off by default and the metrics are
+Postgres-only, so turn it on before the window you want to observe. A
+synchronous wait can show as loop lag while the route's loop CPU stays low,
+but lag is sampled every 250 ms, so a short wait between samples may not show
+at all. A route whose `loop_cpu_ms_sum` divided by its request count stays
+above 10 ms breaks rule 2 above.
+
+## Incidents
+
+The first `GET /openapi.json` of each
+process stalled its loop for 20-24 s on a production instance (fix proposed
+in [#7936](https://github.com/keboola/agnes-the-ai-analyst/pull/7936); until
+it lands, `openapi_spec` in `app/main.py` is the anti-pattern, not an example), the
+hourly semantic auto-draft sweep for 7-11 s
+([#7885](https://github.com/keboola/agnes-the-ai-analyst/pull/7885)), a
+Library bundle dry-run for 2-3 s per request
+([#7824](https://github.com/keboola/agnes-the-ai-analyst/pull/7824)), and
+`GET /api/library` counting facts on the loop
+([#6683](https://github.com/keboola/agnes-the-ai-analyst/pull/6683)).
