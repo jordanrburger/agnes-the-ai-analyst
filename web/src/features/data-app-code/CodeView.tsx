@@ -61,10 +61,10 @@ export function CodeView({
         </Note>
       ) : null}
       <div className="tw:flex tw:min-w-0 tw:flex-wrap tw:gap-4">
-        <div className="tw:min-w-0" style={{ flex: '0 1 16rem', minWidth: 'min(100%, 12rem)' }}>
+        <div className="tw:w-64 tw:max-w-full tw:min-w-0 tw:shrink">
           <CodeTree session={session} />
         </div>
-        <div className="tw:min-w-0" style={{ flex: '999 1 20rem' }}>
+        <div className="tw:min-w-64 tw:flex-1">
           <FileEditor session={session} onAsk={onAsk} />
         </div>
       </div>
