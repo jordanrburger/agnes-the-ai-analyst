@@ -520,15 +520,44 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    else:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
+
+    if content:
+        _purge_released_content(payload, content)
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file
 
         ingest_file(file_id)
+
+
+def _purge_released_content(payload: dict[str, Any], content: str) -> None:
+    from connectors.sharepoint.site_registration import _drop_drive_state, purge_collection_files
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    corpus_id = payload["corpus_id"]
+    sharepoint_only = content == "sharepoint"
+
+    def wanted() -> bool:
+        if file_corpora_repo().get(corpus_id) is not None and not sharepoint_only:
+            return False
+        return not (
+            sharepoint_only
+            and collection_routed(corpus_id, excluding_connection_id=payload.get("exclude_connection_id"))
+        )
+
+    if not wanted():
+        return
+    purged = purge_collection_files(
+        corpus_id, trigger="collection_purge", sharepoint_only=sharepoint_only, proceed=wanted
+    )
+    if purged and payload.get("connection_id") and payload.get("state_keys"):
+        _drop_drive_state(payload["connection_id"], payload["state_keys"])
 
 
 def _maybe_enqueue_distribution_mirror() -> None:

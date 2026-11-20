@@ -5267,6 +5267,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "people",
     "directory",
     "computers",
+    "render",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -5665,6 +5666,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "capabilities": "live",
     "people": "live",
     "directory": "live",
+    "render": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -12378,8 +12380,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "sharepoint_scope_load", False),
             "hint": (
                 "Lets an admin load one SharePoint scope on a library the connection has never walked with "
-                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
-                "Takes effect immediately."
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. ON by default; turn it off "
+                "to make the route answer 404. Takes effect immediately."
             ),
         },
         "sharepoint_site_registration": {
