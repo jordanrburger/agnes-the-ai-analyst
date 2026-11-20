@@ -1,13 +1,13 @@
 import { Button } from '@keboola/design'
 import { Link2Off } from '@keboola/design/icons'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   Chart,
   FactStrip,
   IconButton,
-  IndexBody,
+  IndexSection,
   InfoTip,
   KpiTiles,
   ListRow,
@@ -26,9 +26,12 @@ import {
   type StripFact,
   Pager,
   PersonAvatar,
+  QUICK_FILTER_THRESHOLD,
+  ResourceName,
   SHARING_LABEL,
   pluralize,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { durationText } from '../../patterns/moment'
 import { SectionCard } from '../../patterns/SectionCard'
 import {
@@ -58,6 +61,7 @@ import {
 import { PublicLinkOff, RetryPreviews } from './actions'
 
 export const NOT_MEASURED = 'Not measured'
+const SEARCH_DELAY_MS = 300
 
 const TAB_TITLES: Record<SectionId, string> = {
   attention: 'Attention',
@@ -92,7 +96,9 @@ export interface OverviewContext {
   api: ApiClient
   window: WindowDays
   page: number
+  q: string
   onPageChange: (page: number) => void
+  onQueryChange: (q: string) => void
   onWindowChange: (value: WindowDays) => void
 }
 
@@ -188,11 +194,13 @@ function StateTable({
   rows,
   map,
   noun,
+  param,
   empty,
 }: {
   rows: StateCount[]
   map: Record<string, Labelled>
   noun: string
+  param: string
   empty: string
 }) {
   const columns: Column<StateCount>[] = [
@@ -208,13 +216,54 @@ function StateTable({
     { id: 'count', header: noun, cell: (row) => formatNumber(row.count) },
   ]
   return (
-    <IndexBody<StateCount>
-      columns={columns}
+    <RecordTable<StateCount>
+      noun={noun.toLowerCase()}
+      param={`${param}_q`}
       rows={rows}
+      columns={columns}
       rowKey={(row) => row.state}
-      state={rows.length ? 'ready' : 'empty'}
-      tableClassName="ds-table"
-      messages={{ loading: `Loading ${noun.toLowerCase()}…`, empty }}
+      searchText={(row) => [labelled(map, row.state).label]}
+      empty={empty}
+    />
+  )
+}
+
+function RecordTable<T>({
+  noun,
+  param,
+  rows,
+  columns,
+  rowKey,
+  searchText,
+  empty,
+}: {
+  noun: string
+  param: string
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T) => string
+  searchText: (row: T) => string[]
+  empty: string
+}) {
+  const { term, setTerm } = useUrlSearchTerm(param)
+  return (
+    <IndexSection
+      headless
+      title={noun}
+      query={{ data: rows, isPending: false, isError: false, error: null }}
+      search={
+        rows.length > QUICK_FILTER_THRESHOLD
+          ? { label: `Search ${noun}`, value: term, onChange: setTerm, searchText }
+          : undefined
+      }
+      empty={<StateView state="empty" message={empty} />}
+      nothingFound={`No ${noun} match this search.`}
+      body={{
+        columns,
+        rowKey,
+        tableClassName: 'ds-table',
+        messages: { loading: `Loading ${noun}…`, empty },
+      }}
     />
   )
 }
@@ -227,10 +276,17 @@ export function TryAgain({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function useSection<S extends SectionId>(api: ApiClient, section: S, window: WindowDays, page = 1) {
+function useSection<S extends SectionId>(
+  api: ApiClient,
+  section: S,
+  window: WindowDays,
+  page = 1,
+  q = '',
+) {
   return useQuery({
-    queryKey: ['admin-artifacts', section, window, page],
-    queryFn: () => adminArtifactsApi(api).section(section, window, page),
+    queryKey: ['admin-artifacts', section, window, page, q],
+    queryFn: () => adminArtifactsApi(api).section(section, window, page, q),
+    placeholderData: section === 'exposure' ? keepPreviousData : undefined,
   })
 }
 
@@ -297,6 +353,7 @@ const OWNER_COLUMNS: Column<UsageOwner>[] = [
   {
     id: 'owner',
     header: 'Owner',
+    col: { width: '240px' },
     cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
@@ -417,15 +474,16 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
               id="artifacts-owners"
               title="Owners"
               titleAs="h3"
-              meta={`Top ${data.owners.length} of ${formatNumber(data.owners_total)} by storage`}
+              meta={`Top ${formatNumber(data.owners.length)} of ${formatNumber(data.owners_total)} by storage`}
             >
-              <IndexBody<UsageOwner>
-                columns={OWNER_COLUMNS}
+              <RecordTable<UsageOwner>
+                noun="owners"
+                param="owner_q"
                 rows={data.owners}
+                columns={OWNER_COLUMNS}
                 rowKey={(row) => row.user_id}
-                state={data.owners.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{ loading: 'Loading owners…', empty: 'No artifacts yet.' }}
+                searchText={(row) => [row.name ?? '', row.email ?? '', row.user_id]}
+                empty="No artifacts yet."
               />
             </SectionCard>
             <SectionCard
@@ -437,20 +495,22 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
                 'surface_coverage_pct',
                 data.surface_coverage_pct == null
                   ? `${NOT_MEASURED} · ${days}`
-                  : `Coverage ${formatNumber(data.surface_coverage_pct)}% · ${days}`,
+                  : `Coverage ${formatPercent(data.surface_coverage_pct / 100, { digits: 1 })} · ${days}`,
               )}
               description={d.surfaces}
             >
-              <IndexBody<UsageSurface>
-                columns={SURFACE_COLUMNS}
+              <RecordTable<UsageSurface>
+                noun="publish surfaces"
+                param="surface_q"
                 rows={data.surfaces}
+                columns={SURFACE_COLUMNS}
                 rowKey={surfaceKey}
-                state={data.surfaces.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{
-                  loading: 'Loading publish surfaces…',
-                  empty: 'No version was published in this window.',
-                }}
+                searchText={(row) => [
+                  CHANNEL_WORDS[row.channel],
+                  row.web_detail ? WEB_DETAIL_WORDS[row.web_detail] : '',
+                  AUTHOR_WORDS[row.author],
+                ]}
+                empty="No version was published in this window."
               />
             </SectionCard>
           </>
@@ -478,13 +538,17 @@ function OwnerName({
   id: string
 }) {
   return (
-    <span className="tw:flex tw:items-center tw:gap-2">
-      <PersonAvatar aria-hidden user={{ name: name ?? undefined, email: email ?? '' }} size={24} />
-      <span className="tw:flex tw:flex-col">
-        <span>{name || email || id}</span>
-        {name && email && <span className="tw:text-xs tw:text-muted-foreground">{email}</span>}
-      </span>
-    </span>
+    <ResourceName
+      mark={
+        <PersonAvatar
+          aria-hidden
+          user={{ name: name ?? undefined, email: email ?? '' }}
+          size={24}
+        />
+      }
+      title={name || email || id}
+      meta={name && email ? email : undefined}
+    />
   )
 }
 
@@ -500,6 +564,7 @@ function outsideColumns(): Column<OutsideArtifact>[] {
     {
       id: 'owner',
       header: 'Owner',
+      col: { width: '240px' },
       cell: (row) => (
         <OwnerName name={row.owner_name} email={row.owner_email} id={row.owner_user_id} />
       ),
@@ -539,8 +604,15 @@ function outsideColumns(): Column<OutsideArtifact>[] {
 }
 
 function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
-  const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page)
+  const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page, ctx.q)
   const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
+  const [draft, setDraft] = useState(ctx.q)
+  const { onQueryChange, q } = ctx
+  useEffect(() => {
+    if (draft.trim() === q.trim()) return
+    const timer = setTimeout(() => onQueryChange(draft.trim()), SEARCH_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [draft, q, onQueryChange])
   const exposure = query.data
   const lastPage =
     exposure && !query.isFetching
@@ -598,48 +670,65 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
               description={d.last_requested_change}
             >
               <FactStrip label="Outside access" facts={facts} />
-              <IndexBody<OutsideArtifact>
-                columns={outsideColumns()}
-                rows={data.outside}
-                rowKey={(row) => row.artifact_id}
-                state={data.outside.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{
-                  loading: 'Loading exposed artifacts…',
-                  empty: 'No artifact has a working public link or an active guest.',
+              <IndexSection
+                headless
+                title="artifacts open outside the company"
+                query={{ data: data.outside, isPending: false, isError: false, error: null }}
+                search={{
+                  label: 'Search exposed artifacts',
+                  placeholder: 'Owner, email, artifact id or title',
+                  value: draft,
+                  onChange: setDraft,
+                  server: true,
                 }}
-                rowActions={{
-                  label: (row) => `More for ${row.title}`,
-                  quick: (row) =>
-                    row.level === 'public_link' ? (
-                      <IconButton
-                        label="Turn off public link"
-                        variant="invisible"
-                        size="icon-sm"
-                        onClick={() => setTurningOff(row)}
-                      >
-                        <Link2Off />
-                      </IconButton>
-                    ) : null,
-                  menu: (row) => [
-                    ...(row.title_hidden
-                      ? []
-                      : [
-                          {
-                            label: 'Open artifact',
-                            href: `/artifacts/${encodeURIComponent(row.artifact_id)}`,
-                          },
-                        ]),
-                    ...(row.level === 'public_link'
-                      ? [
-                          {
-                            label: 'Turn off public link',
-                            danger: true,
-                            onSelect: () => setTurningOff(row),
-                          },
-                        ]
-                      : []),
-                  ],
+                empty={
+                  <StateView
+                    state="empty"
+                    message="No artifact has a working public link or an active guest."
+                  />
+                }
+                nothingFound="No exposed artifact matches this search."
+                body={{
+                  columns: outsideColumns(),
+                  rowKey: (row) => row.artifact_id,
+                  tableClassName: 'ds-table',
+                  messages: {
+                    loading: 'Loading exposed artifacts…',
+                    empty: 'No artifact has a working public link or an active guest.',
+                  },
+                  rowActions: {
+                    label: (row) => `More for ${row.title}`,
+                    quick: (row) =>
+                      row.level === 'public_link' ? (
+                        <IconButton
+                          label="Turn off public link"
+                          variant="invisible"
+                          size="icon-sm"
+                          onClick={() => setTurningOff(row)}
+                        >
+                          <Link2Off />
+                        </IconButton>
+                      ) : null,
+                    menu: (row) => [
+                      ...(row.title_hidden
+                        ? []
+                        : [
+                            {
+                              label: 'Open artifact',
+                              href: `/artifacts/${encodeURIComponent(row.artifact_id)}`,
+                            },
+                          ]),
+                      ...(row.level === 'public_link'
+                        ? [
+                            {
+                              label: 'Turn off public link',
+                              danger: true,
+                              onSelect: () => setTurningOff(row),
+                            },
+                          ]
+                        : []),
+                    ],
+                  },
                 }}
               />
               {data.outside_total > data.outside_page_size && (
@@ -666,6 +755,7 @@ const IDENTITY_COLUMNS: Column<DataIdentity>[] = [
   {
     id: 'name',
     header: 'Data identity',
+    col: { width: '240px' },
     cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
@@ -711,16 +801,14 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
               meta={pluralize(data.identities_total, 'data identity', 'data identities')}
               description={d.identities}
             >
-              <IndexBody<DataIdentity>
-                columns={IDENTITY_COLUMNS}
+              <RecordTable<DataIdentity>
+                noun="data identities"
+                param="identity_q"
                 rows={data.identities}
+                columns={IDENTITY_COLUMNS}
                 rowKey={(row) => row.user_id}
-                state={data.identities.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{
-                  loading: 'Loading data identities…',
-                  empty: 'No shared-data artifact uses a data identity.',
-                }}
+                searchText={(row) => [row.name ?? '', row.email ?? '', row.user_id]}
+                empty="No shared-data artifact uses a data identity."
               />
             </SectionCard>
             <SectionCard
@@ -742,6 +830,7 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
                 rows={stateRows(data.code_review.by_state)}
                 map={REVIEW_STATES}
                 noun="Versions"
+                param="review"
                 empty="No version has viewer data to check."
               />
             </SectionCard>
@@ -805,7 +894,7 @@ function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
             'Scroll',
             data.median_scroll_pct == null
               ? NOT_MEASURED
-              : `${formatNumber(data.median_scroll_pct)}%`,
+              : formatPercent(data.median_scroll_pct / 100),
             'median per visit',
           ),
           tile(
@@ -881,29 +970,25 @@ function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
               titleAs="h3"
               description={d.top_read}
             >
-              <IndexBody<TopRead>
-                columns={TOP_COLUMNS}
+              <RecordTable<TopRead>
+                noun="artifacts"
+                param="read_q"
                 rows={data.top_read}
+                columns={TOP_COLUMNS}
                 rowKey={(row) => row.artifact_id}
-                state={data.top_read.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{
-                  loading: 'Loading the most read…',
-                  empty: 'Nothing was read in this window.',
-                }}
+                searchText={(row) => [row.title, row.artifact_id]}
+                empty="Nothing was read in this window."
               />
             </SectionCard>
             <SectionCard id="artifacts-utm" title="Where visits came from" titleAs="h3">
-              <IndexBody<SourceRow>
-                columns={SOURCE_COLUMNS}
+              <RecordTable<SourceRow>
+                noun="visit sources"
+                param="source_q"
                 rows={data.utm_sources}
+                columns={SOURCE_COLUMNS}
                 rowKey={(row) => row.source}
-                state={data.utm_sources.length ? 'ready' : 'empty'}
-                tableClassName="ds-table"
-                messages={{
-                  loading: 'Loading visit sources…',
-                  empty: 'No visit in this window came through a tracked link.',
-                }}
+                searchText={(row) => [row.source]}
+                empty="No visit in this window came through a tracked link."
               />
             </SectionCard>
           </>
@@ -945,8 +1030,8 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
             'Without a preview',
             formatNumber(data.heads_without_preview),
             q.backfill_eta_s == null
-              ? 'backfill is off'
-              : `about ${age(q.backfill_eta_s)} at ${formatNumber(q.backfill_per_hour)} an hour`,
+              ? `${formatNumber(q.backfill_remaining)} left for the backfill, which is off`
+              : `${formatNumber(q.backfill_remaining)} left for the backfill, about ${age(q.backfill_eta_s)}`,
           ),
         ]
         const facts: StripFact[] = [
@@ -994,6 +1079,7 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
                 rows={stateRows(data.render_jobs.by_status)}
                 map={JOB_STATES}
                 noun="Jobs"
+                param="jobs"
                 empty={`No render job in the last ${formatNumber(data.render_jobs.retained_minutes)} minutes.`}
               />
             </SectionCard>
@@ -1039,7 +1125,7 @@ export function overviewSections(ctx: OverviewContext): DetailSection[] {
           label="Artifacts overview"
           source={{ param: 'section' }}
           defaultTab="attention"
-          resetParams={['page']}
+          resetParams={['page', 'q']}
           tabs={SECTIONS.map((id) => {
             const Panel = PANELS[id]
             return { id, title: TAB_TITLES[id], content: <Panel ctx={ctx} /> }

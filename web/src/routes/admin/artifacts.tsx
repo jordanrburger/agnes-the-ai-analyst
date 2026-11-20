@@ -12,19 +12,37 @@ import {
 import { TryAgain, overviewSections } from '../../features/admin-artifacts/sections'
 import { DetailPage, StateView } from '../../patterns'
 
-type ArtifactsSearch = { section?: SectionId; window?: WindowDays; page?: number }
+type TableSearch = { [key: `${string}_q`]: string | undefined }
+
+type ArtifactsSearch = {
+  section?: SectionId
+  window?: WindowDays
+  page?: number
+  q?: string
+} & TableSearch
+
+function tableSearch(raw: Record<string, unknown>): TableSearch {
+  const out: TableSearch = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.endsWith('_q') && typeof value === 'string' && value.trim())
+      out[key as `${string}_q`] = value.slice(0, 200)
+  }
+  return out
+}
 
 export const Route = createFileRoute('/admin/artifacts')({
   validateSearch: (raw: Record<string, unknown>): ArtifactsSearch => ({
+    ...tableSearch(raw),
     section: SECTIONS.find((value) => value === raw.section),
     window: WINDOWS.find((value) => value === Number(raw.window)),
     page: Number.isInteger(Number(raw.page)) && Number(raw.page) > 1 ? Number(raw.page) : undefined,
+    q: typeof raw.q === 'string' && raw.q.trim() ? raw.q.slice(0, 200) : undefined,
   }),
   component: AdminArtifactsRoute,
 })
 
 function AdminArtifactsRoute() {
-  const { window = 30, page = 1 } = Route.useSearch()
+  const { window = 30, page = 1, q = '' } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const query = useQuery({
@@ -50,6 +68,13 @@ function AdminArtifactsRoute() {
           api,
           window,
           page,
+          q,
+          onQueryChange: (next) =>
+            void navigate({
+              search: (prev) => ({ ...prev, q: next || undefined, page: undefined }),
+              replace: true,
+              resetScroll: false,
+            }),
           onPageChange: (next) =>
             void navigate({
               search: (prev) => ({ ...prev, page: next > 1 ? next : undefined }),
