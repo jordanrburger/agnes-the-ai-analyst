@@ -2921,7 +2921,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(CHIEF_OF_STAFF_TOOLS)
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
-    if not agent_chat_setup_available():
+    chat_setup_on = agent_chat_setup_available()
+    if not chat_setup_on:
         hidden.update(
             (
                 "create_agent_from_conversation",
@@ -2935,8 +2936,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "connection_offer",
             )
         )
-        if not feature_enabled_with_legacy("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-            hidden.add("agent_secret_offer")
+    if chat_setup_on or feature_enabled_with_legacy(
+        "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
+    ):
+        hidden.discard("agent_secret_offer")
+    else:
+        hidden.add("agent_secret_offer")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
