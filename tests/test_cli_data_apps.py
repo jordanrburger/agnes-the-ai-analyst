@@ -531,6 +531,13 @@ def test_draft_publish_posts_and_reports():
     assert "abcdef1" in result.stdout
     assert mock_post.call_args.args[0] == "/api/data-apps/sapp/drafts/sapp--init/publish"
     assert mock_post.call_args.kwargs["json"] == {"expected_head": "abc"}
+    starting = _mock_response(
+        202, {"sha": "abcdef1234", "deployment_id": "d1", "deploying": True, "draft_removed": False}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=starting):
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init"])
+    assert result.exit_code == 0, result.output
+    assert "abcdef1" in result.stdout
 
 
 def test_draft_publish_behind_friendly_message():

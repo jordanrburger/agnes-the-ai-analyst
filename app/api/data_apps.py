@@ -4132,11 +4132,13 @@ async def publish_draft(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Publish a draft: move ``main`` to the draft's head (fast-forward only),
-    deploy the app, then remove the draft. 409 ``draft_moved`` when the draft
-    is not at ``expected_head``; 409 ``draft_behind`` when ``main`` has
-    commits the draft lacks. A failed deploy keeps the draft and answers with
-    the deploy error and ``draft_removed: false``."""
+    """Publishes a draft: moves main to the draft, deploys it, removes the
+    draft. Owner, collaborator or admin; fast-forward only. 409
+    ``draft_moved`` when the draft is not at ``expected_head``; 409
+    ``draft_behind`` when ``main`` has commits the draft lacks. A failed
+    deploy keeps the draft and answers with the deploy error and
+    ``draft_removed: false``; a deploy still starting answers 202 with
+    ``deploying: true`` and keeps the draft."""
     _feature_gate()
     repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
     _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)

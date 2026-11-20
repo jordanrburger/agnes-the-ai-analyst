@@ -1420,13 +1420,13 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False, destructive=True)
 def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") -> dict:
-    """Publish a draft of a prod data app — app owner or Admin only.
+    """Publishes a draft: moves main to the draft, deploys it, removes the draft.
 
-    Moves live to the draft's head (fast-forward only), deploys the app and
-    removes the draft. If live has moved on since the draft was cut, it answers
-    ``draft_behind``: merge ``main`` into the draft branch, push and call again.
-    If the draft changed after you looked, it answers ``draft_moved``. A failed
-    deploy keeps the draft.
+    Owner, collaborator or admin. Fast-forward only: if main has commits the
+    draft lacks, it answers ``draft_behind``: merge ``main`` into the draft
+    branch, push and call again. If the draft changed after you looked, it
+    answers ``draft_moved``. A failed deploy keeps the draft; while the app is
+    still starting it answers ``deploying: true`` and keeps the draft too.
 
     Args:
         slug:          The PROD app's slug (the draft's parent).
@@ -1434,7 +1434,8 @@ def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") 
         expected_head: The commit you reviewed; empty publishes the draft's
                        current head.
 
-    Returns ``{"sha", "deployment_id", "draft_removed"}``. Mirrors
+    Returns ``{"sha", "deployment_id", "draft_removed"}`` (plus ``deploying``
+    while the app starts). Mirrors
     ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
     ``agnes app draft publish``.
     """

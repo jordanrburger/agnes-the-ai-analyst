@@ -1049,11 +1049,11 @@ def draft_publish(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Publish a draft: move live to its head, deploy, remove the draft (owner/Admin).
+    """Publishes a draft: moves main to the draft, deploys it, removes the draft (owner, collaborator or admin).
 
-    Refused when live has commits the draft lacks (update the draft first) or
+    Refused when main has commits the draft lacks (update the draft first) or
     when the draft changed after ``--expected-head``. A failed deploy keeps the
-    draft.
+    draft; so does a deploy that is still starting.
     """
     resp = api_post(
         f"/api/data-apps/{slug}/drafts/{draft_slug}/publish",
@@ -1061,7 +1061,7 @@ def draft_publish(
     )
     if resp.status_code == 404:
         _draft_not_found(slug, draft_slug)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 202):
         _fail(resp)
 
     body = resp.json()
@@ -1069,7 +1069,13 @@ def draft_publish(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
-    typer.echo(f"Published draft {draft_slug} as {str(body.get('sha', ''))[:7]}")
+    short = str(body.get("sha", ""))[:7]
+    if resp.status_code == 202:
+        typer.echo(
+            f"Published draft {draft_slug} as {short}; the app is still starting, so the draft stays until it serves."
+        )
+        return
+    typer.echo(f"Published draft {draft_slug} as {short}")
 
 
 # ---------------------------------------------------------------------------
