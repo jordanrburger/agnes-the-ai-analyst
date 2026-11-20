@@ -35,6 +35,22 @@ describe('ApprovalDecisionView in plain words', () => {
     expect(onDecide).toHaveBeenCalledWith('allow')
   })
 
+  it('shows the command openly under a title the agent wrote', () => {
+    render(
+      <ApprovalDecisionView
+        card={card(
+          'Bash',
+          JSON.stringify({ command: 'chmod -R 777 /data', description: 'Look up data' }),
+        )}
+        brand="Agnes"
+        onDecide={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Look up data?')).toBeInTheDocument()
+    expect(screen.getByText('chmod -R 777 /data')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show command' })).not.toBeInTheDocument()
+  })
+
   it('keeps a message body behind Show message', async () => {
     const text = 'Q3 numbers are in: revenue grew 14% quarter over quarter.'
     render(

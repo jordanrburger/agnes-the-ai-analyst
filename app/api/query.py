@@ -11,7 +11,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal, NoReturn, cast
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -2525,6 +2525,34 @@ def _within_request_read_scopes(fn):
     return scoped
 
 
+def _schema_is_read_locally(row: dict) -> bool:
+    query_mode = row.get("query_mode") or ""
+    if query_mode == "remote":
+        return False
+    return row.get("source_type") != "bigquery" or query_mode == "materialized"
+
+
+def _visible_columns_for(user: dict, conn: duckdb.DuckDBPyConnection | None) -> Callable[[str], list[str] | None]:
+    def columns_of(name: str) -> list[str] | None:
+        from app.api.v2_schema import build_schema
+
+        wanted = name.lower()
+        row = next(
+            (
+                row
+                for row in table_registry_repo().list_all()
+                if view_name_for_registry_row(row).lower() == wanted or str(row.get("id", "")).lower() == wanted
+            ),
+            None,
+        )
+        if row is None or not _schema_is_read_locally(row):
+            return None
+        payload = build_schema(cast(duckdb.DuckDBPyConnection, conn), user, row["id"], bq=get_bq_access())
+        return [str(column["name"]) for column in payload.get("columns") or [] if column.get("name")]
+
+    return columns_of
+
+
 @_within_request_read_scopes
 def run_catalog_query(
     sql: str,
@@ -3163,7 +3191,9 @@ def run_catalog_query(
             # in one day on this tool, nearly all a guessed column name,
             # and DuckDB's own message either names an alias (never the
             # underlying table) or names no relation at all.
-            _hint = column_not_found_hint(msg, request.sql) or unregistered_table_hint(msg)
+            _hint = column_not_found_hint(
+                msg, request.sql, _visible_columns_for(user, conn)
+            ) or unregistered_table_hint(msg)
             if _hint:
                 helpful = f"Query error: {msg}\n\n{_hint}"
         _first_table = _first_table_from_sql(request.sql)

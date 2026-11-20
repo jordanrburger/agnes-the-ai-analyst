@@ -1922,7 +1922,7 @@ The passthrough tools one agent has for one person right now, each shown as avai
 _Avoid_: tool list, tool access, permissions
 
 **Edge Identity**:
-The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and a read-only tool set, and never creates an account from it. It is not the Knowledge Graph's Edge.
+The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and that account's tools, narrowed by the instance's tool allowlist, and never creates an account from it. It is not the Knowledge Graph's Edge.
 _Avoid_: edge auth, proxy login, bot token
 
 **MCP Catalog**:

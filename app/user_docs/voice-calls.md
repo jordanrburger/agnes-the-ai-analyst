@@ -178,22 +178,8 @@ report is recorded for your admin.
 
 ## Instructions from an artifact
 
-This is part of voice calls: it is available only while your admin has voice
-calls turned on. An agent's owner can make the agent follow an artifact instead of the
-instructions typed into the agent: in the agent's settings, choose **From an
-artifact** under **Instructions from artifact**. The agent then follows the
-artifact's latest version in chat and in calls, and each call keeps the
-version it started with. The agent's settings list the artifact's Editors,
-because they are the people who can change how the agent behaves. The owner
-must be able to read the artifact; it does not need to be added to the
-agent's data, and the agent cannot browse it through its tools.
-
-To use such an agent, in a call or in chat, you need to be able to read that
-artifact yourself. If you cannot, you are told you do not have access to the
-agent's instructions, without the artifact being named. If the artifact is
-deleted or the agent's owner can no longer read it, the agent stops taking calls and
-new chats with it are refused with a message that its instructions are
-unavailable, until the owner fixes it.
+An agent can follow an artifact instead of its typed instructions, in calls
+too. See [Instructions from an artifact](/documentation/agents#instructions-from-an-artifact).
 
 ## For agent owners
 
@@ -216,9 +202,6 @@ agnes agent voice-settings <slug>                        # settings and this mon
 agnes agent voice-settings <slug> --enabled --language cs --twilio-number +15555550100
 agnes agent voice-settings <slug> --disabled
 agnes agent voice-settings <slug> --require-pin          # ask phone callers for their PIN
-agnes agent instruction-artifact <slug>                  # where the instructions come from
-agnes agent instruction-artifact <slug> --set <artifact-id>
-agnes agent instruction-artifact <slug> --clear          # back to the typed instructions
 ```
 
 ## Calls a workflow places
