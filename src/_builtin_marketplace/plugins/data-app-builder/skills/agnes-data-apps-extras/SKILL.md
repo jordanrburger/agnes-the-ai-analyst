@@ -122,6 +122,15 @@ credential (the relay port changes on every runner start, and a credential
 URL would put a push token into the conversation); with it empty, use the URL
 from `data_app_git_credential(slug)`.
 
+People edit the same draft from the app's Code tab while you work, and each of
+their saves is a commit on the draft's branch. So **pull before you edit**
+(`git -C app-repo pull --rebase`) at the start of every turn that changes code;
+a turn that opens with an Agnes note listing what someone saved to the draft
+means your clone is behind. When a push is rejected as non-fast-forward,
+someone saved in between: pull, rebase your commits onto theirs, and push
+again. Keep their change where your commit touches the same lines, and never
+force-push a draft.
+
 ## 3. Preview cadence
 
 **Showing an app that already exists** — the user says "show me X", "ozobraz
@@ -373,6 +382,13 @@ tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
 container from the deployed code with the app's secrets and its own token.
 Read `references/jobs.md` before writing one, and print a short last line:
 it becomes the run's summary.
+
+A run started from a draft gets `AGNES_RUN_MODE=draft` (a live run gets
+`live`), but it still writes to the real systems it opens, with whatever
+secrets the draft holds. When the variable is `draft`, skip every write
+outside the app (a webhook, a message, an export to another system) or
+redirect it to a test target, and say in the summary line that it was
+skipped.
 
 ## References
 

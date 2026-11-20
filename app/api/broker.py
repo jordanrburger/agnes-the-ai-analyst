@@ -1265,13 +1265,14 @@ async def data_apps_git_broker(
         target = f"/data-apps.git/{repo_slug}/{path}"
         if request.url.query:
             target = f"{target}?{request.url.query}"
+        body = await request.body()
         transport = httpx.ASGITransport(app=request.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
             upstream = await client.request(
                 request.method,
                 target,
                 headers=headers,
-                content=await request.body(),
+                content=body,
                 timeout=120.0,
             )
     finally:
@@ -1286,6 +1287,17 @@ async def data_apps_git_broker(
             access_token_repo().delete(token_id)
         except Exception:
             logger.warning("could not delete per-request git token %s", token_id, exc_info=True)
+
+    if request.method == "POST" and upstream.status_code == 200:
+        try:
+            from app.chat import data_app_edit_notes
+            from app.marketplace_server.git_router import is_push_request
+
+            if is_push_request(request, path):
+                branches = await asyncio.to_thread(data_app_edit_notes.landed_branches, repo_slug, body)
+                await asyncio.to_thread(data_app_edit_notes.record_agent_push, row["session_id"], repo_slug, branches)
+        except Exception:
+            logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
     return Response(
         content=upstream.content,

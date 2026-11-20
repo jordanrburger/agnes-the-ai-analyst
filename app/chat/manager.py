@@ -38,6 +38,7 @@ from app.chat import (
     approval_preview,
     artifact_state_notes,
     crash_recovery,
+    data_app_edit_notes,
     early_admission,
     inbound,
     memory_state_notes,
@@ -10358,6 +10359,7 @@ class ChatManager:
         recent_messages = await self._recent_messages(live)
         artifact_states = await self._artifact_states(live, recent_messages)
         note_states = await self._memory_note_states(live, recent_messages)
+        app_edits = await self._data_app_edits(live)
         routed_runner = await self._wait_for_routing_readiness(
             live,
             (
@@ -10401,6 +10403,8 @@ class ChatManager:
                 text = await self._plugin_command_text(live, text)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                if app_edits:
+                    text = data_app_edit_notes.note_for(app_edits) + text
                 text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                 text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -10538,6 +10542,8 @@ class ChatManager:
                 if setup_version is not None:
                     live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
+                if app_edits:
+                    await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
@@ -11424,6 +11430,17 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    @staticmethod
+    async def _data_app_edits(live: LiveSession) -> list[data_app_edit_notes.PersonEdit]:
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(data_app_edit_notes.edits_since, live.chat_id),
+                data_app_edit_notes.EDITS_TIMEOUT_S,
+            )
+        except Exception:
+            logger.warning("draft edits not read for session %s", live.chat_id, exc_info=True)
+            return []
 
     @staticmethod
     async def _own_settings_version_of(agent_row: dict | None, channel_seat: bool) -> str | None:

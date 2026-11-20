@@ -1352,7 +1352,14 @@ declined or suggested one on the line under the answer or on their notes page,
 the next message carries a one-time note saying so. Both read what the agent
 was told from the transcript and the current state from the database, so a
 runner respawn between the change and the next message loses nothing (the note
-is then repeated once). Artifact conversations, agent-API runs and
+is then repeated once). Hosted data-app drafts get a third note
+(`app/chat/data_app_edit_notes.py`): every commit made in the sandbox is
+authored as `Agnes <agent@agnes.invalid>` (the runner sets the git identity),
+and after a push through the broker lands, the head of each draft branch it
+moved is recorded for the conversation in the coordination store
+(`chat-app-heads:<chat_id>`, 7 days). The next message then lists what a
+person saved to those drafts since, from the Code tab or their own clone, and
+the recorded head moves only once that message reached the runner. Artifact conversations, agent-API runs and
 narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
