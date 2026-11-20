@@ -125,7 +125,7 @@ class TestFindOrphanedTableBindings:
         from src.repositories import semantic_model_repo
         from src.semantic.projection import column_table_key
 
-        dataset = {"name": "Sales", "source": "powerbi:Sales"}
+        dataset = {"name": "Sales", "source": "unregistered_sales"}
         document = {"version": "0.2.0.dev0", "semantic_model": [{"name": "retail", "datasets": [dataset]}]}
         semantic_model_repo().upsert(
             id="ossie_upload/ss_1/retail",
