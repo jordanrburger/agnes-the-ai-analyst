@@ -1,10 +1,9 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { SectionTitle } from '../../patterns/RecordTitle'
 import { StarterList } from './StarterList'
 import type { Starter, StarterRow } from './starters'
 
 export const FIRST_PROMPT_LIMIT = 3
-
-const AGENT_TITLE = { fontSize: 'var(--fs-24, 24px)' }
 
 export const AgentFirstPrompts = ({
   agentId,
@@ -35,9 +34,9 @@ export const AgentFirstPrompts = ({
     style={{ maxWidth: 784, marginBlock: 'auto' }}
   >
     <AgentAvatar seed={agentId} size={56} kind={isDefault ? 'default' : 'named'} />
-    <h2 className="landing-hero__title tw:m-0 tw:max-w-prose" style={AGENT_TITLE}>
+    <SectionTitle variant="lead" className="tw:max-w-prose">
       {title}
-    </h2>
+    </SectionTitle>
     {sub && <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">{sub}</p>}
     <StarterList
       cards

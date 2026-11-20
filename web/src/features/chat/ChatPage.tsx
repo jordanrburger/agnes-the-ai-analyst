@@ -1478,7 +1478,8 @@ export const ChatPage = ({
                 ? 'Ask about this artifact…'
                 : discuss.dataAppSubject
                   ? 'Ask about this app…'
-                  : (landing.view.placeholder ?? `Ask ${agent.label} anything…`)
+                  : (landing.view.placeholder ??
+                    `Ask ${landingAgent && !landingAgent.is_default && landingAgent.name ? landingAgent.name : agent.label} anything…`)
               : firstPromptsAgent
                 ? `Ask ${agent.label} anything…`
                 : null
