@@ -635,8 +635,10 @@ def reporting_lines(
         "--highlight",
         help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage or access_group (with --access-group)",
     ),
-    access_group: str | None = typer.Option(
-        None, "--access-group", help="Mark the people of one group by its id (find it with agnes directory groups)"
+    access_group: list[str] | None = typer.Option(
+        None,
+        "--access-group",
+        help="Mark the people of a group by its id (find it with agnes directory groups); repeat for up to 8 groups",
     ),
     unit: str | None = typer.Option(
         None, "--unit", help="Narrow the view to one unit and below (levels joined with ' / '); alone, mark that unit"

@@ -261,7 +261,7 @@ describe('Reporting lines when a view cannot run', () => {
   })
 })
 
-function mountGroup(accessGroup: string, onClearGroup = vi.fn()) {
+function mountGroup(accessGroup: string | string[], onClearGroup = vi.fn()) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -269,7 +269,7 @@ function mountGroup(accessGroup: string, onClearGroup = vi.fn()) {
       <ReportingTree
         show="people"
         group="access_group"
-        accessGroup={accessGroup}
+        accessGroups={[accessGroup].flat()}
         onClearGroup={onClearGroup}
         levels={3}
         from={undefined}
@@ -292,6 +292,14 @@ describe('the Groups highlight with one group', () => {
     const paths = vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
     expect(paths.some((path) => path.includes('highlight=access_group&access_group=g1'))).toBe(true)
     expect(screen.getByText(/2 members in the company/)).toBeTruthy()
+  })
+
+  it('asks for several groups by repeating the parameter', async () => {
+    vi.mocked(sessionFetch).mockClear()
+    mountGroup(['g1', 'g2'])
+    await screen.findByRole('tree', { name: 'Org chart' })
+    const paths = vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
+    expect(paths.some((path) => path.includes('access_group=g1&access_group=g2'))).toBe(true)
   })
 
   it('says a group that is not shown is gone and offers to clear it', async () => {

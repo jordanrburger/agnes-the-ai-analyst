@@ -26,20 +26,22 @@ describe('what Who and Highlight ask the chart for', () => {
         { who: 'unit', unit: 'Sales', hl: 'questions' },
         { isAdmin: false, mine, coloured: [] },
       ),
-    ).toEqual({ group: 'operations', unit: 'Sales', accessGroup: undefined })
+    ).toEqual({ group: 'operations', unit: 'Sales', accessGroups: undefined })
     expect(chartScope({ hl: 'gaps' }, { isAdmin: false, mine, coloured: [] }).group).toBe(
       'coverage',
     )
   })
 
-  it('opens the paths to one coloured group and leaves several to the colours', () => {
+  it('opens the paths to every coloured group', () => {
     expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: ['g1'] })).toEqual({
       group: 'access_group',
-      accessGroup: 'g1',
+      accessGroups: ['g1'],
     })
-    expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: ['g1', 'g2'] })).toEqual(
-      {},
-    )
+    expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: ['g1', 'g2'] })).toEqual({
+      group: 'access_group',
+      accessGroups: ['g1', 'g2'],
+    })
+    expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: [] })).toEqual({})
   })
 
   it('keeps Needs fixing for admins', () => {

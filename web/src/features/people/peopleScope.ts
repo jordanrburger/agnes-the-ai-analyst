@@ -29,7 +29,7 @@ const CHART_LENS: Partial<Record<PeopleHighlight, PeopleGroup>> = {
 
 export interface ChartScope {
   group?: PeopleGroup
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
   waiting?: boolean
 }
@@ -39,14 +39,19 @@ export function chartScope(
   { isAdmin, mine, coloured }: { isAdmin: boolean; mine: MineUnit; coloured: readonly string[] },
 ): ChartScope {
   const hl = effectiveHighlight(search, isAdmin)
-  const only = coloured.length === 1 ? coloured[0] : undefined
   const group: PeopleGroup | undefined =
-    hl === 'groups' ? (only ? 'access_group' : undefined) : hl ? CHART_LENS[hl] : undefined
-  const accessGroup = group === 'access_group' ? only : undefined
-  if (search.who === 'unit') return { group, accessGroup, unit: search.unit }
-  if (search.who !== 'mine') return { group, accessGroup }
+    hl === 'groups'
+      ? coloured.length > 0
+        ? 'access_group'
+        : undefined
+      : hl
+        ? CHART_LENS[hl]
+        : undefined
+  const accessGroups = group === 'access_group' ? coloured : undefined
+  if (search.who === 'unit') return { group, accessGroups, unit: search.unit }
+  if (search.who !== 'mine') return { group, accessGroups }
   if (!group) return { group: 'my_unit' }
-  if (mine.path) return { group, accessGroup, unit: mine.path }
+  if (mine.path) return { group, accessGroups, unit: mine.path }
   return mine.pending ? { waiting: true } : { group: 'my_unit' }
 }
 

@@ -244,7 +244,7 @@ describe('the Operations and Coverage lenses', () => {
 describe('the Group lens', () => {
   it('is on only once a group is picked and counts members', () => {
     expect(lensOn({ group: 'access_group' })).toBe(false)
-    expect(lensOn({ group: 'access_group', accessGroup: 'g1' })).toBe(true)
-    expect(lensNoun({ group: 'access_group', accessGroup: 'g1' })).toEqual(['member', 'members'])
+    expect(lensOn({ group: 'access_group', accessGroups: ['g1'] })).toBe(true)
+    expect(lensNoun({ group: 'access_group', accessGroups: ['g1'] })).toEqual(['member', 'members'])
   })
 })

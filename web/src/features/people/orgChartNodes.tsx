@@ -32,7 +32,7 @@ export interface ChartLayer {
 export interface ChartLens {
   layer?: ChartLayer
   group?: PeopleGroup
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
@@ -40,7 +40,9 @@ export interface ChartLens {
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
   Boolean(
-    lens && !(lens.group === 'access_group' && !lens.accessGroup) && (lens.unit || lens.group),
+    lens &&
+    !(lens.group === 'access_group' && !lens.accessGroups?.length) &&
+    (lens.unit || lens.group),
   )
 
 export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {

@@ -111,7 +111,7 @@ export function usePeopleChartPage({
       <ReportingTree
         show={includeAgents(search) ? 'agents' : 'people'}
         group={scope.group}
-        accessGroup={scope.accessGroup}
+        accessGroups={scope.accessGroups}
         unit={scope.unit}
         layer={search.hl === 'groups' ? layer : undefined}
         hovered={hovered}

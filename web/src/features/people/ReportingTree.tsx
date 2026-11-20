@@ -71,7 +71,7 @@ function status(error: unknown): number | undefined {
 export function ReportingTree({
   show,
   group,
-  accessGroup,
+  accessGroups,
   unit,
   layer,
   hovered,
@@ -93,7 +93,7 @@ export function ReportingTree({
 }: {
   show: ReportingLinesShow
   group?: PeopleGroup
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
   layer?: GroupsLayer
   hovered?: string
@@ -120,7 +120,7 @@ export function ReportingTree({
   })
   const above = startCard.data?.manager ?? undefined
   const includeAgents = show === 'agents'
-  const lens = { group, accessGroup, unit }
+  const lens = { group, accessGroups, unit }
   const {
     first,
     tree,
@@ -156,7 +156,7 @@ export function ReportingTree({
     viewer,
     depth: levels - 1,
     highlight: group,
-    accessGroup,
+    accessGroups,
     unit,
   })
   useEffect(() => {
@@ -183,13 +183,13 @@ export function ReportingTree({
     () =>
       toChartTree(tree, you, isOpen, {
         group,
-        accessGroup,
+        accessGroups,
         unit,
         layer: membership ? { membership, hovered } : undefined,
         onOpenPerson: opener,
         onOpenAgent: agentOpener,
       }),
-    [tree, you, isOpen, group, accessGroup, unit, membership, hovered, opener, agentOpener],
+    [tree, you, isOpen, group, accessGroups, unit, membership, hovered, opener, agentOpener],
   )
   const stubs = useMemo(() => {
     if (full) return undefined
