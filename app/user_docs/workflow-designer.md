@@ -9,9 +9,8 @@ requires: agent_workflows
 ## What the designer is
 
 The designer is a chat that belongs to one [workflow](/documentation/workflows). On the
-workflow's Diagram tab you open it with **Ask the designer**, the round button at
-the bottom right; it opens in a small window you can minimize and close. It
-starts with three suggestions:
+workflow's Diagram tab you open it with **Ask the designer**; it opens in a small
+window you can minimize and close. It starts with three suggestions:
 
 - **Explain what this workflow does** sends the question at once.
 - **Is it ready to activate?** asks the designer to check the latest saved
