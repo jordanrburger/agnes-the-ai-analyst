@@ -1,4 +1,4 @@
-:where(.landing-page, .metric-tile-grid, .ask-bar, .landing-card) {
+:where(.landing-page, .metric-tile-grid, .ask-bar, .ask-prompts, .landing-card) {
   --brand-blue: var(--ds-ai-blue);
   --brand-violet: var(--ds-ai-violet);
   --brand-sky: #7cc4ff;
@@ -335,10 +335,20 @@
   outline-offset: 2px;
 }
 
+.ask-prompts {
+  container-type: inline-size;
+}
+
 .ask-bar__prompts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--ask-cols, 3), minmax(0, 1fr));
   gap: 10px;
+}
+
+@container (max-width: 560px) {
+  .ask-bar__prompts {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .ask-prompt {

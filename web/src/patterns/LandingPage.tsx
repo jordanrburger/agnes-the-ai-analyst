@@ -12,6 +12,7 @@ import './LandingPage.css'
 
 export interface LandingPageProps {
   title: string
+  titleTag?: 'h1' | 'h2'
   lead?: ReactNode
   aside?: ReactNode
   hero?: ReactNode
@@ -19,7 +20,15 @@ export interface LandingPageProps {
   children: ReactNode
 }
 
-export function LandingPage({ title, lead, aside, hero, notice, children }: LandingPageProps) {
+export function LandingPage({
+  title,
+  titleTag: Title = 'h1',
+  lead,
+  aside,
+  hero,
+  notice,
+  children,
+}: LandingPageProps) {
   return (
     <div className="landing-page">
       <div className="landing-page__surface" aria-hidden="true">
@@ -28,9 +37,9 @@ export function LandingPage({ title, lead, aside, hero, notice, children }: Land
       <section className="landing-hero" aria-labelledby="landing-title">
         <div className="landing-hero__text">
           <div className="landing-hero__head">
-            <h1 id="landing-title" className="landing-hero__title">
+            <Title id="landing-title" className="landing-hero__title">
               {title}
-            </h1>
+            </Title>
             {aside && <div className="landing-hero__aside">{aside}</div>}
           </div>
           {lead && <div className="landing-hero__lead">{lead}</div>}

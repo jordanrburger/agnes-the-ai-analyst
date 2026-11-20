@@ -63,7 +63,10 @@ export interface ComposerProps {
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
+  wide?: boolean
 }
+
+const START_COLUMN = { maxWidth: 792 }
 
 const placeholderFor = (
   readOnly: boolean,
@@ -127,6 +130,7 @@ export const Composer = ({
   onDialogChange,
   sendWhileAnswering = false,
   sendHeld = false,
+  wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -150,7 +154,7 @@ export const Composer = ({
   const locked = readOnly || paused
   return (
     <div
-      style={chatColumn}
+      style={wide ? START_COLUMN : chatColumn}
       className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()

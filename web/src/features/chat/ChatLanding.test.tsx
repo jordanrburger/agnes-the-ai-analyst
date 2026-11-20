@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ChatLanding } from './ChatLanding'
 import type { LandingView } from './useLanding'
@@ -19,27 +19,42 @@ const VIEW: LandingView = {
   placeholder: null,
 }
 
-const MARK = 'data:image/svg+xml;base64,PHN2Zy8+'
-
-const mount = (brandMark: string | null) =>
+const mount = (view: LandingView, recent: string | null = null) =>
   render(
     <ChatLanding
-      view={VIEW}
-      brand="Acme"
-      branded
-      brandMark={brandMark}
+      view={view}
       agentId={null}
       picker={null}
-      composer={null}
+      composer={<textarea aria-label="Ask" />}
       starters={null}
+      recent={recent ? <p>{recent}</p> : null}
     />,
   )
 
-describe('chat landing hero on a branded instance', () => {
-  it('shows the instance logo mark, and the monogram only when no mark is set', () => {
-    const { container, unmount } = mount(MARK)
-    expect(container.querySelector('[data-logo="image"] img')).toHaveAttribute('src', MARK)
-    unmount()
-    expect(mount(null).container.querySelector('[data-logo="monogram"]')).toHaveTextContent('AC')
+describe('new chat start', () => {
+  it('opens with the same greeting heading as Home and no agent introduction', () => {
+    mount(VIEW, 'Recent chats')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Good morning, Dana')
+    expect(screen.queryByText('Answers from your data.')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Ask' })).toBeInTheDocument()
+    expect(screen.getByText('Recent chats')).toBeInTheDocument()
+  })
+
+  it('keeps the greeting and recent chats on an empty instance and offers setup under the composer', () => {
+    mount(
+      {
+        ...VIEW,
+        setup: {
+          heading: 'Set up Acme for your team',
+          lede: 'Nothing is connected yet.',
+          action: { label: 'Add your first data', href: '/admin/data-sources?add=1' },
+        },
+      },
+      'Recent chats',
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Good morning, Dana')
+    expect(screen.getByText('Set up Acme for your team')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add your first data' })).toBeInTheDocument()
+    expect(screen.getByText('Recent chats')).toBeInTheDocument()
   })
 })
