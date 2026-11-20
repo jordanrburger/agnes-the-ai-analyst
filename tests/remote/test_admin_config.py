@@ -60,7 +60,6 @@ EXCLUDED_FROM_SWEEP = {
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
-    "mcp_edge_full_tools": "widens the mcp_edge_identity auth surface, which is not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",

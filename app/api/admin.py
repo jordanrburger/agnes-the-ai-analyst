@@ -12257,8 +12257,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "mcp_edge_identity", False),
             "hint": (
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
-                "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
-                "tools. OFF by default. Takes effect on the next request."
+                "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
+                "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
         "inline_agent_output": {
