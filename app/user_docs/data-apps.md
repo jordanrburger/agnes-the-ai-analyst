@@ -621,7 +621,8 @@ working alone is read as the app's owner; it never sees more than the app would
 show them. Under it, **Only some agents** limits reading to the agents you pick
 from a list of the agents you can reach; with it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
-`403 agent_not_allowed`. A status line says whether the app is ready, has no description for
+`403 agent_not_allowed`. The list limits agents that run with their own scope; an
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. A status line says whether the app is ready, has no description for
 agents yet, or has a changed description to sync. **Sync description** reads the
 description again after a deploy, and **More info** shows what agents know about
 the app and what they can read.
@@ -734,7 +735,10 @@ adds a signed `X-Agnes-Viewer` header plus the headers you list in
 these headers; Agnes writes them from the verified identity, and repeats the values in
 the `hdr` claim of the signed `X-Agnes-Viewer` assertion, so an app that wants to be
 sure verifies the assertion with its `AGNES_VIEWER_SECRET` instead of trusting a bare
-header, because every hosted app shares one network. Header names start
+header, because every hosted app shares one network. A value that is not plain ASCII, such
+as a name with an accent, is percent-encoded. An action call carries who the agent acts
+for, never a data token, so an app on viewer identity cannot read data on the agent's
+behalf through it. Header names start
 with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
 need at least one header.
 

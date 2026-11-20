@@ -8,7 +8,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
+from time import monotonic
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -260,8 +262,11 @@ def set_agent_access(
         from src.repositories import agents_repo
 
         ids = list(dict.fromkeys(str(a) for a in agents))
-        found = agents_repo().get_by_ids(ids, include_managed=True)
-        missing = [i for i in ids if i not in found or found[i].get("deleted_at") is not None]
+        missing = [
+            i
+            for i in ids
+            if (agent := agents_repo().get_runnable_by_slug(user_id, i)) is None or agent.get("deleted_at") is not None
+        ]
         if missing:
             raise ViewAccessError("agent_not_found", 422, {"agents": missing})
         agents = ids
@@ -401,7 +406,7 @@ def resolve_acting_identity(row: Mapping[str, Any], caller: Any) -> ActingIdenti
 
 
 def _action_client() -> httpx.Client:
-    return httpx.Client(timeout=httpx.Timeout(connect=5, read=ACTION_TIMEOUT_S, write=10, pool=5))
+    return httpx.Client(timeout=httpx.Timeout(connect=5, read=ACTION_TIMEOUT_S, write=10, pool=5), trust_env=False)
 
 
 def _identity_headers(
@@ -416,7 +421,7 @@ def _identity_headers(
     }
     out: dict[str, str] = {}
     for header, template in declaration.identity_headers:
-        value = _IDENTITY_FIELD.sub(lambda m: fields.get(m.group(1), ""), template)
+        value = _IDENTITY_FIELD.sub(lambda m: quote(fields.get(m.group(1), ""), safe=" @.-_+'"), template)
         out[header] = "".join(c for c in value if 32 <= ord(c) != 127)[:200]
     return out
 
@@ -429,7 +434,7 @@ def run_action(
     *,
     declaration: ViewsDeclaration,
 ) -> tuple[dict[str, Any], ActingIdentity]:
-    from app.auth.data_app_viewer import build_viewer_headers
+    from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
     action = declaration.get_action(action_name)
     if action is None:
@@ -441,9 +446,8 @@ def run_action(
     person_id, _scope, agent_id = _caller_person(caller)
     person = _active_user(person_id)
     mapped = _identity_headers(declaration, person, agent_id, identity)
-    headers = build_viewer_headers(
-        row, person, "agent_action", getattr(caller, "session_id", None), identity_headers=mapped
-    )
+    assertion = mint_viewer_assertion(row, person, "agent_action", mapped)
+    headers: dict[str, str] = {VIEWER_HEADER: assertion} if assertion else {}
     headers.update(mapped)
     url = f"http://agnes-dataapp-{row['slug']}:8888{path}"
     options: dict[str, Any] = {"headers": headers}
@@ -451,15 +455,30 @@ def run_action(
         options["params"] = payload
     else:
         options["json"] = payload
+    deadline = monotonic() + ACTION_TIMEOUT_S
     try:
         with _action_client() as client:
-            response = client.request(action.method, url, **options)
+            with client.stream(action.method, url, **options) as response:
+                status_code = response.status_code
+                content_type = response.headers.get("content-type", "")
+                chunks: list[bytes] = []
+                size = 0
+                for chunk in response.iter_bytes():
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size > ACTION_BODY_MAX_BYTES:
+                        break
+                    if monotonic() > deadline:
+                        raise ViewAccessError("app_timed_out", 504)
     except httpx.HTTPError as exc:
         raise ViewAccessError("app_unreachable", 502) from exc
-    content = response.content[:ACTION_BODY_MAX_BYTES]
-    truncated = len(response.content) > ACTION_BODY_MAX_BYTES
+    except UnicodeError as exc:
+        raise ViewAccessError("app_unreachable", 502) from exc
+    raw = b"".join(chunks)
+    content = raw[:ACTION_BODY_MAX_BYTES]
+    truncated = len(raw) > ACTION_BODY_MAX_BYTES
     body: Any = content.decode("utf-8", errors="replace")
-    if not truncated and "json" in response.headers.get("content-type", ""):
+    if not truncated and "json" in content_type:
         try:
             body = json.loads(content)
         except ValueError:
@@ -468,8 +487,8 @@ def run_action(
         "app": row["slug"],
         "action": action.name,
         "acting_as": identity.public(),
-        "status_code": response.status_code,
-        "ok": 200 <= response.status_code < 300,
+        "status_code": status_code,
+        "ok": 200 <= status_code < 300,
         "body": body,
         "truncated": truncated,
         "untrusted_data": True,

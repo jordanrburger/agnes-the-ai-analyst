@@ -6079,7 +6079,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents allowed to read the app; null means every agent.",
+            "description": "The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
             "title": "Allowed Agents"
           },
           "app": {

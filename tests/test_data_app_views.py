@@ -655,6 +655,7 @@ class TestAgentAccessRoutes:
             "charts",
             "views",
             "tabs",
+            "actions",
             "allowed_agents",
         }
 
@@ -720,8 +721,37 @@ class TestAgentAccessRoutes:
             audience="data-app:demo",
         )
         assert claims["hdr"] == {"x-user-code": "owner@test.com", "x-user-role": "AGENT"}
+        assert "x-agnes-viewer-token" not in seen["headers"]
         assert claims["via"] == "agent_action"
         assert json.loads(seen["body"]) == {"amount": 12.5}
+
+    def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo, users_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        users_repo().update("u1", name="Zden\u011bk")
+        api.manifest[0] = _actions_file(identity_headers={"x-user-name": "{name}"})
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.update(headers=dict(request.headers))
+            return httpx.Response(200, json={})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+        assert seen["headers"]["x-user-name"] == "Zden%C4%9Bk"
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
         _switch(monkeypatch, True)

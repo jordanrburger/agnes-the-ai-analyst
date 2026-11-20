@@ -766,7 +766,7 @@ def _purge_app_nav_pins(slug: str) -> None:
         nav_pins_repo().delete_for_app(slug)
     except RequiresPostgresBackend:
         return
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
 
 

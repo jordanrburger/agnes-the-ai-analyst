@@ -59,7 +59,8 @@ class AgentAccessStateOut(BaseModel):
     tabs: list[dict[str, Any]] = Field(default_factory=list)
     actions: list[dict[str, Any]] = Field(default_factory=list)
     allowed_agents: list[dict[str, Any]] | None = Field(
-        default=None, description="The agents allowed to read the app; null means every agent."
+        default=None,
+        description="The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
     )
     untrusted_data: bool = True
     notice: str | None = None
@@ -230,6 +231,18 @@ async def read_data_app_view(
         )
     except ViewsError as exc:
         raise _views_error(exc) from exc
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            log_safe(
+                user_id=caller_user_id,
+                action="data_app.agent_view_read",
+                resource=f"data_app:{slug}",
+                params={"view": view, "agent_id": _agent_id(user), "surface": client_kind, "refusal": "forbidden"},
+                result="denied",
+                client_kind=client_kind,
+            )
+            raise HTTPException(status_code=403, detail="forbidden") from exc
+        raise
     except views_service.ViewAccessError as exc:
         if exc.status in (403, 409):
             log_safe(
@@ -249,7 +262,7 @@ async def read_data_app_view(
             )
         raise _access_error(exc) from exc
     log_safe(
-        user_id=identity.user_id,
+        user_id=caller_user_id or identity.user_id,
         action="data_app.agent_view_read",
         resource=f"data_app:{slug}",
         params={
@@ -313,7 +326,7 @@ async def call_data_app_action(
             )
         raise _access_error(exc) from exc
     log_safe(
-        user_id=identity.user_id,
+        user_id=caller_user_id or identity.user_id,
         action="data_app.agent_action_call",
         resource=f"data_app:{slug}",
         params={
@@ -358,8 +371,15 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
 
     def _load() -> dict:
         state = views_service.public_state(views_service.agent_access_state(row))
-        if manages or state["status"] == "ready":
+        if manages:
             return {**state, "untrusted_data": True, "notice": views_service.UNTRUSTED_NOTICE}
+        if state["status"] == "ready":
+            return {
+                **state,
+                "allowed_agents": None,
+                "untrusted_data": True,
+                "notice": views_service.UNTRUSTED_NOTICE,
+            }
         return {
             "app": state["app"],
             "enabled": state["enabled"],

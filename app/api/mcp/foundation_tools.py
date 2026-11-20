@@ -2789,7 +2789,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         from app.switches import switch_value
 
         agent_views_on = bool(switch_value("agent_data_app_access"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         agent_views_on = False
     if not agent_views_on:
         hidden |= {"data_app_views_list", "data_app_view_read", "data_app_action_call", "data_app_agent_info"}

@@ -426,7 +426,7 @@ the `/agents` builder as clients, and run one-shot with
   scope, so the agent never sees more than the app shows that principal. The app's owner or an
   Admin who reaches the app decides, per app, whether agents may read it and which agents
   (`allowed_agents`; no list means every agent that can open the app, an empty list means none); an agent outside
-  the list is refused with `403 agent_not_allowed`. Reads run declared SQL views through the
+  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` runs with its owner's own sign-in, so the list cannot tell it apart and does not limit it. Reads run declared SQL views through the
   query path. A write is a declared action: Agnes calls the app itself with a signed
   `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
   from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
