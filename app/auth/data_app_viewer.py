@@ -349,12 +349,11 @@ def build_viewer_headers(
     via: str,
     chat_session_id: str | None = None,
     credential_claims: Mapping[str, Any] | None = None,
-    identity_headers: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
     headers: dict[str, str] = {}
-    assertion = mint_viewer_assertion(row, user, via, identity_headers)
+    assertion = mint_viewer_assertion(row, user, via)
     if assertion:
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
