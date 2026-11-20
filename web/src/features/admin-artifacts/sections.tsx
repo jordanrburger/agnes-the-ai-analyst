@@ -61,7 +61,8 @@ import {
 import { PublicLinkOff, RetryPreviews } from './actions'
 
 export const NOT_MEASURED = 'Not measured'
-const SEARCH_DELAY_MS = 300
+const SEARCH_MAX_CHARS = 200
+const OWNER_COLUMN_WIDTH = '240px'
 
 const TAB_TITLES: Record<SectionId, string> = {
   attention: 'Attention',
@@ -353,7 +354,7 @@ const OWNER_COLUMNS: Column<UsageOwner>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    col: { width: '240px' },
+    col: { width: OWNER_COLUMN_WIDTH },
     cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
@@ -564,7 +565,7 @@ function outsideColumns(): Column<OutsideArtifact>[] {
     {
       id: 'owner',
       header: 'Owner',
-      col: { width: '240px' },
+      col: { width: OWNER_COLUMN_WIDTH },
       cell: (row) => (
         <OwnerName name={row.owner_name} email={row.owner_email} id={row.owner_user_id} />
       ),
@@ -606,13 +607,6 @@ function outsideColumns(): Column<OutsideArtifact>[] {
 function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
   const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page, ctx.q)
   const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
-  const [draft, setDraft] = useState(ctx.q)
-  const { onQueryChange, q } = ctx
-  useEffect(() => {
-    if (draft.trim() === q.trim()) return
-    const timer = setTimeout(() => onQueryChange(draft.trim()), SEARCH_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [draft, q, onQueryChange])
   const exposure = query.data
   const lastPage =
     exposure && !query.isFetching
@@ -677,9 +671,10 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                 search={{
                   label: 'Search exposed artifacts',
                   placeholder: 'Owner, email, artifact id or title',
-                  value: draft,
-                  onChange: setDraft,
+                  value: ctx.q,
+                  onChange: (next) => ctx.onQueryChange(next.slice(0, SEARCH_MAX_CHARS)),
                   server: true,
+                  debounce: { maxLength: SEARCH_MAX_CHARS },
                 }}
                 empty={
                   <StateView
@@ -755,7 +750,7 @@ const IDENTITY_COLUMNS: Column<DataIdentity>[] = [
   {
     id: 'name',
     header: 'Data identity',
-    col: { width: '240px' },
+    col: { width: OWNER_COLUMN_WIDTH },
     cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
