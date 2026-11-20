@@ -7,6 +7,7 @@ import { ConfirmAction, Note, StateView, StatusMark, Timestamp, pluralize } from
 import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
+import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
 import { useTurnChanges } from '../data-app-code/useTurnChanges'
 import { useCodeSession } from '../data-app-code/useCodeSession'
@@ -82,6 +83,7 @@ function CodePane({
   app,
   turnInFlight,
   onAsk,
+  onSendToAgnes,
   handleRef,
 }: {
   preview: AppPreview
@@ -90,6 +92,7 @@ function CodePane({
   app: DataAppDetail
   turnInFlight: boolean
   onAsk: (context: AskContext) => void
+  onSendToAgnes: (text: string) => void
   handleRef?: MutableRefObject<AppPaneHandle | null>
 }) {
   const detailApi = useMemo(() => dataAppDetailApi(api), [api])
@@ -201,6 +204,12 @@ function CodePane({
   const bar: ReactNode = (
     <>
       {onDraft && changed > 0 ? <StatusMark tone="unpublished" /> : null}
+      <PublishControl
+        session={session}
+        onPublished={(result) => {
+          if (result.draft_removed) preview.close()
+        }}
+      />
       {liveSlug ? (
         <span className="tw:text-sm tw:text-muted-foreground">
           {deployedAt ? (
@@ -257,6 +266,7 @@ function CodePane({
               isDraft={onDraft}
               onOpenFile={() => setTab('code')}
               onAsk={onAsk}
+              askAgnes={{ kind: 'send', onSend: onSendToAgnes }}
             />
           </div>
         ) : null}
@@ -282,12 +292,14 @@ export const AppPreviewPane = ({
   api,
   turnInFlight,
   onAsk,
+  onSendToAgnes,
   handleRef,
 }: {
   preview: AppPreview
   api: ApiClient
   turnInFlight: boolean
   onAsk: (context: AskContext) => void
+  onSendToAgnes: (text: string) => void
   handleRef?: MutableRefObject<AppPaneHandle | null>
 }) => {
   const { state } = preview
@@ -310,6 +322,7 @@ export const AppPreviewPane = ({
         app={app}
         turnInFlight={turnInFlight}
         onAsk={onAsk}
+        onSendToAgnes={onSendToAgnes}
         handleRef={handleRef}
       />
     )

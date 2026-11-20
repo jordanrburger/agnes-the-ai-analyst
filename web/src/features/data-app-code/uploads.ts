@@ -154,6 +154,9 @@ export function describeCommitError(error: unknown, fallback: (e: unknown) => st
         ? `Too many files in one upload${limit}`
         : `${what} over the upload limit${limit}`
     }
+    if (error.detail === 'draft_behind') return 'Update the draft from live first'
+    if (error.detail === 'draft_moved')
+      return 'The draft changed while you were looking. Reload and try again'
     if (error.detail === 'invalid_path') return 'That name is not a valid file path'
   }
   return fallback(error)

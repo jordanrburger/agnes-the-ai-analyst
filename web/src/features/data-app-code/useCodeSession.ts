@@ -11,6 +11,10 @@ import {
   type CodeFile,
   type CodeTree,
   type CommitManifest,
+  type PublishResult,
+  type Resolution,
+  type UpdateConflicts,
+  updateConflicts,
   type CommitOp,
   type CommitResult,
 } from './api'
@@ -60,7 +64,26 @@ export interface CodeSession {
   notice: string | null
   editorVersion: number
   saved: { count: number; reload: CommitResult['reload'] } | null
+  isDraft: boolean
+  canEdit: boolean
+  locked: boolean
+  behind: CodeChanges['behind']
+  update: (resolutions?: Record<string, Resolution>) => Promise<boolean>
+  updating: boolean
+  updateError: unknown
+  pendingConflicts: UpdateConflicts | null
+  choices: Record<string, Resolution>
+  resolve: (path: string, decision: Resolution) => void
+  cancelUpdate: () => void
+  publish: () => Promise<PublishResult>
+  publishing: boolean
+  publishError: unknown
+  publishNote: string | null
+  resetPublishError: () => void
 }
+
+export const PUBLISH_STARTING_NOTE =
+  'Published. The app is still starting; your draft stays until it serves.'
 
 function currentEmail(): string {
   try {
@@ -101,6 +124,9 @@ export function useCodeSession({
   const [createdDraft, setCreatedDraft] = useState<string | null>(null)
   const [reviewRange, setReviewRange] = useState<ReviewRange | null>(null)
   const [saved, setSaved] = useState<CodeSession['saved']>(null)
+  const [pendingConflicts, setPendingConflicts] = useState<UpdateConflicts | null>(null)
+  const [choices, setChoices] = useState<Record<string, Resolution>>({})
+  const [publishNote, setPublishNote] = useState<string | null>(null)
   const onDraft = Boolean(app.is_draft) || activeSlug !== slug
   const liveSlug = app.parent_slug ?? slug
   const editable = Boolean(app.can_edit) && app.repo_mode !== 'external' && !locked
@@ -132,6 +158,8 @@ export function useCodeSession({
   const changes = useQuery({
     queryKey: CODE_CHANGES_KEY(activeSlug, undefined, undefined),
     queryFn: () => client.changes(activeSlug, {}),
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   })
 
   const rangeChanges = useQuery({
@@ -289,6 +317,58 @@ export function useCodeSession({
     [commit],
   )
 
+  const updateMutation = useMutation({
+    mutationFn: async (resolutions: Record<string, Resolution>) => {
+      const main = (await client.tree(activeSlug, { ref: 'main' })).sha
+      return client.update(activeSlug, { base: tree.data?.sha ?? '', main, resolutions })
+    },
+    onSuccess: async (result) => {
+      setPendingConflicts(null)
+      setChoices({})
+      await settle(activeSlug, [])
+      setSaved((current) => ({ count: (current?.count ?? 0) + 1, reload: result.reload }))
+    },
+    onError: (error) => {
+      const found = updateConflicts(error)
+      setChoices({})
+      if (found) setPendingConflicts(found)
+    },
+    meta: { success: { inPlace: true }, errorShownInline: true },
+  })
+
+  const update = useCallback(
+    async (resolutions: Record<string, Resolution> = {}) => {
+      try {
+        await updateMutation.mutateAsync(resolutions)
+        return true
+      } catch {
+        return false
+      }
+    },
+    [updateMutation],
+  )
+
+  const resolve = useCallback(
+    (path: string, decision: Resolution) => {
+      const next = { ...choices, [path]: decision }
+      setChoices(next)
+      if (pendingConflicts?.conflicts.every((conflict) => conflict.path in next)) void update(next)
+    },
+    [choices, pendingConflicts, update],
+  )
+
+  const cancelUpdate = useCallback(() => {
+    setPendingConflicts(null)
+    setChoices({})
+    updateMutation.reset()
+  }, [updateMutation])
+
+  const publishMutation = useMutation({
+    mutationFn: () => client.publish(liveSlug, activeSlug, tree.data?.sha ?? ''),
+    onSuccess: (result) => setPublishNote(result.draft_removed ? null : PUBLISH_STARTING_NOTE),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+  })
+
   const dirty = Object.keys(buffers).length > 0
   useEffect(() => {
     if (!createdDraft || dirty || !onDraftCreated) return
@@ -354,5 +434,22 @@ export function useCodeSession({
     notice,
     editorVersion,
     saved,
+    isDraft: onDraft,
+    canEdit: Boolean(app.can_edit),
+    locked,
+    behind: changes.data?.behind ?? null,
+    update,
+    updating: updateMutation.isPending,
+    updateError:
+      updateMutation.error && !updateConflicts(updateMutation.error) ? updateMutation.error : null,
+    pendingConflicts,
+    choices,
+    resolve,
+    cancelUpdate,
+    publish: () => publishMutation.mutateAsync(),
+    publishing: publishMutation.isPending,
+    publishError: publishMutation.error,
+    publishNote,
+    resetPublishError: () => publishMutation.reset(),
   }
 }

@@ -1,5 +1,14 @@
 import { Button } from '@keboola/design'
-import { ActivityList, StateView, Timestamp, pluralize, type ActivityRowItem } from '../../patterns'
+import { useState } from 'react'
+import {
+  ActivityList,
+  ConfirmAction,
+  StateView,
+  Timestamp,
+  pluralize,
+  type ActivityItem,
+  type ActivityRowItem,
+} from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import type { CodeFileChange } from './api'
 import type { CodeSession } from './useCodeSession'
@@ -28,6 +37,7 @@ export function ChangesView({
   isDraft: boolean
   onOpenFile: (path: string) => void
 }) {
+  const [reverting, setReverting] = useState<string | null>(null)
   const changes = session.reviewRange ? session.rangeChanges : session.changes
   if (changes.isPending)
     return <StateView state="loading" size="inline" message="Loading the changes" />
@@ -48,7 +58,8 @@ export function ChangesView({
       : 'since the last deploy'
   if (files.length === 0)
     return <StateView state="empty" size="inline" message={`No files changed ${since}.`} />
-  const items: ActivityRowItem[] = files.map((change) => ({
+  const canRevert = session.editable && !session.reviewRange && Boolean(session.tree.data?.base_sha)
+  const items: ActivityItem[] = files.map((change) => ({
     id: change.path,
     tone: 'unpublished',
     title: change.path,
@@ -58,6 +69,16 @@ export function ChangesView({
       session.open(change.path)
       onOpenFile(change.path)
     },
+    actions:
+      canRevert && (change.status === 'M' || change.status === 'D')
+        ? [
+            {
+              label: 'Revert',
+              ariaLabel: `Revert ${change.path}`,
+              onClick: () => setReverting(change.path),
+            },
+          ]
+        : undefined,
   }))
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
@@ -71,7 +92,7 @@ export function ChangesView({
           </Button>
         ) : null}
       </div>
-      <ActivityList label="Changed files" items={items} />
+      <ActivityList label="Changed files" layout="table" items={items} />
       {commits.length ? (
         <ActivityList
           label="Saves"
@@ -85,6 +106,17 @@ export function ChangesView({
           }))}
         />
       ) : null}
+      <ConfirmAction
+        open={reverting !== null}
+        title={`Revert ${reverting ?? ''}?`}
+        body="The file goes back to how it was when the draft started. Your edits to it are lost."
+        confirmLabel="Revert file"
+        busy={session.saving}
+        onCancel={() => setReverting(null)}
+        onConfirm={() => {
+          if (reverting) void session.revertFile(reverting).then(() => setReverting(null))
+        }}
+      />
     </div>
   )
 }

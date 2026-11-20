@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -50,13 +50,21 @@ const DRAFT = {
   last_deploy_at: null,
 }
 
-function stubServer() {
+interface Extra {
+  behind?: unknown
+  handle?: (pathname: string, request: Request) => Promise<Response | undefined>
+}
+
+function stubServer(extra: Extra = {}) {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname } = new URL(new Request(input, init).url)
+    const request = new Request(input, init)
+    const { pathname, searchParams } = new URL(request.url)
+    const handled = await extra.handle?.(pathname, request.clone())
+    if (handled) return handled
     if (pathname.endsWith('/code/tree'))
       return json({
-        ref: 'draft',
-        sha: 'h1',
+        ref: searchParams.get('ref') ?? 'draft',
+        sha: searchParams.get('ref') === 'main' ? 'm1' : 'h1',
         base_sha: 'b1',
         truncated: false,
         limits: LIMITS,
@@ -89,7 +97,7 @@ function stubServer() {
         ],
         commits: [],
         undeployed_main: [],
-        behind: null,
+        behind: extra.behind ?? null,
       })
     if (pathname === '/api/data-apps/demo--zs') return json(DRAFT)
     if (pathname === '/api/data-apps/demo')
@@ -119,16 +127,23 @@ const previewOf = (): AppPreview => ({
   refresh: () => undefined,
 })
 
-function mount(turnInFlight = false, onAsk: (ctx: unknown) => void = () => undefined) {
-  stubServer()
+function mount(
+  turnInFlight = false,
+  onAsk: (ctx: unknown) => void = () => undefined,
+  onSendToAgnes: (text: string) => void = () => undefined,
+  preview: AppPreview = previewOf(),
+  extra?: Extra,
+) {
+  stubServer(extra)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <AppPreviewPane
-        preview={previewOf()}
+        preview={preview}
         api={createApiClient('csrf', 'http://localhost')}
         turnInFlight={turnInFlight}
         onAsk={onAsk}
+        onSendToAgnes={onSendToAgnes}
       />
     </QueryClientProvider>,
   )
@@ -182,5 +197,135 @@ describe('AppPreviewPane tabs', () => {
     expect(context.kind).toBe('code')
     expect(context.id).toBe('demo--zs@h1:public/app.js#L2-L3')
     expect(context.label).toBe('public/app.js · lines 2–3')
+  })
+
+  const BEHIND = {
+    count: 2,
+    deployed_at: new Date().toISOString(),
+    deployed_by: 'Bob',
+    live_sha: 'm1',
+    commits: [],
+  }
+
+  it('blocks publish while the draft is behind and updates on click', async () => {
+    const posted: unknown[] = []
+    mount(false, undefined, undefined, undefined, {
+      behind: BEHIND,
+      handle: async (pathname, request) => {
+        if (pathname.endsWith('/code/update')) {
+          posted.push(await request.json())
+          return json({ sha: 'h2', merged: [], reload: 'hot' })
+        }
+        return undefined
+      },
+    })
+    await userEvent.click(await screen.findByRole('radio', { name: 'Code' }))
+    expect(await screen.findAllByText('Draft is behind live')).not.toHaveLength(0)
+    expect(
+      await screen.findByText(/Live changed after this draft started. Bob published 2 commits/),
+    ).toBeTruthy()
+    const publish = await screen.findByRole('button', { name: 'Publish' })
+    expect(publish.getAttribute('aria-disabled') ?? String(publish.hasAttribute('disabled'))).toBe(
+      'true',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Update draft from live' }))
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).toEqual({ base: 'h1', main: 'm1', resolutions: {} })
+  })
+
+  it('shows conflicts and writes the merge after Keep mine', async () => {
+    const posted: unknown[] = []
+    const send = vi.fn()
+    mount(false, undefined, send, undefined, {
+      behind: BEHIND,
+      handle: async (pathname, request) => {
+        if (!pathname.endsWith('/code/update')) return undefined
+        const body = (await request.json()) as { resolutions: Record<string, unknown> }
+        posted.push(body)
+        if (Object.keys(body.resolutions).length)
+          return json({ sha: 'h2', merged: ['a.js'], reload: 'hot' })
+        return json(
+          {
+            detail: 'update_conflicts',
+            conflicts: [
+              {
+                path: 'public/app.js',
+                kind: 'content',
+                base: 'let a = 1\n',
+                mine: 'let a = 2\n',
+                live: 'let a = 3\n',
+              },
+            ],
+            merged: ['a.js'],
+          },
+          409,
+        )
+      },
+    })
+    await userEvent.click(await screen.findByRole('radio', { name: 'Code' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Update draft from live' }))
+    expect(
+      await screen.findByText(/1 file needs a decision. 1 file merges by themselves/),
+    ).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask Agnes to resolve' }))
+    expect(send).toHaveBeenCalledWith(
+      'Merge live into draft demo--zs and resolve the conflicts in public/app.js; keep both changes where you can.',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Keep mine' }))
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]).toEqual({
+      base: 'h1',
+      main: 'm1',
+      resolutions: { 'public/app.js': { take: 'mine' } },
+    })
+  })
+
+  it('publishes with the expected head and closes the draft preview', async () => {
+    const posted: unknown[] = []
+    const close = vi.fn()
+    mount(
+      false,
+      undefined,
+      undefined,
+      { ...previewOf(), close },
+      {
+        handle: async (pathname, request) => {
+          if (!pathname.endsWith('/publish')) return undefined
+          posted.push(await request.json())
+          return json({ sha: 'h1', deployment_id: 'd1', deploying: false, draft_removed: true })
+        },
+      },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+    await waitFor(() => expect(close).toHaveBeenCalled())
+    expect(posted).toEqual([{ expected_head: 'h1' }])
+  })
+
+  it('keeps the draft and says so when the app is still starting', async () => {
+    const close = vi.fn()
+    mount(
+      false,
+      undefined,
+      undefined,
+      { ...previewOf(), close },
+      {
+        handle: async (pathname) =>
+          pathname.endsWith('/publish')
+            ? json({ sha: 'h1', deployment_id: 'd1', deploying: true, draft_removed: false }, 202)
+            : undefined,
+      },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Code' }))
+    expect(
+      await screen.findByText(
+        'Published. The app is still starting; your draft stays until it serves.',
+      ),
+    ).toBeTruthy()
+    expect(close).not.toHaveBeenCalled()
   })
 })

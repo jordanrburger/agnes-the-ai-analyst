@@ -27,6 +27,30 @@ export interface CommitResult {
   reload: 'hot' | 'restart'
 }
 
+export type Resolution = { take: 'mine' | 'live' } | { content: string }
+
+export interface UpdateBody {
+  base: string
+  main: string
+  resolutions: Record<string, Resolution>
+}
+
+export type UpdateResult = components['schemas']['CodeUpdateOut']
+export type PublishResult = components['schemas']['PublishDraftOut']
+
+export interface UpdateConflict {
+  path: string
+  kind: 'content' | 'binary' | 'delete_modify'
+  base: string | null
+  mine: string | null
+  live: string | null
+}
+
+export interface UpdateConflicts {
+  conflicts: UpdateConflict[]
+  merged: string[]
+}
+
 export interface CreatedDraft {
   slug: string
   branch: string
@@ -61,6 +85,19 @@ export function staleBasePaths(error: unknown): string[] | null {
     return null
   const paths = (error.body as { paths?: unknown } | undefined)?.paths
   return Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
+}
+
+export function updateConflicts(error: unknown): UpdateConflicts | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.detail !== 'update_conflicts')
+    return null
+  const body = error.body as { conflicts?: unknown; merged?: unknown } | undefined
+  if (!Array.isArray(body?.conflicts)) return null
+  return {
+    conflicts: body.conflicts as UpdateConflict[],
+    merged: Array.isArray(body.merged)
+      ? body.merged.filter((p): p is string => typeof p === 'string')
+      : [],
+  }
 }
 
 export function dataAppCodeApi(api: ApiClient) {
@@ -99,6 +136,24 @@ export function dataAppCodeApi(api: ApiClient) {
       if (!response.ok) throw failure(body, response)
       return body as CommitResult
     },
+    update: (draftSlug: string, body: UpdateBody): Promise<UpdateResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/code/update', {
+          params: { path: { slug: draftSlug } },
+          body,
+        }),
+      ),
+    publish: (
+      parentSlug: string,
+      draftSlug: string,
+      expectedHead: string,
+    ): Promise<PublishResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/drafts/{draft_slug}/publish', {
+          params: { path: { slug: parentSlug, draft_slug: draftSlug } },
+          body: { expected_head: expectedHead },
+        }),
+      ),
     createDraft: async (parentSlug: string, branch: string): Promise<CreatedDraft> => {
       for (const suffix of DRAFT_SUFFIXES) {
         const candidate = suffix ? `${branch}-${suffix}` : branch

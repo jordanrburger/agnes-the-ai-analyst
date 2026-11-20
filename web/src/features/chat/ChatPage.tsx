@@ -1631,6 +1631,7 @@ export const ChatPage = ({
                 api={api}
                 turnInFlight={session.state.turnInFlight}
                 handleRef={appPaneRef}
+                onSendToAgnes={(text) => submit(text)}
                 onAsk={(context) => {
                   setCodeAsk(context)
                   textareaRef.current?.focus()
