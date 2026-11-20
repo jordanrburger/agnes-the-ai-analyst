@@ -86,38 +86,42 @@ them at the end; a different answer changes the workstreams named after each ite
 
 ## What the person sees
 
-On the Diagram tab, a person who may save a version gets **Edit** on the diagram
-card, next to the existing **Edit with designer**. Edit turns the tab into edit
-mode:
+Revised on 20 Nov 2026 after the owner tried the first build on a test
+instance: there is no Edit mode, and the designer chat is a bubble.
 
-- The diagram, drawn from the working copy, with a "+" on every insertion point
-  and a ⋯ menu on every step card (Move up, Move down, Move to…, Delete).
-- A docked `SidePanel` (D37) for the selected step, or for the workflow itself
-  when the trigger card is selected (goal, description, trigger, budget, failure
-  limit). A selected approval gate opens the action it guards, at its approval
-  field.
-- A bar above the diagram: the version it starts from ("Changes to version 7"),
-  the number of problems, Undo and Redo, **Show as YAML**, Cancel, and **Save as
-  a new version**.
+The Diagram tab is the editor. A click on any card, the start card included,
+opens a docked `SidePanel` (D37) with that step's fields, or the workflow's own
+(About, Starts, Limits, Bindings) for the start card; where the tab is narrower
+than 900 pixels the panel opens under the diagram. A selected approval gate
+opens the action it guards, at its approval field.
+
+- For a person who may save a version, on the head version, with no run shown
+  and a screen at least 640 pixels wide, the fields are live, there is a "+" on
+  every insertion point and a ⋯ menu on every step card (Move up, Move down,
+  Move to…, Delete).
+- Everyone else gets the same panels read-only, each field as text, with the
+  reason once in the diagram card's description: a reader, a deputy who is not
+  an Editor, the trash, an instance workflow for a non-admin, an older version
+  shown ("Edit the newest version" switches to the head), a run shown, a narrow
+  screen. An editor on the head starts with no run shown.
+- Once the working copy has changes, a bar appears: the version it starts from
+  ("Changes to version 7"), the number of problems, Undo and Redo, **Show as
+  YAML**, **Edit as YAML**, Cancel, and **Save as a new version**. In a narrow
+  pane the YAML actions (on the narrowest, also Undo and Redo) fold into ⋯.
+  While there are changes the version and run pickers are held.
 - A card or field with a problem carries the problem's mark and its message at
   the field (`field-errors-at-the-field`); a problem that belongs to no step is
   listed in the bar's problem list.
+- "+" opens a menu in four groups (an agent does a task; a person answers or
+  approves; do something in a connected system, the actions grouped by service;
+  control the flow), each kind with an icon and one line on what it does,
+  writes marked as needing an approval, and actions this workflow cannot add
+  (such as `app.run_job` outside an instance workflow) shown with the reason.
 
-Edit starts from the newest saved version (the head), and the base for saving is
-always the head, as in the YAML editor (`DefinitionEditor`). The Diagram tab
-usually shows the active version, which can be older than the head. Then Edit
-asks which one to start from: "Version 8 (newest, not active)" or "Version 5
-(active)". For the older one it says that the changes saved in versions 6 to 8
-are not carried over, and the bar keeps saying "Starting from version 5; saving
-adds a version after version 8".
-
-The words follow `GLOSSARY.md`: a "step", never a node or a task; "unsaved
-changes", never a draft (a Workflow Version is never called a draft); "Save as a
-new version"; "activate".
-
-The designer mode (`?designer=1`, `BuilderShell`) uses the same editor in its
-diagram pane, so a person can chat and click on one page (see
-[Designer chat](#the-designer-chat)).
+The working copy always starts from the head, so the start-version question of
+the first build is gone. The words follow `GLOSSARY.md`: a "step", never a node
+or a task; "unsaved changes", never a draft; "Save as a new version";
+"activate".
 
 ## What can be edited in v1
 
@@ -317,22 +321,27 @@ keep their digests.
 
 ## The designer chat
 
-- The diagram pane of designer mode becomes the same editor. The chat and the
-  diagram both save through `base_version`, so neither can overwrite the other
-  without seeing it.
-- When the chat saves (`agnes:workflow-saved`) while the diagram has unsaved
-  changes, the diagram replays them on the new head as above. With no unsaved
-  changes, it simply shows the new version, as today.
-- After the diagram saves, the chat reads the new head on its next turn: its
-  profile already tells it to read the workflow with `workflow_show` and to save
-  only on the head's `base_version`.
-- **Ask the designer** in a step's panel puts a prepared message in the designer
-  chat's composer, naming the step by title and name ("Change the step “Notify
-  finance” (`notify_finance`): …"); the person edits and sends it. Outside
-  designer mode it opens designer mode with that message, the way **Start in
-  chat** hands a template to a new chat.
-- The designer agent may also use the preview route as an MCP tool for a small
-  change, but its profile is not changed by this design.
+Revised on 20 Nov 2026: the side-pane designer mode is replaced by a bubble,
+and in the bubble the designer proposes changes to the working copy instead of
+saving.
+
+- **Ask the designer**, a floating button at the bottom right of the Diagram
+  tab, opens the designer chat in a popover (a full-width sheet on a phone)
+  with Minimize, which keeps the chat loaded, and Close. `?designer=1` (the
+  address readiness fix links use) opens the tab with the bubble open.
+- A turn sent from the bubble carries the page's working copy. In that turn the
+  designer changes the workflow only with `workflow_edit_preview` (the working
+  copy plus edit operations) and never saves; the page applies the proposed
+  operations to the working copy as one undoable change, marks the changed
+  cards for a few seconds and offers Undo. The person saves as after a hand
+  edit. A later proposal in the same turn replaces the earlier one.
+- This is a per-turn mode, not a change to the designer profile: a designer
+  turn without a working copy (a new workflow from New workflow, "Shall I make
+  this a workflow?", a plain chat) still saves with `workflow_update` on the
+  head's `base_version`.
+- **Ask the designer** in a step's panel opens the bubble with a prepared
+  message naming the step by title and name ("Change the step “Notify finance”
+  (`notify_finance`): …"); the person edits and sends it.
 
 ## The YAML view
 

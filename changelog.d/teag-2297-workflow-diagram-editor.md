@@ -1,19 +1,26 @@
 ### Added
-- **Edit a workflow directly in its diagram.** On a workflow's Diagram tab,
-  **Edit** (for whoever may save a version) lets a person select a step and
-  change its fields in a side panel, add a step of a chosen kind with **+**,
-  move or delete steps, change decisions, parallel branches and repeats, pick
-  values and bindings instead of typing references, and save the result as a
-  new version that runs only after the owner activates it. Every change is
-  checked by the same validator as saving, problems show on the card and at
-  the field, Undo and Redo step through changes, **Show as YAML** and
-  **Edit as YAML** hand the same working copy to the YAML editor, and a save
-  by the designer chat or another Editor in between replays the changes on the
-  newer version. The designer mode's diagram is the same editor, with
-  **Ask the designer** for a step; where the diagram has less room the panel
-  opens under it and the rarer buttons move into **⋯**. An Editor who is not
-  the owner is told the owner activates the new version. See *Editing in the
-  diagram* in `docs/workflows.md`.
+- **Edit a workflow directly in its diagram.** A workflow's Diagram tab is
+  now its editor: a click on any step opens its details beside the diagram,
+  and whoever may save a version changes the fields there, adds a step with
+  **+** (grouped by what it does, with one line each, the actions grouped by
+  service and the ones needing an approval marked), moves or deletes steps,
+  changes decisions, parallel branches and repeats, and picks values and
+  bindings instead of typing references. A bar with Undo, Redo, Show as YAML,
+  Edit as YAML, Cancel and **Save as a new version** appears once something
+  changed; the new version runs only after the owner activates it. Every
+  change is checked by the same validator as saving, problems show on the
+  card and at the field, and someone else's save in between replays the
+  changes on the newer version. Readers and older versions get the same
+  panels read-only, with the reason. See *Editing in the diagram* in
+  `docs/workflows.md`.
+- **The workflow designer is a bubble that changes your unsaved copy.**
+  **Ask the designer** at the bottom right of the Diagram tab opens the
+  designer chat in a small window you can minimize or close. Its changes go
+  into the same unsaved copy as hand edits: they appear in the diagram at
+  once, the changed steps are marked, Undo takes a change back, and nothing is
+  saved until you save. The designer in other chats, such as a new workflow,
+  still saves versions itself. The side-pane designer mode is gone;
+  `?designer=1` links open the bubble.
 - **Workflow steps take an optional `title`** (1 to 80 characters), shown in
   the diagram and the step list instead of the step's name; renaming a step
   in the editor changes only its title, so references and per-step dedupe keys
@@ -23,7 +30,9 @@
   and check the result in the workflow's own context, as saving would, without
   saving anything. `GET /api/workflows/dsl` (`agnes workflow dsl --json`,
   `workflow_dsl`) also returns the editor's field catalogue, and each action
-  contract input carries a label, help and its control.
+  contract carries its service, a one-line description and, per input, a
+  label, help and control. Action titles are plain verbs, such as "Read Linear
+  issues".
 
 ### Fixed
 - **Tabs on a page open only when you pick one.** A tab switches on a click,

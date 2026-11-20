@@ -8,9 +8,10 @@ requires: agent_workflows
 
 ## What the designer is
 
-The designer is a chat that belongs to one [workflow](/documentation/workflows). You open it
-with **Edit with designer** on the workflow, and the diagram redraws whenever
-the designer saves a version. It starts with three suggestions:
+The designer is a chat that belongs to one [workflow](/documentation/workflows). On the
+workflow's Diagram tab you open it with **Ask the designer**, the round button at
+the bottom right; it opens in a small window you can minimize and close. It
+starts with three suggestions:
 
 - **Explain what this workflow does** sends the question at once.
 - **Is it ready to activate?** asks the designer to check the latest saved
@@ -21,12 +22,16 @@ the designer saves a version. It starts with three suggestions:
 You need edit access to the workflow to open the designer. Only the owner can
 activate a version.
 
-The diagram next to the chat can be edited too, the same way as **Edit** on
-the workflow's Diagram tab. If the designer saves while you have changes in the
-diagram that you have not saved, your changes are applied to the designer's new
-version and anything that no longer fits is listed. In a step's panel,
-**Ask the designer** puts a message about that step in the chat's message box;
-it is not sent until you finish it and send it.
+Opened from the Diagram tab, the designer does not save. It changes your
+unsaved copy of the workflow, the same one you change by hand in the diagram:
+each change appears in the diagram at once, the cards it changed are marked for
+a moment, and **Undo** takes the whole change back. You save it with **Save as
+a new version** when you are happy with it. In a step's panel, **Ask the
+designer** opens the designer with a message about that step in the message
+box; it is not sent until you finish it and send it.
+
+In other chats, for example when you start a new workflow, the designer saves
+versions itself, after you approve it as described below.
 
 ## What you approve
 

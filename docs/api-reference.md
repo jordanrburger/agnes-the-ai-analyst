@@ -8874,6 +8874,14 @@ field ever being non-empty.
   record ahead of the message as a fenced context block of untrusted data,
   with fixed brief instructions for a meeting. Anything else is ignored and
   the text goes through as typed. Honoured only from the conversation's owner while the `home_dashboard` switch is on, and ignored beside `reply_to_run_id` or `selection`.
+- The chat stream's `user_msg` frame also accepts `working_copy: {artifact_id, base_version, yaml}`
+  (YAML at most 256 KB) from the workflow diagram editor's designer bubble. It is accepted only on the
+  sender's own `workflow-designer` session whose subject is that workflow; anything else is refused with
+  `user_message_nack` reason `working_copy_invalid`, `working_copy_unsupported` or
+  `working_copy_too_large`, so a turn never silently loses it. The server puts the working copy ahead of
+  the message as a fenced block of untrusted data with fixed instructions: change the workflow only with
+  `workflow_edit_preview` and never save. The block is hidden from what the person sees and only its
+  hash enters the admission digest.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived — `PUT {archived}`. Archiving takes
   a conversation out of the normal history, so it must not leave a sandbox
