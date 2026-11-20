@@ -72,7 +72,11 @@ class CommitInfo:
     agent: bool
 
 
-def safe_path(path: str) -> str:
+def is_env_name(name: str) -> bool:
+    return name == ".env" or name.startswith(".env.")
+
+
+def safe_path(path: str, *, allow_env: bool = False) -> str:
     if not path or "\\" in path or path.startswith("/") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
         raise UnsafePath("invalid_path")
     parts = path.split("/")
@@ -80,7 +84,7 @@ def safe_path(path: str) -> str:
         if part in ("", ".", "..") or part.lower() == ".git":
             raise UnsafePath("invalid_path")
     name = parts[-1]
-    if name == ".env" or name.startswith(".env."):
+    if not allow_env and is_env_name(name):
         raise UnsafePath("env_file_refused")
     return path
 
@@ -452,7 +456,10 @@ def merge_main(
 ) -> MergeResult:
     base = _sha(repo_slug, base)
     main = _sha(repo_slug, main)
-    resolutions = {safe_path(p): r for p, r in resolutions.items()}
+    resolutions = {safe_path(p, allow_env=True): r for p, r in resolutions.items()}
+    for path, choice in resolutions.items():
+        if isinstance(choice, bytes) and is_env_name(path.rsplit("/", 1)[-1]):
+            raise UnsafePath("env_file_refused")
     ref = f"refs/heads/{branch}"
     head = _run(repo_slug, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
     if head != base:
@@ -468,14 +475,16 @@ def merge_main(
     stages: dict[str, dict[int, tuple[str, str]]] = {}
     if merged_run.returncode == 1:
         for record in records[1:]:
+            if not record:
+                continue
             meta, tab, name = record.partition(b"\t")
-            if not tab:
-                continue
-            fields = meta.decode().split()
-            if len(fields) != 3:
-                continue
+            fields = meta.decode("utf-8", "replace").split()
+            if not tab or len(fields) != 3 or fields[2] not in ("1", "2", "3"):
+                raise CodeStoreError("unparseable merge output")
             mode, blob, stage = fields
             stages.setdefault(name.decode("utf-8", "replace"), {})[int(stage)] = (mode, blob)
+        if not stages:
+            raise CodeStoreError("merge reported conflicts but none could be read")
     unknown = sorted(set(resolutions) - set(stages))
     if unknown:
         raise CodeStoreError(f"not a conflicted path: {', '.join(unknown)}")
@@ -487,6 +496,12 @@ def merge_main(
             continue
         s = stages[path]
         blobs = {n: (s[n][1] if n in s else None) for n in (1, 2, 3)}
+        if is_env_name(path.rsplit("/", 1)[-1]):
+            kind_env: Literal["content", "binary", "delete_modify"] = (
+                "delete_modify" if 1 in s and (2 not in s or 3 not in s) else "content"
+            )
+            unresolved.append(Conflict(path=path, kind=kind_env, base=None, mine=None, theirs=None))
+            continue
         binary = any(_is_binary_blob(repo_slug, b) for b in blobs.values())
         if binary:
             kind: Literal["content", "binary", "delete_modify"] = "binary"

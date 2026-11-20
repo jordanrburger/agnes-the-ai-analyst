@@ -691,7 +691,10 @@ def update_code_from_live(
     max_file = int(cfg["code_upload_max_file_bytes"])
     resolutions: dict[str, code_store.Resolution] = {}
     for path, choice in body.resolutions.items():
-        cleaned = _clean(path)
+        try:
+            cleaned = code_store.safe_path(path, allow_env=True)
+        except code_store.UnsafePath as exc:
+            raise HTTPException(status_code=400, detail=exc.code) from None
         if isinstance(choice, _TakeIn):
             resolutions[cleaned] = "theirs" if choice.take == "live" else "mine"
             continue

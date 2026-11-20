@@ -314,3 +314,33 @@ def test_merge_main_refuses_stale_heads_and_unknown_resolution_paths(repo):
     with pytest.raises(code_store.UnsafePath):
         _merge(repo, draft, main, {"../x": "mine"})
     assert _git(repo, "rev-parse", "refs/heads/draft") == draft
+
+
+def test_merge_main_fails_closed_when_conflict_output_cannot_be_parsed(repo, monkeypatch):
+    _, draft, main = _fork(repo, {"a.txt": b"1\n2\n3\n"}, {"a.txt": b"1\nD\n3\n"}, {"a.txt": b"1\nM\n3\n"})
+    real = code_store.git
+
+    def garbled(path, *args, **kw):
+        if args and args[0] == "merge-tree":
+            tree = _git(repo, "rev-parse", f"{draft}^{{tree}}")
+            return type("R", (), {"returncode": 1, "stdout": f"{tree}\0garbage\0".encode(), "stderr": b""})()
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(code_store, "git", garbled)
+    with pytest.raises(code_store.CodeStoreError):
+        _merge(repo, draft, main)
+    assert _git(repo, "rev-parse", "refs/heads/draft") == draft
+
+
+def test_env_named_conflict_is_listed_without_text_and_resolved_by_take_only(repo):
+    _, draft, main = _fork(
+        repo, {".env.example": b"K=1\n"}, {".env.example": b"K=D\n"}, {".env.example": b"K=M\n"}
+    )
+    listed = _merge(repo, draft, main).conflicts
+    assert [(c.path, c.kind, c.base, c.mine, c.theirs) for c in listed] == [(".env.example", "content", None, None, None)]
+    with pytest.raises(code_store.UnsafePath):
+        _merge(repo, draft, main, {".env.example": b"K=X\n"})
+    with pytest.raises(code_store.UnsafePath):
+        _merge(repo, draft, main, {"a/../.env.example": "theirs"})
+    result = _merge(repo, draft, main, {".env.example": "theirs"})
+    assert result.sha and _blob(repo, f"{result.sha}:.env.example") == b"K=M\n"

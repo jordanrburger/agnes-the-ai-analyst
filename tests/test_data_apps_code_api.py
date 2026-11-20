@@ -406,3 +406,18 @@ def test_update_route_draft_moved_unsafe_paths_and_live_slug(api_env, client_as_
     r = client_as_user.post("/api/data-apps/wc/code/update", json={"base": base, "main": main})
     assert r.status_code == 409 and r.json()["detail"] == "not_a_draft"
     assert reloads == []
+
+
+def test_update_route_env_conflict_has_no_text_and_take_live_resolves(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user, files={".env.example": "K=1\n"})
+    _commit_on(api_env["data_dir"], "wc", "zs", {".env.example": "K=D\n"}, "d")
+    _commit_on(api_env["data_dir"], "wc", "main", {".env.example": "K=M\n"}, "m", tag="m")
+    base, main = _rev(api_env["data_dir"], "wc", "refs/heads/zs"), _rev(api_env["data_dir"], "wc", "refs/heads/main")
+    url = f"/api/data-apps/{draft}/code/update"
+    r = client_as_user.post(url, json={"base": base, "main": main})
+    assert r.status_code == 409 and r.json()["detail"] == "update_conflicts"
+    assert r.json()["conflicts"] == [{"path": ".env.example", "kind": "content", "base": None, "mine": None, "live": None}]
+    r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {".env.example": {"content": "K=X\n"}}})
+    assert r.status_code == 400 and r.json()["detail"] == "env_file_refused"
+    r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {".env.example": {"take": "live"}}})
+    assert r.status_code == 200, r.text
