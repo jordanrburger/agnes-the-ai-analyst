@@ -1363,8 +1363,10 @@ class DirectoryPgRepository:
     def expire_departures(self) -> int:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            due = _due_for_derive(conn, departure_grace_days())
+            purged = purge_expired_removals(conn)
+            due = set(_due_for_derive(conn, departure_grace_days())) | purged
             if due:
+                recompute_departure(conn, purged)
                 derive(conn, due, locked=True)
         return len(due)
 

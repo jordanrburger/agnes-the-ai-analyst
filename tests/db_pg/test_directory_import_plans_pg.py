@@ -197,11 +197,14 @@ def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts
     assert _apply(client, admin, first["plan_id"]).status_code == 200
     assert client.put(f"{BASE}/lms", json={"generated_at": NEW, "rows": _rows(2)}, headers=admin).status_code == 200
     assert client.patch(f"{BASE}/lms", json={"rank": 1}, headers=admin).status_code == 200
+    assert client.patch(f"{BASE}/lms", json={"held_empty": ["title"]}, headers=admin).status_code == 200
 
     removed = client.delete(f"{BASE}/lms", headers=admin).json()
     assert _held(client, admin, "lms") is None
     back = client.post(f"{BASE}/lms/imports/{removed['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, back["plan_id"], source="lms").status_code == 200
+    sources = client.get(BASE, headers=admin).json()["sources"]
+    assert next(s["held_empty"] for s in sources if s["source"] == "lms") == ["title"]
     sources = client.get(BASE, headers=admin).json()["sources"]
     assert [(s["source"], s["rank"], s["row_count"]) for s in sources if s["kind"] == "import"] == [
         ("lms", 1, 2),

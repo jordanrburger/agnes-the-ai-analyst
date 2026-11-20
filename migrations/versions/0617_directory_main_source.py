@@ -49,6 +49,13 @@ UPGRADE = (
 )
 
 RESTORE = (
+    """
+    INSERT INTO org_sources
+    SELECT (jsonb_populate_record(NULL::org_sources, s.value)).*
+    FROM directory_downgrade_stash s
+    WHERE s.field = 'w11a_removed_source'
+    ON CONFLICT (source) DO NOTHING
+    """,
     "UPDATE org_sources o SET main = true FROM directory_downgrade_stash s "
     "WHERE s.field = 'w11a_main' AND o.source = s.key AND o.kind IN ('import','scim') "
     "AND NOT EXISTS (SELECT 1 FROM org_sources m WHERE m.main)",
@@ -74,10 +81,13 @@ RESTORE = (
     ON CONFLICT (person_id, field) DO NOTHING
     """,
     "DELETE FROM directory_downgrade_stash WHERE field IN "
-    "('w11a_main', 'w11a_held_empty', 'w11a_sync_rank', 'w11a_removed_row', 'w11a_edit')",
+    "('w11a_main', 'w11a_held_empty', 'w11a_sync_rank', 'w11a_removed_source', 'w11a_removed_row', 'w11a_edit')",
 )
 
 STASH = (
+    "INSERT INTO directory_downgrade_stash (field, key, value) "
+    "SELECT 'w11a_removed_source', o.source, to_jsonb(o) FROM org_sources o WHERE o.removed_at IS NOT NULL "
+    "ON CONFLICT (field, key) DO UPDATE SET value = EXCLUDED.value",
     "INSERT INTO directory_downgrade_stash (field, key, value) "
     "SELECT 'w11a_main', source, to_jsonb(main) FROM org_sources WHERE main "
     "ON CONFLICT (field, key) DO UPDATE SET value = EXCLUDED.value",

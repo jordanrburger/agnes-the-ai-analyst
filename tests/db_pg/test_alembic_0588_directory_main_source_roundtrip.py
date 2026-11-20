@@ -78,6 +78,14 @@ def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgra
         )
 
     command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_source_rows (source, person_id, email, fields, present_fields, removed_at) "
+                "VALUES ('lms', 'p1', 'ada@x.example', '{}'::jsonb, ARRAY['title'], now())"
+            )
+        )
+        conn.execute(sa.text("UPDATE org_sources SET removed_at = now(), rank = NULL WHERE source = 'lms'"))
     with pg_engine.connect() as conn:
         ranks = {r[0]: r[1] for r in conn.execute(sa.text("SELECT source, rank FROM org_sources WHERE kind = 'sync'"))}
     assert ranks == {"sync:entra": 1, "sync:okta": 2}
@@ -125,6 +133,8 @@ def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgra
         ).scalar()
     assert value == {"left_at": None}
     assert _scalar(pg_engine, "SELECT rank FROM org_sources WHERE source = 'sync:okta'") == 1
+    assert _scalar(pg_engine, "SELECT removed_at IS NOT NULL FROM org_sources WHERE source = 'lms'") is True
+    assert _scalar(pg_engine, "SELECT count(*) FROM directory_source_rows WHERE source = 'lms'") == 1
     assert _scalar(pg_engine, "SELECT to_regclass('directory_downgrade_stash')") is None
     with pytest.raises(sa.exc.IntegrityError):
         with pg_engine.begin() as conn:
