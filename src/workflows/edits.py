@@ -7,7 +7,15 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.workflows.dsl import MAX_CONTROL_DEPTH, MAX_DOCUMENT_DEPTH, NAME_PATTERN, RUN_VARIABLES
+from src.workflows.dsl import (
+    BINDING_KINDS,
+    CONTROL_KEYS,
+    MAX_CONTROL_DEPTH,
+    MAX_DOCUMENT_DEPTH,
+    NAME_PATTERN,
+    RUN_VARIABLES,
+    STEP_KIND_KEYS,
+)
 from src.workflows.validator import ValidationContext, _Walk
 
 MAX_OPS = 500
@@ -22,9 +30,9 @@ _LIST_PART = re.compile(LIST_PART_PATTERN)
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 _RESERVED = frozenset({"bindings", "run", "rework"})
 _DEFAULT_NAMES = {
-    "agent": "agent",
+    "agent": "agent_step",
     "call": "action",
-    "human": "person",
+    "human": "person_step",
     "workflow": "nested_workflow",
     "by": "dedupe",
     "switch": "decision",
@@ -34,6 +42,8 @@ _DEFAULT_NAMES = {
     "do": "steps",
 }
 _STRUCTURE_KEYS = frozenset({"do", "fork"})
+_KIND_KEYS = (*STEP_KIND_KEYS, *CONTROL_KEYS)
+_KIND_KEY_REQUIRED = "a step keeps the key that says what it does; pick a value instead of clearing it"
 
 
 def new_body(kind: str) -> dict[str, Any]:
@@ -396,6 +406,19 @@ def _assign(target: dict[str, Any], path: list[str], value: Any) -> None:
         del parent[key]
 
 
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _keeps_kind(body: dict[str, Any], path: list[str], value: Any) -> bool:
+    kinds = [key for key in _KIND_KEYS if key in body]
+    if path[0] not in kinds:
+        return True
+    probe = {path[0]: copy.deepcopy(body[path[0]])}
+    _assign(probe, path, copy.deepcopy(value))
+    return not _blank(probe.get(path[0])) or any(key != path[0] and not _blank(body[key]) for key in kinds)
+
+
 def _op_set(definition: dict[str, Any], op: dict[str, Any]) -> None:
     path = _field_path(op)
     step = _optional_name(op, "step")
@@ -410,6 +433,8 @@ def _op_set(definition: dict[str, Any], op: dict[str, Any]) -> None:
     body = _step_body(definition, step)
     if _structural(path):
         raise _Skip("the steps of a step are changed with insert, move and delete")
+    if not _keeps_kind(body, path, value):
+        raise _Skip(_KIND_KEY_REQUIRED)
     _assign(body, path, copy.deepcopy(value))
 
 
@@ -448,7 +473,7 @@ def _op_insert(definition: dict[str, Any], op: dict[str, Any]) -> str:
     if name is not None and name in taken:
         raise _Skip(f"the name {name} is taken")
     if name is None:
-        name = _unique(_slug(text) or _DEFAULT_NAMES[kind], taken)
+        name = _unique(_slug(text) or _DEFAULT_NAMES[kind], taken | set(BINDING_KINDS))
     body = new_body(kind)
     if text:
         body = {"title": text, **body}

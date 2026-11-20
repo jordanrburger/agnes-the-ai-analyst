@@ -11,8 +11,10 @@
   change is checked by the same validator as saving, problems show on the
   card and at the field, and someone else's save in between replays the
   changes on the newer version. Readers and older versions get the same
-  panels read-only, with the reason. See *Editing in the diagram* in
-  `docs/workflows.md`.
+  panels read-only, with the reason. Adding a binding from a field fills
+  that field in the same change, so one Undo takes both back, and a new step
+  or binding never gets a name the other already uses. See *Editing in the
+  diagram* in `docs/workflows.md`.
 - **The workflow designer is a bubble that changes your unsaved copy.**
   **Ask the designer** at the bottom right of the Diagram tab opens the
   designer chat in a small window you can minimize or close. Its changes go
@@ -41,6 +43,12 @@
   issues".
 
 ### Fixed
+- **A start that has the wrong shape is named in plain words.** Choosing "On
+  a schedule" with no schedule yet, or a webhook, Jira event or start form
+  written wrongly, used to show the validator's raw text such as
+  `{'schedule': ''} is not valid under any of the given schemas`; it now says
+  what to write, at the schedule field when that is what is missing, in the
+  diagram and when a version is saved.
 - **Tabs on a page open only when you pick one.** A tab switches on a click,
   Enter or Space, no longer when focus lands on it. Cancelling "Leave with
   unsaved changes?" gave focus back to the refused tab, which brought the

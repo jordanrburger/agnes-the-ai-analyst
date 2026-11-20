@@ -44,6 +44,7 @@ export interface WorkflowEditor {
   titles: ReadonlyMap<string, string>
   lastGroup: object | null
   apply: (op: EditOp) => void
+  applyTogether: (run: () => void) => void
   applyGroup: (ops: readonly EditOp[], key: object, replaces?: object | null) => void
   undo: () => void
   redo: () => void
@@ -152,6 +153,7 @@ export function useWorkflowEditor({
   scopeRef.current = scopeFor
   const titlesRef = useRef(new Map<string, string>())
   const waiting = useRef(false)
+  const together = useRef<object | null>(null)
   const seenScope = useRef(scopeKey)
   const dirty = core.ops.length > 0 || core.start.edited === true
   const on = enabled || dirty
@@ -208,7 +210,23 @@ export function useWorkflowEditor({
   }, [client, id, core.edits, on])
 
   const apply = useCallback((op: EditOp) => {
+    const group = together.current
     setCore((c) => {
+      if (group) {
+        const unit = c.units[c.units.length - 1]
+        const joins = unit !== undefined && unit.key === group
+        return {
+          ...c,
+          ops: [...c.ops, op],
+          units: joins
+            ? [...c.units.slice(0, -1), { size: unit.size + 1, key: group }]
+            : [...c.units, { size: 1, key: group }],
+          redo: [],
+          edits: c.edits + 1,
+          now: false,
+          merge: false,
+        }
+      }
       const last = c.ops[c.ops.length - 1]
       const merged = c.merge && mergeable(last, op)
       return {
@@ -221,6 +239,15 @@ export function useWorkflowEditor({
         merge: true,
       }
     })
+  }, [])
+  const applyTogether = useCallback((run: () => void) => {
+    const outer = together.current
+    together.current = outer ?? {}
+    try {
+      run()
+    } finally {
+      together.current = outer
+    }
   }, [])
   const applyGroup = useCallback(
     (ops: readonly EditOp[], key: object, replaces: object | null = null) => {
@@ -363,6 +390,7 @@ export function useWorkflowEditor({
     titles: titlesRef.current,
     lastGroup: core.units[core.units.length - 1]?.key ?? null,
     apply,
+    applyTogether,
     applyGroup,
     undo,
     redo,

@@ -27,9 +27,10 @@ import type { PickerSearchPage } from '../../../patterns/ResourcePicker'
 import { workflowsApi } from '../api'
 import { clip, humanize, isObj, str, type Obj } from '../present'
 import type { Definition, EditOp } from '../types'
-import { applyWithUndo, type ApplyView } from './structure'
+import { applyWithUndo, namesInUse, type ApplyView } from './structure'
 import { stepsOf, stepTitles, titleOf } from './ops'
 import type { PlacedIssue } from './problems'
+import type { WorkflowEditor } from './useWorkflowEditor'
 
 export interface BindingTools {
   kinds: readonly string[]
@@ -309,7 +310,9 @@ function BindingSelect({
             disabled: !!option.unavailable,
           }))}
           value={value}
-          onValueChange={onChange}
+          onValueChange={(next) => {
+            if (next !== '') onChange(next)
+          }}
           onBlur={field.handleBlur}
         />
       )}
@@ -538,6 +541,7 @@ function BindingDialog({
   isOwner,
   request,
   apply,
+  together,
   onClose,
 }: {
   api: ApiClient
@@ -545,6 +549,7 @@ function BindingDialog({
   isOwner: boolean
   request: BindingRequest
   apply: (op: EditOp) => void
+  together: (run: () => void) => void
   onClose: () => void
 }) {
   const forms = useFormSections()
@@ -554,8 +559,9 @@ function BindingDialog({
   const kinds = current ? [current.kind] : request.kinds
   const first = kinds[0] ?? ''
   const taken = new Set(entries.map((entry) => entry.name))
+  const used = namesInUse(definition)
   const [start] = useState<FormValues>(() => ({
-    name: current?.name ?? suggestName(first, taken),
+    name: current?.name ?? suggestName(first, used),
     kind: first,
     ...(current ? { [valueName(current.kind)]: current.value } : {}),
   }))
@@ -574,16 +580,24 @@ function BindingDialog({
   const uses = current
     ? usedByText(current.name, bindingUses(definition), stepTitles(definition))
     : null
+  const clash =
+    current || !NAME.test(name)
+      ? null
+      : taken.has(name)
+        ? `Another binding is already named ${name}.`
+        : stepsOf(definition).has(name)
+          ? `A step is already named ${name}.`
+          : used.has(name)
+            ? `${name} already means something else in this workflow.`
+            : null
   const blocked = !NAME.test(name)
     ? NAME_MESSAGE
-    : !current && taken.has(name)
-      ? `Another binding is already named ${name}.`
-      : value === ''
+    : (clash ??
+      (value === ''
         ? `Choose the ${bindingKindLabel(kind).toLowerCase()} first.`
         : current && value === current.value
           ? 'Choose a different value first.'
-          : null
-  const nameTaken = !current && NAME.test(name) && taken.has(name)
+          : null))
   const visibleFor = (each: string) =>
     kinds.length > 1 ? (shown: FormValues) => (str(shown.kind) || first) === each : undefined
   const fields: FormField[] = []
@@ -595,7 +609,7 @@ function BindingDialog({
       required: true,
       maxLength: 32,
       pattern: { regex: NAME_PATTERN, message: NAME_MESSAGE },
-      problems: nameTaken ? [`Another binding is already named ${name}.`] : undefined,
+      problems: clash ? [clash] : undefined,
       help: (shown) => `Steps refer to it as $bindings.${str(shown.name).trim() || 'name'}.`,
     })
   fields.push(
@@ -621,8 +635,10 @@ function BindingDialog({
   const save = () => {
     if (blocked) return
     const owner = current && 'owner' in current.entry ? { owner: current.entry.owner } : {}
-    apply({ op: 'set_binding', name, value: { [kind]: value, ...owner } })
-    request.done?.(`$bindings.${name}`)
+    together(() => {
+      apply({ op: 'set_binding', name, value: { [kind]: value, ...owner } })
+      request.done?.(`$bindings.${name}`)
+    })
     onClose()
   }
   return (
@@ -668,14 +684,14 @@ export function useBindingEditor({
 }: {
   api: ApiClient
   definition: Definition | undefined
-  editor: ApplyView
+  editor: ApplyView & Pick<WorkflowEditor, 'applyTogether'>
   isOwner: boolean
   schema: unknown
 }): { tools: BindingTools; dialog: ReactNode } {
   const latest = useRef(editor)
   latest.current = editor
   const current = useCallback(() => latest.current, [])
-  const apply = editor.apply
+  const { apply, applyTogether } = editor
   const [request, setRequest] = useState<BindingRequest | null>(null)
   const kinds = useMemo(() => bindingKinds(schema), [schema])
   const open = useCallback(
@@ -707,6 +723,7 @@ export function useBindingEditor({
         isOwner={isOwner}
         request={request}
         apply={apply}
+        together={applyTogether}
         onClose={() => setRequest(null)}
       />
     ) : null

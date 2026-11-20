@@ -39,6 +39,7 @@ from src.workflows.dsl import (
     RUN_VARIABLES,
     STEP_KIND_KEYS,
     STEP_TITLE_MAX,
+    TRIGGER_KINDS,
     workflow_json_schema,
 )
 from src.workflows.expressions import (
@@ -1788,8 +1789,35 @@ def _schema_issues(definition: Any) -> list[Issue]:
         elif error.validator == "minLength" and error.instance == "":
             key = error.absolute_path[-1] if error.absolute_path else None
             message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
+        elif error.validator in ("oneOf", "anyOf") and list(error.absolute_path) == ["trigger"]:
+            where, message = _trigger_issue(error.instance)
+            parts = [where]
         issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
+
+
+_TRIGGER_WAYS = "by hand, on a schedule, from a webhook, on a Jira event or from a start form"
+
+_TRIGGER_SHAPE = {
+    "manual": "A manual start is written as manual: true",
+    "webhook": "A webhook start is written as webhook: true",
+    "event": "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+    "form": "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+}
+
+
+def _trigger_issue(trigger: Any) -> tuple[str, str]:
+    if not isinstance(trigger, dict) or not trigger or any(key not in TRIGGER_KINDS for key in trigger):
+        return "trigger", f"Choose how a run starts: {_TRIGGER_WAYS}"
+    if len(trigger) > 1:
+        names = [str(key) for key in trigger]
+        return "trigger", f"A run starts one way: keep one of {', '.join(names[:-1])} and {names[-1]}"
+    ((kind, value),) = trigger.items()
+    if kind == "schedule":
+        if isinstance(value, str) and value.strip():
+            return "trigger.schedule", "Write when it runs in at most 100 characters, for example every 3h"
+        return "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"
+    return f"trigger.{kind}", _TRIGGER_SHAPE[kind]
 
 
 _EMPTY_FIELD = {

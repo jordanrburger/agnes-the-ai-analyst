@@ -365,13 +365,18 @@ export function shapeKey(body: Obj | undefined): string {
   return ''
 }
 
-export function freshBranchName(definition: Definition | null | undefined, from: number): string {
+export function namesInUse(definition: Definition | null | undefined): Set<string> {
   const steps = stepsOf(definition)
   const taken = new Set<string>(['bindings', 'run', 'rework', ...steps.keys()])
   if (isObj(definition?.bindings))
     for (const key of Object.keys(definition.bindings)) taken.add(key)
   for (const body of steps.values())
     if (isObj(body.for)) taken.add(typeof body.for.as === 'string' ? body.for.as : 'item')
+  return taken
+}
+
+export function freshBranchName(definition: Definition | null | undefined, from: number): string {
+  const taken = namesInUse(definition)
   for (let number = Math.max(1, from); ; number++) {
     const name = `branch_${number}`
     if (!taken.has(name)) return name

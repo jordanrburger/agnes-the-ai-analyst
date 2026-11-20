@@ -127,7 +127,7 @@ function withCurrent(options: SelectOption[], current: string): SelectOption[] {
 function noBindingsHelp(help: string, options: SelectOption[], creatable = false): string {
   if (options.length > 0) return help
   return creatable
-    ? `${help} This workflow has no binding of a kind this field takes yet; add one with New binding.`
+    ? `${help} This workflow has no binding of a kind this field takes yet; use Add a binding… to add one.`
     : `${help} This workflow has no binding of a kind this field takes yet.`
 }
 

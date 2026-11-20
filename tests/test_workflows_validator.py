@@ -1207,3 +1207,48 @@ def test_an_empty_required_field_is_named_in_plain_words():
         "do[0].ask.human": "Pick the person who answers this step",
         "do[0].ask.task": "Say what this step does",
     }
+
+
+@pytest.mark.parametrize(
+    ("trigger", "path", "message"),
+    [
+        ({"schedule": ""}, "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"),
+        (
+            {"schedule": "every 3h " + "x" * 100},
+            "trigger.schedule",
+            "Write when it runs in at most 100 characters, for example every 3h",
+        ),
+        ({"webhook": False}, "trigger.webhook", "A webhook start is written as webhook: true"),
+        ({"manual": 1}, "trigger.manual", "A manual start is written as manual: true"),
+        (
+            {"event": {"jira": "issue_created"}},
+            "trigger.event",
+            "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+        ),
+        (
+            {"form": {"fields": {}}},
+            "trigger.form",
+            "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+        ),
+        (
+            {},
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            "weekly",
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            {"schedule": "every 3h", "webhook": True},
+            "trigger",
+            "A run starts one way: keep one of schedule and webhook",
+        ),
+    ],
+)
+def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, message):
+    raw = _base()
+    raw["trigger"] = trigger
+    messages = {issue.path: issue.message for issue in validate_definition(raw).errors}
+    assert messages == {path: message}

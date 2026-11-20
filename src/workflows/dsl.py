@@ -72,6 +72,7 @@ RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input"
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
+TRIGGER_KINDS = ("manual", "schedule", "webhook", "event", "form")
 
 _STEP_BODY_KEYS = (
     "title",
@@ -248,7 +249,7 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event", "form"]},
+                        "propertyNames": {"enum": list(TRIGGER_KINDS)},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),

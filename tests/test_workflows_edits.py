@@ -106,6 +106,22 @@ def test_insert_names_a_step_from_its_title_and_starts_it_empty():
     assert _applied(results) == [True] * 3 and validate_definition(filled).valid
 
 
+def test_a_picked_step_name_leaves_the_names_a_binding_takes_first_free():
+    ops = [
+        {"op": "insert", "slot": _root(None), "kind": "human"},
+        {"op": "insert", "slot": _root(None), "kind": "agent"},
+        {"op": "insert", "slot": _root(None), "kind": "agent", "title": "Person"},
+        {"op": "insert", "slot": _root(None), "kind": "human", "name": "email"},
+        {"op": "set_binding", "name": "person", "value": {"person": "ada@example.com"}},
+        {"op": "set", "step": "person_step", "field": "human", "value": "$bindings.person"},
+        {"op": "set", "step": "person_step", "field": "task", "value": "Check it"},
+    ]
+    edited, results = apply_edits(_base(), ops)
+    assert [r.get("name") for r in results[:4]] == ["person_step", "agent_step", "person_2", "email"]
+    codes = {(i.path, i.code) for i in validate_definition(edited).errors}
+    assert not any(code == "reserved_step_name" for _, code in codes) and not any("person_step" in p for p, _ in codes)
+
+
 def test_move_delete_and_the_default_list_of_a_decision():
     ops = [
         {"op": "insert", "slot": {"list": {"owner": "route", "part": "default"}, "after": None}, "kind": "human"},
@@ -120,9 +136,9 @@ def test_move_delete_and_the_default_list_of_a_decision():
     assert results[3]["reason"] == "a step cannot be placed after itself"
     assert results[4]["reason"] == "the step ghost is not in that list"
     route = edited["do"][2]["route"]["switch"]
-    assert _names(route[0]["do"]) == ["dedupe", "notify"] and _names(route[1]["default"]) == ["person"]
+    assert _names(route[0]["do"]) == ["dedupe", "notify"] and _names(route[1]["default"]) == ["person_step"]
 
-    back, results = apply_edits(edited, [{"op": "delete", "step": "person"}])
+    back, results = apply_edits(edited, [{"op": "delete", "step": "person_step"}])
     assert _applied(results) == [True] and back["do"][2]["route"]["switch"][1] == {"default": "end"}
     emptied, results = apply_edits(edited, [{"op": "delete", "step": "route"}])
     assert _applied(results) == [True] and _names(emptied["do"]) == ["read", "assess"]
@@ -173,6 +189,27 @@ def test_set_refuses_structure_and_clears_keys():
     assert edited["do"][3]["route"]["switch"][0]["when"] == "true"
 
 
+def test_set_never_clears_the_key_that_says_what_a_step_does():
+    kept = "a step keeps the key that says what it does; pick a value instead of clearing it"
+    base = _base()
+    base["do"].append({"each": {"for": {"in": "$assess.output.quotes"}}})
+    ops = [
+        {"op": "insert", "slot": _root("assess"), "kind": "human", "name": "person"},
+        {"op": "set", "step": "person", "field": "human", "value": None},
+        {"op": "set", "step": "person", "field": "human", "value": "  "},
+        {"op": "set", "step": "assess", "field": "agent", "value": None},
+        {"op": "set", "step": "each", "field": "for.in", "value": None},
+        {"op": "set", "step": "person", "field": "human", "value": "$bindings.lead"},
+        {"op": "set", "step": "assess", "field": "sandbox", "value": None},
+    ]
+    edited, results = apply_edits(base, ops)
+    assert _applied(results) == [True, False, False, False, False, True, True]
+    assert {r["reason"] for r in results[1:5]} == {kept}
+    assert edited["do"][2]["person"] == {"human": "$bindings.lead", "task": ""}
+    assert edited["do"][1]["assess"]["agent"] == "$bindings.reviewer" and "sandbox" not in edited["do"][1]["assess"]
+    assert edited["do"][-1]["each"] == {"for": {"in": "$assess.output.quotes"}}
+
+
 def test_a_replay_on_a_changed_head_reports_what_no_longer_applies():
     ops = [
         {"op": "set", "step": "notify", "field": "title", "value": "Notify support"},
@@ -208,13 +245,13 @@ def test_scope_lists_bindings_run_variables_and_the_steps_before():
         "project": "linear_project",
     }
     assert [r["name"] for r in notify["run"]] == ["previous_success", "id", "trigger_kind", "started_at", "input"]
-    assert [s["name"] for s in notify["steps"]] == ["read", "assess", "dedupe", "each", "agent"]
+    assert [s["name"] for s in notify["steps"]] == ["read", "assess", "dedupe", "each", "agent_step"]
     assert notify["steps"][1]["fields"] == ["problem", "severity", "quotes", "comment_ids"]
     assert notify["loop"] == [] and notify["rework"] is False
-    scopes = scopes_at(edited, ["read", "agent", "ghost"])
+    scopes = scopes_at(edited, ["read", "agent_step", "ghost"])
     assert scopes["read"]["steps"] == [] and scopes["ghost"] is None
-    assert [s["name"] for s in scopes["agent"]["steps"]] == ["read", "assess", "dedupe"]
-    assert scopes["agent"]["loop"] == [{"name": "item", "fields": []}]
+    assert [s["name"] for s in scopes["agent_step"]["steps"]] == ["read", "assess", "dedupe"]
+    assert scopes["agent_step"]["loop"] == [{"name": "item", "fields": []}]
 
 
 @pytest.mark.parametrize("value", [None, [], "text"])
