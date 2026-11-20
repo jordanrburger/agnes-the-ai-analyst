@@ -9804,7 +9804,7 @@ def register_foundation_tools(
     async def admin_directory_sync_status() -> dict:
         """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
+        Each provider lists ``configured``, then ``groups`` and ``people``, each with ``state`` (``ok``, ``partial``, ``missing_permission``, ``error``, ``off``, ``not_configured``), ``summary``, ``missing_permission``, ``where_to_grant``, ``without_it`` and ``provider_message``, then ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
         Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """

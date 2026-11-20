@@ -473,7 +473,7 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
   - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
-  - → `apiDirectorySync` Directory sync — Runs the directory read on the same staleness check [in-process]
+  - → `apiDirectorySync` Directory sync — Hands each refreshed person's profile to the one-person write [in-process]
 - Used by:
   - ← `apiAuthProviders` Sign-in providers — Applies identity-provider groups on the sign-in callback [in-process]
   - ← `apiPatResolver` Caller resolution — Schedules a group resync when stale [in-process]
@@ -483,15 +483,15 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
 
 *Component · Python*
 
-Behind the people switch and the directory.sync.enabled setting: the directory-sweep worker job (enqueued by the scheduler every five minutes; each provider is swept when its interval is up, with a delta query in Entra, a last-updated search in Okta and a full read in Google) lists every person through the clients and credentials the Group Sources already hold, pairs them by the provider's own id, then email, then alias, and keeps each provider's report in directory_sync_rows, merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync. A person the provider reports as having left is marked at once and dropped from the read model after a grace period; a person that cannot be paired with one person waits in directory_unmatched for an admin. A refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Nothing is read on a request. Postgres-only.
+Behind the people switch and the directory.sync.enabled setting: reads people from the identity provider whose Group Source the instance already uses, in two ways. Each group refresh hands the refreshed person to a one-person profile write (Okta from what it already reads, Entra from the same call, Google with one users.get), and the directory-sweep worker job (enqueued by the scheduler every five minutes; each provider is swept when its interval is up, with a delta query in Entra, a last-updated search in Okta and a full read in Google) lists everyone through the clients and credentials the Group Sources hold, so Google works keyless. People are paired by the provider's own id, then email, then alias, and each provider's report is kept in directory_sync_rows, merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync. A person the provider reports as having left is marked at once and dropped from the read model after a grace period; a person that cannot be paired with one person waits in directory_unmatched for an admin. A refused permission is recorded once per provider as the missing scope on the source and reported in plain words: what still works, the permission, where to grant it. Admin status and run under /api/admin/directory/sync. A request never waits for a read. Postgres-only.
 
 - Uses:
-  - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
-  - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
-  - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
+  - → `entra` Microsoft Entra ID — Users delta and the user with its manager [Microsoft Graph]
+  - → `oidcIdp` OIDC identity provider — Okta users and mirrored group members [HTTPS]
+  - → `googleWorkspace` Google Workspace — Directory users.list and users.get [HTTPS]
   - → `appState` App state — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
 - Used by:
-  - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
+  - ← `apiGroupSync` Identity-provider group sync — Hands each refreshed person's profile to the one-person write [in-process]
 
 ##### Caller resolution — `apiPatResolver`
 

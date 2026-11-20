@@ -1004,10 +1004,10 @@ flowchart LR
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
-  e_apiGroupSync -->|"Runs the directory read on the same staleness check [in-process]"| e_apiDirectorySync
-  e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
-  e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
-  e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
+  e_apiGroupSync -->|"Hands each refreshed person's profile to the one-person write [in-process]"| e_apiDirectorySync
+  e_apiDirectorySync -->|"Users delta and the user with its manager [Microsoft Graph]"| e_entra
+  e_apiDirectorySync -->|"Okta users and mirrored group members [HTTPS]"| e_oidcIdp
+  e_apiDirectorySync -->|"Directory users.list and users.get [HTTPS]"| e_googleWorkspace
   e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants

@@ -12,6 +12,7 @@ import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
 import { StackedName } from './StackedName'
 import { SCIM, type ScimSourceConfig } from './scimSources'
+import { neededPermissions } from './syncParts'
 import { settingsHref, type DirectorySyncProvider, type DirectorySyncStatus } from './syncModel'
 
 export interface SourceRow {
@@ -103,18 +104,19 @@ function syncRow(row: DirectorySyncProvider, held?: DirectorySource): PartialRow
     what: `name, manager, title and unit from ${row.label}, next to the groups it already reads`,
   }
   if (!row.configured) return { ...base, knows: '—', updated: null, connect: href }
+  const needed = neededPermissions(row)
   const problem =
-    row.scope === 'missing'
+    needed.length > 0
       ? {
           tone: 'needs-you' as const,
-          reason: `Grant ${row.missing_scope ?? 'the read permission'}`,
+          reason: `Grant ${needed.join(' and ')}`,
           href,
           cta: 'Open settings',
         }
-      : row.last_error
+      : row.people.state === 'error'
         ? {
             tone: 'failed' as const,
-            reason: row.hint ?? 'The last read failed.',
+            reason: row.people.summary,
             href,
             cta: 'Open settings',
           }

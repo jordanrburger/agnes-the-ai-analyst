@@ -109,7 +109,8 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
                 "label": "Okta",
                 "source": "sync:okta",
                 "configured": True,
-                "missing_scope": None,
+                "groups": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
+                "people": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
                 "last_run_at": None,
                 "counts": {"people": 1},
             },
@@ -117,7 +118,8 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
                 "label": "Google Workspace",
                 "source": "sync:google",
                 "configured": False,
-                "missing_scope": None,
+                "groups": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
+                "people": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
                 "last_run_at": None,
                 "counts": {"people": 0},
             },
@@ -139,13 +141,85 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
     assert lines[3] == "-. Google Workspace sync (sync:google): Not connected"
 
 
+def _part(state, summary, missing_permission=None, where_to_grant=None, provider_message=None):
+    return {
+        "state": state,
+        "summary": summary,
+        "missing_permission": missing_permission,
+        "where_to_grant": where_to_grant,
+        "without_it": None,
+        "provider_message": provider_message,
+    }
+
+
+def _sync_row(source, groups, people):
+    return {
+        "provider": source,
+        "source": f"sync:{source}",
+        "label": "Okta",
+        "configured": True,
+        "groups": groups,
+        "people": people,
+        "last_run_at": None,
+        "last_sweep_at": None,
+        "interval_minutes": 60,
+        "last_error": None,
+        "last_error_message": None,
+        "counts": {
+            "people": 1,
+            "owned": 0,
+            "filled": 0,
+            "shadowed": 0,
+            "stale": 0,
+            "departures_pending": 0,
+            "unmatched": 0,
+        },
+    }
+
+
+def test_sync_status_prints_groups_and_people_and_how_to_grant(monkeypatch):
+    row = _sync_row(
+        "okta",
+        groups=_part("ok", "Syncing."),
+        people=_part(
+            "missing_permission",
+            "Okta refused the read. Groups and imports keep working.",
+            missing_permission="okta.users.read",
+            where_to_grant="Applications -> the Agnes app -> Okta API Scopes -> Grant",
+            provider_message="invalid_scope",
+        ),
+    )
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_sync.api_get", lambda path, **kw: Reply(200, {"providers": [row]})
+    )
+
+    out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
+
+    assert "okta.users.read" in out
+    assert "Applications -> the Agnes app -> Okta API Scopes -> Grant" in out
+    assert out.count("invalid_scope") == 1
+
+    row["groups"] = {**row["people"], "summary": "Okta refused the group read."}
+    out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
+    assert out.count("okta.users.read") == 1
+    assert out.count("Applications -> the Agnes app -> Okta API Scopes -> Grant") == 1
+    assert out.count("invalid_scope") == 1
+
+
 def test_sources_puts_the_main_source_first_and_providers_in_their_rank_with_held_fields(monkeypatch):
     def provider(name, label):
         return {
             "label": label,
             "source": f"sync:{name}",
             "configured": True,
-            "missing_scope": None,
+            "people": {
+                "state": "ok",
+                "summary": "Syncing.",
+                "missing_permission": None,
+                "where_to_grant": None,
+                "without_it": None,
+                "provider_message": None,
+            },
             "last_run_at": None,
             "counts": {"people": 1},
         }

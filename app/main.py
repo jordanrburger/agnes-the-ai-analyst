@@ -3309,6 +3309,12 @@ async def lifespan(app):
             await close_upstream_clients()
         except Exception:
             logger.exception("broker upstream client close failed during shutdown (non-fatal)")
+        try:
+            from app.auth.directory_sync.person import shutdown as stop_directory_profile_writes
+
+            stop_directory_profile_writes()
+        except Exception:
+            logger.exception("directory profile write queue shutdown failed (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
