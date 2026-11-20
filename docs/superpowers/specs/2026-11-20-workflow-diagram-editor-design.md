@@ -1,8 +1,9 @@
 # Editing a workflow in its diagram (W101) — design
 
 Status: proposed for review, 20 Nov 2026. Ticket: Linear TEAG-2297, epic TEAG-889
-(agentic workflows). Nothing here is built yet; the build is split into the slices
-at the end, one PR each.
+(agentic workflows). Nothing here is built yet. The build is split into eight
+workstreams, W101 A to H (listed at the end), and they are integrated into one
+delivery PR.
 
 ## Why this exists
 
@@ -29,7 +30,7 @@ graph, so the diagram can be the editor without a second model of the process.
 
 TEAG-2297 was blocked on two questions to Zdeněk. On 20 Nov he asked for all
 remaining work to start at once, so the design uses these answers. He confirms
-them at the end; a different answer changes the slices named after each item.
+them at the end; a different answer changes the workstreams named after each item.
 
 1. **Who edits in the diagram.** The people who own a process and are not
    developers: a workflow's owner and the people the owner made Editors of it (an
@@ -167,7 +168,7 @@ with **Edit as YAML** and **Ask the designer** beside them.
   dedupe step; `scope` and `source`.
 - Nested workflow steps beyond their title (which workflow, its digest).
 - Connected tool steps (`tool.read`, `tool.write`) beyond their title: choosing a
-  connection's tool needs the tool listing, a later slice.
+  connection's tool needs the tool listing, which is later work, not part of W101.
 - The trigger's `form` fields and the Jira `event`; arming a webhook stays in
   Settings.
 - The `consents` block.
@@ -433,11 +434,12 @@ Rule 8 (coupled surfaces): the preview route gets `agnes workflow edit-preview
 <id> --ops FILE` and the MCP tool `workflow_edit_preview`, both saving nothing,
 plus `docs/api-reference.md`, the endpoint smoke test and the OpenAPI snapshot.
 The `editor` block rides on the existing `dsl` route, CLI command and MCP tool.
-Each slice that changes what users see updates `app/user_docs/workflows.md` and
-`app/user_docs/workflow-web.md`, `docs/workflows.md` ("The web pages", "The
-language"), and adds its own `changelog.d/` fragment. Step titles add to the
+The delivery PR updates `app/user_docs/workflows.md`,
+`app/user_docs/workflow-web.md` and `app/user_docs/workflow-designer.md`, and
+`docs/workflows.md` ("The web pages", "The language", "Designer mode"). It adds
+one `changelog.d/` fragment for the whole editor. Step titles add to the
 language table in `docs/workflows.md`. No new glossary term is planned; if the
-edit mode gets a name of its own in the interface, its slice adds it to
+edit mode gets a name of its own in the interface, the same PR adds it to
 `GLOSSARY.md`.
 
 No migration: versions, activation and the save route are unchanged.
@@ -447,18 +449,26 @@ No migration: versions, activation and the save route are unchanged.
 - **Readiness only after saving.** Budget fit (`budget_redo_unfundable`, a step's
   bound against `budget.usd`), bindings that resolve, agents that are ready and
   consents are readiness checks, not validator checks, so the editor shows them
-  only once the version is saved. A later slice could run the local readiness
+  only once the version is saved. Later work could run the local readiness
   checks on an unsaved definition; it is not part of W101.
 - **No live collaboration.** Two people editing at once each replay on the
   other's save; there is no shared cursor.
 - **Phones** get no edit mode in v1.
 
-## Slices
+## Workstreams and delivery
 
-Each slice is one PR, in this order. A, D can start at once; B and C after A; E
-needs B, C and D; F, G and H need E and can run side by side.
+W101 is one task, so it ships in one PR (`CONTRIBUTING.md` → *Dev workflow*).
+A to H are workstreams. Each one is built on its own branch or worktree and
+integrated on the task branch in this order: A and D can start at once; B and C
+follow A; E needs B, C and D; F, G and H need E and can run side by side.
 
-| Slice | What | Needs | Done when |
+"Needs" is a dependency in the code, not a deployment. Every workstream is
+verified on a local instance through `verify-agnes-app`, so none of them waits
+for an earlier one to be deployed, and the delivery is not split. The delivery
+PR becomes ready for review once all eight are integrated and every "Done when"
+below passes on the integrated candidate.
+
+| Workstream | What | Needs | Done when |
 |---|---|---|---|
 | **W101 A** step titles | `title` on every step in the language (schema, validator, normalized form); the diagram, the plain-language list and the run pages show it; `changes.py` counts a title change as a change of that step; docs | – | A definition with titles validates, draws with them and keeps the old digest when it has none |
 | **W101 B** edit operations and preview | `src/workflows/edits.py` (the operations above), `POST /api/workflows/{id}/edits/preview` with result, issues, YAML, step changes, per-operation results and scope; CLI and MCP; API reference, smoke, OpenAPI; limits for untrusted input | A | The operations reproduce the four everyday changes and a replay on a newer head reports conflicts; tests cover each operation and the route |
@@ -469,13 +479,16 @@ needs B, C and D; F, G and H need E and can run side by side.
 | **W101 G** references and bindings | "Insert a value" in text fields from the preview's scope; the bindings section (add, change, remove, used by); output and answer fields as rows | E | A task that uses an earlier step's output is written without typing a `$` reference; a binding is added and used in one save |
 | **W101 H** YAML and the designer chat | Show as YAML with the comparison; Edit as YAML and Edit in the diagram; the editor in designer mode's diagram pane with replay on the chat's saves; Ask the designer | E | A change made in the diagram, then in the chat, then in YAML ends in versions that each show the other changes, and no unsaved change is lost |
 
-Linear issues, all in the "Agentic workflows" project and related to TEAG-2297:
-A TEAG-2328, B TEAG-2330, C TEAG-2331, D TEAG-2329, E TEAG-2332, F TEAG-2333,
-G TEAG-2334, H TEAG-2335.
+There is one Linear issue per workstream, all in the "Agentic workflows" project
+and related to TEAG-2297: A TEAG-2328, B TEAG-2330, C TEAG-2331, D TEAG-2329,
+E TEAG-2332, F TEAG-2333, G TEAG-2334, H TEAG-2335. The delivery PR names all
+eight.
 
-Every slice ships under `agent_workflows` without a switch of its own, runs the
-tests of the files it touches, and is checked by running it (the web slices on a
-local instance through `verify-agnes-app`).
+The delivery PR ships under `agent_workflows` with no switch of its own. It runs
+the tests of the files it touches and is checked by running every "Done when"
+scenario on the integrated candidate. The approval that the `FlowDiagram`
+extension (W101 D) needs from the frontend owner (`scripts/dev/ui_review_gate.py`)
+is given in the same PR.
 
 ## For the owner to confirm
 
