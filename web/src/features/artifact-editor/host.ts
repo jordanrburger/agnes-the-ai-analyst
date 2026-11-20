@@ -12,6 +12,7 @@ export interface EditorHost {
   onAgnes?: (prompt: string | null, passage: AgnesPassage | null) => void
   onComments?: () => void
   onLeave?: (reason: 'discarded' | 'fallback') => void
+  onPublished?: () => void
 }
 
 export interface EditorHandle {

@@ -1760,6 +1760,10 @@ export function useArtifactViewer(
               onHandle: setHandle,
               onAgnes: askAgnes,
               onComments: () => setPanel('comments'),
+              onPublished: () => {
+                setPicked(null)
+                void refresh().then(() => setShownHead(null))
+              },
               onLeave: (reason) => {
                 const left = embedTarget.id
                 setLeftEmbed(left)

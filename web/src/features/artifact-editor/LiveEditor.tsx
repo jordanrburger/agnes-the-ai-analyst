@@ -2343,6 +2343,7 @@ export function LiveEditor({
             void queryClient.invalidateQueries({
               queryKey: workingCopyKey(result.artifact_id),
             })
+            if (embedded) hostRef.current?.onPublished?.()
           }}
           onKeepEditing={() => {
             setDialog(null)
