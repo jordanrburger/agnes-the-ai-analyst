@@ -1067,7 +1067,7 @@ split per instance:
 | Label | Value |
 |---|---|
 | `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set (set to an empty value it removes the label), else a valid `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
-| `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
+| `agnes_workload` | the call's workload (`chat`, `extraction`, `ocr`, ...): from the chat broker the workload of the completion it forwards, else `chat`; from every other caller the workload of the bound `LlmCallContext`, left out when none is bound |
 | `agnes_hostname` | the host of `server.public_url` unless it is a loopback host; left out otherwise |
 | `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
 | `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
@@ -1077,8 +1077,8 @@ split per instance:
 workload: the chat broker passes the workload of the completion it forwards (`chat` when it has no
 context of its own), and every other caller, server-side Claude clients and Gemini through the
 Vertex SDK, takes it from the bound `LlmCallContext`. A call made with neither goes out without
-`agnes_workload`, and in a Vertex project that several instances share that is spend nobody can
-attribute to a part of the application. The name is one from `WORKLOADS` in
+`agnes_workload`: its spend still belongs to its instance through `agnes_instance`, but nobody can
+say which part of the application it paid for. The name is one from `WORKLOADS` in
 `src/observability/llm_context.py`; a new kind of work adds its name there and to the list under
 *LLM call ledger* in the same change. One path carries no labels at all yet: completions the broker
 sends to Vertex over the OpenAI-compatible wire (`app/api/broker_openai.py`).
@@ -2051,7 +2051,7 @@ content:
 | workload | the prompt is | the completion is |
 |---|---|---|
 | `chat` / `agent_api` | the customer's conversation and data | the customer's conversation |
-| `extraction`, `ocr`, `vision`, `anonymization` (facts, OCR, vision, NER) | the customer's document | a derived artifact (facts, proposals) |
+| `extraction` (facts, OCR, vision, NER) | the customer's document | a derived artifact (facts, proposals) |
 | `builder` | an admin-authored draft plus candidate ids | a config patch |
 | `corporate_memory` / `knowledge` / `semantic_layer` | employee notes, catalog text | derived notes |
 
