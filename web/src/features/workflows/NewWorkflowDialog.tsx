@@ -219,7 +219,11 @@ export function NewWorkflowDialog({
           ) : rows.length > 0 ? (
             <>
               <p>Or start from an example</p>
-              <div role="group" aria-label="Examples">
+              <div
+                role="group"
+                aria-label="Examples"
+                className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
+              >
                 {exampleChips(rows, chosen).map((t) => (
                   <TagChip
                     key={t.id}
