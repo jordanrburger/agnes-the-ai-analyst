@@ -928,13 +928,14 @@ def preview_tags(artifact: dict, *, og_url: str | None = None) -> list[tuple[str
     base = f"{origin}/p/{artifact['share_id']}"
     image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
     summary = " ".join(str(row.get("head_summary") or "").split())[: covers.CARD_SUMMARY_CHARS]
+    width, height = covers.cover_size(row)
     return [
         ("og:title", str(artifact.get("title") or "")),
         ("og:description", summary),
         ("og:url", og_url or base),
         ("og:image", image),
-        ("og:image:width", str(covers.COVER_WIDTH)),
-        ("og:image:height", str(covers.COVER_HEIGHT)),
+        ("og:image:width", str(width)),
+        ("og:image:height", str(height)),
         ("og:image:type", covers.content_type_for_key(f"x.{ext}")),
         ("og:type", "article"),
         ("og:site_name", get_instance_name()),

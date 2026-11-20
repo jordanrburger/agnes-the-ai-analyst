@@ -47,7 +47,7 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { canPreview, coverImageUrl } from './ArtifactPreview'
+import { canPreview, coverImageUrl, isScreenshot } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
@@ -88,7 +88,6 @@ export interface RowContext {
   searchMode?: boolean
   pageLinks?: boolean
   thumbFor?: (id: string) => string | null
-  memberThumb?: (id: string) => string | null
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -1371,7 +1370,6 @@ function SpaceCard({
 }) {
   const items = row.space_preview_items
   const titles = items ? items.map((item) => item.title) : (row.space_preview ?? [])
-  const pictures = items?.map((item) => ctx.memberThumb?.(item.id) ?? null)
   return (
     <div
       {...press}
@@ -1383,8 +1381,7 @@ function SpaceCard({
       <SpaceFolderCard
         seed={row.id}
         titles={titles}
-        pictures={pictures}
-        cover={ctx.thumbFor?.(row.id) ?? coverImageUrl(row)}
+        cover={isScreenshot(row) ? null : (ctx.thumbFor?.(row.id) ?? coverImageUrl(row))}
         badges={seen(ctx, 'marks') ? <CardBadges row={row} ctx={ctx} /> : null}
         select={<SelectCell row={row} ctx={ctx} />}
         actions={<WatchButton row={row} ctx={ctx} />}

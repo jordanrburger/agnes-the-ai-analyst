@@ -21,6 +21,8 @@ from src.artifacts.errors import ArtifactError
 
 COVER_WIDTH = 1200
 COVER_HEIGHT = 630
+SCREENSHOT_WIDTH = 1200
+SCREENSHOT_HEIGHT = 900
 THUMBNAIL_WIDTH = 480
 MAX_DECODED_BYTES = 2 * 1024 * 1024
 MAX_BASE64_CHARS = -(-MAX_DECODED_BYTES // 3) * 4
@@ -413,8 +415,24 @@ def normalize_screenshot(png: bytes) -> NormalizedCover:
     image = _open_checked(png)
     source_size = image.size
     rgb = _load_first_frame(image).convert("RGB")
-    data = _encode_jpeg(_fit(rgb, _edge_color(rgb)))
+    data = _encode_jpeg(_fit_width(rgb, _edge_color(rgb)))
     return NormalizedCover(data=data, ext="jpg", sha256=hashlib.sha256(data).hexdigest(), source_size=source_size)
+
+
+def _fit_width(image: Image.Image, background: Any) -> Image.Image:
+    width, height = image.size
+    scaled = image.resize(
+        (SCREENSHOT_WIDTH, max(1, round(height * SCREENSHOT_WIDTH / width))), Image.Resampling.LANCZOS
+    )
+    canvas = Image.new(image.mode, (SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT), background)
+    canvas.paste(scaled.crop((0, 0, SCREENSHOT_WIDTH, min(scaled.height, SCREENSHOT_HEIGHT))), (0, 0))
+    return canvas
+
+
+def cover_size(row: Mapping[str, Any]) -> tuple[int, int]:
+    if cover_source_of(row) == "rendered":
+        return SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT
+    return COVER_WIDTH, COVER_HEIGHT
 
 
 def is_blank(png: bytes, *, spread: int = 6) -> bool:

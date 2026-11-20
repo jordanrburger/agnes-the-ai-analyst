@@ -28,21 +28,6 @@ export const ThreeDocuments: Story = {
   },
 }
 
-const picture = (hue: number) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="hsl(${hue} 60% 70%)"/></svg>`,
-  )}`
-
-export const MemberPictures: Story = {
-  args: {
-    covers: [
-      { id: 'a', title: 'Travel rules', picture: picture(210) },
-      { id: 'b', title: 'Expense policy' },
-      { id: 'c', title: 'Team policies', picture: picture(30) },
-    ],
-  },
-}
-
 export const OneDocument: Story = {
   args: { covers: [{ id: 'a', title: 'Travel rules' }] },
 }

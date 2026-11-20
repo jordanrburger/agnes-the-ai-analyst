@@ -1092,7 +1092,7 @@ def space_index_page(
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
-.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; object-position: top center; }
 .pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }

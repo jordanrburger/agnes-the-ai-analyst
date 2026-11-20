@@ -5,7 +5,6 @@ import './SpaceFolderCard.css'
 export interface SpaceFolderCardProps {
   seed: string
   titles: string[]
-  pictures?: (string | null | undefined)[]
   cover?: string | null
   badges?: ReactNode
   select?: ReactNode
@@ -13,7 +12,7 @@ export interface SpaceFolderCardProps {
   pocket?: (sheets: ReactNode) => ReactNode
 }
 
-type Sheet = { key: string; title?: string; cover?: string; picture?: string }
+type Sheet = { key: string; title?: string; cover?: string }
 
 function coverSrcSet(url: string | undefined): string | undefined {
   return !url || url.startsWith('data:') ? undefined : `${url}&w=480 480w, ${url} 1200w`
@@ -26,7 +25,6 @@ function coverSizes(url: string | undefined): string | undefined {
 export function SpaceFolderCard({
   seed,
   titles,
-  pictures,
   cover,
   badges,
   select,
@@ -35,11 +33,7 @@ export function SpaceFolderCard({
 }: SpaceFolderCardProps) {
   const sheets: Sheet[] = [
     ...(cover ? [{ key: 'cover', cover }] : []),
-    ...titles.map((title, index) => ({
-      key: `${seed}-${index}`,
-      title,
-      picture: pictures?.[index] ?? undefined,
-    })),
+    ...titles.map((title, index) => ({ key: `${seed}-${index}`, title })),
   ].slice(0, 3)
   const drawn = (
     <span className="space-folder-card__sheets" data-count={sheets.length}>
@@ -51,13 +45,13 @@ export function SpaceFolderCard({
             key={sheet.key}
             className="space-folder-card__sheet page-sheet"
             data-slot={index}
-            data-cover={sheet.cover || sheet.picture ? '' : undefined}
+            data-cover={sheet.cover ? '' : undefined}
           >
-            {sheet.picture || sheet.cover ? (
+            {sheet.cover ? (
               <img
-                src={sheet.picture || sheet.cover}
-                srcSet={coverSrcSet(sheet.picture || sheet.cover)}
-                sizes={coverSizes(sheet.picture || sheet.cover)}
+                src={sheet.cover}
+                srcSet={coverSrcSet(sheet.cover)}
+                sizes={coverSizes(sheet.cover)}
                 width={1200}
                 height={630}
                 alt=""
