@@ -15,6 +15,7 @@ import {
 } from './fields'
 import { stepsOf } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
+import { shownControls, type StructurePanel } from './structure'
 
 export type PanelTarget = { kind: 'workflow' } | { kind: 'step'; name: string; focus?: 'approval' }
 
@@ -92,6 +93,7 @@ export function StepPanel({
   catalogueState,
   onRetryCatalogue,
   onClose,
+  structure,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -102,6 +104,7 @@ export function StepPanel({
   catalogueState: 'pending' | 'failed' | 'ready'
   onRetryCatalogue?: () => void
   onClose: () => void
+  structure?: StructurePanel
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -119,7 +122,7 @@ export function StepPanel({
     }
     return kind === null
       ? workflowControls(catalogue, ctx)
-      : stepControls(catalogue, kind, body, ctx)
+      : shownControls(body, stepControls(catalogue, kind, body, ctx))
   }, [catalogue, body, kind, definition, contracts, placed, stepName])
   const { apply } = editor
   const onChange = useCallback(
@@ -160,7 +163,7 @@ export function StepPanel({
         />
       ) : (
         <PanelForm
-          key={`${targetKey(target)}:${editor.revision}`}
+          key={`${targetKey(target)}:${editor.revision}:${structure?.key ?? ''}`}
           sectionId={sectionId}
           title={title}
           controls={controls}
@@ -172,6 +175,7 @@ export function StepPanel({
           onChange={onChange}
         />
       )}
+      {catalogueState === 'ready' ? structure?.node : null}
     </SidePanel>
   )
 }
