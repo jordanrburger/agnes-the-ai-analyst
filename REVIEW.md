@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-10 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -350,3 +350,33 @@ Cite the PR body's `Ticket` section for these metadata findings. Judge the
 explanation using the available task and PR context; do not invent urgency
 or claim the agent skipped asking the user without evidence. An agent
 opening a PR through a bot account still follows this rule.
+
+## 10. No blocking work on the event loop
+
+**Rule.** CPU-heavy or blocking work does not run on an app or api process's
+asyncio event loop; it runs in a worker thread, and the PR description lists
+what moving it off the loop changes.
+Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
+
+**Flag** an added or changed line in an `async def` route, dependency,
+middleware, lifespan hook or background coroutine that, without a thread
+offload:
+
+- builds or serializes a structure that grows with the data or the API
+  (`jsonable_encoder`, `json.dumps`, `model_dump`, the OpenAPI schema);
+- calls DuckDB or Postgres (a repository method included: the Postgres engine
+  is synchronous);
+- reads or writes a file, or parses, compresses or hashes content that is not
+  bounded small;
+- loops in Python over a collection that grows with the data;
+
+and a thread offload added without the PR description naming what the loop
+guaranteed (atomicity between awaits, ordering, lock scope, where a wait
+blocks, cancellation).
+
+**Do not flag:** constant-size work (formatting a short string, reading a
+small dict already in memory); the body of a plain `def` route or dependency,
+which FastAPI already runs in the threadpool, unless its response is large
+enough that serializing it on the loop stalls; code that runs outside the app
+and api processes (CLI, scheduler, connectors, scripts); a line the diff does
+not add or change.

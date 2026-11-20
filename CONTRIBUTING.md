@@ -223,6 +223,65 @@ Not comments in this sense, and still allowed:
   release annotations beside pinned GitHub Action SHAs required by
   `tests/test_workflow_action_pins.py`.
 
+## Keep the event loop free
+
+Every app or api process runs one asyncio event loop, and the default instance
+is a single process ([runtime shape](docs/architecture.md#runtime-shape)).
+While synchronous code runs on that loop nothing else on the process moves:
+other requests, health probes, WebSockets, streamed chat and background loops
+all wait. So **CPU-heavy or blocking work never runs on the loop** — not in an
+`async def` route, a dependency, middleware, a lifespan hook or a background
+coroutine. That covers:
+
+- building or serializing a large structure: the OpenAPI schema,
+  `jsonable_encoder` or `json.dumps` over megabytes, validating a large
+  payload;
+- a DuckDB or Postgres call (the Postgres engine is synchronous, and waiting
+  for a pooled connection blocks too);
+- file I/O, and parsing, compressing or hashing anything that is not small
+  (YAML, Markdown, ZIP, Parquet);
+- a Python loop whose work grows with the data.
+
+Run it in a worker thread. A route or dependency that needs no `await` is a
+plain `def`, which FastAPI runs in the threadpool. Otherwise offload the
+blocking part with `run_in_threadpool` (`starlette.concurrency`),
+`anyio.to_thread.run_sync` or `asyncio.to_thread`; a background loop whose
+shutdown must wait for an in-flight call uses `to_thread_drain_on_cancel`
+(`app/api/health_probes.py`). FastAPI serializes and renders a response on the
+loop even for a `def` route, so a route that returns megabytes encodes them in
+the thread and returns the bytes.
+
+**Moving work off the loop is a behaviour change.** The PR description lists
+what the loop guaranteed and how each holds after the move:
+
+- atomicity: code between two `await`s ran without interleaving; in a thread
+  it runs alongside other coroutines and threads, so shared state needs a
+  `threading.Lock` or must stay on the loop;
+- ordering of its side effects against other tasks;
+- lock scope: an `asyncio.Lock` does not protect state a thread touches, and
+  the loop never waits on a `threading.Lock`;
+- where a wait blocks: the threadpool is bounded (40 threads by default), so a
+  slow call can queue every other thread offload on the process;
+- cancellation: cancelling the awaiting task does not stop the thread, so its
+  side effects can land after the caller gave up;
+- objects bound to the loop or the request (asyncio primitives, a connection
+  that is not thread-safe) stay on the loop side.
+
+To find offenders, read the per-route loop CPU (`loop_cpu_ms_sum` in
+`worker_route_minutes`) and the per-process loop lag (`worker_load_minutes`)
+through `agnes admin telemetry worker-load`
+([API worker load](docs/observability.md#api-worker-load)). Fixes of this
+mistake so far: the first `GET /openapi.json` of each process stalled its loop
+for 20-24 s on a production instance
+([#7936](https://github.com/keboola/agnes-the-ai-analyst/pull/7936)), the
+hourly semantic auto-draft sweep for 7-11 s
+([#7885](https://github.com/keboola/agnes-the-ai-analyst/pull/7885)), a
+Library bundle dry-run for 2-3 s per request
+([#7824](https://github.com/keboola/agnes-the-ai-analyst/pull/7824)), and
+`GET /api/library` counting facts on the loop
+([#6683](https://github.com/keboola/agnes-the-ai-analyst/pull/6683)). No CI
+guard exists yet; review holds the line ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
+
 ## When a feature needs a rollout switch
 
 A verified feature is available as soon as its release is deployed. Use a
@@ -927,6 +986,7 @@ mirror is missing.
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
+| Synchronous work added to async code of an app or api process — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | CPU-heavy or blocking work runs in a worker thread, and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | none — review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
 | A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |

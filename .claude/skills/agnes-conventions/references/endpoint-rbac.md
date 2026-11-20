@@ -27,10 +27,17 @@ from app.auth.access import require_resource_access
 from app.resource_types import ResourceType
 
 @router.get("/{plugin_id}")
-async def detail(plugin_id: str,
+def detail(plugin_id: str,
     _u: dict = Depends(require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{plugin_id}"))):
     ...
 ```
+
+## `def` or `async def`
+
+A handler that reads app-state, touches files or builds a large response is a
+plain `def`, which FastAPI runs in the threadpool. Use `async def` only when it
+awaits something, and then offload every blocking or CPU-heavy step to a thread
+([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free)).
 
 ## New resource type? (one file: `app/resource_types.py`)
 
