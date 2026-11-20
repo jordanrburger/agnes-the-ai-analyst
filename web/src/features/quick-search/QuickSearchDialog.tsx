@@ -160,24 +160,39 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
           }
         />
       )
+    const askList = askGroup ? (
+      <div id={listId} role="listbox" aria-label="Search results">
+        <QuickSearchGroup listId={listId} kind="ask">
+          {rows(askGroup.items)}
+        </QuickSearchGroup>
+      </div>
+    ) : null
     if (sources.isPending)
-      return <StateView state="loading" message="Searching agents and conversations" />
+      return (
+        <>
+          <StateView state="loading" message="Searching agents and conversations" />
+          {askList}
+        </>
+      )
     if (sources.isError)
       return (
-        <StateView
-          state="failed"
-          message="Couldn't load your agents and conversations."
-          action={
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => void sources.refetch()}
-            >
-              Try again
-            </Button>
-          }
-        />
+        <>
+          <StateView
+            state="failed"
+            message="Couldn't load your agents and conversations."
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => void sources.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          />
+          {askList}
+        </>
       )
     if (items.length === 0 && !settling && !refused)
       return (

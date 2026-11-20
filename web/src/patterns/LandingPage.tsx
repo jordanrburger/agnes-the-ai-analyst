@@ -13,6 +13,7 @@ import './LandingPage.css'
 export interface LandingPageProps {
   title: string
   titleTag?: 'h1' | 'h2'
+  narrow?: boolean
   lead?: ReactNode
   aside?: ReactNode
   hero?: ReactNode
@@ -23,6 +24,7 @@ export interface LandingPageProps {
 export function LandingPage({
   title,
   titleTag: Title = 'h1',
+  narrow = false,
   lead,
   aside,
   hero,
@@ -30,7 +32,7 @@ export function LandingPage({
   children,
 }: LandingPageProps) {
   return (
-    <div className="landing-page">
+    <div className={narrow ? 'landing-page landing-page--narrow' : 'landing-page'}>
       <div className="landing-page__surface" aria-hidden="true">
         <Iridescence fade="none" follow={1.4} strength={1} detail={5} warp={1.4} sheen={0.22} />
       </div>

@@ -9,8 +9,7 @@ import { ResourceChip } from '../../patterns/ResourceChip'
 import { ReachLineView } from './ReachLineView'
 import type { LandingView } from './useLanding'
 
-const START_COLUMN = { maxWidth: 760 }
-const COMPOSER_BLEED = { marginInline: -16, marginBottom: -16 }
+const BARE_COLUMN = { maxWidth: 784, marginBlock: 'auto' }
 const LEAD =
   'tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-2 tw:text-center tw:text-sm tw:text-muted-foreground'
 
@@ -39,7 +38,7 @@ export const ChatLanding = ({
       <section
         aria-label="Start a conversation"
         className="chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
-        style={{ maxWidth: 784, marginBlock: 'auto' }}
+        style={BARE_COLUMN}
       >
         <div className="tw:w-full tw:pt-3 tw:text-left">{composer}</div>
         <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3">{starters}</div>
@@ -69,14 +68,13 @@ export const ChatLanding = ({
   return (
     <div className="chat-gutter tw:w-full tw:overflow-x-clip tw:px-4 tw:pt-4">
       <LandingPage
+        narrow
         title={view.greeting.text}
         titleTag={titleTag}
         lead={lead}
         hero={
-          <div className="ask-bar tw:mx-auto tw:w-full" style={START_COLUMN}>
-            <div className="tw:text-left" style={COMPOSER_BLEED}>
-              {composer}
-            </div>
+          <div className="ask-bar">
+            <div className="tw:text-left">{composer}</div>
             {view.setup && (
               <Note
                 tone="neutral"
@@ -106,11 +104,7 @@ export const ChatLanding = ({
           </div>
         }
       >
-        {recent ? (
-          <div className="tw:mx-auto tw:w-full" style={START_COLUMN}>
-            {recent}
-          </div>
-        ) : null}
+        {recent}
       </LandingPage>
     </div>
   )

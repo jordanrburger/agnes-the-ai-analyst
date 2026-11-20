@@ -67,8 +67,6 @@ export interface ComposerProps {
   wide?: boolean
 }
 
-const START_COLUMN = { maxWidth: 792 }
-
 const placeholderFor = (
   readOnly: boolean,
   paused: boolean,
@@ -158,8 +156,8 @@ export const Composer = ({
   return (
     <div
       ref={shell}
-      style={wide ? START_COLUMN : chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      style={wide ? undefined : chatColumn}
+      className={`${wide ? '' : 'chat-gutter tw:mx-auto tw:px-4 tw:pb-4 '}tw:w-full ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()

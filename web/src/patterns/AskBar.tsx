@@ -1,6 +1,6 @@
 import { Skeleton } from '@keboola/design'
 import { Sparkles } from '@keboola/design/icons'
-import { useRef, useState, type CSSProperties } from 'react'
+import { useRef, useState } from 'react'
 import { AppLink } from './AppLink'
 import { Composer, type ComposerAttachment, type ComposerMenuItem } from './Composer'
 import './patterns.css'
@@ -155,7 +155,7 @@ export function AskPrompts({
         className="ask-bar__prompts"
         role="group"
         aria-label={label}
-        style={{ '--ask-cols': Math.min(suggestions.length, 3) } as CSSProperties}
+        data-count={Math.min(suggestions.length, 3)}
       >
         {suggestions.map((s) =>
           s.href ? (
