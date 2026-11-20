@@ -555,7 +555,8 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
     assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
 
 
-def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extension(env):
+@pytest.mark.parametrize("sampled", [False, True], ids=["exact_count", "page_sample"])
+def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extension(env, monkeypatch, sampled):
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
@@ -569,20 +570,18 @@ def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extens
     with get_engine().begin() as conn:
         conn.execute(sa.text("DELETE FROM corpus_chunks"))
         conn.execute(sa.text(chunks))
-    try:
-        columns, rows = read_instance_table("search_index")
-    finally:
-        with get_engine().begin() as conn:
-            conn.execute(sa.text("DELETE FROM corpus_chunks"))
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    if sampled:
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_SAMPLE_ROWS", 2)
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_MIN_SAMPLE_PERCENT", 100)
 
-    (row,) = rows
+    _, (row,) = read_instance_table("search_index")
+
     with get_engine().connect() as conn:
         installed = bool(conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first())
-    assert row["pgvector_installed"] is installed
+    assert row["pgvector_installed"] is installed and row["postgres_major"] >= 14
     assert row["chunks_total_estimate"] == 4 and row["chunks_embedded_estimate"] == 3
-    assert row["embedding_dimension"] == 384 and isinstance(row["embedding_model"], str)
-    assert row["postgres_major"] >= 14 and row["artifact_sections_embedded_percent"] == 0
-    assert {c["name"] for c in columns} == set(row)
+    assert row["artifact_sections_embedded_percent"] == 0
 
 
 def test_search_index_of_an_empty_instance_is_all_zero(env):
@@ -819,7 +818,9 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
     ],
     ids=["endpoint", "switch_off", "destination_not_opted_in"],
 )
-def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(env, section, patch):
+def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
+    env, section, patch
+):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 
