@@ -1,8 +1,13 @@
 import { Button } from '@keboola/design'
-import { MinusIcon, XIcon } from '@keboola/design/icons'
+import { ArrowLeftIcon, HistoryIcon, MinusIcon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
-import { proposeChatSrc } from '../chat/workflowPropose'
+import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
+import {
+  designerSessionsOf,
+  proposeChatSrc,
+  type DesignerConversation,
+} from '../chat/workflowPropose'
 import { useToastsAtTop } from '../../patterns/toast'
 import { FramedPage } from '../notifications/FramedPage'
 
@@ -40,6 +45,36 @@ export function DesignerBubble({
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const failed = useCallback(() => setUnavailable(true), [])
+  const base = `${artifactId}:${ask?.seq ?? 0}:${attempt}`
+  const [pick, setPick] = useState<{ base: string; want: DesignerConversation; seq: number }>({
+    base: '',
+    want: 'current',
+    seq: 0,
+  })
+  const want = pick.base === base ? pick.want : 'current'
+  const frameKey = `${base}:${pick.seq}`
+  const [hasEarlier, setHasEarlier] = useState(false)
+  const [reported, setReported] = useState<{ key: string; earlier: boolean } | null>(null)
+  const viewingEarlier = reported?.key === frameKey ? reported.earlier : want === 'earlier'
+  const choose = useCallback(
+    (next: DesignerConversation) => {
+      setUnavailable(false)
+      setPick((prev) => ({ base, want: next, seq: prev.seq + 1 }))
+    },
+    [base],
+  )
+  const relay = useCallback(
+    (message: Record<string, unknown>, source: MessageEventSource | null) => {
+      const sessions = designerSessionsOf(message, artifactId)
+      if (!sessions) {
+        onMessage(message, source)
+        return
+      }
+      setHasEarlier(sessions.earlier)
+      setReported({ key: frameKey, earlier: sessions.viewing === 'earlier' })
+    },
+    [artifactId, frameKey, onMessage],
+  )
   const panel = useRef<HTMLElement>(null)
   const bubble = useRef<HTMLButtonElement>(null)
   const seen = useRef(view)
@@ -91,12 +126,36 @@ export function DesignerBubble({
         >
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
             <AgnesSparkle size={16} />
-            <SectionTitle
-              id={titleId}
-              className="tw:m-0 tw:min-w-0 tw:flex-1 tw:text-base tw:font-semibold"
+            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-baseline tw:gap-2">
+              <SectionTitle id={titleId} className="tw:m-0 tw:text-base tw:font-semibold">
+                Designer
+              </SectionTitle>
+              {viewingEarlier && (
+                <span className="tw:text-sm tw:text-muted-foreground">Earlier conversation</span>
+              )}
+            </div>
+            {(hasEarlier || viewingEarlier) && (
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label={viewingEarlier ? 'Back to the current conversation' : 'Earlier conversation'}
+                onClick={() => choose(viewingEarlier ? 'current' : 'earlier')}
+              >
+                {viewingEarlier ? (
+                  <ArrowLeftIcon size={16} aria-hidden />
+                ) : (
+                  <HistoryIcon size={16} aria-hidden />
+                )}
+              </IconButton>
+            )}
+            <IconButton
+              variant="invisible"
+              size="icon-sm"
+              label="New conversation"
+              onClick={() => choose('new')}
             >
-              Designer
-            </SectionTitle>
+              <AgnesIcon name="new-chat" size={16} />
+            </IconButton>
             <IconButton
               variant="invisible"
               size="icon-sm"
@@ -136,13 +195,13 @@ export function DesignerBubble({
               />
             ) : (
               <FramedPage
-                key={`${artifactId}:${ask?.seq ?? 0}:${attempt}`}
-                src={proposeChatSrc(artifactId, ask?.text)}
+                key={frameKey}
+                src={proposeChatSrc(artifactId, want === 'earlier' ? null : ask?.text, want)}
                 title="Workflow designer chat"
                 onLocation={IGNORE}
                 onEscape={onMinimize}
                 onUnavailable={failed}
-                onMessage={onMessage}
+                onMessage={relay}
               />
             )}
           </div>

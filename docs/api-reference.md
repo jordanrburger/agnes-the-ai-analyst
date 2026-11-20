@@ -8811,6 +8811,10 @@ field ever being non-empty.
   would refuse it now. Every `artifact-discuss` / `artifact-companion` row
   carries `artifact_chat: {bound}` (see [`docs/artifacts.md`](artifacts.md) →
   *Artifact-bound Discuss conversations*).
+  With `profile=workflow-designer`, `subject` is a workflow id, refused unless
+  the caller may use the designer on it, and the answer is the caller's newest
+  live conversation about it, empty or not, followed by the latest earlier one
+  that has messages when there is one.
   Every row carries `url`, the conversation's relative web link
   `/chat?session=<id>` (the id percent-encoded), in both shapes.
   `archived`/`all`/`limit`/`cursor` opt into the

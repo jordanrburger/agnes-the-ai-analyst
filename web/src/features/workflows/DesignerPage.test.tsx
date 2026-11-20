@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
+  WORKFLOW_SESSIONS_MESSAGE,
   WORKFLOW_WORKING_COPY_MESSAGE,
 } from '../chat/workflowPropose'
 import { stepAsk, WORKFLOW_TURN_END_MESSAGE } from './designer'
@@ -122,6 +123,43 @@ describe('Designer entry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
     expect(document.querySelector('iframe')).toBeNull()
     expect(bubble()).not.toBeNull()
+  })
+})
+
+describe('Designer conversations', () => {
+  const FRAME = `/chat?embedded=1&workflow=${WF_ID}&propose=1`
+  const src = (region: HTMLElement) => region.querySelector('iframe')?.getAttribute('src')
+  const tell = (region: HTMLElement, earlier: boolean) =>
+    post(region.querySelector('iframe')!, {
+      type: WORKFLOW_SESSIONS_MESSAGE,
+      artifactId: WF_ID,
+      earlier,
+      viewing: 'current',
+    })
+
+  it('starts a new conversation from its header, and a later question goes to that one', async () => {
+    const { view, region } = await openFrame()
+    fireEvent.click(within(region).getByRole('button', { name: 'New conversation' }))
+    expect(src(region)).toBe(`${FRAME}&fresh=1`)
+    await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() => expect(src(region)).toContain('q='))
+    expect(src(region)).not.toContain('fresh')
+  })
+
+  it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
+    const { region } = await openFrame()
+    expect(within(region).queryByRole('button', { name: 'Earlier conversation' })).toBeNull()
+    tell(region, true)
+    const earlier = await within(region).findByRole('button', { name: 'Earlier conversation' })
+    earlier.focus()
+    fireEvent.click(earlier)
+    expect(src(region)).toBe(`${FRAME}&earlier=1`)
+    expect(within(region).getByText('Earlier conversation')).toBeTruthy()
+    const back = within(region).getByRole('button', { name: 'Back to the current conversation' })
+    expect(document.activeElement).toBe(back)
+    fireEvent.click(back)
+    expect(src(region)).toBe(FRAME)
+    expect(within(region).getByRole('button', { name: 'Earlier conversation' })).toBeTruthy()
   })
 })
 

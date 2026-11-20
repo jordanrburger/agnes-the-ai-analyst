@@ -100,6 +100,7 @@ export interface ChatSessionOptions {
   agentConversations?: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  historyOnly?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -263,6 +264,7 @@ export const useChatSession = ({
   agentConversations = false,
   conversationPrewarm = false,
   backgroundRuns = false,
+  historyOnly = false,
   journeys,
   onCreated,
   onLeave,
@@ -336,6 +338,7 @@ export const useChatSession = ({
     agentConversations,
     conversationPrewarm,
     backgroundRuns,
+    historyOnly,
     journeys,
     onCreated,
     onLeave,
@@ -402,6 +405,7 @@ export const useChatSession = ({
       agentConversations,
       conversationPrewarm,
       backgroundRuns,
+      historyOnly,
       journeys,
       onCreated,
       onLeave,
@@ -1085,7 +1089,7 @@ export const useChatSession = ({
         })
         defer(id, () => retryHistory(id, true), HISTORY_RETRY_MS)
         recheck.current = true
-        void stream.open(id)
+        if (!live.current.historyOnly) void stream.open(id)
         return
       }
       const agent = live.current.embeddedAgent
@@ -1163,7 +1167,7 @@ export const useChatSession = ({
         live.current.journeys.end('chat_open')
         recheck.current = true
         void restorePending(chatId)
-        void stream.open(chatId)
+        if (!live.current.historyOnly) void stream.open(chatId)
       },
       (error: unknown) => {
         if (cancelled) return
@@ -1559,7 +1563,7 @@ export const useChatSession = ({
 
   const prewarm = useCallback(() => {
     const id = live.current.chatId
-    if (live.current.state.readOnly) return
+    if (live.current.state.readOnly || live.current.historyOnly) return
     if (!id) {
       if (!live.current.conversationPrewarm || live.current.embeddedAgent || creating.current)
         return

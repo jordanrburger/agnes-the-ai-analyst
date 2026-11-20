@@ -1713,7 +1713,9 @@ def list_sessions(
         None,
         description=(
             "What that builder is building (an agent id); for profile=artifact-discuss the artifact, "
-            "by its id or share id — the newest conversation bound to it is returned"
+            "by its id or share id — the newest conversation bound to it is returned; for "
+            "profile=workflow-designer the workflow — the newest conversation is returned, then the "
+            "latest earlier one with messages"
         ),
     ),
     version: int | None = Query(
@@ -1769,6 +1771,13 @@ def list_sessions(
                 require_designer_access(subject, user)
             except CompanionRefused as refused:
                 raise refused.http() from refused
+            designer = repo.find_profile_sessions(user["email"], profile, subject)
+            if not designer or session_audience.hidden_under_view_as(designer[0], user):
+                return []
+            designer = [s for s in designer if not session_audience.hidden_under_view_as(s, user)]
+            return _project_sessions(
+                user["id"], designer, {}, _subject_resolver(_resolve_session_subjects(designer, user))
+            )
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the

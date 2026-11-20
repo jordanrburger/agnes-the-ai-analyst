@@ -238004,7 +238004,7 @@
             }
           },
           {
-            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
+            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned; for profile=workflow-designer the workflow \u2014 the newest conversation is returned, then the latest earlier one with messages",
             "in": "query",
             "name": "subject",
             "required": false,
@@ -238017,7 +238017,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
+              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned; for profile=workflow-designer the workflow \u2014 the newest conversation is returned, then the latest earlier one with messages",
               "title": "Subject"
             }
           },

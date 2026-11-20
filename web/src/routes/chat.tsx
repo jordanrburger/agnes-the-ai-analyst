@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { StateView } from '../patterns'
 import { chatApi } from '../features/chat/api'
-import { useWorkflowSession } from '../features/chat/useWorkflowSession'
+import { EARLIER_CONVERSATION_NOTE, useWorkflowSession } from '../features/chat/useWorkflowSession'
+import type { DesignerConversation } from '../features/chat/workflowPropose'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatHandoffPending } from '../features/chat/ChatHandoffPending'
 import { ChatPage } from '../features/chat/ChatPage'
@@ -16,6 +17,8 @@ type ChatSearch = DiscussSearch & {
   channel_thread?: string
   workflow?: string
   propose?: string
+  fresh?: string
+  earlier?: string
 }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
@@ -34,6 +37,8 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'channel_thread',
   'workflow',
   'propose',
+  'fresh',
+  'earlier',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -78,8 +83,14 @@ function ChatRoute() {
     ...pane,
   }
   const client = useMemo(() => chatApi(api), [api])
-  const designer = useWorkflowSession(client, workflow)
+  const conversation: DesignerConversation =
+    search.earlier === '1' ? 'earlier' : search.fresh === '1' ? 'new' : 'current'
+  const { state: designer, startOver } = useWorkflowSession(client, workflow, conversation)
   const navigate = Route.useNavigate()
+  const dropFresh = !!workflow && search.fresh !== undefined && designer.status !== 'resolving'
+  useEffect(() => {
+    if (dropFresh) void navigate({ search: (prev) => withoutKeys(prev, ['fresh']), replace: true })
+  }, [dropFresh, navigate])
   const { user, instance } = bootstrap
   const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const onThreadChange = useCallback(
@@ -121,6 +132,12 @@ function ChatRoute() {
       workflow={workflow}
       proposeEdits={proposing}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
+      readOnlyReason={
+        workflow && designer.status === 'ready' && designer.viewing === 'earlier'
+          ? EARLIER_CONVERSATION_NOTE
+          : undefined
+      }
+      onCannotContinue={workflow ? startOver : undefined}
       brand={instance.brand_short ?? instance.brand}
       branded={instance.has_logo ?? false}
       brandMark={bootstrap.nav?.brand.logo_mark ?? null}

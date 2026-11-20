@@ -8,6 +8,7 @@ import {
   WORKFLOW_PROPOSED_MESSAGE,
   WORKING_COPY_WAIT_MS,
   proposedOps,
+  tellParent as tell,
   workingCopyFrom,
 } from './workflowPropose'
 
@@ -23,15 +24,6 @@ interface PreviewCall {
 export interface WorkflowBridge {
   onFrame: (frame: ServerFrame) => void
   workingCopy: () => Promise<WorkingCopy | null>
-}
-
-function tell(message: Record<string, unknown>) {
-  if (window.parent === window) return
-  try {
-    window.parent.postMessage(message, window.location.origin)
-  } catch {
-    return
-  }
 }
 
 export function useWorkflowBridge(

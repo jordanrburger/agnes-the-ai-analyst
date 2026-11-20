@@ -18,6 +18,13 @@ window you can minimize and close. It starts with three suggestions:
 - **Add a step after ...** puts an unfinished sentence in the message box and
   selects the part to replace. It is not sent until you finish it and send it.
 
+**New conversation** in the window's header starts a fresh conversation with
+the designer. When the designer's conversation can no longer continue, for
+example after an update changed the plugins it started with, the designer
+starts a new one for you and says so. **Earlier conversation** in the header
+shows the previous conversation to read; it cannot continue, and **Back to the
+current conversation** returns to the one you work in.
+
 You need edit access to the workflow to open the designer. Only the owner can
 activate a version.
 

@@ -52,6 +52,7 @@ import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import { useWorkflowBridge } from './useWorkflowBridge'
+import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
 import { useCollabMenu } from './collab/useCollabMenu'
@@ -202,6 +203,8 @@ export interface ChatPageProps {
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
+  readOnlyReason?: string
+  onCannotContinue?: () => void
   readerOrigin: string
   publicLinks: boolean
   journeyMetrics: boolean
@@ -324,6 +327,8 @@ export const ChatPage = ({
   link,
   workflow,
   proposeEdits = false,
+  readOnlyReason,
+  onCannotContinue,
   readerOrigin,
   publicLinks,
   journeyMetrics,
@@ -483,6 +488,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -799,7 +805,11 @@ export const ChatPage = ({
       {pageLine}
     </>
   ) : null
-  const readOnly = session.state.readOnly || topicClosed || earlier
+  const readOnly = session.state.readOnly || topicClosed || earlier || readOnlyReason !== undefined
+  const stuck = chatId !== null && readOnlyReason === undefined && cannotContinue(session.state)
+  useEffect(() => {
+    if (stuck) onCannotContinue?.()
+  }, [stuck, onCannotContinue])
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
   const picked = usePickedConnections(agentChatSetup, chatId, session.state)
   useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
@@ -1858,6 +1868,7 @@ export const ChatPage = ({
                 This topic is done
               </ChatNotice>
             )}
+            {readOnlyReason && <ChatNotice tone="info">{readOnlyReason}</ChatNotice>}
           </div>
         )}
         {contentLoading && !handingOff ? (

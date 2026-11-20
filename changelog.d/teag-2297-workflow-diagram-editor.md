@@ -21,6 +21,12 @@
   saved until you save. The designer in other chats, such as a new workflow,
   still saves versions itself. The side-pane designer mode is gone;
   `?designer=1` links open the bubble.
+- **A designer conversation that can no longer continue no longer locks you
+  out of the designer:** after an update that changed its plugins, the bubble
+  starts a new conversation (also **New conversation** in its header) and
+  shows the old one read-only under **Earlier conversation**, and
+  `GET /api/chat/sessions?profile=workflow-designer&subject=` now returns the
+  newest conversation followed by the latest earlier one with messages.
 - **Workflow steps take an optional `title`** (1 to 80 characters), shown in
   the diagram and the step list instead of the step's name; renaming a step
   in the editor changes only its title, so references and per-step dedupe keys
