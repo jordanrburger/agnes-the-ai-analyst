@@ -2191,6 +2191,26 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize(
+    ("kind", "unread"),
+    [("engine_error", True), ("budget_exhausted", False), ("run_budget_exhausted", False)],
+)
+def test_a_partial_answer_counts_as_unread_unless_a_budget_stopped_it(manager: ChatManager, kind: str, unread: bool):
+    async def _run():
+        with patch.object(manager, "_note_away_reply", AsyncMock()) as note:
+            await _run_turn(
+                manager,
+                [
+                    {"type": "error", "kind": kind, "message": "stopped"},
+                    {"type": "assistant_message", "content": "Half an answer"},
+                    {"type": "done"},
+                ],
+            )
+        assert note.await_count == (1 if unread else 0)
+
+    asyncio.run(_run())
+
+
 def _paused_turn_frames(answer: str) -> list[dict]:
     return [
         {"type": "token", "text": answer},

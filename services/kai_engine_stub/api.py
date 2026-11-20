@@ -456,7 +456,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_call(
             "call_m",
             "Bash",
-            {"command": 'agnes query "SELECT sum(amount) AS revenue_czk FROM invoices WHERE quarter = \'2026-Q3\'"'},
+            {"command": "agnes query \"SELECT sum(amount) AS revenue_czk FROM invoices WHERE quarter = '2026-Q3'\""},
         ),
         _tool_output("call_m", {"columns": ["revenue_czk"], "rows": [[4213560]]}),
         _pause(4),
@@ -907,9 +907,15 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "finish"},
     ],
     "charts": [
-        _text("Revenue grew in every region:\n\n```flint\n{\"data\": {\"values\": [{\"month\": \"Jun\", \"region\": \"CZ\", \"revenue\": 80}, {\"month\": \"Jun\", \"region\": \"DE\", \"revenue\": 60}, {\"month\": \"Jun\", \"region\": \"US\", \"revenue\": 40}, {\"month\": \"Jul\", \"region\": \"CZ\", \"revenue\": 95}, {\"month\": \"Jul\", \"region\": \"DE\", \"revenue\": 70}, {\"month\": \"Jul\", \"region\": \"US\", \"revenue\": 38}, {\"month\": \"Aug\", \"region\": \"CZ\", \"revenue\": 88}, {\"month\": \"Aug\", \"region\": \"DE\", \"revenue\": 74}, {\"month\": \"Aug\", \"region\": \"US\", \"revenue\": 45}, {\"month\": \"Sep\", \"region\": \"CZ\", \"revenue\": 110}, {\"month\": \"Sep\", \"region\": \"DE\", \"revenue\": 81}, {\"month\": \"Sep\", \"region\": \"US\", \"revenue\": 52}]}, \"semantic_types\": {\"month\": \"Month\", \"region\": \"Category\", \"revenue\": \"Amount\"}, \"chart_spec\": {\"chartType\": \"Line Chart\", \"title\": \"Revenue by region\", \"encodings\": {\"x\": {\"field\": \"month\"}, \"y\": {\"field\": \"revenue\"}, \"color\": {\"field\": \"region\"}}}}\n```\n\n"),
-        _text("Renewals are a steady third of deals:\n\n```flint\n{\"data\": {\"values\": [{\"quarter\": \"Q1\", \"segment\": \"New\", \"deals\": 12}, {\"quarter\": \"Q1\", \"segment\": \"Renewal\", \"deals\": 7}, {\"quarter\": \"Q2\", \"segment\": \"New\", \"deals\": 15}, {\"quarter\": \"Q2\", \"segment\": \"Renewal\", \"deals\": 9}, {\"quarter\": \"Q3\", \"segment\": \"New\", \"deals\": 18}, {\"quarter\": \"Q3\", \"segment\": \"Renewal\", \"deals\": 11}]}, \"semantic_types\": {\"deals\": \"Count\"}, \"chart_spec\": {\"chartType\": \"Stacked Bar Chart\", \"title\": \"Deals won by quarter\", \"encodings\": {\"x\": {\"field\": \"quarter\"}, \"y\": {\"field\": \"deals\"}, \"color\": {\"field\": \"segment\"}}}}\n```\n\n"),
-        _text("Most data sits in Snowflake:\n\n```flint\n{\"data\": {\"values\": [{\"engine\": \"Snowflake\", \"share\": 62}, {\"engine\": \"BigQuery\", \"share\": 25}, {\"engine\": \"Postgres\", \"share\": 13}]}, \"semantic_types\": {\"share\": \"Percentage\"}, \"chart_spec\": {\"chartType\": \"Pie Chart\", \"title\": \"Storage by engine\", \"encodings\": {\"size\": {\"field\": \"share\"}, \"color\": {\"field\": \"engine\"}}}}\n```\n\n"),
+        _text(
+            'Revenue grew in every region:\n\n```flint\n{"data": {"values": [{"month": "Jun", "region": "CZ", "revenue": 80}, {"month": "Jun", "region": "DE", "revenue": 60}, {"month": "Jun", "region": "US", "revenue": 40}, {"month": "Jul", "region": "CZ", "revenue": 95}, {"month": "Jul", "region": "DE", "revenue": 70}, {"month": "Jul", "region": "US", "revenue": 38}, {"month": "Aug", "region": "CZ", "revenue": 88}, {"month": "Aug", "region": "DE", "revenue": 74}, {"month": "Aug", "region": "US", "revenue": 45}, {"month": "Sep", "region": "CZ", "revenue": 110}, {"month": "Sep", "region": "DE", "revenue": 81}, {"month": "Sep", "region": "US", "revenue": 52}]}, "semantic_types": {"month": "Month", "region": "Category", "revenue": "Amount"}, "chart_spec": {"chartType": "Line Chart", "title": "Revenue by region", "encodings": {"x": {"field": "month"}, "y": {"field": "revenue"}, "color": {"field": "region"}}}}\n```\n\n'
+        ),
+        _text(
+            'Renewals are a steady third of deals:\n\n```flint\n{"data": {"values": [{"quarter": "Q1", "segment": "New", "deals": 12}, {"quarter": "Q1", "segment": "Renewal", "deals": 7}, {"quarter": "Q2", "segment": "New", "deals": 15}, {"quarter": "Q2", "segment": "Renewal", "deals": 9}, {"quarter": "Q3", "segment": "New", "deals": 18}, {"quarter": "Q3", "segment": "Renewal", "deals": 11}]}, "semantic_types": {"deals": "Count"}, "chart_spec": {"chartType": "Stacked Bar Chart", "title": "Deals won by quarter", "encodings": {"x": {"field": "quarter"}, "y": {"field": "deals"}, "color": {"field": "segment"}}}}\n```\n\n'
+        ),
+        _text(
+            'Most data sits in Snowflake:\n\n```flint\n{"data": {"values": [{"engine": "Snowflake", "share": 62}, {"engine": "BigQuery", "share": 25}, {"engine": "Postgres", "share": 13}]}, "semantic_types": {"share": "Percentage"}, "chart_spec": {"chartType": "Pie Chart", "title": "Storage by engine", "encodings": {"size": {"field": "share"}, "color": {"field": "engine"}}}}\n```\n\n'
+        ),
         _text("CZ leads and is still growing."),
         {"type": "finish"},
     ],
@@ -1357,7 +1363,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 if decision != "allow":
                     reason = _reasons.get(chat_id, {}).pop(event["toolCallId"], "")
                     yield _record(_tool_error(event["toolCallId"], reason or "denied by the operator"))
-                    if reason and event["toolCallId"] in questions:
+                    if reason and event["toolCallId"] in questions and not reason.startswith(_DISMISSED):
                         await _stopped_within(stop, 30)
                         yield _record(_INTERRUPTED)
                         yield _record({"type": "finish", "finishReason": "stop"})
@@ -1375,6 +1381,9 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 return
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+_DISMISSED = "The user dismissed"
 
 
 async def _stopped_within(stop: asyncio.Event, seconds: float) -> bool:

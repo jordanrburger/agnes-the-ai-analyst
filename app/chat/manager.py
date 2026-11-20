@@ -1762,6 +1762,14 @@ def _step_read_tool(live: Any, frame: dict) -> str | None:
     return admitted_read_tool(live.chat_id, frame.get("tool"))
 
 
+def _counts_as_answer(interrupted_reason: str, message: dict[str, Any]) -> bool:
+    from app.chat.headless import _answered_before_failure
+
+    calls = message.get("tool_calls") or []
+    marker = next((c for c in calls if isinstance(c, dict) and c.get("interrupted")), {})
+    return _answered_before_failure({**marker, "reason": interrupted_reason}, message.get("content"))
+
+
 class ChatManager:
     def __init__(
         self,
@@ -14268,8 +14276,7 @@ class ChatManager:
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
     ) -> bool:
         stored = await self._store_assistant(live, interrupted_reason=interrupted_reason, **message)
-        answered = interrupted_reason == TURN_FAILED_REASON and bool(str(message.get("content") or "").strip())
-        if stored and (not interrupted_reason or answered):
+        if stored and (not interrupted_reason or _counts_as_answer(interrupted_reason, message)):
             await self._note_away_reply(live)
         return stored
 
