@@ -940,19 +940,17 @@ def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str,
 
     if not items or not thumbs.enabled():
         return
-    ids = sorted(thumbs.ids_with_copies(item["id"] for item in items))
+    summaries = thumbs.summaries_for(item["id"] for item in items)
+    ids = sorted(summaries)
     if not ids:
         return
     heads: dict[str, dict] = {}
     for start in range(0, len(ids), 1000):
         heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
     _prefetch_audience(list(heads.values()))
-    stored = [
-        thumbs.index_cover_row(row)
-        for row in heads.values()
-        if thumbs.stored_source(thumbs.index_cover_row(row)) in thumbs.STORED_SOURCES
-    ]
-    thumbs.thumb_fields(user, stored, levels)
+    covered = [thumbs.index_cover_row(row) for row in heads.values()]
+    stored = [row for row in covered if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    thumbs.thumb_fields(user, stored, levels, summaries=summaries)
     found = {row["id"]: row.get("thumb") for row in stored}
     for item in items:
         item["thumb"] = found.get(item["id"])

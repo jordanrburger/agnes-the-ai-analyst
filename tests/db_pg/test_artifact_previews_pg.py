@@ -372,14 +372,23 @@ def test_a_failing_read_after_the_publish_never_fails_it(monkeypatch):
 
 @pytest.mark.pg_only
 def test_a_space_card_shows_member_pictures_only_where_the_reader_may_see_them(
-    state_backend, seeded_app_both, monkeypatch
+    state_backend, seeded_app_both, tmp_path
 ):
     _skip_unless_pg(state_backend)
-    from app import switches
+    import yaml
 
-    real = switches.switch_value
-    on = {"artifact_knowledge_spaces", "artifact_space_reader", "artifact_static_previews"}
-    monkeypatch.setattr(switches, "switch_value", lambda name, **kwargs: True if name in on else real(name))
+    from app import instance_config
+
+    features = {"artifact_knowledge_spaces": True, "artifact_space_reader": True, "artifact_static_previews": True}
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.safe_dump({"features": features}))
+    instance_config._instance_config = None
+    try:
+        _space_member_pictures(seeded_app_both)
+    finally:
+        instance_config._instance_config = None
+
+
+def _space_member_pictures(seeded_app_both) -> None:
     c = seeded_app_both["client"]
     admin, analyst = _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
     everyone = {"visibility": "instance", "instance_audience": "everyone"}

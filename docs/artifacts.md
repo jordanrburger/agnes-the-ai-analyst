@@ -2904,10 +2904,11 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   row (320 px) below it, so the first view loads only what it shows; a list
   without `IntersectionObserver` asks for every chunk. It shows the
   placeholder at once and the WebP when it arrives, and revalidates when a
-  hash in the list changes and on window focus. A Space card takes its own
-  cover and its member sheets' pictures (`space_preview_items[].thumb`, set
-  under the same rules as a row's `thumb`) from these bundles, never from the
-  cover route. A reload revalidates each
+  hash in the list changes and on window focus. A Space card that has a
+  card copy (`thumb`) takes its own cover from these bundles and no longer
+  downloads it from the cover route; a Space without one still uses the cover
+  route. Its member sheets' pictures (`space_preview_items[].thumb`, set under
+  the same rules as a row's `thumb`) come only from the bundles. A reload revalidates each
   bundle with `304` and downloads no image bytes; a hard reload or an emptied
   browser cache downloads them again.
 - **Cover route.** `GET /api/artifacts/{id}/cover?w=<width>` serves the stored

@@ -217,17 +217,20 @@ def _current(summary: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     )
 
 
-def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None = None) -> None:
+def thumb_fields(
+    user: Any,
+    rows: list[dict],
+    levels: Mapping[str, Any] | None = None,
+    *,
+    summaries: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> None:
     if not rows:
         return
     if not enabled():
         return
     configured = set(sizes())
-    try:
-        summaries = _repo().summaries(row["id"] for row in rows)
-    except Exception:
-        log.exception("artifacts: could not read thumbnail hashes for a list")
-        summaries = {}
+    if summaries is None:
+        summaries = summaries_for(row["id"] for row in rows)
     for row in rows:
         stored = [item for item in summaries.get(row["id"], []) if item["width"] in configured and _current(item, row)]
         level = levels.get(row["id"]) if levels is not None else _UNKNOWN
@@ -241,12 +244,12 @@ def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None =
         }
 
 
-def ids_with_copies(ids: Iterable[str]) -> set[str]:
+def summaries_for(ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
     try:
-        return set(_repo().summaries(ids))
+        return _repo().summaries(ids)
     except Exception:
-        log.exception("artifacts: could not read which artifacts have thumbnails")
-        return set()
+        log.exception("artifacts: could not read thumbnail hashes for a list")
+        return {}
 
 
 def bundle_ids(raw: str) -> list[str]:

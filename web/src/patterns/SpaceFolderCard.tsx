@@ -15,6 +15,14 @@ export interface SpaceFolderCardProps {
 
 type Sheet = { key: string; title?: string; cover?: string; picture?: string }
 
+function coverSrcSet(url: string | undefined): string | undefined {
+  return !url || url.startsWith('data:') ? undefined : `${url}&w=480 480w, ${url} 1200w`
+}
+
+function coverSizes(url: string | undefined): string | undefined {
+  return !url || url.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'
+}
+
 export function SpaceFolderCard({
   seed,
   titles,
@@ -45,26 +53,11 @@ export function SpaceFolderCard({
             data-slot={index}
             data-cover={sheet.cover || sheet.picture ? '' : undefined}
           >
-            {sheet.picture ? (
+            {sheet.picture || sheet.cover ? (
               <img
-                src={sheet.picture}
-                width={1200}
-                height={630}
-                alt=""
-                loading="lazy"
-                decoding="async"
-              />
-            ) : sheet.cover ? (
-              <img
-                src={sheet.cover}
-                srcSet={
-                  sheet.cover.startsWith('data:')
-                    ? undefined
-                    : `${sheet.cover}&w=480 480w, ${sheet.cover} 1200w`
-                }
-                sizes={
-                  sheet.cover.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'
-                }
+                src={sheet.picture || sheet.cover}
+                srcSet={coverSrcSet(sheet.picture || sheet.cover)}
+                sizes={coverSizes(sheet.picture || sheet.cover)}
                 width={1200}
                 height={630}
                 alt=""

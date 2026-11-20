@@ -32,7 +32,22 @@ export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
               data-picture={cover.picture ? '' : undefined}
             >
               {cover.picture ? (
-                <img src={cover.picture} alt="" loading="lazy" decoding="async" />
+                <img
+                  src={cover.picture}
+                  srcSet={
+                    cover.picture.startsWith('data:')
+                      ? undefined
+                      : `${cover.picture}&w=480 480w, ${cover.picture} 1200w`
+                  }
+                  sizes={
+                    cover.picture.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'
+                  }
+                  width={1200}
+                  height={630}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
               ) : (
                 <>
                   <span className="page-sheet__heading" />
