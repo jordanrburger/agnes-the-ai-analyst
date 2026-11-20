@@ -136,7 +136,7 @@ export function FileEditor({
                 })
               }
             >
-              Ask Agnes
+              Add to Agnes context
             </Button>
           ) : null}
           {session.editable ? (

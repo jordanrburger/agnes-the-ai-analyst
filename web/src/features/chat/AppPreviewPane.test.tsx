@@ -198,7 +198,7 @@ describe('AppPreviewPane tabs', () => {
     await act(async () => {
       document.dispatchEvent(new Event('selectionchange'))
     })
-    const ask = await screen.findByRole('button', { name: 'Ask Agnes' })
+    const ask = await screen.findByRole('button', { name: 'Add to Agnes context' })
     fireEvent.click(ask)
     await waitFor(() => expect(onAsk).toHaveBeenCalledTimes(1))
     const context = onAsk.mock.calls[0]?.[0] as { kind: string; id: string; label: string }

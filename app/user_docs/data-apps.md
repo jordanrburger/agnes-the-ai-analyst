@@ -321,8 +321,9 @@ live app changes only when you publish.
   text) is listed and can be replaced or deleted but not opened.
 - **Clone…** shows the git commands for working on the draft in your own editor.
   A push to a draft's git branch is picked up like a save.
-- **Ask Agnes** on selected lines sends those lines, with their file and line
-  numbers, to {{ brand }} in the chat. While Agnes is working the editor is
+- **Add to Agnes context** on selected lines attaches those lines, with their
+  file and line numbers, to the chat message as a removable chip; you ask your
+  question in the chat box as usual. While Agnes is working the editor is
   read-only. Edits you have not saved are saved before a chat message is sent,
   and Agnes is told what you saved. After each turn the app pane says "Agnes
   changed N files in her last turn", with **Review changes** and **Undo**.
