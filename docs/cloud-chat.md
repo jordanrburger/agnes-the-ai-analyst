@@ -2882,10 +2882,10 @@ Operator prerequisites:
 Model ids: operators may write either spelling of a dated snapshot —
 `claude-…-YYYYMMDD` (first-party) or `claude-…@YYYYMMDD` (Vertex) — in
 `agents.model` and `chat.agent_api_utility_models`; the broker compares them
-canonically. Cost note: `daily_anthropic_spend_usd` estimates spend with the
-price table in `src/llm_pricing.py`, at the most expensive general-purpose
-tier when a message carries no model — under Vertex this stays the same
-approximation it is on the first-party API.
+canonically. Cost note: `daily_anthropic_spend_usd` prices each turn with the
+price table in `src/llm_pricing.py` at the turn's own model, and at the most
+expensive general-purpose tier when a turn carries no model; under Vertex it
+uses the same table as on the first-party API.
 
 ## LLM provider: your own gateway
 

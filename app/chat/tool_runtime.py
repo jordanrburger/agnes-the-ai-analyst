@@ -315,6 +315,7 @@ def message_fields(outcome: TurnOutcome) -> dict[str, Any]:
         "llm_calls": outcome.llm_calls,
         "llm_duration_ms": outcome.llm_duration_ms,
         "model": outcome.model,
+        "spend_usd": outcome.spend_usd,
     }
 
 
