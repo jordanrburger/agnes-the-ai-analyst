@@ -623,7 +623,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "id": "Call id (uuid).",
             "created_at": "When the call ended (when the row was written).",
             "kind": "completion (chat broker forward) or generation (server-side trace_generation call).",
-            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, knowledge, semantic_layer, anonymization, ocr, vision, auto_title, readiness, store_guardrails, verification.",
+            "workload": "Coarse kind of work, e.g. chat, agent_api, builder, extraction, corporate_memory, session_analysis, artifacts, auto_title, voice_call, …",
             "purpose": "Fine-grained call-site label, e.g. entity_builder_turn, facts_extraction, digest, tagger.",
             "session_id": "Chat session id, when the call happened inside one.",
             "turn_id": "Chat turn id (same id chat_messages.turn_id and usage_turns.turn_uuid carry), when known.",
