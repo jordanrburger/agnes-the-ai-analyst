@@ -46,7 +46,6 @@ import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
-import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
 import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve } from './ResolveActions'
 import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
@@ -516,10 +515,6 @@ export function InboxPage({
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
-    summary:
-      inboxNext && kind === 'agent' ? (
-        <AgentsTodayLine api={api} agents={needs.summary.agents} schedules={schedules} />
-      ) : undefined,
     rows: leadItems
       .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
       .map((item) => ({

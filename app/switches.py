@@ -1238,11 +1238,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
-            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
-            "(GET /api/v1/agent-runs/recent), one-click fixes on a failed run card, and run reading "
+            "(j, k, a, Enter, Esc), one-click fixes on a failed run card, and run reading "
             "on Agents: a resizable agent panel with Expand, long reports folded in the chat, run "
             "rows that open in place and tables that fade at a cut edge. Off: Inbox and Agents work "
-            "as before and the recent-runs endpoint answers 404."
+            "as before."
         ),
     ),
     Switch(

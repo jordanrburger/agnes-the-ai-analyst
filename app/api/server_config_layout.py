@@ -3593,7 +3593,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
+        "help": "Approve, retry and fix from the Inbox with Undo.",
         "control": "toggle",
     },
     "features.library_knowledge_map": {

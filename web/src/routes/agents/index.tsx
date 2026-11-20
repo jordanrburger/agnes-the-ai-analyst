@@ -109,7 +109,6 @@ import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
-import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
 import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
@@ -1067,21 +1066,9 @@ function AgentsRoute() {
       : null
   const adminHint =
     !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
-  const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
-  const recentRuns = useRecentRuns(api, agentsNext && paintGate && view !== 'templates')
-  const today =
-    agentsNext && view !== 'templates' && (recentRuns.data?.data.length ?? 0) > 0 ? (
-      <AgentsToday
-        api={api}
-        agents={index.data?.agents}
-        schedules={ownerSchedules.data?.data}
-        link={(href, children) => <AppLink href={href}>{children}</AppLink>}
-      />
-    ) : null
   const notices =
-    adminHint || chatNotice || today ? (
+    adminHint || chatNotice ? (
       <>
-        {today}
         {adminHint ? (
           <Note
             tone="neutral"
