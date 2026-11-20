@@ -23,6 +23,7 @@ import { diagramModel, WORKFLOW_LANES } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import type { Definition, EditOp, WorkflowShow } from '../types'
+import { useBindingEditor } from './BindingsSection'
 import { EditBar } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
 import { placeIssues, problemMarks, sentence } from './problems'
@@ -61,7 +62,13 @@ export function DiagramEditor({
   const { onDirtyChange } = forms
   const id = show.artifact_id
   const instance = show.instance === true
-  const editor = useWorkflowEditor({ client, id, start })
+  const [target, setTarget] = useState<PanelTarget | null>(null)
+  const editor = useWorkflowEditor({
+    client,
+    id,
+    start,
+    scopeFor: target?.kind === 'step' ? [target.name] : [],
+  })
   const { rebase, flush } = editor
   const head = headOf(show)
   useEffect(() => {
@@ -81,6 +88,13 @@ export function DiagramEditor({
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
   const preview = editor.preview
   const definition = preview?.definition as Definition | undefined
+  const bindingEditor = useBindingEditor({
+    api,
+    definition,
+    apply: editor.apply,
+    isOwner,
+    schema: dsl.data?.json_schema,
+  })
   const model = useMemo(
     () => (definition ? diagramModel(definition, { edit: true }) : null),
     [definition],
@@ -92,7 +106,6 @@ export function DiagramEditor({
   )
   const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
 
-  const [target, setTarget] = useState<PanelTarget | null>(null)
   const [pendingInsert, setPendingInsert] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | undefined>(undefined)
@@ -328,6 +341,7 @@ export function DiagramEditor({
               catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
               onRetryCatalogue={() => void dsl.refetch()}
               onClose={() => setTarget(null)}
+              bindings={bindingEditor.tools}
             />
           </div>
         ) : null}
@@ -409,6 +423,7 @@ export function DiagramEditor({
           onCancel()
         }}
       />
+      {bindingEditor.dialog}
       {forms.guard}
     </>
   )

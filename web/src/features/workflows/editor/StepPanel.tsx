@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { SidePanel, StateView } from '../../../patterns'
 import type { FormSections, FormValues } from '../../../patterns/FormPage'
 import { stepKind, stepLabel, type Obj } from '../present'
-import type { ContractView, Definition, EditOp, EditorCatalogue } from '../types'
+import type { ContractView, Definition, EditOp, EditPreview, EditorCatalogue } from '../types'
+import { BindingsSection, type BindingTools } from './BindingsSection'
 import {
   catalogueKind,
   changedFields,
@@ -77,7 +78,7 @@ function PanelForm({
 }
 
 export interface StepPanelEditor {
-  preview: { definition: Definition } | null
+  preview: { definition: Definition; scope?: EditPreview['scope'] } | null
   revision: number
   apply: (op: EditOp) => void
 }
@@ -92,6 +93,7 @@ export function StepPanel({
   catalogueState,
   onRetryCatalogue,
   onClose,
+  bindings,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -102,6 +104,7 @@ export function StepPanel({
   catalogueState: 'pending' | 'failed' | 'ready'
   onRetryCatalogue?: () => void
   onClose: () => void
+  bindings?: BindingTools
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -110,17 +113,20 @@ export function StepPanel({
     [definition, stepName],
   )
   const kind = stepName !== null && body ? catalogueKind(stepKind(body)) : null
+  const scope = stepName === null ? null : (editor.preview?.scope?.[stepName] ?? null)
   const controls = useMemo(() => {
     if (!catalogue || !body) return []
     const ctx = {
       definition,
       contracts,
       problems: (key: string) => problemsAt(placed, stepName, key),
+      scope,
+      bindings,
     }
     return kind === null
       ? workflowControls(catalogue, ctx)
       : stepControls(catalogue, kind, body, ctx)
-  }, [catalogue, body, kind, definition, contracts, placed, stepName])
+  }, [catalogue, body, kind, definition, contracts, placed, stepName, scope, bindings])
   const { apply } = editor
   const onChange = useCallback(
     (change: FieldChange) =>
@@ -172,6 +178,9 @@ export function StepPanel({
           onChange={onChange}
         />
       )}
+      {stepName === null && bindings && catalogueState === 'ready' ? (
+        <BindingsSection definition={definition} tools={bindings} placed={placed} />
+      ) : null}
     </SidePanel>
   )
 }
