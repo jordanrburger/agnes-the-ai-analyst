@@ -18,7 +18,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry, daily_spend_usd
+from app.chat.manager import (
+    ChatManager,
+    ChatShuttingDown,
+    LiveSession,
+    SinkEntry,
+    daily_spend_usd,
+    frame_spend_usd,
+)
 from app.chat.persistence import ChatRepository
 from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
@@ -1532,21 +1539,6 @@ def test_crash_respawn_does_not_accumulate_pump_tasks(manager: ChatManager):
 
 
 def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
-    """Wave-2C task 4: the daily-spend check no longer hits the DB aggregate
-    on every send — it reads coordination-backend counters that
-    ``_record_daily_spend`` keeps up to date as turns complete (see
-    ``daily_spend_usd``). The very first check of the day
-    for a user is a zero counter reading, which is ambiguous (fresh
-    quota vs. restart-lost history — see
-    ``_seed_daily_spend_from_db_if_needed``) so it DOES consult
-    ``repo.daily_usage_by_model`` once as a fallback seed; a second,
-    same-day send must NOT call it again (the per-day "seeded" marker skips
-    the DB round trip once a bucket has been checked). And — the actual
-    point of routing this through the coordination backend — a second
-    ChatManager instance (standing in for another app process) must see the
-    same running total once a turn's tokens are recorded, not an
-    independent zero.
-    """
     from datetime import datetime
     from unittest.mock import patch
 
@@ -1597,7 +1589,7 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
         # A completed turn's tokens are recorded against the running
         # counters (this is what _pump_subprocess_to_ws does for a real
         # assistant_message frame).
-        mgr._record_daily_spend("u@x", model="claude-sonnet-4-6", tokens_in=1_000_000, tokens_out=0)
+        mgr._record_daily_spend("u@x", 3.0)
 
         # Another ChatManager instance (another process, sharing the same
         # coordination backend) must see the identical accumulated total —
@@ -1609,17 +1601,6 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
 
 
 def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
-    """Restart-forgets-spend regression (review finding): a process restart
-    under the default ``memory`` coordination backend wipes the running
-    daily-token counters. Without a DB fallback this silently reset a
-    user's spend to 0, re-opening the full daily budget on a routine
-    mid-day deploy even though ``chat_messages`` still held the real
-    spend. Record real spend directly in the DB (the durable source of
-    truth), simulate a restart by wiping the coordination backend, then
-    confirm the very next check seeds from the DB aggregate
-    (``ChatRepository.daily_usage_by_model``) and still blocks an
-    over-budget user instead of handing them a fresh, forgotten quota.
-    """
     from datetime import datetime
 
     from app.chat.manager import LiveSession
@@ -1680,15 +1661,6 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
 
 
 def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
-    """Double-seed race regression: two requests racing on the exact same
-    first-ever ``(0, 0)`` miss must not both seed the coordination counter
-    from the DB aggregate — that would double-count today's real spend.
-    The short-lived seed lease
-    (``_seed_daily_spend_from_db_if_needed``) must make
-    exactly one of them perform the seed; the persisted counter must land
-    on the DB aggregate exactly once, never doubled, regardless of which
-    thread "wins".
-    """
     import threading
 
     from app.coordination.factory import coordination
@@ -1963,20 +1935,14 @@ def test_assistant_frame_cache_tokens_are_persisted(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_daily_spend_prices_each_turn_at_its_own_model(manager: ChatManager):
-    """TEAG-1906: the cap used to price every turn as Opus 5. Each turn now
-    adds its own model's price for all four token kinds, a non-Claude model
-    its external rate, and a settled ledger cost as is."""
-
-    async def _run():
-        record = manager._record_daily_spend
-        record("u@x", model="claude-opus-5-5", tokens_in=1_000_000, tokens_out=100_000, cache_read_tokens=1_000_000)
-        record("u@x", model="claude-haiku-5-5", tokens_in=1_000_000, tokens_out=0)
-        record("u@x", model="gpt-5", tokens_in=1_000_000, tokens_out=100_000)
-        record("u@x", model="routed", tokens_in=1_000_000, tokens_out=0, cost_usd=0.75)
-        assert daily_spend_usd(manager._repo, "u@x") == pytest.approx(6.2 + 0.1 + 2.25 + 0.75)
-
-    asyncio.run(_run())
+def test_daily_spend_prices_each_turn_at_its_own_model():
+    turns = [
+        {"model": "claude-opus-5-5", "tokens_in": 1_000_000, "tokens_out": 100_000, "cache_read_tokens": 1_000_000},
+        {"model": "claude-haiku-5-5", "tokens_in": 1_000_000, "tokens_out": 0},
+        {"model": "gpt-5", "tokens_in": 1_000_000, "tokens_out": 100_000},
+        {"model": "mixed", "tokens_in": 1_000_000, "tokens_out": 0, "cost_usd": 0.75, "cost_complete": True},
+    ]
+    assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
 
 
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):

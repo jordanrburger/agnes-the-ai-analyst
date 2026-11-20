@@ -55,6 +55,7 @@ def _repo(*, session_tokens: int = 0, daily: tuple[int, int] = (0, 0)) -> MagicM
             "tokens_out": daily[1],
             "cache_read_tokens": 0,
             "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
         }
     ]
     return repo

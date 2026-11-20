@@ -275,7 +275,14 @@ def test_daily_usage_by_model(repo: ChatRepository):
     repo.append_message(session_id=s.id, role="assistant", content="x", tokens_in=100, tokens_out=50)
     repo.append_message(session_id=s.id, role="assistant", content="y", tokens_in=200, tokens_out=80)
     assert repo.daily_usage_by_model("u@x") == [
-        {"model": None, "tokens_in": 300, "tokens_out": 130, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        {
+            "model": None,
+            "tokens_in": 300,
+            "tokens_out": 130,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
+        }
     ]
 
 

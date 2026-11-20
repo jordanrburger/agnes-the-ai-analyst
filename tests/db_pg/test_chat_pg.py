@@ -172,10 +172,6 @@ def test_cache_tokens_round_trip(sessions, messages):
 
 
 def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
-    """`input + output + cache_creation`, cache reads excluded — the shared
-    budget definition (`src.llm_pricing.budget_tokens`). The daily aggregate
-    the spend counter re-seeds from keeps every token kind apart, so it is
-    priced the way the live turn was."""
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     messages.append_message(
         session_id=s.id,
@@ -194,6 +190,7 @@ def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
             "tokens_out": 200,
             "cache_read_tokens": 1_000_000,
             "cache_creation_tokens": 50,
+            "spend_usd": 0.0,
         }
     ]
 
@@ -654,9 +651,15 @@ def test_session_total_and_daily_tokens(sessions, messages):
     messages.append_message(
         session_id=s.id, role="assistant", content="c", tokens_in=1, tokens_out=2, model="claude-haiku-5-5"
     )
-    assert messages.session_total_tokens(s.id) == 22
-    by_model = {row["model"]: (row["tokens_in"], row["tokens_out"]) for row in messages.daily_usage_by_model("u@x.com")}
-    assert by_model == {None: (8, 11), "claude-haiku-5-5": (1, 2)}
+    messages.append_message(
+        session_id=s.id, role="assistant", content="d", tokens_in=9, tokens_out=9, model="mixed", spend_usd=0.25
+    )
+    assert messages.session_total_tokens(s.id) == 40
+    by_model = {
+        row["model"]: (row["tokens_in"], row["tokens_out"], row["spend_usd"])
+        for row in messages.daily_usage_by_model("u@x.com")
+    }
+    assert by_model == {None: (8, 11, 0.0), "claude-haiku-5-5": (1, 2, 0.0), "mixed": (0, 0, 0.25)}
 
 
 # --- archive / delete ------------------------------------------------------

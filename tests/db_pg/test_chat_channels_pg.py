@@ -903,7 +903,7 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     assert seen["email"] == world.people["bob"].email
     assert seen["record"].user_id == world.people["bob"].id
     usage = manager._repo.daily_usage_by_model(world.people["bob"].email)
-    assert [(row["tokens_in"], row["tokens_out"]) for row in usage] == [(1, 1)]
+    assert len(usage) == 1 and usage[0]["spend_usd"] > 0
     tickets = [json.loads(line) for line in handle._stdin_buf if b'"ticket_push"' in line]
     assert tickets and set(tickets[0]) == {"type", "main"}
     messages = _messages(world, thread["id"], "bob")

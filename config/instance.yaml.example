@@ -1406,9 +1406,8 @@ chat:
   idle_ttl_seconds: 1800              # 30 min
   per_tool_call_seconds: 90
   per_session_bq_scan_bytes: 21474836480   # 20 GiB
-  # Per-sender daily spend cap (USD per UTC day; each turn is priced at its own
-  # model, a turn with no recorded model at the most expensive
-  # general-purpose tier). 0 disables.
+  # Per-sender daily spend estimate (USD; a message with no recorded model is
+  # priced at the most expensive general-purpose tier). 0 disables.
   daily_anthropic_spend_usd: 20.0
   max_session_seconds: 14400
   # Tokens billed over ONE conversation's whole life (input + output + cache

@@ -1141,6 +1141,7 @@ class ChatRepository:
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
         client_msg_id: Optional[str] = None,
+        spend_usd: Optional[float] = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -1160,6 +1161,7 @@ class ChatRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
             )
         # DuckDB app-state path: the two prompt-cache columns (migration
         # 0092), the three completion-timing columns (migration 0117),
@@ -1895,26 +1897,25 @@ class ChatRepository:
         return int(row[0] or 0)
 
     def daily_usage_by_model(self, user_email: str) -> list[dict]:
-        """Today's (UTC) token sums per model for this user's messages, the
-        source the daily spend counter re-seeds from. The frozen DuckDB
-        backend has no model or cache columns, so it returns one row with no
-        model, priced at the most expensive general-purpose tier."""
         if self._messages_pg is not None:
             return self._messages_pg.daily_usage_by_model(user_email)
-        row = self._conn.execute(
-            "SELECT COALESCE(SUM(m.tokens_in), 0), COALESCE(SUM(m.tokens_out), 0) "
+        rows = self._conn.execute(
+            "SELECT m.model, COALESCE(SUM(m.tokens_in), 0), COALESCE(SUM(m.tokens_out), 0) "
             "FROM chat_messages m JOIN chat_sessions s ON m.session_id = s.id "
-            "WHERE s.user_email = ? AND DATE_TRUNC('day', m.created_at) = DATE_TRUNC('day', CURRENT_TIMESTAMP)",
+            "WHERE s.user_email = ? AND DATE_TRUNC('day', m.created_at) = DATE_TRUNC('day', CURRENT_TIMESTAMP) "
+            "GROUP BY m.model",
             [user_email],
-        ).fetchone()
+        ).fetchall()
         return [
             {
-                "model": None,
-                "tokens_in": int(row[0] or 0),
-                "tokens_out": int(row[1] or 0),
+                "model": row[0],
+                "tokens_in": int(row[1] or 0),
+                "tokens_out": int(row[2] or 0),
                 "cache_read_tokens": 0,
                 "cache_creation_tokens": 0,
+                "spend_usd": 0.0,
             }
+            for row in rows
         ]
 
     def cost_breakdown(

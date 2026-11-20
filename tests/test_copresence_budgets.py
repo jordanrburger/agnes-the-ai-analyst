@@ -26,7 +26,7 @@ from tests._system_db import migrated_system_db
 
 @pytest.fixture(autouse=True)
 def _reset_coordination():
-    """Rate/quota counters (chat-msgs:.../chat-spend:...) now live in the
+    """Rate/quota counters (chat-msgs:.../chat-tokens:...) now live in the
     coordination-backend singleton, which persists across tests in this
     file that reuse the same owner/collaborator emails — reset it so one
     test's message-rate/token usage never bleeds into another's."""

@@ -145,7 +145,7 @@ from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verifi
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
-from src.llm_pricing import aggregate_cost_usd
+from src.llm_pricing import aggregate_cost_usd, call_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
 from src.product_events.schema import client_kind_for_surface
@@ -341,6 +341,7 @@ _ASSISTANT_MESSAGE_FIELDS = (
     "llm_duration_ms",
     "llm_ttfb_ms",
     "model",
+    "spend_usd",
 )
 _ANSWER_FRAME_FIELDS = (
     "tool_calls",
@@ -353,6 +354,7 @@ _ANSWER_FRAME_FIELDS = (
     "llm_duration_ms",
     "llm_ttfb_ms",
     "model",
+    "spend_usd",
 )
 
 # Upper bound on ChatManager._session_locks (see that field's docstring in
@@ -1981,47 +1983,12 @@ class ChatManager:
 
     @staticmethod
     def _daily_spend_key(user_email: str) -> str:
-        """Coordination-backend counter of `user_email`'s chat spend today
-        (UTC), in micro-dollars. The 25h TTL outlives the day it buckets; the
-        bucket string rolls over at midnight."""
         date_bucket = datetime.now(UTC).strftime("%Y%m%d")
         return f"chat-spend:{user_email}:{date_bucket}:musd"
 
     @staticmethod
-    def _record_daily_spend(
-        user_email: str,
-        *,
-        model: str | None,
-        tokens_in: int | None,
-        tokens_out: int | None,
-        cache_read_tokens: int | None = None,
-        cache_creation_tokens: int | None = None,
-        cost_usd: float | None = None,
-    ) -> None:
-        """Add one completed turn's price to `user_email`'s running daily
-        spend (see ``daily_spend_usd``).
-
-        The turn is priced with its own model and all four token kinds
-        (``turn_spend_usd``), the definition the restart re-seed applies to
-        the persisted messages, so a re-seed does not move the remaining
-        budget. ``cost_usd`` is a price the ledger already settled (a
-        complete routed turn) and wins over the table.
-
-        Attributed to the session owner, matching
-        ``ChatRepository.daily_usage_by_model``.
-        """
-        usd = (
-            cost_usd
-            if cost_usd is not None
-            else turn_spend_usd(
-                model,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                cache_read_tokens=cache_read_tokens,
-                cache_creation_tokens=cache_creation_tokens,
-            )
-        )
-        micro = _to_micro_usd(usd)
+    def _record_daily_spend(user_email: str, spend_usd: float | None) -> None:
+        micro = _to_micro_usd(spend_usd or 0.0)
         if micro <= 0:
             return
         try:
@@ -9005,6 +8972,7 @@ class ChatManager:
                 # leaving it undrained for this turn would silently hand its
                 # real spend to whatever the user's NEXT turn hydrates.
                 await asyncio.to_thread(self._hydrate_frame_usage, live, frame)
+                frame["spend_usd"] = frame_spend_usd(frame)
                 live.turn_last_assistant = {
                     "tokens_in": frame.get("tokens_in"),
                     "tokens_out": frame.get("tokens_out"),
@@ -9047,19 +9015,12 @@ class ChatManager:
                         llm_duration_ms=frame.get("llm_duration_ms"),
                         llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                         model=frame.get("model"),
+                        spend_usd=frame.get("spend_usd"),
                         # The turn that produced the answer, which is not the
                         # last delivered one when a message waits behind it.
                         turn_id=_executing_turn_id(live),
                     )
-                self._record_daily_spend(
-                    live.user_email,
-                    model=frame.get("model"),
-                    tokens_in=frame.get("tokens_in"),
-                    tokens_out=frame.get("tokens_out"),
-                    cache_read_tokens=frame.get("cache_read_tokens"),
-                    cache_creation_tokens=frame.get("cache_creation_tokens"),
-                    cost_usd=frame.get("cost_usd") if frame.get("cost_complete") else None,
-                )
+                self._record_daily_spend(live.user_email, frame["spend_usd"])
                 self._record_turn_usage(live, frame)
                 self._flush_pending_tool_audits(live)
                 # ...and close the turn's span with the same figures, so the
@@ -15374,11 +15335,6 @@ def turn_spend_usd(
     cache_read_tokens: int | None = None,
     cache_creation_tokens: int | None = None,
 ) -> float:
-    """What one turn (or one day's sum for one model) costs in the daily
-    cap's terms: the price table for ``model`` at the rates the
-    ``llm_calls`` ledger records, so a non-Claude model is priced at its own
-    rate and an unknown or missing model at the most expensive
-    general-purpose tier."""
     return aggregate_cost_usd(
         model=model,
         input_tokens=int(tokens_in or 0),
@@ -15389,17 +15345,35 @@ def turn_spend_usd(
     )
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
-    """What ``sender`` has spent on chat today (UTC), the figure the daily
-    cap compares against ``chat.daily_anthropic_spend_usd``. One function so
-    the send gate, the ``/agents`` Boundaries readout and the sandbox's
-    budget can never disagree.
+def call_spend_usd(model: str | None, usage: dict[str, int]) -> float:
+    usd = call_cost_usd(
+        model=model,
+        input_tokens=usage["input_tokens"],
+        output_tokens=usage["output_tokens"],
+        cache_read_tokens=usage["cache_read_tokens"],
+        cache_creation_tokens=usage["cache_creation_tokens"],
+        external_rates=True,
+    )
+    return _to_micro_usd(usd) / 1_000_000
 
-    A zero reading is not trusted at face value: a restart (the ``memory``
-    backend) or a FLUSHALL loses the counter, so the first zero of the day
-    re-seeds it from the persisted messages
-    (``_seed_daily_spend_from_db_if_needed``).
-    """
+
+def frame_spend_usd(frame: dict) -> float:
+    settled = frame.get("cost_usd") if frame.get("cost_complete") else None
+    usd = (
+        float(settled)
+        if settled is not None
+        else turn_spend_usd(
+            frame.get("model"),
+            tokens_in=frame.get("tokens_in"),
+            tokens_out=frame.get("tokens_out"),
+            cache_read_tokens=frame.get("cache_read_tokens"),
+            cache_creation_tokens=frame.get("cache_creation_tokens"),
+        )
+    )
+    return _to_micro_usd(usd) / 1_000_000
+
+
+def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
     key = ChatManager._daily_spend_key(sender)
     try:
         micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
@@ -15415,16 +15389,6 @@ def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
 
 
 def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
-    """Seed the daily spend counter from the persisted messages the first
-    time ``daily_spend_usd`` reads zero for a (user, UTC date).
-
-    The database is read at most once per (user, date): a marker key
-    (``chat-spend-seeded:{user}:{date}``) is set after the read whatever it
-    returned, because zero is the steady state of an idle user. A short
-    seed lease (``chat-spend-seed:{user}:{date}``) lets exactly one of two
-    racing requests seed; the loser returns the zero it read, and the next
-    message reads the seeded counter. A coordination outage returns zero.
-    """
     date_bucket = datetime.now(UTC).strftime("%Y%m%d")
     seeded_marker_key = f"chat-spend-seeded:{user_email}:{date_bucket}"
     seed_lease_name = f"chat-spend-seed:{user_email}:{date_bucket}"
@@ -15445,7 +15409,8 @@ def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, k
         if coordination().kv_get(seeded_marker_key) is not None:
             return 0
         micro = sum(
-            _to_micro_usd(
+            _to_micro_usd(row["spend_usd"])
+            + _to_micro_usd(
                 turn_spend_usd(
                     row["model"],
                     tokens_in=row["tokens_in"],

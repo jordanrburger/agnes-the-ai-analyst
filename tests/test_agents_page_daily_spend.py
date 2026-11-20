@@ -58,9 +58,9 @@ def _today_utc(limits: dict) -> dict:
 
 def _spend_tokens(email: str, tokens_in: int, tokens_out: int) -> None:
     """Record spend the way a finished turn does: the per-day coordination counters."""
-    from app.chat.manager import ChatManager
+    from app.chat.manager import ChatManager, turn_spend_usd
 
-    ChatManager._record_daily_spend(email, model=None, tokens_in=tokens_in, tokens_out=tokens_out)
+    ChatManager._record_daily_spend(email, turn_spend_usd(None, tokens_in=tokens_in, tokens_out=tokens_out))
 
 
 def _chat_state(client, cap: float) -> ChatConfig:

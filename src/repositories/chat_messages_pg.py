@@ -65,18 +65,19 @@ def insert_message_on(
     sender_email: Optional[str],
     turn_id: Optional[str],
     client_msg_id: Optional[str],
+    spend_usd: Optional[float] = None,
 ) -> None:
     conn.execute(
         sa.text(
             "INSERT INTO chat_messages "
             "(id, session_id, role, content, tool_calls, parts, tokens_in, "
             "tokens_out, cache_read_tokens, cache_creation_tokens, "
-            "llm_calls, llm_duration_ms, llm_ttfb_ms, "
+            "llm_calls, llm_duration_ms, llm_ttfb_ms, spend_usd, "
             "model, sender_email, turn_id, client_msg_id, created_at) "
             "VALUES (:id, :session_id, :role, :content, "
             "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
             ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
-            ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
+            ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, :spend_usd, "
             ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
         ),
         {
@@ -93,6 +94,7 @@ def insert_message_on(
             "llm_calls": llm_calls,
             "llm_duration_ms": llm_duration_ms,
             "llm_ttfb_ms": llm_ttfb_ms,
+            "spend_usd": spend_usd,
             "model": model,
             "sender_email": sender_email,
             "turn_id": turn_id,
@@ -131,6 +133,7 @@ class ChatMessagePgRepository:
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
         client_msg_id: Optional[str] = None,
+        spend_usd: Optional[float] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
@@ -154,6 +157,7 @@ class ChatMessagePgRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
             )
         except sa.exc.IntegrityError as exc:
             # The partial unique index of migration 0133: this submit id
@@ -204,6 +208,7 @@ class ChatMessagePgRepository:
         sender_email: Optional[str],
         turn_id: Optional[str],
         client_msg_id: Optional[str],
+        spend_usd: Optional[float],
     ) -> None:
         with self._engine.begin() as conn:
             if role == "user":
@@ -228,6 +233,7 @@ class ChatMessagePgRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
             )
 
     @staticmethod
@@ -474,19 +480,15 @@ class ChatMessagePgRepository:
         return int(row or 0)
 
     def daily_usage_by_model(self, user_email: str) -> list[dict]:
-        """Today's (UTC) token sums per model for the messages the daily
-        spend cap charges to ``user_email``, the durable source its counter
-        re-seeds from after a restart. Each kind is kept apart so the caller
-        prices it the way ``ChatManager._record_daily_spend`` priced the
-        live turn."""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT m.model, "
-                    "COALESCE(SUM(m.tokens_in), 0), "
-                    "COALESCE(SUM(m.tokens_out), 0), "
-                    "COALESCE(SUM(m.cache_read_tokens), 0), "
-                    "COALESCE(SUM(m.cache_creation_tokens), 0) "
+                    "COALESCE(SUM(m.tokens_in) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.tokens_out) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.cache_read_tokens) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.cache_creation_tokens) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.spend_usd), 0) "
                     "FROM chat_messages m "
                     "JOIN chat_sessions s ON m.session_id = s.id "
                     "WHERE (s.user_email = :ue OR (s.channel_thread_id IS NOT NULL AND EXISTS ("
@@ -505,6 +507,7 @@ class ChatMessagePgRepository:
                 "tokens_out": int(row[2] or 0),
                 "cache_read_tokens": int(row[3] or 0),
                 "cache_creation_tokens": int(row[4] or 0),
+                "spend_usd": float(row[5] or 0),
             }
             for row in rows
         ]
