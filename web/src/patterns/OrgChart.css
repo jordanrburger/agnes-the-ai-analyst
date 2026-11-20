@@ -484,3 +484,36 @@
   color: var(--ds-text-muted);
   font-size: var(--fs-13);
 }
+
+.org-chart__dots {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.org-chart__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--oc-main);
+}
+
+:root[data-theme='dark'] .org-chart__dot {
+  background: var(--oc-main-dark);
+}
+
+.org-chart__dots-more {
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12);
+}
+
+.org-chart__reserve {
+  min-height: calc(clamp(420px, calc(100vh - 360px), 880px) + 6rem);
+}
+
+@media (max-width: 640px) {
+  .org-chart__reserve {
+    min-height: calc(clamp(360px, calc(100vh - 300px), 640px) + 6rem);
+  }
+}

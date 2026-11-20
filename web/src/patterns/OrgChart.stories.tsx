@@ -1,8 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { IDENTITY_COLORS } from './identityColors'
 import {
   OrgChart,
   OrgChartChip,
   OrgChartControls,
+  OrgChartDots,
+  OrgChartReserve,
   type OrgChartNode,
   type OrgChartTree,
 } from './OrgChart'
@@ -146,5 +149,41 @@ export const WithControls: Story = {
       />
       <OrgChart {...args} />
     </div>
+  ),
+}
+
+const DOTS = IDENTITY_COLORS.slice(0, 2).map((color, index) => ({
+  id: `g${index + 1}`,
+  label: index === 0 ? 'Platform guild' : 'CS leads',
+  main: color.main,
+  mainDark: color.mainDark,
+}))
+
+export const WithGroupDots: Story = {
+  args: {
+    lensOn: true,
+    tree: {
+      ...TREE,
+      nodes: new Map(
+        [...TREE.nodes].map(([id, node], index) => [
+          id,
+          index % 2 === 0
+            ? { ...node, dots: DOTS, dotsMore: index === 0 ? 3 : 0 }
+            : { ...node, muted: true },
+        ]),
+      ),
+    },
+  },
+}
+
+export const DotsAlone: Story = {
+  render: () => <OrgChartDots dots={DOTS} more={2} />,
+}
+
+export const ReservedHeight: Story = {
+  render: () => (
+    <OrgChartReserve>
+      <p>The frame keeps the chart's height while its data loads.</p>
+    </OrgChartReserve>
   ),
 }
