@@ -34,18 +34,15 @@ def detail(plugin_id: str,
 
 ## `def` or `async def`
 
-An HTTP handler that reads app-state, touches files or builds a large response
-is a plain `def`, which FastAPI runs in the threadpool. Use `async def` only
-when it awaits something, needs the running loop (`asyncio.create_task`),
-sets a `ContextVar` later code reads, or is a WebSocket endpoint (always
-`async def`), and then offload every blocking or
-CPU-heavy step. A large materialized response is returned as a
-`Response` built in the thread that keeps the route's validation, status,
-headers, cookies and declared `response_model`, never as bare `bytes`; a streamed one stays streamed. A
-large request body gets a small enforced byte limit, or is streamed and decoded
-in the thread with its OpenAPI `requestBody` kept, since FastAPI parses it on
-the loop. `tests/test_event_loop_offload_guard.py` pins the auth
-dependencies and listed routes as `def`
+An HTTP handler that does blocking work (reads app-state, touches files,
+builds a large response) and needs nothing from the running loop is a plain
+`def`, which FastAPI runs in the threadpool. A cheap handler, one that awaits
+something, needs the running loop (`asyncio.create_task`), sets a `ContextVar`
+later code reads, or is a WebSocket endpoint stays `async def` and offloads
+every blocking or CPU-heavy step. Replacing a body parameter with a raw
+`Request` or a model return with a returned `Response` is an API contract
+change. `tests/test_event_loop_offload_guard.py` pins the auth dependencies
+and listed routes as `def`
 ([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free)).
 
 ## New resource type? (one file: `app/resource_types.py`)

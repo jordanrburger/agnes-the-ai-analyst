@@ -253,28 +253,21 @@ Offload it:
 - An HTTP route or a dependency that does blocking work and needs nothing from
   the running loop (no `await`, no `asyncio.create_task`, no loop-local state,
   no `ContextVar` binding) is a plain `def`, which FastAPI runs in the AnyIO
-  threadpool; cheap code that needs the loop stays `async def`. A
-  WebSocket endpoint stays `async def` (FastAPI awaits it directly, so a `def`
+  threadpool; cheap code that needs the loop stays `async def`. A WebSocket
+  endpoint stays `async def` (FastAPI awaits it directly, so a `def`
   one runs on the loop and then fails) and offloads its blocking steps; its
   `def` dependencies are still offloaded. A `ContextVar.set()` in a `def`
   dependency changes only the worker's copy of the context and is lost on
   return (`app/auth/view_as.py`), so a `ContextVar` later code reads is set in
   the request's own task; mutating the shared `request.state` from a `def`
-  dependency is fine (`get_current_user` does it). A sync `yield` dependency runs its setup and its
-  teardown in separate worker calls, so it keeps a thread-affine resource (a
+  dependency is fine (`get_current_user` does it). A sync `yield` dependency
+  runs its setup and its teardown in separate worker calls, so it keeps a thread-affine resource (a
   `threading.RLock`, a thread-local) inside one of them.
 - FastAPI reads, decodes and validates a JSON request body on the loop,
   before a `def` handler starts, and `await request.body()` also joins every
   chunk into one buffer there. An endpoint that accepts large bodies enforces
-  a small byte limit (one that also holds without `Content-Length`), or
-  streams the input and assembles, decodes and validates it in the thread
-  with the same schema, the same accepted content types (FastAPI parses only
-  `application/json` and `application/*+json` as JSON), the same `422` error
-  shape and the same published `requestBody` in OpenAPI (compare the operation
-  in `tests/snapshots/openapi.json` before and after). A large invalid body
-  produces a large `422`, which the app's async validation handler builds on
-  the loop, so an unbounded error response is built in the thread too, with
-  the same field allowlist.
+  a small byte limit that also holds without `Content-Length`; moving the
+  parsing into the handler instead is an API contract change (see below).
 - Otherwise offload the blocking part with `run_in_threadpool`
   (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
   threadpool, or `asyncio.to_thread`, which uses the loop's default executor
@@ -289,17 +282,20 @@ Offload it:
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
   route. A route that returns a materialized body of megabytes encodes it in
-  the thread and returns a `Response` built there (on the default JSON path
-  bare `bytes` are validated against the `response_model`, or without one
-  decoded and encoded again as a JSON string). FastAPI returns such a response as is, so the route itself does the
-  `response_model` validation and filtering it relied on, declares that
-  `response_model` explicitly so OpenAPI keeps the success schema (a
-  `-> Response` annotation drops an inferred one), carries over its status
-  code, media type, headers and cookies (a header set on the injected
-  `response` parameter does not reach a returned `Response`), and sends no
-  body for a status that allows none (`1xx`, `204`, `205`, `304`). A streamed response stays
-  streamed: offload the blocking read or the encoding of each chunk where the
-  chunk is produced (`app/api/data_apps_proxy.py`).
+  the thread and returns a `Response` built there; a streamed response stays
+  streamed, with the blocking read or the encoding of each chunk offloaded
+  where the chunk is produced (`app/api/data_apps_proxy.py`).
+- Replacing FastAPI's own request parsing or response handling with your own
+  (a raw `Request` instead of a body parameter, a returned `Response` instead
+  of a model) is an API contract change, because FastAPI no longer does that
+  work for you. The PR compares, before and after: status codes and error
+  envelopes for valid, malformed, wrongly typed and invalid input (including
+  a route's own validation handler), accepted content types, the order of
+  refusals against auth dependencies, `response_model` validation and
+  filtering, status code, headers, cookies, no body for `1xx`/`204`/`205`/`304`,
+  and the operation in `tests/snapshots/openapi.json`. A large invalid body can
+  also produce a large error response, built by the app's async validation
+  handler on the loop.
 
 **Moving work off the loop is a behaviour change.** The PR description lists
 what the loop guaranteed and how each holds after the move:
