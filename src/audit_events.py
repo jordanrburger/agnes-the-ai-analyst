@@ -2259,6 +2259,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint_connection.label_probe": AuditEvent(
+        "sharepoint_connection.label_probe",
+        "read",
+        "An admin read the sensitivity labels of one SharePoint file live (nothing stored, nothing changed).",
+    ),
     "sharepoint.access_walk_requested": AuditEvent(
         "sharepoint.access_walk_requested",
         "mutation",
@@ -3526,6 +3531,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory_check.evaluation_requested",
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
+    ),
+    "sharepoint_connection.labels_read": AuditEvent(
+        "sharepoint_connection.labels_read",
+        "read",
+        "An admin read which SharePoint files of a connection carry which sensitivity labels (item ids and label "
+        "ids only, no names or paths).",
     ),
     "sharepoint.access_status_read": AuditEvent(
         "sharepoint.access_status_read",

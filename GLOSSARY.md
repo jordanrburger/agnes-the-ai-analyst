@@ -367,6 +367,10 @@ _Avoid_: Resync, refresh, re-crawl, folder sync
 The rule that decides who may read a Document that came from SharePoint. Under the **Collection** model, the default, it is the Collection's own access, as for any Document. Under the **Document** model each Document is judged on its own, by who may open it in SharePoint. An admin chooses one for the whole instance.
 _Avoid_: Permission model, access mode, ACL mode
 
+**Label Filter**:
+An admin setting that keeps SharePoint files carrying chosen Microsoft Purview sensitivity labels out of a Connection. The Crawl reads the sensitivity label of each new or changed file before downloading it. In enforce mode a file with an excluded label is never stored and a stored copy is removed, and a file whose label could not be read is not stored until it is read. In audit mode it records what it would skip and skips nothing. A sensitivity label here is Purview's classification of a file, not an Audience Tier and not a Sensitivity Rating.
+_Avoid_: Label exclusion, DLP filter, sensitivity filter
+
 **SharePoint Origin**:
 Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
 _Avoid_: Source type, SharePoint flag, SharePoint-backed
@@ -1926,7 +1930,7 @@ The passthrough tools one agent has for one person right now, each shown as avai
 _Avoid_: tool list, tool access, permissions
 
 **Edge Identity**:
-The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and a read-only tool set, and never creates an account from it. It is not the Knowledge Graph's Edge.
+The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and that account's tools, narrowed by the instance's tool allowlist, and never creates an account from it. It is not the Knowledge Graph's Edge.
 _Avoid_: edge auth, proxy login, bot token
 
 **MCP Catalog**:

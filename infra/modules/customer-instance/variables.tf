@@ -36,6 +36,24 @@ variable "prod_instance" {
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
 
+    `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
+    branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
+    becomes `ai` and `chat.llm` on the `vertex` provider for the named project
+    and region, with `model` in both where set, `background_model` as
+    `chat.vertex_background_model`, and `chat.enabled: true` when
+    `chat_enabled = true`, accepted only beside `chat_provider = "docker"` and
+    without the dispatcher; `false` or leaving it out writes no `chat.enabled`
+    and leaves it to the usual resolution (off unless something else turns it
+    on). An empty `instance_slug`, `model` or `background_model` means "leave it
+    out". These are the settings `POST /auth/llm/provision` stores, so a call
+    that asks for the same values afterwards changes nothing and needs no
+    restart. The seed only configures: the VM still needs permission to call
+    Vertex in that project.
+    The seeded models win over a
+    static `instance.yaml` default, where that call fills a model only while it
+    is unset. Unset, these inputs add nothing to the seed, and they are written
+    only when the overlay file does not exist yet.
+
     `capacity_reservation = true` keeps a standing GCE reservation of one VM
     of this `machine_type` in `zone`, which only this VM consumes (specific
     affinity). The capacity stays held while the VM is replaced, so a
@@ -389,6 +407,15 @@ variable "prod_instance" {
     copyright    = optional(string, "")
     favicon      = optional(string, "")
 
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
+
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
     # keys recolor the design-system --ds-* tokens (primary -> --ds-primary,
     # background -> --ds-bg, surface -> --ds-surface, border -> --ds-border,
@@ -456,6 +483,21 @@ variable "prod_instance" {
   validation {
     condition     = contains(["", "blue", "navy", "dark", "auto", "paper"], var.prod_instance.theme)
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
+  }
+
+  validation {
+    condition     = var.prod_instance.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.prod_instance.instance_slug))
+    error_message = "prod_instance.instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = var.prod_instance.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.prod_instance.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", var.prod_instance.llm_vertex.region)) && alltrue([for m in [var.prod_instance.llm_vertex.model, var.prod_instance.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))
+    error_message = "prod_instance.llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || (var.prod_instance.chat_provider == "docker" && !var.prod_instance.dispatcher_enabled)
+    error_message = "prod_instance.llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
   }
 
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
@@ -620,6 +662,15 @@ variable "dev_instances" {
     subtitle     = optional(string, "")
     copyright    = optional(string, "")
     favicon      = optional(string, "")
+
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
     theme_colors = optional(object({
       primary        = optional(string)
       primary_dark   = optional(string)
@@ -643,6 +694,21 @@ variable "dev_instances" {
     })), [])
   }))
   default = []
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", d.instance_slug))])
+    error_message = "Every dev_instances[*].instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", d.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", d.llm_vertex.region)) && alltrue([for m in [d.llm_vertex.model, d.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))])
+    error_message = "Every dev_instances[*].llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || (d.chat_provider == "docker" && !d.dispatcher_enabled)])
+    error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
+  }
 
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two
   # site blocks with one address and it refuses to start, taking the primary

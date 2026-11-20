@@ -2950,7 +2950,7 @@ about 40 bits, so they carry nothing from the title.
   The tags name the artifact (title, summary, cover, `og:url` = the readable
   link) only when `preview_tags` in `app/api/artifacts_reader.py` would show
   them on the reader host (`_anonymous_may_read`); otherwise a generic card,
-  "<instance> · Artifact · Sign in to view", whose image is
+  "<instance> · Artifact · Open in <instance>", whose image is
   `GET /artifacts/link-card.png`, drawn by `covers.render_card` without a
   title, summary or owner. Every response is `no-store`, `no-referrer`,
   `noindex` and carries a CSP of `default-src 'none'`; every value is
