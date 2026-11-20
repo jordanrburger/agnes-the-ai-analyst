@@ -1435,16 +1435,24 @@ to spare. Separate replicas let Caddy choose a process per request.
   `worker` and `gateway`, then each `api<N>` replica on its own, starting the
   next only after the previous one answers `/readyz`, and then converges the
   remaining services. Without that shape it recreates everything at once.
-- **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1`, and
-  `uvicorn` without `--workers`.
+- **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1` and
+  `WEB_CONCURRENCY=1` (uvicorn reads `WEB_CONCURRENCY` when `--workers` is
+  absent), and check that each container runs one serving process.
+- **Retire the old container**: when the replicas replace an existing `api`
+  service, remove its container once the replicas are ready (`docker compose
+  rm -sf api`); `up -d` leaves it running, still answering the `api` and `app`
+  aliases with the previous image.
 - **List the replicas in the proxy's upstream** and turn on passive health
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
   picks the replica with the fewest requests in flight (`lb_policy
-  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` skips for that
-  long a replica whose connection failed, so a restarting replica does not
-  draw requests while it is down. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` skips a replica
+  for that long after a request to it failed, so a restarting replica draws
+  one failed attempt per interval instead of a share of all traffic. The main
+  proxies retry such an attempt on another replica within `lb_try_duration`;
+  the parquet download check and the hosted data apps proxy have no retry
+  window and return the error. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
@@ -2010,7 +2018,7 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   bounded timeout, **aborts the
   whole rollout** (webhook alert, non-zero exit) without touching the
   remaining replicas, which stay on the previous image and keep serving; the
-  next tick resumes the unfinished rollout. After the last replica it
+  next tick resumes the unfinished rollout of the replicas. After the last replica it
   converges the remaining services with `docker compose up -d`.
   Single-container deployments use the same applicable preparation and
   pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight

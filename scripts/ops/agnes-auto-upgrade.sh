@@ -1354,8 +1354,8 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING"
     # readyz failure aborts here WITHOUT touching the config marker below,
     # so the next tick re-detects the same pending drift and retries; the
     # remaining api replicas are left serving the previous image.
-    : > "$ROLLOUT_MARKER"
     if [ "$ROLE_SPLIT" = "1" ]; then
+        : > "$ROLLOUT_MARKER"
         if ! recreate_role_split "${API_REPLICAS[@]}"; then
             echo "$(date): role-split rolling recreate ABORTED (${REASON[*]}) — see logs/alert" >&2
             exit 1

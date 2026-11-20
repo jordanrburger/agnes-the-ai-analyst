@@ -532,6 +532,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     READYZ_STATE_DIR="$readyz_state_dir" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
+    FAKE_READYZ_FAIL_COUNT_api1=1 \
     FAKE_READYZ_FAIL_COUNT_api2=2 \
     AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=10 \
@@ -549,7 +550,9 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 [ -n "$l_api1_up" ] || fail "B: api1 recreate line missing"
 [ -n "$l_api2_up" ] || fail "B: api2 recreate line missing"
 [ "$l_wg" -lt "$l_api1_up" ] || fail "B: worker+gateway must recreate BEFORE api1"
-[ "$l_api1_up" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
+l_api1_ready=$(grep -n -F -- "docker compose exec -T api1 curl" "$transcript" | tail -1 | cut -d: -f1)
+[ "$(grep -cF "docker compose exec -T api1 curl" "$transcript")" -ge 2 ] || fail "B: api1 should have been polled until ready (503, 200)"
+[ "$l_api1_ready" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
 [ "$api2_exec_calls" -ge 3 ] || fail "B: api2 should have been polled at least 3x (503, 503, 200) — saw $api2_exec_calls"
 l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
