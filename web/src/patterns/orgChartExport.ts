@@ -310,8 +310,10 @@ function keyParts(key: ExportKey, top: number, width: number, palette: ExportPal
   const parts = [text(left, top + 16, fitText(key.title, room, 12), 12, palette.text, 600)]
   key.rows.forEach((row, index) => {
     const y = top + KEY_HEAD + index * KEY_ROW + KEY_ROW / 2
-    const tail = row.detail ? ` · ${row.detail}` : ''
-    const label = fitText(row.label, room - 16 - Array.from(tail).length * 12 * 0.56, 12)
+    const full = row.detail ? ` · ${row.detail}` : ''
+    const besideTail = room - 16 - Array.from(full).length * 12 * 0.56
+    const tail = full && fitText(row.label, besideTail, 12) === row.label ? full : ''
+    const label = fitText(row.label, tail ? besideTail : room - 16, 12)
     parts.push(
       `<circle cx="${left + DOT / 2}" cy="${y}" r="${DOT / 2}" fill="${row.colour}"/>`,
       `<text x="${left + 16}" y="${y + 4}" font-size="12" fill="${palette.text}">${escapeXml(label)}${tail ? `<tspan fill="${palette.muted}">${escapeXml(tail)}</tspan>` : ''}</text>`,

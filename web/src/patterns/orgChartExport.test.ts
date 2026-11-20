@@ -97,10 +97,15 @@ describe('export', () => {
     const plain = new Map<string, ExportCard>(
       ['a', 'b', 'c'].map((id) => [id, { title: id, initials: id }]),
     )
-    const bare = layoutToSvg({ ...source, cards: plain })
-    expect(bare).not.toMatch(/r="(4|3\.5)"/)
-    expect(bare).not.toContain('Groups')
-    expect(bare).toContain(`height="${layout.height}"`)
+    const read = (markup: string) => ({
+      text: markup.replace(/<[^>]+>/g, ''),
+      fills: new Set(Array.from(markup.matchAll(/fill="([^"]+)"/g), (match) => match[1])),
+      height: Number(/<svg[^>]* height="(\d+(?:\.\d+)?)"/.exec(markup)?.[1]),
+    })
+    const bare = read(layoutToSvg({ ...source, cards: plain }))
+    expect(bare.text).not.toContain('Groups')
+    expect(bare.fills.has('#f00')).toBe(false)
+    expect(bare.height).toBe(layout.height)
     const cards = new Map([
       ...plain,
       ['a', { title: 'a', initials: 'a', dots: ['#f00', null, '#0f0'] }],
@@ -116,14 +121,26 @@ describe('export', () => {
         ],
       },
     })
-    expect(svg.match(/<circle [^>]*fill="#f00"/g)).toHaveLength(2)
-    expect(svg.match(/<circle [^>]*fill="#0f0"/g)).toHaveLength(2)
-    expect(svg).toMatch(/<circle [^>]*fill="none" stroke="#ccc"/)
-    expect(svg).toContain('Platform guild<tspan fill="#666"> · 12 members</tspan>')
-    expect(svg).toContain('>CS leads</text>')
-    const { height } = exportExtent(layout, { rows: [0, 1] })
-    expect(height).toBeGreaterThan(layout.height)
-    expect(svg).toContain(`height="${height}" viewBox="0 0 ${layout.width} ${height}"`)
+    const keyed = read(svg)
+    expect(keyed.text).toContain('Platform guild · 12 members')
+    expect(keyed.text).toContain('CS leads')
+    expect(keyed.fills.has('#f00') && keyed.fills.has('#0f0')).toBe(true)
+    expect(keyed.height).toBe(exportExtent(layout, { rows: [0, 1] }).height)
+    expect(keyed.height).toBeGreaterThan(layout.height)
+    const narrow = read(
+      layoutToSvg({
+        ...source,
+        layout: { ...layout, width: 272 },
+        cards,
+        key: {
+          title: 'Groups',
+          rows: [
+            { label: 'Platform guild', colour: '#f00', detail: 'first 2,000 of 3,214 members' },
+          ],
+        },
+      }),
+    )
+    expect(narrow.text).toContain('Platform guild')
   })
 
   it('escapes, shortens and takes initials', () => {

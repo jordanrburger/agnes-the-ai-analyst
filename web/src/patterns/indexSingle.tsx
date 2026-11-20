@@ -75,12 +75,12 @@ function deriveState<T>(
   query: QueryLike<T[]>,
   rows: T[],
   narrowed: boolean,
-  serverTerm: boolean,
+  serverNarrowed: boolean,
 ): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
   if ((query.data ?? []).length === 0)
-    return serverTerm || query.narrowed === true ? 'nothing_found' : 'empty'
+    return serverNarrowed || query.narrowed === true ? 'nothing_found' : 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -100,7 +100,7 @@ export function computeSingle<T>(single: IndexPageSingle<T>): SingleModel<T> {
   const rows = display ? sortRows(faceted, display) : faceted
   const facetsApplied = facets ? appliedCount(facets.selection) > 0 : false
   const narrowed = termed || facetsApplied || drawnFiltered(search)
-  const state = deriveState(query, rows, narrowed, server && termed)
+  const state = deriveState(query, rows, narrowed, (server && termed) || drawnFiltered(search))
   const clientNarrowed = facetsApplied || (!server && termed)
   const truncated = query.truncated === true
   const base = query.total ?? (truncated ? undefined : all.length)
