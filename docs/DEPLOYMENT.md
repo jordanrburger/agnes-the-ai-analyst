@@ -1444,7 +1444,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   service, note its container id (`docker compose ps -q api`) before changing
   the compose files. Retire it in this order: every replica answers
   `/readyz`, the `caddy` service was recreated with the new
-  `AGNES_API_UPSTREAM`, and the running proxy routes to the replicas only
+  `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
+  an auto-upgrade tick does it only while its TLS profile is active, which
+  needs certificate files in the state directory), and the running proxy
+  routes to the replicas only
   (`docker compose exec caddy wget -qO- http://127.0.0.1:2019/config/ | grep
   -o '"dial":"[^"]*"' | sort | uniq -c` lists every replica once per api
   proxy and neither `api:8000` nor `app:8000`), then stop the
