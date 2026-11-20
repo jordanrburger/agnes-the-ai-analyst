@@ -30,7 +30,13 @@ import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
-import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
+import {
+  diagramModel,
+  overlayFor,
+  WORKFLOW_LANES,
+  type ActionInfo,
+  type DiagramModel,
+} from './diagram'
 import { isForbidden, isRefused } from './errors'
 import { HeldHint } from './HeldHint'
 import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
@@ -182,6 +188,7 @@ export function RunOverlayDiagram({
   idle,
   pickNewest = true,
   locked = false,
+  actions,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -195,6 +202,7 @@ export function RunOverlayDiagram({
   idle?: ReactNode
   pickNewest?: boolean
   locked?: boolean
+  actions?: ReadonlyMap<string, ActionInfo>
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
@@ -250,7 +258,10 @@ export function RunOverlayDiagram({
   const pinned =
     !detail.isError && detail.data && !detail.data.reduced ? detail.data.console : undefined
   const definition = pinned?.definition as Definition | null | undefined
-  const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
+  const model = useMemo(
+    () => (definition ? diagramModel(definition, { actions }) : null),
+    [definition, actions],
+  )
   const steps = useMemo(
     () => (detail.isError ? [] : ((detail.data?.steps ?? []) as unknown as RunStep[])),
     [detail.isError, detail.data?.steps],
@@ -268,7 +279,17 @@ export function RunOverlayDiagram({
   )
   const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
   const titles = useMemo(() => stepTitles(definition), [definition])
-  const described = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
+  const described = useMemo(
+    () =>
+      definition
+        ? summarizeSteps(definition, {
+            actionTitles: new Map(
+              [...(actions ?? [])].map(([name, action]) => [name, action.title]),
+            ),
+          })
+        : [],
+    [definition, actions],
+  )
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
 
   const drawn = model && statuses

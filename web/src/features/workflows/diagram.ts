@@ -1,5 +1,11 @@
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
-import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
+import type {
+  FlowEdgeSpec,
+  FlowGlyph,
+  FlowLane,
+  FlowNodeSpec,
+  FlowStatus,
+} from '../../patterns/flowLayout'
 import {
   APP_JOB,
   appJobSentence,
@@ -47,10 +53,31 @@ export interface DiagramModel {
   slots: Slot[]
 }
 
+export interface ActionInfo {
+  title: string
+  icon?: string | null
+  service?: string | null
+}
+
 export interface DiagramOptions {
   edit?: boolean
   selectable?: boolean
   appNames?: ReadonlyMap<string, string>
+  actions?: ReadonlyMap<string, ActionInfo>
+}
+
+const ACTION_GLYPHS: Readonly<Record<string, FlowGlyph>> = {
+  data: 'database',
+  connection: 'plug',
+  web: 'globe',
+  email: 'mail',
+  phone: 'phone',
+  slack: 'message',
+  jira: 'ticket',
+  linear: 'tasks',
+  artifact: 'artifact',
+  agent: 'agent',
+  app: 'app',
 }
 
 interface Link {
@@ -386,16 +413,19 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
       }
       const job = callName === APP_JOB ? appJobSentence(body.input, options.appNames) : null
       const titled = typeof body.title === 'string' && body.title.trim() !== ''
+      const action = options.actions?.get(callName)
+      const what = job ?? action?.title ?? callName
       id = add(
         {
           shape: 'card',
           tone: 'action',
-          glyph: job ? 'app' : 'action',
-          kindLabel: job ? 'App job' : (CALL_LABELS[callName] ?? (service || 'Action')),
+          glyph: job ? 'app' : (ACTION_GLYPHS[action?.icon ?? ''] ?? 'action'),
+          kindLabel: job
+            ? 'App job'
+            : (action?.service ?? CALL_LABELS[callName] ?? (service || 'Action')),
           lane: 'actions',
-          logo: job ? undefined : service || undefined,
           title: job && !titled ? clip(job, TITLE_MAX) : title,
-          detail: clip(job && titled ? job : job ? '' : callName, DETAIL_MAX) || undefined,
+          detail: (what !== title && clip(what, DETAIL_MAX)) || undefined,
           parent,
           openable: true,
         },

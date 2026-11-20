@@ -143,3 +143,12 @@ def test_every_offered_or_held_action_sits_in_exactly_one_group_with_a_summary()
     order = [group["label"] for group in catalogue["action_groups"]]
     shown = list(dict.fromkeys(option["group"] for option in options))
     assert shown == [label for label in order if label in shown]
+
+
+def test_the_action_field_disables_an_action_this_workflow_cannot_use_with_its_reason():
+    job = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
+    offered = [c for c in contract_registry.list_contracts() if c.name != job.name] + [job]
+    catalogue = editor_catalogue(offered, [(job, "Only an instance workflow.")])
+    options = next(f for f in catalogue["kinds"]["call"]["fields"] if f["key"] == "call")["options"]
+    held = [(option["value"], option["unavailable"]) for option in options if option.get("unavailable")]
+    assert held == [(job.name, "Only an instance workflow.")]

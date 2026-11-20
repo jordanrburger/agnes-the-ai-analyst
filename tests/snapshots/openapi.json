@@ -169634,6 +169634,18 @@
             "title": "Label",
             "type": "string"
           },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the option cannot be picked here; it is shown but disabled.",
+            "title": "Unavailable"
+          },
           "value": {
             "title": "Value",
             "type": "string"

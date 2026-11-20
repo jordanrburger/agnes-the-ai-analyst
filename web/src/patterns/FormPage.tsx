@@ -153,7 +153,7 @@ export interface SelectOption {
   value: string
   label: string
   hint?: ReactNode
-  unavailable?: string
+  unavailable?: string | null
   group?: string | null
 }
 

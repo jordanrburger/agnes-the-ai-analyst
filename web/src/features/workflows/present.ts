@@ -239,6 +239,11 @@ export function stepKind(body: Obj): StepKind {
   return 'group'
 }
 
+export interface StepWords {
+  appNames?: ReadonlyMap<string, string>
+  actionTitles?: ReadonlyMap<string, string>
+}
+
 export function appJobSentence(
   input: unknown,
   appNames: ReadonlyMap<string, string> = NO_APP_NAMES,
@@ -255,7 +260,7 @@ function describe(
   kind: StepKind,
   body: Obj,
   loops: ReadonlySet<string>,
-  appNames: ReadonlyMap<string, string>,
+  words: StepWords,
 ): string {
   switch (kind) {
     case 'agent': {
@@ -269,7 +274,7 @@ function describe(
       const call = str(body.call) || str(body.action)
       const input = isObj(body.input) ? body.input : {}
       if (call === APP_JOB)
-        return `${appJobSentence(input, appNames)}, ${approvalText(body.approval)}`
+        return `${appJobSentence(input, words.appNames)}, ${approvalText(body.approval)}`
       if (call === 'agnes.query')
         return `Runs a read-only data query, ${approvalText(body.approval)}`
       if (call === 'tool.read' || call === 'tool.write') {
@@ -294,7 +299,8 @@ function describe(
         const pages = list(input.urls).length
         return `Reads ${pages} public web ${pluralWord(pages, 'page')}, ${approvalText(body.approval)}`
       }
-      return `Calls ${call}, ${approvalText(body.approval)}`
+      const titled = words.actionTitles?.get(call)
+      return `${titled ?? `Calls ${call}`}, ${approvalText(body.approval)}`
     }
     case 'human':
       return `Asks ${resolve(definition, body.human)} a question and waits for the answer`
@@ -552,10 +558,7 @@ function children(body: Obj): [string, [string, Obj][]][] {
   return out
 }
 
-export function summarizeSteps(
-  definition: Definition,
-  appNames: ReadonlyMap<string, string> = NO_APP_NAMES,
-): StepSummary[] {
+export function summarizeSteps(definition: Definition, words: StepWords = {}): StepSummary[] {
   const out: StepSummary[] = []
   const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
@@ -566,7 +569,7 @@ export function summarizeSteps(
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
           .join(' | ')
-        const text = describe(definition, kind, body, loops, appNames)
+        const text = describe(definition, kind, body, loops, words)
         const found = details(definition, kind, body, loops)
         const cases = found.find((detail) => detail.lines)?.lines
         out.push({

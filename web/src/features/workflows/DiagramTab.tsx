@@ -208,8 +208,19 @@ export function DiagramTab({
   useEffect(() => setHeld(dirty), [dirty])
   const drawn = surface.definition
   const appNames = useServiceAppNames(client, show.instance === true)
-  const plain = useMemo(() => diagramModel(drawn ?? {}, { appNames }), [drawn, appNames])
-  const steps = useMemo(() => (drawn ? summarizeSteps(drawn, appNames) : []), [drawn, appNames])
+  const actions = surface.actions
+  const actionTitles = useMemo(
+    () => new Map([...actions].map(([name, action]) => [name, action.title])),
+    [actions],
+  )
+  const plain = useMemo(
+    () => diagramModel(drawn ?? {}, { appNames, actions }),
+    [drawn, appNames, actions],
+  )
+  const steps = useMemo(
+    () => (drawn ? summarizeSteps(drawn, { appNames, actionTitles }) : []),
+    [drawn, appNames, actionTitles],
+  )
   const open = useCallback(
     (stepId: string) => {
       const path = plain.info.get(stepId)?.path
@@ -394,6 +405,7 @@ export function DiagramTab({
                 idle={surface.body}
                 pickNewest={!editHere}
                 locked={dirty}
+                actions={actions}
               />
             ) : (
               surface.body

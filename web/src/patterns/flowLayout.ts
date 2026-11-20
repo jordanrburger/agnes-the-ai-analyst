@@ -24,6 +24,14 @@ export type FlowGlyph =
   | 'locked'
   | 'add'
   | 'app'
+  | 'database'
+  | 'plug'
+  | 'globe'
+  | 'mail'
+  | 'phone'
+  | 'message'
+  | 'ticket'
+  | 'tasks'
 
 export interface FlowNodeSpec {
   id: string

@@ -23,7 +23,8 @@ describe('diagramModel', () => {
     expect(g.byTitle('Read')).toMatchObject({ shape: 'card', tone: 'agent', kindLabel: 'Agent' })
     expect(g.byTitle('Ask')).toMatchObject({ shape: 'card', tone: 'person' })
     expect(g.byTitle('Decide?')).toMatchObject({ shape: 'pill', glyph: 'decision' })
-    expect(g.byTitle('Notify')).toMatchObject({ tone: 'action', kindLabel: 'Slack', logo: 'Slack' })
+    expect(g.byTitle('Notify')).toMatchObject({ tone: 'action', kindLabel: 'Slack' })
+    expect(g.byTitle('Notify').logo).toBeUndefined()
     const gate = g.byTitle('Person approves')
     expect(gate).toMatchObject({ shape: 'gate', detail: 'before Notify' })
     expect(g.next(gate.id)).toEqual([g.byTitle('Notify').id])
@@ -493,8 +494,8 @@ describe('an app job step', () => {
       glyph: 'app',
       kindLabel: 'App job',
       title: 'Runs sync of Demo sync',
-      logo: undefined,
     })
+    expect(card?.logo).toBeUndefined()
     const titled = { do: [{ run_job: { ...definition.do[0]!.run_job, title: 'Nightly sync' } }] }
     expect(diagramModel(titled).nodes.find((node) => node.id === 'n:run_job')).toMatchObject({
       title: 'Nightly sync',
@@ -503,8 +504,34 @@ describe('an app job step', () => {
   })
 
   it('says the same in the step list', () => {
-    expect(summarizeSteps(definition, names)[0]?.text).toBe(
+    expect(summarizeSteps(definition, { appNames: names })[0]?.text).toBe(
       'Runs sync of Demo sync, no approval needed',
+    )
+  })
+})
+
+describe('an action step', () => {
+  const definition = {
+    do: [{ notify: { call: 'slack.post_message', input: {}, approval: 'none' } }],
+  }
+  const actions = new Map([
+    ['slack.post_message', { title: 'Post a Slack message', icon: 'slack', service: 'Slack' }],
+  ])
+
+  it('draws its system’s icon and names the action, never initials', () => {
+    const card = diagramModel(definition, { actions }).nodes.find((node) => node.id === 'n:notify')
+    expect(card).toMatchObject({
+      glyph: 'message',
+      kindLabel: 'Slack',
+      detail: 'Post a Slack message',
+    })
+    expect(card?.logo).toBeUndefined()
+  })
+
+  it('names the action in the step list', () => {
+    const titles = new Map([['slack.post_message', 'Post a Slack message']])
+    expect(summarizeSteps(definition, { actionTitles: titles })[0]?.text).toBe(
+      'Post a Slack message, no approval needed',
     )
   })
 })

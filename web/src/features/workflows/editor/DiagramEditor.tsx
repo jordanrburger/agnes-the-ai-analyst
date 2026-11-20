@@ -28,7 +28,7 @@ import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
 import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
-import { diagramModel, WORKFLOW_LANES } from '../diagram'
+import { diagramModel, WORKFLOW_LANES, type ActionInfo } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import { APP_JOB, isObj } from '../present'
@@ -92,6 +92,7 @@ export interface DiagramEditorView {
   restart: (start: EditorStart) => void
   onDesignerMessage: DesignerBridge['onMessage']
   clearRight: number
+  actions: ReadonlyMap<string, ActionInfo>
 }
 
 export function useDiagramEditor({
@@ -235,12 +236,26 @@ export function useDiagramEditor({
     schema: dsl.data?.json_schema,
   })
   const appNames = useServiceAppNames(client, instance)
+  const actions = useMemo(
+    () =>
+      new Map(
+        [...contracts.values()].map((contract) => [
+          contract.name,
+          { title: contract.title, icon: contract.service_icon, service: contract.service },
+        ]),
+      ),
+    [contracts],
+  )
   const model = useMemo(
     () =>
       definition
-        ? diagramModel(definition, { ...(live ? { edit: true } : { selectable: true }), appNames })
+        ? diagramModel(definition, {
+            ...(live ? { edit: true } : { selectable: true }),
+            appNames,
+            actions,
+          })
         : null,
-    [definition, live, appNames],
+    [definition, live, appNames, actions],
   )
   const steps = useMemo(() => stepsOf(definition), [definition])
   const openBody = target?.kind === 'step' ? steps.get(target.name) : undefined
@@ -616,5 +631,6 @@ export function useDiagramEditor({
     restart,
     onDesignerMessage: bridge.onMessage,
     clearRight,
+    actions,
   }
 }

@@ -516,7 +516,12 @@ export function useStructure({
             index: now.ops.length,
             follow: (name) => followUps(name, contract, instance),
           })
-          now.apply({ op: 'insert', slot, kind })
+          now.apply({
+            op: 'insert',
+            slot,
+            kind,
+            ...(kind === 'call' && contract ? { title: contract.title } : {}),
+          })
         },
       }),
     [catalogue, loading, offered, instance, current],

@@ -291,6 +291,9 @@ class WorkflowEditorOption(BaseModel):
     group: str | None = Field(
         default=None, description="The heading the option is listed under, for an action its group."
     )
+    unavailable: str | None = Field(
+        default=None, description="Why the option cannot be picked here; it is shown but disabled."
+    )
 
 
 class WorkflowEditorField(BaseModel):

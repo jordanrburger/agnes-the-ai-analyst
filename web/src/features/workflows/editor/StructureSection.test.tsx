@@ -319,7 +319,12 @@ describe('useStructure', () => {
     act(() => action.items![0]!.onSelect!())
     await act(async () => vi.advanceTimersByTime(PREVIEW_DELAY_MS))
     expect(calls[1]!.body.ops).toEqual([
-      { op: 'insert', slot: { list: { owner: null, part: 'do' }, after: 'draft' }, kind: 'call' },
+      {
+        op: 'insert',
+        slot: { list: { owner: null, part: 'do' }, after: 'draft' },
+        kind: 'call',
+        title: 'Slack: post a message',
+      },
     ])
     const inserted = { ...BASE, do: [...BASE.do, { action: { call: '' } }] }
     await answer(calls[1], previewOf(inserted, [{ index: 0, applied: true, name: 'action' }]))

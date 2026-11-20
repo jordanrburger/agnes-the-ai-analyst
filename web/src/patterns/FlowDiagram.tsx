@@ -37,6 +37,14 @@ import {
   Lock,
   PlusIcon,
   AppWindowIcon,
+  DatabaseIcon,
+  PlugIcon,
+  GlobeIcon,
+  MailIcon,
+  PhoneIcon,
+  MessageSquareIcon,
+  TicketIcon,
+  ListTodoIcon,
 } from '@keboola/design/icons'
 import {
   useEffect,
@@ -111,6 +119,14 @@ const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: b
   locked: Lock,
   add: PlusIcon,
   app: AppWindowIcon,
+  database: DatabaseIcon,
+  plug: PlugIcon,
+  globe: GlobeIcon,
+  mail: MailIcon,
+  phone: PhoneIcon,
+  message: MessageSquareIcon,
+  ticket: TicketIcon,
+  tasks: ListTodoIcon,
 }
 
 interface CardData extends Record<string, unknown> {

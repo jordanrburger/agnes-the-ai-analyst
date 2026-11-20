@@ -618,8 +618,10 @@ def editor_catalogue(
     held = list(unavailable)
     groups = action_groups([c.name for c in offered] + [contract.name for contract, _ in held])
     rank = {name: index for index, name in enumerate(n for group in groups for n in group["actions"])}
+    reasons = {contract.name: reason for contract, reason in held}
     actions = [
         {"value": c.name, "label": c.title, "group": group_label(c.name)}
+        | ({"unavailable": reasons[c.name]} if c.name in reasons else {})
         for c in sorted(offered, key=lambda c: rank.get(c.name, len(rank)))
     ]
     tools = [{"value": c.name, "label": c.title} for c in offered if c.effect == "read" and c.mcp_tool]

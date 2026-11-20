@@ -120,6 +120,12 @@ function Entries({
   })
 }
 
+function leftSpace(trigger: HTMLElement | null): number | undefined {
+  const parent = trigger?.closest('[data-side]')
+  if (parent?.getAttribute('data-side') !== 'left') return undefined
+  return Math.max(0, window.innerWidth - parent.getBoundingClientRect().left)
+}
+
 function Item({
   item,
   onKeepFocus,
@@ -131,13 +137,20 @@ function Item({
 }) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
   const lineId = useId()
+  const trigger = useRef<HTMLDivElement>(null)
+  const [right, setRight] = useState<number | undefined>(undefined)
   const hasLine = lineOf(item) !== undefined
   const describedBy = hasLine ? lineId : undefined
   const labelledBy = hasLine ? `${lineId}-label` : undefined
   if (item.items && item.items.length > 0) {
     return (
-      <DropdownMenu.Sub>
+      <DropdownMenu.Sub
+        onOpenChange={(open) => {
+          if (open) setRight(leftSpace(trigger.current))
+        }}
+      >
         <DropdownMenu.SubTrigger
+          ref={trigger}
           disabled={item.disabled}
           icon={item.icon}
           aria-labelledby={labelledBy}
@@ -153,7 +166,10 @@ function Item({
             onDone={onDone}
           />
         ) : (
-          <DropdownMenu.SubContent className={described(item.items, 'pattern-menu__sub')}>
+          <DropdownMenu.SubContent
+            className={described(item.items, 'pattern-menu__sub')}
+            collisionPadding={right === undefined ? undefined : { right }}
+          >
             <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
           </DropdownMenu.SubContent>
         )}

@@ -52355,6 +52355,7 @@ export interface components {
         WorkflowEditorOption: {
             group?: string | null;
             label: string;
+            unavailable?: string | null;
             value: string;
         };
         WorkflowEditorPart: {
