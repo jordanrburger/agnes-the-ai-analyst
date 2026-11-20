@@ -46,6 +46,7 @@ export interface ComposerProps {
   sessions: readonly SessionRow[]
   attachments: ComposerAttachments
   context: ComposerContextState
+  codeAsk?: { label: string; onRemove: () => void } | null
   memory: MemoryChoice
   memoryNotes: number
   slash: ReturnType<typeof useSlashCommands>
@@ -111,6 +112,7 @@ export const Composer = ({
   sessions,
   attachments,
   context,
+  codeAsk = null,
   memory,
   memoryNotes,
   slash,
@@ -144,7 +146,7 @@ export const Composer = ({
     selfAgentId,
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
-  const hasContext = context.selection !== null || context.run !== null
+  const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
   const tooLong = lengthOver(value, maxChars)
   const hint =
     tooLong && maxChars !== undefined
@@ -249,6 +251,11 @@ export const Composer = ({
             attachments.count > 0 || hasContext ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
                 {hasContext && <ComposerContextChips context={context} />}
+                {codeAsk && (
+                  <ModeChip removeLabel="Remove the code reference" onRemove={codeAsk.onRemove}>
+                    {`About: ${codeAsk.label}`}
+                  </ModeChip>
+                )}
                 {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
               </div>
             ) : undefined

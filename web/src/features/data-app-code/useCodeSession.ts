@@ -37,7 +37,7 @@ export interface CodeSession {
   buffers: Record<string, string>
   dirty: boolean
   edit: (path: string, text: string) => void
-  save: () => Promise<void>
+  save: () => Promise<boolean>
   saving: boolean
   saveError: unknown
   discard: (path: string) => void
@@ -51,6 +51,7 @@ export interface CodeSession {
   gone: boolean
   notice: string | null
   editorVersion: number
+  saved: { count: number; reload: CommitResult['reload'] } | null
 }
 
 function currentEmail(): string {
@@ -69,10 +70,12 @@ export function useCodeSession({
   api,
   app,
   slug,
+  locked = false,
 }: {
   api: ApiClient
   app: DataAppDetail
   slug: string
+  locked?: boolean
 }): CodeSession {
   const client = useMemo(() => dataAppCodeApi(api), [api])
   const queryClient = useQueryClient()
@@ -83,9 +86,10 @@ export function useCodeSession({
   const [conflict, setConflict] = useState<CodeConflict | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editorVersion, setEditorVersion] = useState(0)
+  const [saved, setSaved] = useState<CodeSession['saved']>(null)
   const onDraft = Boolean(app.is_draft) || activeSlug !== slug
   const liveSlug = app.parent_slug ?? slug
-  const editable = Boolean(app.can_edit) && app.repo_mode !== 'external'
+  const editable = Boolean(app.can_edit) && app.repo_mode !== 'external' && !locked
 
   const tree = useQuery({
     queryKey: CODE_TREE_KEY(activeSlug, undefined, undefined),
@@ -159,9 +163,10 @@ export function useCodeSession({
       )
       return { target, result, paths }
     },
-    onSuccess: async ({ target, paths }) => {
+    onSuccess: async ({ target, paths, result }) => {
       setConflict(null)
       await settle(target, paths)
+      setSaved((current) => ({ count: (current?.count ?? 0) + 1, reload: result.reload }))
     },
     onError: (error) => {
       const paths = staleBasePaths(error)
@@ -193,7 +198,7 @@ export function useCodeSession({
 
   const save = useCallback(async () => {
     const paths = Object.keys(buffers)
-    if (paths.length === 0) return
+    if (paths.length === 0) return true
     const snapshot = { ...buffers }
     try {
       await commit.mutateAsync((_base) => {
@@ -206,13 +211,14 @@ export function useCodeSession({
         return { manifest: { message: null, ops }, parts }
       })
     } catch {
-      return
+      return false
     }
     setBuffers((current) => {
       const next = { ...current }
       for (const path of paths) if (next[path] === snapshot[path]) delete next[path]
       return next
     })
+    return true
   }, [buffers, commit])
 
   const revertFile = useCallback(
@@ -314,5 +320,6 @@ export function useCodeSession({
     gone,
     notice,
     editorVersion,
+    saved,
   }
 }

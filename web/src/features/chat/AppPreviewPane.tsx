@@ -1,12 +1,302 @@
+import { useQuery } from '@tanstack/react-query'
 import { Button } from '@keboola/design'
 import { ExternalLink } from '@keboola/design/icons'
-import { StateView } from '../../patterns'
-import { SidePanel } from '../../patterns/SidePanel'
-import type { AppPreview } from './useAppPreview'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import { ConfirmAction, Note, StateView, StatusMark, Timestamp, pluralize } from '../../patterns'
+import type { AskContext } from '../../patterns/askContext'
+import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
+import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
+import { useCodeSession } from '../data-app-code/useCodeSession'
+import { dataAppDetailApi } from '../data-app-detail/api'
+import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
+import type { DataAppDetail } from '../data-app-detail/types'
+import type { AppPreview, AppPreviewState } from './useAppPreview'
 
-export const AppPreviewPane = ({ preview }: { preview: AppPreview }) => {
+export interface AppPaneHandle {
+  hasUnsaved: () => boolean
+  flush: () => Promise<boolean>
+}
+
+const RESTART_FIRST_CHECK_MS = 3000
+const RESTART_POLL_MS = 2000
+const RESTART_GIVE_UP_MS = 60000
+
+function PreviewBody({
+  preview,
+  state,
+  hold,
+  restarting,
+}: {
+  preview: AppPreview
+  state: AppPreviewState
+  hold: boolean
+  restarting: boolean
+}) {
+  if (state.error)
+    return (
+      <StateView
+        state="empty"
+        size="page"
+        title="Can't show a preview here"
+        message={state.error}
+        action={
+          state.href ? (
+            <div className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => preview.open(state.slug, state.href ?? '')}
+              >
+                Try again
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => window.open(state.href ?? '', '_blank', 'noopener')}
+              >
+                Open in new tab
+                <ExternalLink aria-hidden size={14} />
+              </Button>
+            </div>
+          ) : undefined
+        }
+      />
+    )
+  if (restarting) return <StateView state="loading" message="Restarting the draft" />
+  if (hold || !state.url) return <StateView state="loading" message="Setting up your app…" />
+  return (
+    <iframe
+      key={state.reload}
+      src={state.url}
+      title="App preview"
+      className="tw:min-h-0 tw:w-full tw:flex-1 tw:rounded-md tw:border tw:border-border"
+    />
+  )
+}
+
+function CodePane({
+  preview,
+  state,
+  api,
+  app,
+  turnInFlight,
+  onAsk,
+  handleRef,
+}: {
+  preview: AppPreview
+  state: AppPreviewState
+  api: ApiClient
+  app: DataAppDetail
+  turnInFlight: boolean
+  onAsk: (context: AskContext) => void
+  handleRef?: MutableRefObject<AppPaneHandle | null>
+}) {
+  const detailApi = useMemo(() => dataAppDetailApi(api), [api])
+  const session = useCodeSession({ api, app, slug: app.slug, locked: turnInFlight })
+  const [tab, setTab] = useState<'preview' | 'code' | 'changes'>('preview')
+  const [restarting, setRestarting] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const onDraft = Boolean(app.is_draft) || session.slug !== app.slug
+  const liveSlug = app.parent_slug ?? (app.is_draft ? null : app.slug)
+  const live = useQuery({
+    queryKey: DETAIL_QUERY_KEY(liveSlug ?? ''),
+    queryFn: () => detailApi.get(liveSlug ?? ''),
+    enabled: liveSlug !== null && liveSlug !== app.slug,
+  })
+  const deployedAt = (liveSlug === app.slug ? app : live.data)?.last_deploy_at ?? null
+  const changed = session.changes.data?.files.length ?? 0
+
+  const latest = useRef(session)
+  useEffect(() => {
+    latest.current = session
+  })
+  useEffect(() => {
+    if (!handleRef) return
+    handleRef.current = {
+      hasUnsaved: () => latest.current.dirty,
+      flush: () => (latest.current.dirty ? latest.current.save() : Promise.resolve(true)),
+    }
+    return () => {
+      handleRef.current = null
+    }
+  }, [handleRef])
+
+  useEffect(() => {
+    if (!session.dirty) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [session.dirty])
+
+  const saved = session.saved
+  const previewRef = useRef(preview)
+  useEffect(() => {
+    previewRef.current = preview
+  })
+  useEffect(() => {
+    if (!saved) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const target = latest.current.slug
+    const switching = target !== previewRef.current.state?.slug
+    const restart = saved.reload === 'restart' || switching
+    if (!restart) {
+      previewRef.current.refresh()
+      return
+    }
+    setRestarting(true)
+    const startedAt = Date.now()
+    const finish = () => {
+      if (cancelled) return
+      setRestarting(false)
+      previewRef.current.refresh()
+    }
+    const check = () => {
+      detailApi.get(target).then(
+        (detail) => {
+          if (cancelled) return
+          if (switching && previewRef.current.state?.slug !== target) {
+            previewRef.current.open(target, detail.url)
+          }
+          if (detail.state === 'running' || Date.now() - startedAt > RESTART_GIVE_UP_MS) finish()
+          else timer = setTimeout(check, RESTART_POLL_MS)
+        },
+        () => {
+          if (cancelled) return
+          if (Date.now() - startedAt > RESTART_GIVE_UP_MS) finish()
+          else timer = setTimeout(check, RESTART_POLL_MS)
+        },
+      )
+    }
+    timer = setTimeout(check, RESTART_FIRST_CHECK_MS)
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [saved, detailApi])
+
+  const tabs: SidePanelTabs = {
+    label: 'App view',
+    value: tab,
+    onChange: (next) => {
+      if (next === 'preview' || next === 'code' || next === 'changes') setTab(next)
+    },
+    items: [
+      { value: 'preview', label: 'Preview' },
+      { value: 'code', label: 'Code' },
+      {
+        value: 'changes',
+        label: 'Changes',
+        flag: changed > 0 ? pluralize(changed, 'changed file') : undefined,
+      },
+    ],
+  }
+  const bar: ReactNode = (
+    <>
+      {onDraft && changed > 0 ? <StatusMark tone="unpublished" /> : null}
+      {liveSlug ? (
+        <span className="tw:text-sm tw:text-muted-foreground">
+          {deployedAt ? (
+            <>
+              Live, deployed <Timestamp value={deployedAt} mode="relative" />
+            </>
+          ) : (
+            'Live'
+          )}
+        </span>
+      ) : null}
+    </>
+  )
+
+  return (
+    <SidePanel
+      docked
+      open
+      onOpenChange={(next) => {
+        if (next) return
+        if (session.dirty) setConfirmClose(true)
+        else preview.close()
+      }}
+      title="App preview"
+      closeLabel="Close preview"
+      tabs={tabs}
+      bar={{ buttons: bar }}
+    >
+      <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col">
+        <div
+          className={tab === 'preview' ? 'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col' : 'tw:hidden'}
+        >
+          <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
+        </div>
+        {tab !== 'preview' ? (
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-auto">
+            {turnInFlight && app.can_edit ? (
+              <Note tone="neutral">
+                Agnes is working on the app. You can edit again when she finishes.
+              </Note>
+            ) : null}
+            <CodeWorkspace
+              session={session}
+              view={tab}
+              isDraft={onDraft}
+              onOpenFile={() => setTab('code')}
+              onAsk={onAsk}
+            />
+          </div>
+        ) : null}
+      </div>
+      <ConfirmAction
+        open={confirmClose}
+        title="Discard unsaved edits?"
+        body="Edits you have not saved will be lost."
+        confirmLabel="Discard"
+        busy={false}
+        onCancel={() => setConfirmClose(false)}
+        onConfirm={() => {
+          setConfirmClose(false)
+          preview.close()
+        }}
+      />
+    </SidePanel>
+  )
+}
+
+export const AppPreviewPane = ({
+  preview,
+  api,
+  turnInFlight,
+  onAsk,
+  handleRef,
+}: {
+  preview: AppPreview
+  api: ApiClient
+  turnInFlight: boolean
+  onAsk: (context: AskContext) => void
+  handleRef?: MutableRefObject<AppPaneHandle | null>
+}) => {
   const { state } = preview
+  const detailApi = useMemo(() => dataAppDetailApi(api), [api])
+  const slug = state?.slug ?? ''
+  const detail = useQuery({
+    queryKey: DETAIL_QUERY_KEY(slug),
+    queryFn: () => detailApi.get(slug),
+    enabled: slug !== '',
+    retry: false,
+  })
   if (!state) return null
+  const app = detail.data
+  if (app && app.repo_mode !== 'external') {
+    return (
+      <CodePane
+        preview={preview}
+        state={state}
+        api={api}
+        app={app}
+        turnInFlight={turnInFlight}
+        onAsk={onAsk}
+        handleRef={handleRef}
+      />
+    )
+  }
   return (
     <SidePanel
       docked
@@ -18,42 +308,7 @@ export const AppPreviewPane = ({ preview }: { preview: AppPreview }) => {
       closeLabel="Close preview"
     >
       <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col">
-        {state.error ? (
-          <StateView
-            state="empty"
-            size="page"
-            title="Can't show a preview here"
-            message={state.error}
-            action={
-              state.href ? (
-                <div className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
-                  <Button
-                    variant="secondary"
-                    onClick={() => preview.open(state.slug, state.href ?? '')}
-                  >
-                    Try again
-                  </Button>
-                  <Button
-                    variant="primary"
-                    onClick={() => window.open(state.href ?? '', '_blank', 'noopener')}
-                  >
-                    Open in new tab
-                    <ExternalLink aria-hidden size={14} />
-                  </Button>
-                </div>
-              ) : undefined
-            }
-          />
-        ) : state.url ? (
-          <iframe
-            key={state.reload}
-            src={state.url}
-            title="App preview"
-            className="tw:min-h-0 tw:w-full tw:flex-1 tw:rounded-md tw:border tw:border-border"
-          />
-        ) : (
-          <StateView state="loading" message="Setting up your app…" />
-        )}
+        <PreviewBody preview={preview} state={state} hold={detail.isPending} restarting={false} />
       </div>
     </SidePanel>
   )

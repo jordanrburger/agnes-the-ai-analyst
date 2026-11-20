@@ -1,12 +1,19 @@
 import { Button } from '@keboola/design'
 import { Note, StateView } from '../../patterns'
+import type { AskContext } from '../../patterns/askContext'
 import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
 import { FileEditor } from './FileEditor'
 import { describeCommitError } from './uploads'
 import type { CodeSession } from './useCodeSession'
 
-export function CodeView({ session }: { session: CodeSession }) {
+export function CodeView({
+  session,
+  onAsk,
+}: {
+  session: CodeSession
+  onAsk?: (context: AskContext) => void
+}) {
   if (session.gone)
     return (
       <Note tone="warn" action={{ label: 'Show live', href: `/apps/detail/${session.liveSlug}` }}>
@@ -44,7 +51,7 @@ export function CodeView({ session }: { session: CodeSession }) {
       ) : null}
       <div className="tw:grid tw:min-w-0 tw:gap-4 tw:md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
         <CodeTree session={session} />
-        <FileEditor session={session} />
+        <FileEditor session={session} onAsk={onAsk} />
       </div>
     </div>
   )

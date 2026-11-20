@@ -1,4 +1,11 @@
-export type AskContextKind = 'artifact' | 'agent' | 'table' | 'collection' | 'document' | 'metric'
+export type AskContextKind =
+  | 'artifact'
+  | 'agent'
+  | 'table'
+  | 'collection'
+  | 'document'
+  | 'metric'
+  | 'code'
 
 export interface AskContext {
   kind: AskContextKind
@@ -13,6 +20,7 @@ const KINDS = new Set<AskContextKind>([
   'collection',
   'document',
   'metric',
+  'code',
 ])
 
 export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
@@ -22,6 +30,7 @@ export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
   collection: 'collection',
   document: 'document',
   metric: 'metric',
+  code: 'code',
 }
 
 const MAX_LABEL = 80

@@ -1,14 +1,60 @@
 import { Button } from '@keboola/design'
 import { CodeEditor } from '@keboola/design/editors'
-import { useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ConfirmAction, Note, Segmented, StateView, formatBytes } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
+import type { AskContext } from '../../patterns/askContext'
 import { languageFor } from './languageFor'
+import { askId, askLabel, pickedLines, type PickedLines } from './selectionLines'
 import type { CodeSession } from './useCodeSession'
 
-export function FileEditor({ session }: { session: CodeSession }) {
+function useEditorSelection(
+  host: RefObject<HTMLDivElement | null>,
+  fileText: string,
+  enabled: boolean,
+) {
+  const [picked, setPicked] = useState<PickedLines | null>(null)
+  useEffect(() => {
+    if (!enabled) {
+      setPicked(null)
+      return
+    }
+    const read = () => {
+      const node = host.current
+      const selection = window.getSelection()
+      if (!node || !selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        setPicked((current) => (current === null ? current : null))
+        return
+      }
+      const range = selection.getRangeAt(0)
+      if (!node.contains(range.commonAncestorContainer)) return
+      const start = range.startContainer
+      const startLine = (start instanceof Element ? start : start.parentElement)?.closest(
+        '.cm-line',
+      )
+      setPicked(pickedLines(fileText, selection.toString(), startLine?.textContent ?? null))
+    }
+    document.addEventListener('selectionchange', read)
+    return () => document.removeEventListener('selectionchange', read)
+  }, [host, fileText, enabled])
+  return picked
+}
+
+export function FileEditor({
+  session,
+  onAsk,
+}: {
+  session: CodeSession
+  onAsk?: (context: AskContext) => void
+}) {
   const { file, baseFile, openPath } = session
   const [reverting, setReverting] = useState(false)
+  const host = useRef<HTMLDivElement | null>(null)
+  const picked = useEditorSelection(
+    host,
+    session.buffers[openPath] ?? file.data?.text ?? '',
+    Boolean(onAsk),
+  )
   if (!openPath)
     return <StateView state="empty" size="inline" message="This app has no files yet." />
   if (file.isPending) return <StateView state="loading" size="inline" message="Opening the file" />
@@ -46,6 +92,7 @@ export function FileEditor({ session }: { session: CodeSession }) {
   const canRevert = session.editable && canCompare && Boolean(session.tree.data?.base_sha)
   return (
     <div
+      ref={host}
       className="tw:flex tw:min-w-0 tw:flex-col tw:gap-2"
       onKeyDownCapture={(event) => {
         if (!session.editable || event.key.toLowerCase() !== 's') return
@@ -54,7 +101,7 @@ export function FileEditor({ session }: { session: CodeSession }) {
         if (session.dirty && !session.saving) void session.save()
       }}
     >
-      {canCompare || session.editable ? (
+      {canCompare || session.editable || picked ? (
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
           {canCompare ? (
             <Segmented
@@ -69,6 +116,22 @@ export function FileEditor({ session }: { session: CodeSession }) {
               <Segmented.Item value="plain">File</Segmented.Item>
               <Segmented.Item value="diff">Changes in this file</Segmented.Item>
             </Segmented>
+          ) : null}
+          {picked && onAsk && session.tree.data ? (
+            <Button
+              variant="secondary"
+              size="small"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                onAsk({
+                  kind: 'code',
+                  label: askLabel(openPath, picked),
+                  id: askId(session.slug, session.tree.data?.sha ?? '', openPath, picked),
+                })
+              }
+            >
+              Ask Agnes
+            </Button>
           ) : null}
           {session.editable ? (
             <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">
