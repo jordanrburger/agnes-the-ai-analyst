@@ -37,8 +37,9 @@ def detail(plugin_id: str,
 An HTTP handler that does blocking work (reads app-state, touches files, or
 CPU work that can exceed 10 ms on production-size input) and needs nothing
 from the running loop is a plain `def`, which FastAPI runs in the
-threadpool; FastAPI still serializes its return value on the loop, so a large
-materialized response is encoded to its final bytes off the loop (a
+threadpool; a step that holds the GIL past 10 ms in one native call (a long
+`re` match) goes to a subprocess instead. FastAPI still serializes an ordinary
+materialized return value on the loop, so a large one is encoded to its final bytes off the loop (a
 subprocess when one encoder call would hold the GIL past 10 ms) and returned
 as a `Response` of those bytes; measure it with gzip negotiated too, since the
 gzip middleware compresses an eligible body on the loop.

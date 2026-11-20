@@ -59,8 +59,9 @@ This page is the how-to.
   Heavy CPU work in a thread can still starve the loop in practice: dulwich
   pack generation did, and moved to a `git http-backend` subprocess
   (`app/marketplace_server/git_router.py`).
-- FastAPI serializes and renders a response on the loop even for a `def`
-  route. A route that returns a materialized body large enough to take more
+- FastAPI serializes and renders an ordinary materialized return value on the
+  loop even for a `def` route (a sync generator streamed as JSON Lines is
+  encoded item by item in the threadpool). A route that returns a materialized body large enough to take more
   than 10 ms to encode produces the final response bytes off the loop
   (serialization and the character encoding both, since `Response` encodes a
   `str` when it is constructed) and returns a `Response` of those bytes: in a
@@ -114,9 +115,12 @@ what the loop guaranteed and how each holds after the move:
   worker still uses it, so the whole transaction moves into the worker;
 - cancellation: cancelling the awaiting task does not stop the thread, so its
   side effects can land after the caller gave up;
-- context: `ContextVar` values flow into the worker but changes made there do
-  not flow back, and objects bound to the loop or the request (asyncio
-  primitives, a connection that is not thread-safe) stay on the loop side.
+- context: in a thread offload `ContextVar` values flow into the worker but
+  changes made there do not flow back; a subprocess gets only its pickled
+  arguments, no context at all (no view-as ticket, no bound transaction), so
+  the parent resolves authorization and passes the authorized inputs. Objects
+  bound to the loop or the request (asyncio primitives, a connection that is
+  not thread-safe) stay on the loop side.
 
 ## Finding offenders
 
