@@ -1442,10 +1442,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   process.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
-  the compose files, and once the replicas are ready stop it gracefully
-  (`docker stop -t 60 <id>`, so its in-flight requests finish) and remove it
-  (`docker rm <id>`); `up -d` leaves it running, still answering the `api`
-  and `app` aliases with the previous image.
+  the compose files. Retire it in this order: every replica answers
+  `/readyz`, the `caddy` service runs with the new `AGNES_API_UPSTREAM`
+  (`docker compose exec caddy printenv AGNES_API_UPSTREAM`), then stop the
+  old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
+  to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
+  still answering the `api` and `app` aliases with the previous image. While
+  both generations run, both hold database pools, so check Postgres
+  connection headroom for the overlap first.
 - **List the replicas in the proxy's upstream** and turn on passive health
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
@@ -1456,9 +1460,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
   its first failure. Within `lb_try_duration` the main proxies retry on
-  another replica any request whose connection failed and a GET that failed
-  before its response started; the parquet download check and the hosted
-  data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  another replica a request of any method whose connection could not be
+  opened, and a GET whose upstream failed after connecting but before the
+  response headers; a POST that was already sent is not retried. The parquet
+  download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
@@ -1475,8 +1480,9 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Divide the limits**: each replica's `cpus` and `mem_limit` is its share of
   the former single container (for example 10 replicas of 1 CPU and 2.8 GiB
   for one container of 10 CPU and 28 GiB). Each replica opens its own database
-  pool with the same settings each uvicorn worker had, so the ceiling of
-  Postgres connections stays the same for the same number of processes.
+  pool with the same settings each uvicorn worker had, so in steady state the
+  ceiling of Postgres connections stays the same for the same number of
+  processes.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
