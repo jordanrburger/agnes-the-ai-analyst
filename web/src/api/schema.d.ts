@@ -8447,6 +8447,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/unit-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_unit_groups_api_admin_unit_groups_get"];
+        put?: never;
+        post: operations["create_unit_group_api_admin_unit_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_unit_group_api_admin_unit_groups_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_unit_group_api_admin_unit_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["repoint_unit_group_api_admin_unit_groups__group_id__patch"];
+        trace?: never;
+    };
     "/api/admin/upgrade-freeze": {
         parameters: {
             query?: never;
@@ -34627,6 +34675,12 @@ export interface components {
             secret?: string | null;
             verifier: string;
         };
+        CreateUnitGroupRequest: {
+            description?: string | null;
+            include_below: boolean;
+            name: string;
+            unit_path: string[];
+        };
         CreateUserRequest: {
             confirm_outside_domain: boolean;
             email: string;
@@ -35997,7 +36051,7 @@ export interface components {
             at: string;
             before?: unknown | null;
             email: string;
-            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned" | "group_joined" | "group_left";
             name?: string | null;
             source?: string | null;
         };
@@ -38400,6 +38454,7 @@ export interface components {
             display_name: string;
             grant_count: number;
             id: string;
+            include_below?: boolean | null;
             is_google_managed: boolean;
             is_system: boolean;
             mapped_email?: string | null;
@@ -38409,6 +38464,7 @@ export interface components {
             owner?: string | null;
             owner_id?: string | null;
             super_admin_only: boolean;
+            unit_path?: string[] | null;
         };
         GuardRailAnswerBody: {
             decision: "allow" | "refuse";
@@ -44098,11 +44154,13 @@ export interface components {
         PeopleGroupDetail: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             members: components["schemas"]["PeopleGroupMembers"];
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleGroupList: {
@@ -44133,10 +44191,12 @@ export interface components {
         PeopleGroupRow: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleSearchResponse: {
@@ -44231,8 +44291,10 @@ export interface components {
         };
         PersonGroupOut: {
             id: string;
+            include_below?: boolean | null;
             label: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PersonOut: {
@@ -51440,6 +51502,60 @@ export interface components {
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
         };
+        UnitGroupCreated: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupOut: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupPreview: {
+            bare_unit_only: number;
+            include_below: boolean;
+            people: number;
+            sample: string[];
+            unit_path: string[];
+            without_account: number;
+            would_join: number;
+        };
+        UnitGroupPreviewRequest: {
+            include_below: boolean;
+            unit_path: string[];
+        };
+        UnitGroupRepointed: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            dry_run: boolean;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            left: number;
+            member_count: number;
+            name: string;
+            preview?: components["schemas"]["UnitGroupPreview"] | null;
+            unit_path: string[];
+            without_account: number;
+        };
         UnitLead: {
             candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
@@ -51768,6 +51884,11 @@ export interface components {
             payload_filter?: unknown[] | null;
             prompt_template?: string | null;
             rate_limit_per_hour?: number | null;
+        };
+        UpdateUnitGroupRequest: {
+            dry_run: boolean;
+            include_below?: boolean | null;
+            unit_path?: string[] | null;
         };
         UpdateUserRequest: {
             active?: boolean | null;
@@ -81825,6 +81946,227 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiPreviewSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unit_groups_api_admin_unit_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_unit_group_api_admin_unit_groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupCreated"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_unit_group_api_admin_unit_groups_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnitGroupPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupPreview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_unit_group_api_admin_unit_groups__group_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    repoint_unit_group_api_admin_unit_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupRepointed"];
                 };
             };
             401: {

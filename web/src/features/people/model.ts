@@ -97,6 +97,21 @@ export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
   microsoft: 'Microsoft Entra ID',
   keboola: 'Keboola',
   agnes: 'Agnes',
+  directory: 'Directory',
+}
+
+export function unitScopeText(path: readonly string[], includeBelow: boolean): string {
+  return `${unitLabel(path)} ${includeBelow ? 'and below' : 'only'}`
+}
+
+export function groupSourceText(group: {
+  origin: GroupOrigin
+  unit_path?: readonly string[] | null
+  include_below?: boolean | null
+}): string {
+  if (group.origin === 'directory' && group.unit_path && group.unit_path.length > 0)
+    return `${GROUP_ORIGIN_LABELS.directory}: ${unitScopeText(group.unit_path, group.include_below !== false)}`
+  return GROUP_ORIGIN_LABELS[group.origin]
 }
 
 export const GROUPS_PATH = '/people/groups'

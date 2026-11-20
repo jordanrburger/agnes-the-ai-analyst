@@ -185,8 +185,11 @@ agents.
 A person's **Groups** row lists the access groups they are in, as chips, on
 their panel, on their profile and on the hover card: up to three, then **+N**
 for the rest. A chip opens the **group page**: the group's name, where it comes
-from (a manual group, a directory sync or an identity provider) and its members
-as People rows. **Groups** in the **⋯** menu of People opens the list of every
+from (a manual group, a directory sync, an identity provider or, for a group
+made from a unit, **Directory**) and its members as People rows. A group made
+from a unit also says which unit it follows, "Sales and below" or "Sales only",
+and links to that unit in the List; see [Admin guide: people, groups and
+access](/documentation/admin-access). **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
 reached from the chips. **Groups** under **Light up** in **Display** colours groups on both tabs. On
 the Org chart each person's card shows a dot per coloured group they belong to
