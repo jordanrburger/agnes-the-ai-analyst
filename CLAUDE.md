@@ -110,7 +110,7 @@ structure (a type, a guard in CI) before it becomes another rule —
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
 21. **No blocking or CPU-heavy work on the event loop:** it stalls the whole process;
-    use a thread — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#keep-the-event-loop-free).
+    offload it — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#keep-the-event-loop-free).
 
 ## Where the rules for each area live
 

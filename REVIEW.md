@@ -354,29 +354,39 @@ opening a PR through a bot account still follows this rule.
 ## 10. No blocking work on the event loop
 
 **Rule.** CPU-heavy or blocking work does not run on an app or api process's
-asyncio event loop; it runs in a worker thread, and the PR description lists
-what moving it off the loop changes.
+asyncio event loop; it is offloaded to a worker thread (or a subprocess for
+work that holds the GIL), and the PR description lists what moving it off the
+loop changes.
 Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
 
-**Flag** an added or changed line in an `async def` route, dependency,
-middleware, lifespan hook or background coroutine that, without a thread
-offload:
+**Flag** an added or changed line that runs on the loop — in an `async def`
+route, dependency, middleware, lifespan hook or background coroutine, without
+an offload — and:
 
+- waits synchronously, whatever the input size: calls DuckDB or Postgres (a
+  repository method included: the Postgres engine is synchronous), makes an
+  HTTP call through a synchronous client, waits on a subprocess, or acquires a
+  `threading.Lock` other threads hold;
 - builds or serializes a structure that grows with the data or the API
   (`jsonable_encoder`, `json.dumps`, `model_dump`, the OpenAPI schema);
-- calls DuckDB or Postgres (a repository method included: the Postgres engine
-  is synchronous);
 - reads or writes a file, or parses, compresses or hashes content that is not
   bounded small;
-- loops in Python over a collection that grows with the data;
+- loops in Python over a collection with no small bound;
 
-and a thread offload added without the PR description naming what the loop
-guaranteed (atomicity between awaits, ordering, lock scope, where a wait
-blocks, cancellation).
+and also flag:
 
-**Do not flag:** constant-size work (formatting a short string, reading a
-small dict already in memory); the body of a plain `def` route or dependency,
-which FastAPI already runs in the threadpool, unless its response is large
-enough that serializing it on the loop stalls; code that runs outside the app
-and api processes (CLI, scheduler, connectors, scripts); a line the diff does
-not add or change.
+- an offload to a thread of pure-Python work that holds the GIL for long
+  stretches (a long `re` match over input the caller controls, pack
+  generation), which still starves the loop;
+- an offload added without the PR description naming what the loop
+  guaranteed (atomicity between awaits, ordering, lock scope, where a wait
+  blocks, cancellation, context);
+- a `def` dependency that sets a `ContextVar` later code reads, or a `def`
+  route returning bare encoded `bytes` instead of a `Response`.
+
+**Do not flag:** cheap in-memory work with a small bound (formatting a short
+string, a page of at most a few dozen items, a small dict already in memory);
+the body of a plain `def` route or dependency, which FastAPI already runs in
+the threadpool, unless its response is large enough that serializing it on
+the loop stalls; code that runs outside the app and api processes (CLI,
+scheduler, connectors, scripts); a line the diff does not add or change.
