@@ -241,6 +241,14 @@ def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None =
         }
 
 
+def ids_with_copies(ids: Iterable[str]) -> set[str]:
+    try:
+        return set(_repo().summaries(ids))
+    except Exception:
+        log.exception("artifacts: could not read which artifacts have thumbnails")
+        return set()
+
+
 def bundle_ids(raw: str) -> list[str]:
     ids = sorted({part.strip() for part in raw.split(",") if part.strip()})
     return ids

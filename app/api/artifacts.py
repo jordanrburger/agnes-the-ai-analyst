@@ -678,6 +678,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def list_artifacts(
     background: BackgroundTasks,
     response: Response,
@@ -804,6 +805,7 @@ def list_artifacts(
     is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
+    _prefetch_audience(rows)
     for row in rows:
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
@@ -927,15 +929,24 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
     _add_member_thumbs(user, [item for row in rows for item in row["space_preview_items"] or []], svc, levels)
 
 
+def _prefetch_audience(rows: list[dict]) -> None:
+    from src.artifacts.audience import prefetch_ended_targets
+
+    prefetch_ended_targets(str(row["id"]) for row in rows if row.get("data_mode") == "shared")
+
+
 def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
     from src.artifacts import thumbs
 
     if not items or not thumbs.enabled():
         return
-    ids = sorted({item["id"] for item in items})
+    ids = sorted(thumbs.ids_with_copies(item["id"] for item in items))
+    if not ids:
+        return
     heads: dict[str, dict] = {}
     for start in range(0, len(ids), 1000):
         heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
+    _prefetch_audience(list(heads.values()))
     stored = [
         thumbs.index_cover_row(row)
         for row in heads.values()
