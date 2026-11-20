@@ -167,14 +167,6 @@ export function NewWorkflowDialog({
           </>
         ) : (
           <>
-            <Button type="button" variant="invisible" onClick={write}>
-              Write YAML instead
-            </Button>
-            {canInstance ? (
-              <Button type="button" variant="invisible" onClick={setUp}>
-                Run an app job
-              </Button>
-            ) : null}
             <Button type="button" variant="invisible" onClick={close}>
               Cancel
             </Button>
@@ -249,6 +241,19 @@ export function NewWorkflowDialog({
           <p id={hintId}>
             A chat with the designer opens to work out the details. Nothing runs until you turn it
             on.
+          </p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            <ButtonInline type="button" variant="link" onClick={write}>
+              Write YAML instead
+            </ButtonInline>
+            {canInstance ? (
+              <>
+                {' · '}
+                <ButtonInline type="button" variant="link" onClick={setUp}>
+                  Run an app job
+                </ButtonInline>
+              </>
+            ) : null}
           </p>
         </>
       )}
