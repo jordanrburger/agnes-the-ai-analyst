@@ -5263,6 +5263,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "people",
     "directory",
     "computers",
+    "render",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -5661,6 +5662,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "capabilities": "live",
     "people": "live",
     "directory": "live",
+    "render": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {

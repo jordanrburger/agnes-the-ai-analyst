@@ -743,9 +743,11 @@ key is read on each call, so an admin changes it without a restart, on
 
 Headless-browser renders of artifact versions and URLs (`POST /api/render-jobs`,
 MCP `artifact_render`, CLI `agnes render`), behind the
-`artifact_content_and_design_separation` switch. Every key is read on each
-call, on `/admin/server-config` (Integrations → Artifacts) or in
-`instance.yaml`; reader: `app.render.settings.settings()`. Renders run in the
+`artifact_content_and_design_separation` switch. Every key, `render.previews.*`
+included, is read on each call and set without a restart on
+`/admin/server-config` (Integrations → Artifacts), with
+`agnes admin config apply` or in `instance.yaml`; reader:
+`app.render.settings.settings()`. Renders run in the
 apps-runner sidecar (compose profile `apps`), from the Agnes image itself,
 which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 `chat.docker_egress_allow_hosts`. See
