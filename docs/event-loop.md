@@ -116,9 +116,10 @@ what the loop guaranteed and how each holds after the move:
 - cancellation: cancelling the awaiting task does not stop the thread, so its
   side effects can land after the caller gave up;
 - context: in a thread offload `ContextVar` values flow into the worker but
-  changes made there do not flow back; a subprocess gets only its pickled
-  arguments, no context at all (no view-as ticket, no bound transaction), so
-  the parent resolves authorization and passes the authorized inputs. Objects
+  changes made there do not flow back; a subprocess gets its pickled arguments
+  but not the parent's request context (no view-as ticket, no bound
+  transaction), and a reused worker can still hold bindings from an earlier
+  call, so the parent resolves authorization and passes the authorized inputs. Objects
   bound to the loop or the request (asyncio primitives, a connection that is
   not thread-safe) stay on the loop side.
 

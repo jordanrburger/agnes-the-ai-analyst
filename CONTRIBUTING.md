@@ -261,12 +261,10 @@ listed in the PR description, how to find offenders and the incidents behind
 this rule: [`docs/event-loop.md`](docs/event-loop.md).
 
 `scripts/verify_syncmap.py` (`check_async_route_blocking_repo`) is a partial
-syntactic check: it blocks a direct `*_repo()` call on the loop in an async
-route declared with `get`, `post`, `put`, `patch` or `delete` and a literal
-positional path, when the diff touches the first line of its declaration or
-decorator, following direct calls into route-local plain `def` helpers;
-other decorators, awaited local coroutines, repository access through a
-module-level helper and body-only edits are outside it.
+syntactic check: it blocks a direct `*_repo()` call on the loop in some async
+routes the diff declares or re-declares (its code and
+`tests/test_verify_syncmap_agent_rules.py` define which);
+anything it does not match is left to review.
 `tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
 of routes as plain `def`, and targeted regression tests cover a few more paths
 (`tests/test_blocking_routes_run_in_threadpool.py`,
