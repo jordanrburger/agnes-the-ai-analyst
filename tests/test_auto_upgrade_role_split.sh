@@ -569,7 +569,7 @@ l_caddy=$(grep -n -x -- "docker compose up -d --no-deps caddy" "$transcript" | h
 l_caddy_mtier=$(grep -n -x -- "docker compose up -d --no-deps caddy-mtier" "$transcript" | head -1 | cut -d: -f1)
 l_first_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | head -1 | cut -d: -f1)
 [ -n "$l_caddy" ] && [ -n "$l_caddy_mtier" ] || fail "B: every active proxy must be converged on its own after the replicas, so a changed upstream list does not keep it down for the whole converge"
-[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_caddy" -lt "$l_first_converge" ] && [ "$l_caddy_mtier" -lt "$l_first_converge" ] || fail "B: the proxies' own converge must run after the last replica is ready and before the first full converge"
+[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_api2_ready" -lt "$l_caddy_mtier" ] && [ "$l_caddy" -lt "$l_first_converge" ] && [ "$l_caddy_mtier" -lt "$l_first_converge" ] || fail "B: the proxies' own converge must run after the last replica is ready and before the first full converge"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
 [ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \

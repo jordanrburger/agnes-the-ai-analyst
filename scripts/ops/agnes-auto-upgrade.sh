@@ -1051,12 +1051,9 @@ fi
 # deployments never define `worker`/`gateway` at all, so this always
 # prints nothing there — the one-shot recreate path below is unchanged.
 list_api_replicas() {
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
-    printf '%s\n' "$services" > "$RESOLVED_SERVICES_FILE"
-    grep -qx worker <<<"$services" || return 0
-    grep -qx gateway <<<"$services" || return 0
-    grep -E '^api[0-9]+$' <<<"$services" | sort || true
+    grep -qx worker <<<"$RESOLVED_SERVICES" || return 0
+    grep -qx gateway <<<"$RESOLVED_SERVICES" || return 0
+    grep -E '^api[0-9]+$' <<<"$RESOLVED_SERVICES" | sort || true
 }
 
 # wait_for_readyz: polls /readyz INSIDE the replica's own container — api
@@ -1191,13 +1188,11 @@ sync_or_refresh_busy() {
 # environment `up`/`ps` below will use. Single-container deployments never
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
+RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || RESOLVED_SERVICES=""
 API_REPLICAS=()
-RESOLVED_SERVICES_FILE=$(mktemp)
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")
 done < <(list_api_replicas || true)
-RESOLVED_SERVICES=$(cat "$RESOLVED_SERVICES_FILE")
-rm -f "$RESOLVED_SERVICES_FILE"
 
 if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     ROLE_SPLIT=1
@@ -1209,7 +1204,7 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
 else
     ROLE_SPLIT=0
     DRIFT_REF_SERVICES=(app)
-    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    _services=$RESOLVED_SERVICES
     if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
         DRIFT_REF_SERVICES=()
         while IFS= read -r _ref_svc; do
