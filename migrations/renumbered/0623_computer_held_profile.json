@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0623_artifact_previews_4x3"
+    "0623_artifact_previews_4x3",
+    "0624_unit_groups"
   ],
-  "stamp": "0624_computer_held_profile"
+  "stamp": "0625_computer_held_profile"
 }

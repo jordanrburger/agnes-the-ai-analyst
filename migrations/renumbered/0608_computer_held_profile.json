@@ -15,7 +15,8 @@
     "0620_remove_maintainer_ops",
     "0621_semantic_translator_version",
     "0622_sp_label_observations",
-    "0623_artifact_previews_4x3"
+    "0623_artifact_previews_4x3",
+    "0624_unit_groups"
   ],
-  "stamp": "0624_computer_held_profile"
+  "stamp": "0625_computer_held_profile"
 }

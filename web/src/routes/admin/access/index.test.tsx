@@ -83,11 +83,57 @@ const SUPER_ADMINS = {
 }
 
 let overview: unknown = OVERVIEW
+let groupList: unknown[] = []
+const calls: { url: string; body: unknown }[] = []
 
 beforeEach(() => {
   overview = OVERVIEW
+  groupList = []
+  calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(new Request(input, init).url)
+    const request =
+      input instanceof Request
+        ? input
+        : new Request(new URL(String(input), 'http://localhost'), init)
+    const url = new URL(request.url)
+    if (request.method !== 'GET')
+      calls.push({
+        url: url.pathname,
+        body: await request
+          .clone()
+          .json()
+          .catch(() => null),
+      })
+    if (url.pathname === '/api/admin/groups' && request.method === 'GET') return json(groupList)
+    if (url.pathname === '/api/directory/units')
+      return json({
+        units: [
+          { name: 'Sales', unit_path: ['Sales'], member_count: 3, agent_count: 0, children: [] },
+        ],
+      })
+    if (url.pathname === '/api/admin/unit-groups/preview')
+      return json({
+        unit_path: ['Sales'],
+        include_below: true,
+        people: 4,
+        would_join: 3,
+        without_account: 1,
+        bare_unit_only: 2,
+        sample: ['Ada Lovelace', 'Bo Berg', 'Cy Cole'],
+      })
+    if (url.pathname === '/api/admin/unit-groups' && request.method === 'POST')
+      return json(
+        {
+          id: 'g-sales',
+          name: 'Sales team',
+          unit_path: ['Sales'],
+          include_below: true,
+          member_count: 3,
+          joined: 3,
+          without_account: 1,
+        },
+        201,
+      )
     if (url.pathname === '/api/admin/access-overview') return json(overview)
     if (url.pathname === '/api/admin/super-admins') return json(SUPER_ADMINS)
     if (url.pathname === '/api/admin/groups/g-adm/members') return json([])
@@ -106,7 +152,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(url = '/admin/access') {
+function mount(url = '/admin/access', switches: Bootstrap['switches'] = undefined) {
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
     user: { id: 'u-me', email: 'me@example.com', name: 'Me', is_admin: true },
@@ -114,6 +160,7 @@ function mount(url = '/admin/access') {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/admin/access',
     routes: [{ path: '/admin/access', spa: true }],
+    switches,
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   render(
@@ -169,5 +216,54 @@ describe('/admin/access by group', () => {
     expect(screen.getByText('Listed in instance.yaml')).toBeInTheDocument()
     expect(screen.getByText('Added by a super admin')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Make someone a super admin' })).toBeInTheDocument()
+  })
+
+  it('shows the members of a unit group as read-only and offers to change its unit', async () => {
+    groupList = [
+      {
+        ...group('g-fin', 'Finance'),
+        origin: 'directory',
+        unit_path: ['Sales'],
+        include_below: true,
+      },
+    ]
+    mount('/admin/access?open=g-fin')
+    expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Members follow the directory: Sales and everything below it/),
+    ).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Add people by name or email')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Change unit' })).toBeInTheDocument()
+  })
+
+  it('creates a group from a unit after showing who would join', async () => {
+    const user = userEvent.setup()
+    mount('/admin/access?dialog=new', {
+      plugins_destination: false,
+      agents_inbox_next: false,
+      unit_groups: true,
+    })
+    await user.click(await screen.findByRole('radio', { name: /From a unit/ }))
+    await user.type(screen.getByLabelText('Name'), 'Sales team')
+    await user.click(await screen.findByRole('combobox', { name: 'Unit' }))
+    await user.click(await screen.findByRole('option', { name: 'Sales' }))
+    expect(
+      await screen.findByText(/3 accounts would join now: Ada Lovelace, Bo Berg, Cy Cole/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/1 person in that part of the tree has no account yet/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/2 people in the directory name only "Sales" without its path/),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create group' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/admin/unit-groups')?.body).toEqual({
+        name: 'Sales team',
+        description: null,
+        unit_path: ['Sales'],
+        include_below: true,
+      }),
+    )
   })
 })

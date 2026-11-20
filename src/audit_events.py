@@ -5531,6 +5531,15 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.main_source_preview": AuditEvent(
         "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
     ),
+    "unit_group.created": AuditEvent(
+        "unit_group.created", "mutation", "An admin created an access group that follows a unit of the directory."
+    ),
+    "unit_group.repointed": AuditEvent(
+        "unit_group.repointed", "mutation", "An admin pointed a unit group at another unit of the directory."
+    ),
+    "unit_group.previewed": AuditEvent(
+        "unit_group.previewed", "read", "An admin previewed who a unit group for a unit of the directory would hold."
+    ),
     "directory.main_source_set": AuditEvent(
         "directory.main_source_set", "mutation", "An admin changed the directory's main source."
     ),

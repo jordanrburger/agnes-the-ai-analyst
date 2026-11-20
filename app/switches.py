@@ -3867,6 +3867,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="unit_groups",
+        purpose="rollout",
+        issue=7910,
+        introduced="2026-11-20",
+        config_keys=("features", "unit_groups"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Unit groups: an admin creates an access group from a unit of the directory "
+            "(`POST /api/admin/unit-groups`, `agnes admin group create --from-unit`), and its members are the "
+            "accounts of the people in that unit, and by default every unit below it, kept in step with the "
+            "directory on every import, sync, edit, departure and pairing. Needs the `people` switch too. "
+            "Off: the unit-group routes answer `409 unit_groups_disabled`, so nobody creates or re-points one; "
+            "a unit group created while it was on keeps following the directory, and the import guard still "
+            "protects it, until an admin deletes the group. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="activity_skills",
         purpose="rollout",
         issue=4795,

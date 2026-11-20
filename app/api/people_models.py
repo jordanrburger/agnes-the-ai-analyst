@@ -52,18 +52,24 @@ class AgentResponsibility(BaseModel):
     approved_at: datetime | None = None
 
 
-GroupOrigin = Literal["google", "okta", "microsoft", "keboola", "agnes"]
+GroupOrigin = Literal["google", "okta", "microsoft", "keboola", "agnes", "directory"]
 
 
 class PersonGroupOut(BaseModel):
     id: str
     label: str
     origin: GroupOrigin = Field(
-        description="Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`."
+        description="Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`."
     )
     unlisted: bool = Field(
         default=False,
         description="Set only for an admin with admin rights active: the group is in `people.unlisted_groups`.",
+    )
+    unit_path: list[str] | None = Field(
+        default=None, description="For a unit group, the unit it follows as a path from the top; otherwise null."
+    )
+    include_below: bool | None = Field(
+        default=None, description="For a unit group, whether units below that unit count; otherwise null."
     )
 
 
@@ -564,7 +570,7 @@ class RoleAddressAnswer(BaseModel):
 class DirectoryChangeOut(BaseModel):
     email: str
     name: str | None = None
-    kind: Literal["joined", "left", "moved", "manager", "title", "agent_orphaned"]
+    kind: Literal["joined", "left", "moved", "manager", "title", "agent_orphaned", "group_joined", "group_left"]
     before: Any | None = None
     after: Any | None = None
     source: str | None = None

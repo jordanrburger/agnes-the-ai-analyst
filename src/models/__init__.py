@@ -171,6 +171,7 @@ from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
     DirectoryAdminEdit,
     DirectoryChange,
+    UnitGroup,
     DirectoryIdentity,
     DirectoryImport,
     DirectoryPerson,
@@ -639,6 +640,7 @@ __all__ = [
     "OrgSource",
     "DirectoryAdminEdit",
     "DirectoryChange",
+    "UnitGroup",
     "DirectoryIdentity",
     "DirectoryImport",
     "DirectoryPerson",
