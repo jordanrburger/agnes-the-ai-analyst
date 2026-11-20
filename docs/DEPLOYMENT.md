@@ -1442,21 +1442,23 @@ to spare. Separate replicas let Caddy choose a process per request.
   process.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
-  the compose files and remove that container (`docker rm -f <id>`) once the
-  replicas are ready; `up -d` leaves it running, still answering the `api` and
-  `app` aliases with the previous image.
+  the compose files, and once the replicas are ready stop it gracefully
+  (`docker stop -t 60 <id>`, so its in-flight requests finish) and remove it
+  (`docker rm <id>`); `up -d` leaves it running, still answering the `api`
+  and `app` aliases with the previous image.
 - **List the replicas in the proxy's upstream** and turn on passive health
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
   picks the replica with the fewest requests in flight (`lb_policy
   least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
-  that long a replica it could not reach, so a restarting replica stops
-  drawing new requests after the first failed connection. The main proxies
-  retry a request that could not connect on another replica within
-  `lb_try_duration`; a request that was already sent when the replica went
-  away is not replayed, and the parquet download check and the hosted data
-  apps proxy have no retry window at all. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  that long a replica after a transport failure (a refused connection, or a
+  connection reset before the response headers; an HTTP error status alone
+  does not count), so a restarting replica stops drawing new requests after
+  its first failure. Within `lb_try_duration` the main proxies retry on
+  another replica any request whose connection failed and a GET that failed
+  before its response started; the parquet download check and the hosted
+  data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
