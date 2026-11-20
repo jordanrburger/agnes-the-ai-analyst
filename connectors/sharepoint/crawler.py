@@ -6166,7 +6166,7 @@ async def _retry_failed_items(
     failed_items: Dict[str, Any] = state.setdefault("failed_items", {})
     pending = [
         (stable_id, entry)
-        for stable_id, entry in failed_items.items()
+        for stable_id, entry in sorted(failed_items.items(), key=lambda pair: pair[1].get("last_failed_at") or "")
         if entry.get("state_key") == target.state_key
         and isinstance(entry.get("item"), dict)
         and (include_given_up or not entry.get("given_up"))
@@ -7170,13 +7170,12 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """
     from connectors.sharepoint.facts_extraction import (
         enqueue_facts_extraction_passes,
-        facts_extraction_readiness,
         streamed_pass_suppressed_by_provider_limit,
     )
+    from connectors.sharepoint.facts_gate import streamed_pass_ready
 
     try:
-        usable, _error = facts_extraction_readiness()
-        if not usable:
+        if not streamed_pass_ready():
             logger.debug(
                 "sharepoint crawl: connection %s — extraction.facts.stream_every is set but facts extraction "
                 "is not usable yet — not enqueueing a streamed pass",

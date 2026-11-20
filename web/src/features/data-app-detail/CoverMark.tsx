@@ -16,7 +16,7 @@ export function CoverMark({
 }) {
   const lookNext = useLookNext()
   return (
-    <span style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
+    <span className="tw:relative tw:inline-block tw:shrink-0">
       {app.cover_url || !lookNext ? (
         <AppThumb
           name={app.name}

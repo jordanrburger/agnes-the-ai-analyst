@@ -78,6 +78,17 @@ class _WriteCounter:
 
 _written: ContextVar["_WriteCounter | None"] = ContextVar("audit_written_count", default=None)
 
+
+class _Attribution:
+    __slots__ = ("client_kind", "identity")
+
+    def __init__(self) -> None:
+        self.client_kind: str | None = None
+        self.identity: tuple[str | None, str | None] | None = None
+
+
+_attribution: ContextVar["_Attribution | None"] = ContextVar("audit_attribution", default=None)
+
 _broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
 
 
@@ -154,12 +165,19 @@ def set_client_kind(kind: str) -> None:
     (mcp/slack/telegram/...) should call this directly rather than going
     through ``client_kind_from_user`` + ``app/auth/dependencies.py``'s
     generic web/cli/scheduler classification."""
-    _client_kind.set(kind)
+    holder = _attribution.get()
+    if holder is not None:
+        holder.client_kind = kind
+    else:
+        _client_kind.set(kind)
 
 
 def auto_client_kind() -> str | None:
     """The current context's client kind, or ``None`` if nothing has
     stamped one yet."""
+    holder = _attribution.get()
+    if holder is not None and holder.client_kind is not None:
+        return holder.client_kind
     return _client_kind.get()
 
 
@@ -167,13 +185,20 @@ def set_audit_identity(user_id: str | None, email: str | None) -> None:
     """Stamp the current context's authenticated identity, for the F1
     fallback middleware (Task 2) to attribute a generic audit row without
     re-running the auth dependency."""
-    _audit_identity.set((user_id, email))
+    holder = _attribution.get()
+    if holder is not None:
+        holder.identity = (user_id, email)
+    else:
+        _audit_identity.set((user_id, email))
 
 
 def auto_audit_identity() -> "tuple[str | None, str | None]":
     """``(user_id, email)`` stamped by ``set_audit_identity``, or
     ``(None, None)`` if nothing has stamped one yet (unauthenticated
     request, or a non-HTTP context)."""
+    holder = _attribution.get()
+    if holder is not None and holder.identity is not None:
+        return holder.identity
     identity = _audit_identity.get()
     return identity if identity is not None else (None, None)
 
@@ -238,6 +263,7 @@ def begin_request_write_tracking() -> None:
     every inner context copy sees and mutates.
     """
     _written.set(_WriteCounter())
+    _attribution.set(_Attribution())
 
 
 def mark_audit_written() -> None:
@@ -278,4 +304,5 @@ def _reset_for_tests() -> None:
     _client_kind.set(None)
     _audit_identity.set(None)
     _written.set(None)
+    _attribution.set(None)
     _broker_replay_session.set(None)

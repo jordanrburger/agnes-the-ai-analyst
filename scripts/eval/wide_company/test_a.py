@@ -229,8 +229,9 @@ def build_test_a_report(
         },
         "blocks": blocks,
         "reading": reading,
-        "reading_text": READING[reading],
-        "next_test": NEXT_TEST.get(reading),
+        "reading_text": {**READING, **(protocol.raw.get("readings") or {})}[reading],
+        "next_test": (protocol.raw["next_tests"] if "next_tests" in protocol.raw else NEXT_TEST).get(reading),
+        "names": {"agnes": "Agnes", "plain": "plain Claude", **(protocol.raw.get("names") or {})},
     }
 
 
@@ -245,14 +246,16 @@ def _usd(value: float | None) -> str:
 def render_test_a(report: Mapping[str, Any]) -> str:
     c = report["comparison"]
     agnes, plain = report["arms"]["agnes"], report["arms"]["plain"]
+    names = report.get("names") or {"agnes": "Agnes", "plain": "plain Claude"}
+    first, second = names["agnes"], names["plain"]
     lines = [
         f"# Test A ({report['protocol']})",
         "",
         f"**{report['reading_text']}**",
         "",
-        f"Agnes ({agnes}) against plain Claude ({plain}) on {c['cases']} headline cases: gap "
+        f"{first[0].upper() + first[1:]} ({agnes}) against {second} ({plain}) on {c['cases']} headline cases: gap "
         f"{c['mean_gap'] * 100:+.0f} points in right values, likely between {c['low'] * 100:+.0f} and {c['high'] * 100:+.0f}. "
-        f"Agnes ahead on {c['agnes_wins']} cases, Claude on {c['plain_wins']}, {c['ties']} tied.",
+        f"{first[0].upper() + first[1:]} ahead on {c['agnes_wins']} cases, {second} on {c['plain_wins']}, {c['ties']} tied.",
     ]
     if report.get("next_test"):
         lines.append(f"Next test: {report['next_test']}.")
@@ -261,9 +264,9 @@ def render_test_a(report: Mapping[str, Any]) -> str:
     cost = report["cost"]
     lines += [
         "",
-        f"Cost per right value: Agnes {_usd(cost['agnes_per_right_with_build_usd'])} with the "
-        f"{_usd(cost['build_usd'])} build, plain Claude {_usd(cost['plain_per_right_usd'])}. "
-        f"Agnes {'is' if cost['agnes_cheaper'] else 'is not'} at half the cost or less.",
+        f"Cost per right value: {first} {_usd(cost['agnes_per_right_with_build_usd'])} with the "
+        f"{_usd(cost['build_usd'])} build, {second} {_usd(cost['plain_per_right_usd'])}. "
+        f"{first[0].upper() + first[1:]} {'is' if cost['agnes_cheaper'] else 'is not'} at half the cost or less.",
         "",
         "| Arm | Tier | Answers | Right value | Correct | Honest, incomplete | Confident, wrong | No answer | Time limit | Spend limit | Cost | Cost per right | Median s | Median tool calls |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -282,7 +285,7 @@ def render_test_a(report: Mapping[str, Any]) -> str:
     lines += [
         "",
         f"Guards: narrow gap {_pct(g['narrow_gap'])} ({'ok' if g['narrow_ok'] else 'fails'}); confident wrong "
-        f"Agnes {_pct(g['wrong_share_agnes'])} against Claude {_pct(g['wrong_share_plain'])} ({'ok' if g['wrong_ok'] else 'fails'}).",
+        f"{first} {_pct(g['wrong_share_agnes'])} against {second} {_pct(g['wrong_share_plain'])} ({'ok' if g['wrong_ok'] else 'fails'}).",
         f"Second judge: agreed on {a.get('agree', 0)} of {a.get('checked', 0)} ({_pct(a.get('share'))}).",
     ]
     controls = report.get("controls")

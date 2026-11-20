@@ -14,6 +14,10 @@ import {
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { STAGE_BRIEF_ID, firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
+import { routeEntryFor } from '../bootstrap'
+import { featureGate } from '../routeGate'
+import { leavesShell } from '../routePattern'
 import { LandingPage } from '../patterns/LandingPage'
 import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
@@ -34,8 +38,22 @@ export const Route = createFileRoute('/dashboard')({
 function DashboardRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { api, bootstrap } = Route.useRouteContext()
+  const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
+  const artifacts = routeEntryFor(bootstrap, '/artifacts')
+  usePrepareArtifacts(
+    api,
+    Boolean(
+      bootstrap.user.id &&
+      !embedded &&
+      !bootstrap.framed &&
+      features.artifacts &&
+      artifacts?.spa &&
+      !leavesShell(bootstrap.routes, bootstrap.route, '/artifacts', false) &&
+      featureGate(bootstrap, artifacts, '/artifacts').state === 'open',
+    ),
+    bootstrap.switches?.artifact_space_reader,
+  )
   const guidedAdd = !!bootstrap.home?.guided_add
   const column = !!bootstrap.home?.focus
   const client = useMemo(

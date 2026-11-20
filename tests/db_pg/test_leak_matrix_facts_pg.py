@@ -723,6 +723,24 @@ def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_m
 def exact_world(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("PG-only")
+    yield from _exact_world(seeded_app_both, document=False)
+
+
+@pytest.fixture
+def document_exact_world(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    yield from _exact_world(seeded_app_both, document=True)
+
+
+EXACT_OVERLAY = "graph:\n  enabled: true\n  exact_answers: true\n"
+DOCUMENT_EXACT_OVERLAY = (
+    "graph:\n  enabled: true\n  exact_answers: true\n  exact_answers_document_mode: true\n"
+    "sharepoint:\n  read_model: document\n"
+)
+
+
+def _exact_world(seeded_app_both, *, document):
     import itertools
     import os
 
@@ -736,12 +754,13 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         user_group_members_repo,
         user_groups_repo,
     )
+    from src.sharepoint_access import readability_cache
 
     state = Path(os.environ["DATA_DIR"]) / "state"
     state.mkdir(parents=True, exist_ok=True)
     overlay = state / "instance.yaml"
     original = overlay.read_text() if overlay.exists() else None
-    overlay.write_text("graph:\n  enabled: true\n  exact_answers: true\n")
+    overlay.write_text(DOCUMENT_EXACT_OVERLAY if document else EXACT_OVERLAY)
     reset_cache()
 
     import sqlalchemy as sa
@@ -752,8 +771,14 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
     repo = graph_repo()
     quotes = itertools.count()
     corpora, files = {}, {}
-    for name in ("open", "closed"):
-        corpora[name] = file_corpora_repo().create(
+    names = ("open", "closed", "unverified") if document else ("open", "closed")
+    shared = (
+        file_corpora_repo().create(name="exact-doc", slug="exact-doc", description=None, created_by="admin1")
+        if document
+        else None
+    )
+    for name in names:
+        corpora[name] = shared or file_corpora_repo().create(
             name=f"exact-{name}", slug=f"exact-{name}", description=None, created_by="admin1"
         )
         files[name] = corpus_files_repo().add(
@@ -764,6 +789,15 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
             size_bytes=1,
             storage_path=f"/blobs/{name}.md",
         )
+    if document:
+        _seed_one_permission_set("analyst1", "analyst@test.com")
+        _bind(files["open"], shared, 1)
+        _bind(files["closed"], shared, 2)
+        _bind(files["unverified"], shared, 1)
+        _sql(
+            "UPDATE sp_file_bindings SET binding_state = 'unverified' WHERE corpus_file_id = :f", f=files["unverified"]
+        )
+        readability_cache.invalidate()
 
     def claim(where: str, *, fact=None, edge=None, **attrs) -> None:
         repo.add_claim(
@@ -831,6 +865,9 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         edge(clients[0], other_tool, where="closed", annual_cost=6_000)
         edge(lonely, tool, where="closed", annual_cost=8_000)
         add_hidden_second_hop()
+        if document:
+            claim("unverified", fact=clients[1], revenue=555, industry="unverified-only")
+            edge(clients[2], tool, where="unverified", annual_cost=9_000)
 
     def add_hidden_second_hop() -> None:
         edge(bare_tool, vendors[0], where="closed", edge_type="made_by")
@@ -861,6 +898,7 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         add_withheld_second_hop=add_withheld_second_hop,
         add_edge_only_far_node=add_edge_only_far_node,
     )
+    readability_cache.invalidate()
     if original is None:
         overlay.unlink()
     else:
@@ -936,8 +974,10 @@ def _assert_matches(answer, statuses, metric):
 @pytest.mark.parametrize("persona", ["analyst", "admin"])
 @pytest.mark.parametrize("metric", ["count", "sum", "avg", "median", "min", "max"])
 def test_exact_answer_equals_the_calculation_over_the_row_reads(exact_world, persona, metric):
-    world = exact_world
-    token = getattr(world, persona)
+    _assert_exact_answer_equals_the_row_reads(exact_world, getattr(exact_world, persona), metric)
+
+
+def _assert_exact_answer_equals_the_row_reads(world, token, metric):
     subjects = _node_rows(world, token, "client")
     assert subjects
 
@@ -1059,7 +1099,10 @@ def _via_queries(world):
 
 
 def test_hidden_rows_change_nothing_in_an_exact_answer_including_its_limits(exact_world):
-    world = exact_world
+    _assert_hidden_rows_change_nothing(exact_world)
+
+
+def _assert_hidden_rows_change_nothing(world):
     queries = [*EXACT_QUERIES, *_via_queries(world)]
     before = [_exact(world, world.analyst, **query) for query in queries]
     admin_before = [_exact(world, world.admin, **query) for query in queries]
@@ -1092,9 +1135,11 @@ def _second_hop_rows(world, token):
 
 @pytest.mark.parametrize("persona", ["analyst", "admin"])
 def test_second_hop_equals_the_calculation_over_the_extended_edge_read(exact_world, persona):
-    world = exact_world
-    world.add_hidden_rows()
-    token = getattr(world, persona)
+    exact_world.add_hidden_rows()
+    _assert_second_hop_equals_the_row_reads(exact_world, getattr(exact_world, persona))
+
+
+def _assert_second_hop_equals_the_row_reads(world, token):
     first, reached = _second_hop_rows(world, token)
     by_unit: dict = {}
     for e in first:
@@ -1212,15 +1257,76 @@ def test_past_the_concurrency_limit_the_answer_is_busy_with_no_number(exact_worl
     assert "value" not in resp.json()
 
 
-def test_document_mode_refuses_rather_than_runs_unmeasured():
-    from src.sharepoint_access import graph_aggregate
-    from src.sharepoint_access.scope import ReadScope
+@pytest.mark.parametrize("persona", ["analyst", "admin"])
+def test_in_document_mode_an_exact_answer_equals_the_row_reads_past_files_the_reader_cannot_open(
+    document_exact_world, persona
+):
+    world = document_exact_world
+    world.add_hidden_rows()
+    token = getattr(world, persona)
+    for metric in ("count", "sum", "median"):
+        _assert_exact_answer_equals_the_row_reads(world, token, metric)
+    _assert_second_hop_equals_the_row_reads(world, token)
 
-    scope = ReadScope(principal=None, reader=None, sp_enforced=True, bypass=False, known_readable=frozenset())
-    with pytest.raises(graph_aggregate.AggregateUnavailable):
-        graph_aggregate.read(
-            None, scope, graph_aggregate.AggregateSpec(metric="count", node_type="client"), edge_gate=None
-        )
+
+def test_in_document_mode_files_a_reader_cannot_open_change_nothing_including_limits(document_exact_world):
+    _assert_hidden_rows_change_nothing(document_exact_world)
+
+
+def test_in_document_mode_a_value_from_a_file_the_reader_cannot_open_never_shows(document_exact_world):
+    world = document_exact_world
+    before = _exact(world, world.analyst, metric="sum", type="client", attribute="revenue")
+    world.add_hidden_rows()
+
+    after = _exact(world, world.analyst, metric="sum", type="client", attribute="revenue")
+    assert after == before
+    admin = _exact(world, world.admin, metric="sum", type="client", attribute="revenue")
+    assert admin["conflicted"] > before["conflicted"]
+    grouped = _exact(world, world.analyst, metric="count", type="client", group_by={"attribute": "industry"})
+    assert not {"only-hidden-here", "unverified-only"} & {g["group"] for g in grouped["groups"]}
+
+
+def _write_exact_overlay(text: str) -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    (Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml").write_text(text)
+    reset_cache()
+
+
+def test_in_document_mode_an_exact_answer_refuses_under_all_evidence_or_with_its_switch_off(document_exact_world):
+    world = document_exact_world
+    query = {"metric": "count", "type": "client"}
+    assert _exact(world, world.analyst, **query)["counted"] >= 1
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY.replace("graph:\n", "graph:\n  visibility_mode: all_evidence\n"))
+    refused = world.http.post("/api/graph/aggregate", json=query, headers=_bearer(world.analyst))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["reason"] == "graph_aggregate_unavailable"
+    assert "all_evidence" in refused.json()["detail"]["hint"] and "value" not in refused.json()
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY.replace("  exact_answers_document_mode: true\n", ""))
+    off = world.http.post("/api/graph/aggregate", json=query, headers=_bearer(world.analyst))
+    assert off.status_code == 409 and "value" not in off.json()
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY)
+    assert _exact(world, world.analyst, **query)["counted"] >= 1
+
+
+def test_in_document_mode_a_read_that_runs_out_of_time_refuses_with_no_number(document_exact_world, monkeypatch):
+    from src.repositories import graph_pg
+
+    world = document_exact_world
+    monkeypatch.setattr(graph_pg, "_STATEMENT_TIMEOUT_MS", 1)
+    resp = world.http.post(
+        "/api/graph/aggregate",
+        json={"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}},
+        headers=_bearer(world.analyst),
+    )
+    assert resp.status_code == 504
+    assert resp.json()["detail"]["reason"] == "graph_aggregate_timeout"
+    assert "value" not in resp.json() and "counted" not in resp.text
 
 
 def _edge_subject(world, *, visible_to):

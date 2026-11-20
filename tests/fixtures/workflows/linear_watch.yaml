@@ -5,6 +5,7 @@ goal: "Every real problem raised in Support Desk comments reaches #support-alert
 trigger: {schedule: "every 3h"}
 bindings:
   reviewer: {agent: linear-reviewer}
+  lead: {person: lead@example.com}
   channel: {slack_channel: "#support-alerts"}
   project: {linear_project: "Support Desk"}
 do:
@@ -30,7 +31,7 @@ do:
             - notify:
                 action: slack.post_message
                 input: {channel: $bindings.channel, text: "Problem found: $assess.output.quotes"}
-                approval: none
+                approval: person($bindings.lead)
                 dedupe_by: $assess.output.comment_ids
         - default: end
 tests:

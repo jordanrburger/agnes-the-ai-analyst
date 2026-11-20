@@ -11,7 +11,7 @@ export interface IndexAsk {
 const SCOPE_LABEL: Record<string, string> = {
   mine: 'Made by you',
   shared: 'Sent to you',
-  watching: 'Watching',
+  watching: 'Following',
   archived: 'Archived',
   pinned: 'Pinned',
 }

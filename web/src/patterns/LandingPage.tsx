@@ -13,6 +13,8 @@ import './LandingPage.css'
 export interface LandingPageProps {
   title: string
   eyebrow?: ReactNode
+  titleTag?: 'h1' | 'h2'
+  narrow?: boolean
   lead?: ReactNode
   aside?: ReactNode
   hero?: ReactNode
@@ -24,6 +26,8 @@ export interface LandingPageProps {
 export function LandingPage({
   title,
   eyebrow,
+  titleTag: Title = 'h1',
+  narrow = false,
   lead,
   aside,
   hero,
@@ -32,7 +36,7 @@ export function LandingPage({
   children,
 }: LandingPageProps) {
   return (
-    <div className="landing-page" data-variant={variant}>
+    <div className={narrow ? 'landing-page landing-page--narrow' : 'landing-page'} data-variant={variant}>
       <div className="landing-page__surface" aria-hidden="true">
         <Iridescence fade="none" follow={1.4} strength={1} detail={5} warp={1.4} sheen={0.22} />
       </div>
@@ -40,9 +44,9 @@ export function LandingPage({
         <div className="landing-hero__text">
           {eyebrow && <p className="landing-hero__eyebrow">{eyebrow}</p>}
           <div className="landing-hero__head">
-            <h1 id="landing-title" className="landing-hero__title">
+            <Title id="landing-title" className="landing-hero__title">
               {title}
-            </h1>
+            </Title>
             {aside && <div className="landing-hero__aside">{aside}</div>}
           </div>
           {lead && <div className="landing-hero__lead">{lead}</div>}

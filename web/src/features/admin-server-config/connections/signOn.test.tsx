@@ -99,6 +99,11 @@ function sso(over: Record<string, unknown> = {}) {
   }
 }
 
+const SYNC_REPORT = {
+  groups: { state: 'ok', summary: 'Syncing.' },
+  people: { state: 'ok', summary: 'Reading.' },
+}
+
 function okta(over: Record<string, unknown> = {}) {
   return {
     enabled: false,
@@ -120,6 +125,7 @@ function okta(over: Record<string, unknown> = {}) {
     last_failure_at: null,
     last_failure_outcome: null,
     it_request: 'request',
+    sync_report: SYNC_REPORT,
     ...over,
   }
 }
@@ -142,6 +148,7 @@ function entra(over: Record<string, unknown> = {}) {
     last_failure_at: null,
     last_failure_outcome: null,
     it_request: 'request',
+    sync_report: SYNC_REPORT,
     ...over,
   }
 }
@@ -171,6 +178,7 @@ function google(over: Record<string, unknown> = {}) {
     last_failure_at: null,
     last_failure_outcome: null,
     it_request: 'request',
+    sync_report: SYNC_REPORT,
     ...over,
     environment: { ...env, ...(over.environment as object) },
   }
@@ -338,6 +346,44 @@ describe('signOn connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Okta rejected the client/)).toBeInTheDocument()
     expect(screen.getByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('reports groups and people on the Okta card', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(
+        okta({
+          sync_report: {
+            groups: { state: 'ok', summary: 'Syncing.' },
+            people: {
+              state: 'missing_permission',
+              summary: 'Okta refused the read. Groups and imports keep working.',
+              missing_permission: 'okta.users.read',
+              where_to_grant: 'Applications → the Agnes app → Okta API Scopes → Grant',
+            },
+          },
+        }),
+      ),
+    })
+    renderIn(api)
+    await open('card-group-sources-section')
+    expect(await screen.findByText('Syncing.')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Okta refused the read\. Groups and imports keep working\./),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/okta\.users\.read/)).toBeInTheDocument()
+  })
+
+  it('shows only the Groups part on the Okta card while the People section is off', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(
+        okta({ sync_report: { groups: { state: 'ok', summary: 'Syncing.' }, people: null } }),
+      ),
+    })
+    renderIn(api)
+    await open('card-group-sources-section')
+    expect(await screen.findAllByText('Syncing.')).toHaveLength(1)
   })
 
   it('saves the Okta admin group by ID without touching the other settings', async () => {

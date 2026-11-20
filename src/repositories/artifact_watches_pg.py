@@ -525,6 +525,21 @@ class ArtifactWatchesPgRepository:
             ).rowcount
         return bool(deleted)
 
+    def update_watch_events(self, watch_id: str, *, user_id: str, events: list[str]) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_watches SET events = CAST(:events AS JSONB) "
+                        "WHERE id = :id AND user_id = :uid RETURNING *"
+                    ),
+                    {"id": watch_id, "uid": user_id, "events": json.dumps(list(events))},
+                )
+                .mappings()
+                .first()
+            )
+        return _watch(row)
+
     def record_watch_status(self, watch_id: str, status: str, error: str | None = None) -> None:
         """``delivered`` — in the channel's latest digest; ``skipped`` — held
         back (``error`` says why: access revoked, artifact trashed)."""

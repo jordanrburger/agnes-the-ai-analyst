@@ -7,11 +7,19 @@ from typing import Any
 from src.directory.names import with_directory_names
 from src.people import place
 from src.people.also_owns import also_owns
-from src.people.hidden import hidden_people
+from src.people.groups import person_groups, viewer_of
+from src.people.hidden import hidden_people, is_hidden
 from src.people.search import agent_status
 from src.people.status import DEACTIVATED
 from src.people.switch import help_counts_shown, people_enabled
-from src.repositories import agent_questions_repo, agents_repo, help_records_repo, job_descriptions_repo
+from src.repositories import (
+    agent_questions_repo,
+    agents_repo,
+    directory_repo,
+    help_records_repo,
+    job_descriptions_repo,
+    users_repo,
+)
 from src.user_identity import normalize_email
 
 HELPED_WINDOW = timedelta(days=90)
@@ -32,7 +40,9 @@ def _created(agent: dict[str, Any]) -> tuple[bool, str, str]:
     return (created is None, str(created or ""), agent["id"])
 
 
-def person_agents(owner_id: str, caller_id: str, *, admin: bool) -> tuple[list[dict[str, Any]], int]:
+def person_agents(
+    owner_id: str, caller_id: str, *, admin: bool, visible_agents: set[str] | None = None
+) -> tuple[list[dict[str, Any]], int]:
     from app.resource_types import ResourceType
     from app.services.agent_activity import run_states_for_owner
     from app.services.library_sharing import share_group_ids_by_resource
@@ -40,11 +50,14 @@ def person_agents(owner_id: str, caller_id: str, *, admin: bool) -> tuple[list[d
     owned = _owned(owner_id)
     mine = owner_id == caller_id
     if mine:
-        shown = owned
-        private = 0
+        shown = owned if visible_agents is None else [a for a in owned if a["id"] in visible_agents]
+        private = len(owned) - len(shown)
     else:
         ready = [a for a in owned if agent_status(a) == "ready"]
-        visible = {a["id"] for a in ready} if admin else place.visible_agent_ids(caller_id)
+        if admin:
+            visible = {a["id"] for a in ready}
+        else:
+            visible = place.visible_agent_ids(caller_id) if visible_agents is None else visible_agents
         shown = [a for a in ready if a["id"] in visible]
         private = len(ready) - len(shown)
     if not shown:
@@ -89,25 +102,67 @@ def _backup(owner_id: str) -> dict[str, Any] | None:
     return place.person_ref(row.get("email"), row.get("user_id"), row.get("name"))
 
 
-def _ask_agent(owner_id: str, caller_id: str) -> dict[str, Any] | None:
+COLLEAGUES_MAX = 20
+
+
+def colleagues_of(card: dict[str, Any], hidden: dict[str, str]) -> list[dict[str, Any]]:
+    manager = card.get("manager")
+    own = normalize_email(card.get("email"))
+    if not manager or not manager.get("email") or not own:
+        return []
+    peers = [
+        r for r in directory_repo().reports_of(normalize_email(manager["email"])) if normalize_email(r["email"]) != own
+    ]
+    peers = [r for r in peers if not is_hidden({"email": r["email"]}, hidden)]
+    accounts = {normalize_email(a.get("email")): a for a in users_repo().list_by_emails_ci([r["email"] for r in peers])}
+    out: list[dict[str, Any]] = []
+    for r in peers:
+        account = accounts.get(normalize_email(r["email"]))
+        if account is not None and (account.get("deactivated_at") is not None or account.get("active") is False):
+            continue
+        if account is not None and is_hidden({"email": r["email"], "user_id": account.get("id")}, hidden):
+            continue
+        ref = {
+            "email": normalize_email(r["email"]),
+            "user_id": account.get("id") if account else None,
+            "name": (account or {}).get("name") or r.get("name"),
+            "title": r.get("title"),
+        }
+        out.append(ref)
+        if len(out) == COLLEAGUES_MAX:
+            break
+    return out
+
+
+def _ask_agent(owner_id: str, caller_id: str, visible_agents: set[str] | None) -> dict[str, Any] | None:
     from app.api.agents_builder_shared import _granted_agent_ids
 
-    if owner_id == caller_id:
+    if owner_id == caller_id or not caller_id:
         return None
     granted = _granted_agent_ids(caller_id)
+    if visible_agents is not None:
+        granted &= visible_agents
     for a in sorted(_owned(owner_id), key=_created):
         if agent_status(a) == "ready" and a["id"] in granted:
             return {"id": a["id"], "name": a.get("name") or ""}
     return None
 
 
-def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[str, Any]:
+def enrich(
+    card: dict[str, Any],
+    user: dict[str, Any],
+    *,
+    admin: bool,
+    visible_agents: set[str] | None = None,
+    subject: Any = None,
+) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
     owner_id = card.get("user_id")
     card["is_self"] = bool(owner_id and owner_id == caller_id) or (
         bool(caller_email) and normalize_email(card.get("email")) == caller_email
     )
+    card["colleagues"] = colleagues_of(card, hidden_people())
     if not owner_id:
         return card
     description = job_descriptions_repo().get(owner_id) or {}
@@ -116,7 +171,7 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     card["responsibilities"] = (
         [] if card.get("status") == DEACTIVATED else list(description.get("responsibilities") or [])
     )
-    card["agents"], private = person_agents(owner_id, caller_id, admin=admin)
+    card["agents"], private = person_agents(owner_id, caller_id, admin=admin, visible_agents=visible_agents)
     card["private_agent_count"] = private if owner_id == caller_id or admin else None
     card["helped_count"] = (
         None
@@ -136,8 +191,9 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     )
     card["escalation"] = [s for s in place.escalation(owner, backup, manager) if s["role"] != "owner"]
     with_directory_names([backup, *(step["person"] for step in card["escalation"])])
-    card["also_owns"] = also_owns(owner_id, user)
-    card["ask_agent"] = _ask_agent(owner_id, caller_id)
+    card["also_owns"] = also_owns(owner_id, user if subject is None else subject)
+    card["ask_agent"] = _ask_agent(owner_id, caller_id, visible_agents)
+    card["groups"] = person_groups(card, viewer_of(user if subject is None else subject))
     if people_enabled():
         from src.people.capabilities import for_person_card
 

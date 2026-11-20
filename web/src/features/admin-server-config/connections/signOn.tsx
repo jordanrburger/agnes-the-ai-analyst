@@ -11,6 +11,7 @@ import { TrackedConnectionCard, WriteControls, valueOf, type ConnectionModule } 
 import { StateView } from '../../../patterns/StateView'
 import { copyText } from '../../../patterns/useCopy'
 import { Timestamp } from '../../../patterns'
+import { partFacts } from '../../admin-directory/syncParts'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
 import { GOOGLE_GROUP_SOURCE_QUERY_KEY } from '../api'
 
@@ -726,6 +727,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     })
   else if (s.last_success_at)
     facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+  facts.push(...partFacts(s.sync_report, 'Okta').map(({ label, value }) => ({ label, value })))
 
   return (
     <TrackedConnectionCard
@@ -1073,6 +1075,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     })
   else if (s.last_success_at)
     facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+  facts.push(...partFacts(s.sync_report, 'Entra').map(({ label, value }) => ({ label, value })))
 
   return (
     <TrackedConnectionCard
@@ -1406,6 +1409,8 @@ function GoogleConnection({ api }: { api: ApiClient }) {
         s.last_failure_outcome
       ),
     })
+
+  facts.push(...partFacts(s.sync_report, 'Google').map(({ label, value }) => ({ label, value })))
 
   const offBody = `${pluralize(s.google_memberships, 'group membership')} that came from Google ${pluralWord(s.google_memberships, 'is', 'are')} removed. The groups and the access they grant stay. The group name prefix no longer limits who can sign in with Google.`
 

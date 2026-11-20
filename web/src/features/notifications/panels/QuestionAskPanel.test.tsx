@@ -26,6 +26,7 @@ const ASK: QuestionAsk = {
   outcome: null,
   outcome_at: null,
   distinct_users: 3,
+  can_ask_decision_owners: false,
   lookalikes: [
     { question_id: 'q2', subject: 'Is churn counted in net revenue retention?' },
     { question_id: 'q3', subject: 'Does NRR include the old plan?' },

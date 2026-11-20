@@ -1,0 +1,1 @@
+{"file": "tests/db_pg/test_alembic_agent_responsibilities_downgrade_keeps_data.py", "exception": "bug"}

@@ -1,11 +1,18 @@
 import { Badge, Button, Select } from '@keboola/design'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   Chart,
+  ConfirmAction,
   FactList,
   IndexBody,
   KpiTiles,
@@ -36,6 +43,8 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
+import { ApiError, errorDetail } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 
@@ -613,23 +622,99 @@ function sessionTools(row: SelfSessionRow): number {
   return (row.tool_calls ?? 0) + (row.mcp_calls ?? 0) + (row.subagent_dispatches ?? 0)
 }
 
-const sessionColumns: Column<SelfSessionRow>[] = [
-  { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
-  { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
-  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
-  { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
-  { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
-  {
-    id: 'processing',
-    header: 'Processing',
-    cell: (row) => (row.processed ? 'processed' : 'waiting'),
-  },
-  {
-    id: 'download',
-    header: 'Download',
-    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
-  },
-]
+const RESTRICTION_LABELS: Record<string, string> = {
+  restrict: 'Restricted',
+  erase: 'To be erased',
+  pending: 'Not checked yet',
+}
+
+export function ratingScores(scores: SelfSessionRow['scores']): string {
+  const entries = Object.entries(scores ?? {})
+  if (entries.length === 0) return '—'
+  return entries
+    .map(([name, entry]) =>
+      entry.score == null ? `${name} —` : `${name} ${formatNumber(entry.score, { digits: 1 })}`,
+    )
+    .join(' · ')
+}
+
+function sessionColumns(
+  sensitivityEnabled: boolean,
+  onRestrict: (row: SelfSessionRow, restricted: boolean) => void,
+  busy: boolean,
+): Column<SelfSessionRow>[] {
+  const columns: Column<SelfSessionRow>[] = [
+    { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
+    { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
+    { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
+    { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
+    { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
+    {
+      id: 'processing',
+      header: 'Processing',
+      cell: (row) => (row.processed ? 'processed' : 'waiting'),
+    },
+    {
+      id: 'download',
+      header: 'Download',
+      cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
+    },
+  ]
+  if (!sensitivityEnabled) return columns
+  return [
+    ...columns,
+    {
+      id: 'rating',
+      header: 'Rating',
+      cell: (row) =>
+        row.rated_at ? (
+          <span className="tw:flex tw:flex-col">
+            <span>{ratingScores(row.scores)}</span>
+            <small className="tw:text-muted-foreground">
+              <Timestamp value={row.rated_at} />
+            </small>
+          </span>
+        ) : (
+          <span className="tw:text-muted-foreground">Not rated yet</span>
+        ),
+    },
+    {
+      id: 'privacy',
+      header: 'Who can read it',
+      cell: (row) =>
+        row.sensitivity ? (
+          <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+            <Badge variant="pill" color="purple-inverse">
+              {RESTRICTION_LABELS[row.sensitivity] ?? 'Restricted'}
+            </Badge>
+            {row.restricted_by_you && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={busy}
+                onClick={() => onRestrict(row, false)}
+              >
+                Remove restriction
+              </Button>
+            )}
+          </span>
+        ) : row.restrictable ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={busy}
+            onClick={() => onRestrict(row, true)}
+          >
+            Restrict
+          </Button>
+        ) : (
+          <span className="tw:text-muted-foreground">Not analysed yet</span>
+        ),
+    },
+  ]
+}
 
 function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
   const [page, setPage] = useState({ days, offset: 0 })
@@ -640,13 +725,39 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
     queryFn: () => meActivityApi(api).sessions(days, offset),
     placeholderData: keepPreviousData,
   })
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<SelfSessionRow | null>(null)
+  const restrict = useMutation({
+    mutationFn: ({ row, restricted }: { row: SelfSessionRow; restricted: boolean }) =>
+      meActivityApi(api).restrictSession(row.session_id ?? '', restricted),
+    onSuccess: (_, { restricted }) => {
+      setConfirming(null)
+      toast.success(
+        restricted
+          ? 'Session restricted: only you and a super admin can read it.'
+          : 'Your restriction is removed. A decision by the model or a super admin still applies.',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof ApiError && error.status === 404
+          ? 'This session has not been analysed yet, so it cannot be restricted.'
+          : `Could not change the session: ${errorDetail(error)}`,
+      ),
+  })
   const total = sessions.data?.total ?? 0
   const paging = sessions.isPlaceholderData
   return (
     <>
       <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
       <IndexBody
-        columns={sessionColumns}
+        columns={sessionColumns(
+          sessions.data?.sensitivity_enabled ?? false,
+          (row, restricted) =>
+            restricted ? setConfirming(row) : restrict.mutate({ row, restricted }),
+          restrict.isPending,
+        )}
         rows={sessions.data?.rows}
         rowKey={(row) => row.session_file}
         state={listState(sessions.isError, sessions.data?.rows)}
@@ -674,6 +785,17 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
             />
           ) : null
         }
+      />
+      <ConfirmAction
+        open={confirming !== null}
+        title="Restrict this session?"
+        body="Only you and a super admin will be able to read this session. Other admins can no longer open it, and it is left out of shared statistics and organization memory. It stays stored, and you can remove the restriction any time."
+        confirmLabel="Restrict session"
+        busyLabel="Restricting…"
+        busy={restrict.isPending}
+        tone="primary"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => confirming && restrict.mutate({ row: confirming, restricted: true })}
       />
       <Lead>
         Waiting means the session is on the server but its usage has not been counted yet. That

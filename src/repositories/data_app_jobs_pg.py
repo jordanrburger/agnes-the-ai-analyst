@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -151,6 +152,24 @@ class DataAppJobsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(statement, params).mappings()
             return {(row["app_id"], row["job_name"]): dict(row) for row in rows}
+
+    def runs_ended_since_app_change(
+        self, since: datetime, statuses: Collection[str], *, skip_trigger_prefix: str
+    ) -> list[dict[str, str]]:
+        if not statuses:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                _in(
+                    "SELECT r.id, r.app_id FROM data_app_job_runs r JOIN data_apps a ON a.id = r.app_id "
+                    "WHERE r.status IN :statuses AND r.finished_at >= :since "
+                    "AND NOT starts_with(r.triggered_by, :prefix) AND a.trashed_at IS NULL "
+                    "AND (a.updated_at IS NULL OR r.finished_at >= a.updated_at) ORDER BY r.app_id, r.id",
+                    "statuses",
+                ),
+                {"statuses": list(statuses), "since": since, "prefix": skip_trigger_prefix},
+            ).mappings()
+            return [{"id": str(row["id"]), "app_id": str(row["app_id"])} for row in rows]
 
     def instance_job_run_ids(self, job_run_ids: list[str], owner_user_id: str) -> set[str]:
         from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX

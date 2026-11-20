@@ -45,7 +45,8 @@ uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
 with you, unless your administrator has switched on the simple agents list
 (see [The simple agents list](#the-simple-agents-list)). In the chat's agent
-picker it comes first, above **Your agents**.
+picker it comes first, above **Your agents**; with agent conversations on, a
+new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -238,7 +239,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
-  chat, or use **Chat** on its card at [Agents](/agents).
+  chat, or use **Chat** on its card at [Agents](/agents). With agent
+  conversations on, open the agent on [Agents](/agents) and write in its
+  conversation instead; a new chat is always with {{ brand }}.
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
   times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
@@ -988,8 +991,10 @@ recorded as failed with the code `start_deadline_passed` and the message says ho
 it waited. Run it again if you still need it.
 
 **Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
-`compactions:` line. `completed` means the engine finished its turn normally; it says
-nothing about whether the task succeeded, which the run's status and summary tell you.
+`compactions:` line. `completed` means the engine finished its turn normally, or the run
+handed back its task's result; it says nothing about whether the task succeeded, which
+the run's status and summary tell you. A task run that asked a question reads
+`waiting_for_input`, and keeps that after the question is answered.
 `background_wait` means the agent ended its turn while work it started in the background
 was still running, so the answer may be early. `context_exhausted` means the
 conversation outgrew the model's context: split the task into smaller runs.
