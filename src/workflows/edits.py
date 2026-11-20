@@ -7,28 +7,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.workflows.dsl import (
-    MAX_CONTROL_DEPTH,
-    MAX_DOCUMENT_DEPTH,
-    NAME_PATTERN,
-    RUN_VARIABLES,
-)
+from src.workflows.dsl import MAX_CONTROL_DEPTH, MAX_DOCUMENT_DEPTH, NAME_PATTERN, RUN_VARIABLES
 from src.workflows.validator import ValidationContext, _Walk
 
 MAX_OPS = 500
 MAX_SCOPE_NAMES = 5
-INSERTABLE_KINDS = (
-    "agent",
-    "call",
-    "human",
-    "workflow",
-    "by",
-    "switch",
-    "fork",
-    "for",
-    "rework",
-    "do",
-)
+INSERTABLE_KINDS = ("agent", "call", "human", "workflow", "by", "switch", "fork", "for", "rework", "do")
 FIELD_PATTERN = r"^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,15}$"
 LIST_PART_PATTERN = r"^(do|default|case:(0|[1-9][0-9]?))$"
 
@@ -94,9 +78,7 @@ class _ListAt:
     names: list[str] = field(default_factory=list)
 
 
-def _step_lists(
-    body: dict[str, Any],
-) -> Iterator[tuple[list[Any], dict[str, Any] | None]]:
+def _step_lists(body: dict[str, Any]) -> Iterator[tuple[list[Any], dict[str, Any] | None]]:
     if isinstance(body.get("do"), list):
         yield body["do"], None
     switch = body.get("switch")
@@ -504,10 +486,7 @@ def _switch_of(definition: dict[str, Any], step: str) -> list[Any]:
 
 def _op_add_case(definition: dict[str, Any], op: dict[str, Any]) -> None:
     switch = _switch_of(definition, _name_arg(op, "step"))
-    default_at = next(
-        (i for i, case in enumerate(switch) if isinstance(case, dict) and "default" in case),
-        len(switch),
-    )
+    default_at = next((i for i, case in enumerate(switch) if isinstance(case, dict) and "default" in case), len(switch))
     at = op.get("at")
     if at is None:
         at = default_at
@@ -593,13 +572,7 @@ def apply_edits(definition: Any, ops: list[Any]) -> tuple[Any, list[dict[str, An
             results.append({"index": index, "applied": False, "reason": skipped.reason})
             continue
         except RecursionError:
-            results.append(
-                {
-                    "index": index,
-                    "applied": False,
-                    "reason": "the definition nests too deeply",
-                }
-            )
+            results.append({"index": index, "applied": False, "reason": "the definition nests too deeply"})
             continue
         entry: dict[str, Any] = {"index": index, "applied": True}
         if name is not None:
@@ -622,13 +595,7 @@ class _ScopeWalk(_Walk):
         self.order = list(dict.fromkeys(step_names(definition)))
 
     def body(
-        self,
-        name: str,
-        body: dict[str, Any],
-        path: str,
-        scope: set[str],
-        control_depth: int,
-        loop_depth: int,
+        self, name: str, body: dict[str, Any], path: str, scope: set[str], control_depth: int, loop_depth: int
     ) -> dict[str, Any]:
         if name in self.wanted and name not in self.seen:
             self.seen[name] = self.snapshot(scope)
@@ -652,14 +619,7 @@ class _ScopeWalk(_Walk):
         }
 
 
-_WALK_ERRORS = (
-    KeyError,
-    TypeError,
-    ValueError,
-    AttributeError,
-    IndexError,
-    RecursionError,
-)
+_WALK_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError, RecursionError)
 
 
 def scopes_at(

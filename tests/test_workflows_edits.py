@@ -35,19 +35,9 @@ def _applied(results: list[dict]) -> list[bool]:
 def test_the_four_everyday_changes_apply_and_validate():
     base = _base()
     ops = [
-        {
-            "op": "set",
-            "step": "assess",
-            "field": "title",
-            "value": "Judge the comments",
-        },
+        {"op": "set", "step": "assess", "field": "title", "value": "Judge the comments"},
         {"op": "set_binding", "name": "ops", "value": {"slack_channel": "#ops-alerts"}},
-        {
-            "op": "set",
-            "step": "notify",
-            "field": "input.channel",
-            "value": "$bindings.ops",
-        },
+        {"op": "set", "step": "notify", "field": "input.channel", "value": "$bindings.ops"},
         {"op": "set", "step": None, "field": "budget.usd", "value": 5},
         {"op": "set", "step": "assess", "field": "budget.usd", "value": 2},
     ]
@@ -59,43 +49,22 @@ def test_the_four_everyday_changes_apply_and_validate():
     assert _notify(checked.normalized)["input"]["channel"] == "$bindings.ops"
     assert [w.code for w in checked.warnings if w.code == "binding_unused"] == ["binding_unused"]
     changes = step_changes(base, checked.normalized)
-    assert {c["name"]: c["change"] for c in changes["steps"]} == {
-        "assess": "changed",
-        "notify": "changed",
-    }
+    assert {c["name"]: c["change"] for c in changes["steps"]} == {"assess": "changed", "notify": "changed"}
     assert changes["other"] == ["bindings", "budget"]
 
     unguarded = _base()
     _notify(unguarded).pop("approval")
     assert not validate_definition(unguarded).valid
     fixed, results = apply_edits(
-        unguarded,
-        [
-            {
-                "op": "set",
-                "step": "notify",
-                "field": "approval",
-                "value": "person($bindings.lead)",
-            }
-        ],
+        unguarded, [{"op": "set", "step": "notify", "field": "approval", "value": "person($bindings.lead)"}]
     )
     assert _applied(results) == [True] and validate_definition(fixed).valid
 
 
 def test_insert_names_a_step_from_its_title_and_starts_it_empty():
     ops = [
-        {
-            "op": "insert",
-            "slot": _root("assess"),
-            "kind": "agent",
-            "title": "Draft summary",
-        },
-        {
-            "op": "insert",
-            "slot": _root("assess"),
-            "kind": "agent",
-            "title": "Draft  summary!",
-        },
+        {"op": "insert", "slot": _root("assess"), "kind": "agent", "title": "Draft summary"},
+        {"op": "insert", "slot": _root("assess"), "kind": "agent", "title": "Draft  summary!"},
         {"op": "insert", "slot": _root(None), "kind": "call"},
         {"op": "insert", "slot": _root(None), "kind": "human", "name": "check_it"},
         {"op": "insert", "slot": _root(None), "kind": "human", "name": "check_it"},
@@ -112,11 +81,7 @@ def test_insert_names_a_step_from_its_title_and_starts_it_empty():
         "reseni_2",
         "rework_2",
     ]
-    assert results[4] == {
-        "index": 4,
-        "applied": False,
-        "reason": "the name check_it is taken",
-    }
+    assert results[4] == {"index": 4, "applied": False, "reason": "the name check_it is taken"}
     assert _names(edited["do"])[:7] == [
         "rework_2",
         "reseni_2",
@@ -126,33 +91,16 @@ def test_insert_names_a_step_from_its_title_and_starts_it_empty():
         "assess",
         "draft_summary_2",
     ]
-    assert edited["do"][7]["draft_summary"] == {
-        "title": "Draft summary",
-        "agent": "",
-        "task": "",
-    }
+    assert edited["do"][7]["draft_summary"] == {"title": "Draft summary", "agent": "", "task": ""}
     errors = {(i.path, i.code) for i in validate_definition(edited).errors}
-    assert ("do[7].draft_summary.agent", "schema") in errors and (
-        "do[7].draft_summary.task",
-        "schema",
-    ) in errors
+    assert ("do[7].draft_summary.agent", "schema") in errors and ("do[7].draft_summary.task", "schema") in errors
 
     filled, results = apply_edits(
         _base(),
         [
             *ops[:1],
-            {
-                "op": "set",
-                "step": "draft_summary",
-                "field": "agent",
-                "value": "$bindings.reviewer",
-            },
-            {
-                "op": "set",
-                "step": "draft_summary",
-                "field": "task",
-                "value": "Summarise $assess.output.quotes",
-            },
+            {"op": "set", "step": "draft_summary", "field": "agent", "value": "$bindings.reviewer"},
+            {"op": "set", "step": "draft_summary", "field": "task", "value": "Summarise $assess.output.quotes"},
         ],
     )
     assert _applied(results) == [True] * 3 and validate_definition(filled).valid
@@ -160,21 +108,9 @@ def test_insert_names_a_step_from_its_title_and_starts_it_empty():
 
 def test_move_delete_and_the_default_list_of_a_decision():
     ops = [
-        {
-            "op": "insert",
-            "slot": {"list": {"owner": "route", "part": "default"}, "after": None},
-            "kind": "human",
-        },
-        {
-            "op": "move",
-            "step": "dedupe",
-            "slot": {"list": {"owner": "route", "part": "case:0"}, "after": None},
-        },
-        {
-            "op": "move",
-            "step": "route",
-            "slot": {"list": {"owner": "route", "part": "case:0"}, "after": None},
-        },
+        {"op": "insert", "slot": {"list": {"owner": "route", "part": "default"}, "after": None}, "kind": "human"},
+        {"op": "move", "step": "dedupe", "slot": {"list": {"owner": "route", "part": "case:0"}, "after": None}},
+        {"op": "move", "step": "route", "slot": {"list": {"owner": "route", "part": "case:0"}, "after": None}},
         {"op": "move", "step": "read", "slot": _root("read")},
         {"op": "move", "step": "read", "slot": _root("ghost")},
     ]
@@ -196,46 +132,24 @@ def test_move_delete_and_the_default_list_of_a_decision():
 
 def test_cases_and_branches():
     ops = [
-        {
-            "op": "add_case",
-            "step": "route",
-            "when": "$assess.output.severity == 'high'",
-        },
+        {"op": "add_case", "step": "route", "when": "$assess.output.severity == 'high'"},
         {"op": "add_case", "step": "route", "at": 5},
         {"op": "remove_case", "step": "route", "index": 0},
         {"op": "insert", "slot": _root("assess"), "kind": "fork", "name": "both"},
         {"op": "add_branch", "step": "both", "branch": "left"},
         {"op": "add_branch", "step": "both", "branch": "right", "kind": "agent"},
         {"op": "add_branch", "step": "both", "branch": "read"},
-        {
-            "op": "insert",
-            "slot": {"list": {"owner": "left", "part": "do"}, "after": None},
-            "kind": "call",
-        },
+        {"op": "insert", "slot": {"list": {"owner": "left", "part": "do"}, "after": None}, "kind": "call"},
         {"op": "remove_branch", "step": "both", "branch": "right"},
         {"op": "add_case", "step": "both"},
     ]
     edited, results = apply_edits(_base(), ops)
-    assert _applied(results) == [
-        True,
-        False,
-        True,
-        True,
-        True,
-        True,
-        False,
-        True,
-        True,
-        False,
-    ]
+    assert _applied(results) == [True, False, True, True, True, True, False, True, True, False]
     assert results[1]["reason"] == "a new case goes at a position from 0 to 2"
     assert results[6]["reason"] == "the name read is taken"
     assert results[9]["reason"] == "the step both is not a decision"
     switch = edited["do"][4]["route"]["switch"]
-    assert switch == [
-        {"when": "$assess.output.severity == 'high'", "do": []},
-        {"default": "end"},
-    ]
+    assert switch == [{"when": "$assess.output.severity == 'high'", "do": []}, {"default": "end"}]
     assert edited["do"][2]["both"] == {"fork": {"left": {"do": [{"action": {"call": ""}}]}}}
 
 
@@ -262,12 +176,7 @@ def test_set_refuses_structure_and_clears_keys():
 def test_a_replay_on_a_changed_head_reports_what_no_longer_applies():
     ops = [
         {"op": "set", "step": "notify", "field": "title", "value": "Notify support"},
-        {
-            "op": "insert",
-            "slot": _root("dedupe"),
-            "kind": "agent",
-            "title": "Draft summary",
-        },
+        {"op": "insert", "slot": _root("dedupe"), "kind": "agent", "title": "Draft summary"},
         {"op": "set", "step": None, "field": "budget.usd", "value": 5},
     ]
     head = _base()
@@ -287,17 +196,8 @@ def test_scope_lists_bindings_run_variables_and_the_steps_before():
         _base(),
         [
             {"op": "insert", "slot": _root("dedupe"), "kind": "for", "name": "each"},
-            {
-                "op": "set",
-                "step": "each",
-                "field": "for.in",
-                "value": "$assess.output.quotes",
-            },
-            {
-                "op": "insert",
-                "slot": {"list": {"owner": "each", "part": "do"}, "after": None},
-                "kind": "agent",
-            },
+            {"op": "set", "step": "each", "field": "for.in", "value": "$assess.output.quotes"},
+            {"op": "insert", "slot": {"list": {"owner": "each", "part": "do"}, "after": None}, "kind": "agent"},
         ],
     )
     notify = scope_at(edited, "notify")
@@ -307,26 +207,9 @@ def test_scope_lists_bindings_run_variables_and_the_steps_before():
         "channel": "slack_channel",
         "project": "linear_project",
     }
-    assert [r["name"] for r in notify["run"]] == [
-        "previous_success",
-        "id",
-        "trigger_kind",
-        "started_at",
-        "input",
-    ]
-    assert [s["name"] for s in notify["steps"]] == [
-        "read",
-        "assess",
-        "dedupe",
-        "each",
-        "agent",
-    ]
-    assert notify["steps"][1]["fields"] == [
-        "problem",
-        "severity",
-        "quotes",
-        "comment_ids",
-    ]
+    assert [r["name"] for r in notify["run"]] == ["previous_success", "id", "trigger_kind", "started_at", "input"]
+    assert [s["name"] for s in notify["steps"]] == ["read", "assess", "dedupe", "each", "agent"]
+    assert notify["steps"][1]["fields"] == ["problem", "severity", "quotes", "comment_ids"]
     assert notify["loop"] == [] and notify["rework"] is False
     scopes = scopes_at(edited, ["read", "agent", "ghost"])
     assert scopes["read"]["steps"] == [] and scopes["ghost"] is None
