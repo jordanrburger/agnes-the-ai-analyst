@@ -19,10 +19,7 @@ function OpenElsewhere({ href }: { href: string }) {
 function Frame({ src, title }: { src: string; title: string }) {
   const [loaded, setLoaded] = useState(false)
   return (
-    <div
-      className="tw:relative tw:w-full"
-      style={{ height: 'calc(100dvh - 14rem)', minHeight: 384 }}
-    >
+    <div className="tw:relative tw:h-[calc(100dvh-14rem)] tw:min-h-96 tw:w-full">
       <iframe
         src={src}
         title={title}

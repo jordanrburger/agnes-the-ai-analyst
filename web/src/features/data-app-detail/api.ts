@@ -271,14 +271,22 @@ export function dataAppDetailApi(api: ApiClient) {
       unwrap(
         api.GET('/api/data-apps/{slug}/agent-access', {
           params: { path: { slug } },
-        } as never) as unknown as Promise<{ data?: AgentAccess; error?: unknown; response: Response }>,
+        } as never) as unknown as Promise<{
+          data?: AgentAccess
+          error?: unknown
+          response: Response
+        }>,
       ),
     setAgentAccess: (slug: string, enabled: boolean): Promise<AgentAccess> =>
       unwrap(
         api.PUT('/api/data-apps/{slug}/agent-access', {
           params: { path: { slug } },
           body: { enabled },
-        } as never) as unknown as Promise<{ data?: AgentAccess; error?: unknown; response: Response }>,
+        } as never) as unknown as Promise<{
+          data?: AgentAccess
+          error?: unknown
+          response: Response
+        }>,
       ),
     syncAgentAccess: (slug: string): Promise<AgentAccessSync> =>
       unwrap(

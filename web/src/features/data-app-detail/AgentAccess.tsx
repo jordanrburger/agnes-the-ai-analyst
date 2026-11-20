@@ -476,7 +476,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
             Turn on "Allow agents to read this app" to sync the description.
           </span>
         )}
-        <Button type="button" variant="ghost" onClick={() => setInfoOpen(true)}>
+        <Button type="button" variant="secondary" onClick={() => setInfoOpen(true)}>
           More info
         </Button>
       </div>

@@ -100,7 +100,7 @@ function DataAppViewRoute() {
   const ask = useAppAsk({
     api,
     brand,
-    viewerEmail: bootstrap.user.email,
+    viewerEmail: bootstrap.user.email ?? undefined,
     slug,
     appName: app?.name ?? slug,
     tab: activeAskTab,
@@ -157,11 +157,7 @@ function DataAppViewRoute() {
         const withAsk = (content: ReactNode) =>
           canAsk ? (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-              <div
-                style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 }}
-              >
-                {content}
-              </div>
+              <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">{content}</div>
               <AskAppBar
                 brand={brand}
                 availability={availability}

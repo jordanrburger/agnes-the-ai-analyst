@@ -5,8 +5,8 @@ export interface NavPin {
   kind: NavPinKind
   app_slug: string
   app_name: string
-  tab_id: string | null
-  tab_label: string | null
+  tab_id?: string | null
+  tab_label?: string | null
   href: string
 }
 
