@@ -10288,6 +10288,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/code/commit
 - /api/data-apps/{slug}/code/file
 - /api/data-apps/{slug}/code/tree
+- /api/data-apps/{slug}/code/update
 - /api/data-apps/{slug}/files
 - /api/data-apps/{slug}/files/{path}
 - /api/data-apps/{slug}/git-credential

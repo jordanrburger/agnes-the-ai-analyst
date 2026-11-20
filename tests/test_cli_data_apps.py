@@ -1674,3 +1674,20 @@ def test_code_put_skips_node_modules_and_env(tmp_path):
     assert manifest["base"] == "a" * 40 and manifest["message"] == "Add site"
     assert sorted(op["path"] for op in manifest["ops"]) == ["web/index.html", "web/src/app.js"]
     assert set(kwargs["files"]) == {op["part"] for op in manifest["ops"]}
+
+
+def test_code_update_sends_takes_and_prints_conflicts():
+    tree = _mock_response(200, {"sha": "a" * 40})
+    conflict = _mock_response(
+        409, {"detail": "update_conflicts", "conflicts": [{"path": "a.txt", "kind": "content"}], "merged": []}
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=tree),
+        patch("cli.commands.data_apps.api_post", return_value=conflict) as mock_post,
+    ):
+        result = runner.invoke(app, ["app", "code", "update", "d--zs", "--take", "live:b.txt"])
+    assert result.exit_code == 1
+    assert "a.txt (content)" in result.output
+    args, kwargs = mock_post.call_args
+    assert args[0] == "/api/data-apps/d--zs/code/update"
+    assert kwargs["json"] == {"base": "a" * 40, "main": "a" * 40, "resolutions": {"b.txt": {"take": "live"}}}

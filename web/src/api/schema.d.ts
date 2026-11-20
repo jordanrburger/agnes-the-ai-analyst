@@ -12991,6 +12991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/code/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["update_code_from_live_api_data_apps__slug__code_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/collaborators": {
         parameters: {
             query?: never;
@@ -33290,6 +33306,18 @@ export interface components {
             sha: string;
             truncated: boolean;
         };
+        CodeUpdateIn: {
+            base: string;
+            main: string;
+            resolutions?: {
+                [key: string]: components["schemas"]["_TakeIn"] | components["schemas"]["_ContentIn"];
+            };
+        };
+        CodeUpdateOut: {
+            merged: string[];
+            reload: "hot" | "restart";
+            sha: string;
+        };
         CollaborativeSessionInviteBody: {
             invitees: string[];
             message?: string | null;
@@ -53427,6 +53455,9 @@ export interface components {
             rows: unknown[];
             viewer_assertion?: string | null;
         };
+        _ContentIn: {
+            content: string;
+        };
         _ContributeRequest: {
             grant_group: string;
             skill_md: string;
@@ -53444,6 +53475,9 @@ export interface components {
         };
         _OverrideRequest: {
             reason: string;
+        };
+        _TakeIn: {
+            take: "mine" | "live";
         };
         _TokenResponse: {
             base_url: string;
@@ -97858,6 +97892,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeTreeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_code_from_live_api_data_apps__slug__code_update_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeUpdateIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeUpdateOut"];
                 };
             };
             401: {

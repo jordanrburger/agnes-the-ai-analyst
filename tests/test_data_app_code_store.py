@@ -25,7 +25,7 @@ def _blob(slug, spec):
     ).stdout
 
 
-def _commit(slug, files, parent, author_email, tmp_index="index.tmp", message="msg"):
+def _commit(slug, files, parent, author_email, tmp_index="index.tmp", message="msg", ref="main"):
     index = {"GIT_INDEX_FILE": str(repo_path(slug) / tmp_index)}
     for name, data in files.items():
         blob = _git(slug, "hash-object", "-w", "--stdin", input=data)
@@ -40,7 +40,7 @@ def _commit(slug, files, parent, author_email, tmp_index="index.tmp", message="m
     }
     args = ["commit-tree", tree, "-m", message] + (["-p", parent] if parent else [])
     sha = _git(slug, *args, env=env)
-    _git(slug, "update-ref", "refs/heads/main", sha)
+    _git(slug, "update-ref", f"refs/heads/{ref}", sha)
     return sha
 
 
@@ -236,3 +236,81 @@ def test_update_ref_fault_is_not_reported_as_branch_moved(repo, monkeypatch):
     monkeypatch.setattr(code_store, "git", failing)
     with pytest.raises(code_store.CodeStoreError, match="cannot lock ref"):
         _write(repo, base, [code_store.Put("app.js", b"2\n")])
+
+
+def _fork(repo, base_files, draft_files, main_files):
+    base = _commit(repo, base_files, None, "p@x")
+    draft = _commit(repo, draft_files, base, "d@x", ref="draft")
+    main = _commit(repo, main_files, base, "m@x")
+    return base, draft, main
+
+
+def _merge(repo, draft, main, resolutions=None):
+    return code_store.merge_main(
+        repo, "draft", base=draft, main=main, resolutions=resolutions or {}, author_name="N", author_email="n@x"
+    )
+
+
+def test_merge_main_clean_writes_a_merge_commit(repo):
+    _, draft, main = _fork(
+        repo, {"a.txt": b"1\n2\n3\n", "b.txt": b"b\n"}, {"a.txt": b"1\n2\n3\n", "b.txt": b"d\n"}, {"a.txt": b"X\n2\n3\n", "b.txt": b"b\n"}
+    )
+    result = _merge(repo, draft, main)
+    assert result.conflicts == [] and result.sha
+    assert _git(repo, "rev-parse", "refs/heads/draft") == result.sha
+    assert _git(repo, "rev-list", "--parents", "-n1", result.sha).split()[1:] == [draft, main]
+    assert _blob(repo, f"{result.sha}:a.txt") == b"X\n2\n3\n" and _blob(repo, f"{result.sha}:b.txt") == b"d\n"
+    assert result.merged == ["a.txt"]
+    assert _git(repo, "log", "-1", "--format=%s", result.sha) == "Updated the draft from live"
+
+
+def test_merge_main_same_lines_returns_conflict_and_writes_nothing(repo):
+    _, draft, main = _fork(repo, {"a.txt": b"1\n2\n3\n"}, {"a.txt": b"1\nD\n3\n"}, {"a.txt": b"1\nM\n3\n"})
+    result = _merge(repo, draft, main)
+    assert result.sha is None
+    assert [(c.path, c.kind, c.base, c.mine, c.theirs) for c in result.conflicts] == [
+        ("a.txt", "content", "1\n2\n3\n", "1\nD\n3\n", "1\nM\n3\n")
+    ]
+    assert _git(repo, "rev-parse", "refs/heads/draft") == draft
+
+
+def test_merge_main_with_resolutions_takes_mine_and_theirs(repo):
+    files = {"a.txt": b"1\n2\n", "b.txt": b"1\n2\n", "c.txt": b"1\n2\n"}
+    _, draft, main = _fork(
+        repo,
+        files,
+        {"a.txt": b"D\n2\n", "b.txt": b"D\n2\n", "c.txt": b"D\n2\n"},
+        {"a.txt": b"M\n2\n", "b.txt": b"M\n2\n", "c.txt": b"M\n2\n"},
+    )
+    result = _merge(repo, draft, main, {"a.txt": "mine", "b.txt": "theirs", "c.txt": b"custom\n"})
+    assert result.sha and result.conflicts == []
+    assert _blob(repo, f"{result.sha}:a.txt") == b"D\n2\n"
+    assert _blob(repo, f"{result.sha}:b.txt") == b"M\n2\n"
+    assert _blob(repo, f"{result.sha}:c.txt") == b"custom\n"
+    assert _git(repo, "rev-list", "--parents", "-n1", result.sha).split()[1:] == [draft, main]
+
+
+def test_binary_changed_on_both_sides_is_a_conflict(repo):
+    _, draft, main = _fork(repo, {"i.bin": b"\x00a"}, {"i.bin": b"\x00b"}, {"i.bin": b"\x00c"})
+    result = _merge(repo, draft, main)
+    assert [(c.path, c.kind, c.mine, c.theirs) for c in result.conflicts] == [("i.bin", "binary", None, None)]
+    assert _git(repo, "rev-parse", "refs/heads/draft") == draft
+
+
+def test_delete_modify_is_a_conflict(repo):
+    _, draft, main = _fork(repo, {"a.txt": b"1\n", "k.txt": b"k\n"}, {"k.txt": b"k\n"}, {"a.txt": b"2\n", "k.txt": b"k\n"})
+    result = _merge(repo, draft, main)
+    assert [(c.path, c.kind, c.mine, c.theirs) for c in result.conflicts] == [("a.txt", "delete_modify", None, "2\n")]
+
+
+def test_merge_main_refuses_stale_heads_and_unknown_resolution_paths(repo):
+    base, draft, main = _fork(repo, {"a.txt": b"1\n"}, {"a.txt": b"1\n", "d.txt": b"d\n"}, {"a.txt": b"2\n"})
+    with pytest.raises(code_store.BranchMoved):
+        _merge(repo, base, main)
+    with pytest.raises(code_store.BranchMoved):
+        _merge(repo, draft, base)
+    with pytest.raises(code_store.CodeStoreError):
+        _merge(repo, draft, main, {"a.txt": "mine"})
+    with pytest.raises(code_store.UnsafePath):
+        _merge(repo, draft, main, {"../x": "mine"})
+    assert _git(repo, "rev-parse", "refs/heads/draft") == draft

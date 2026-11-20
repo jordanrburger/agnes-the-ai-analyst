@@ -3363,3 +3363,60 @@ def code_put(
     if body.get("reload") == "restart":
         typer.echo("The draft is restarting.")
     typer.echo("source: server")
+
+
+@code_app.command("update")
+def code_update(
+    draft: str = typer.Argument(..., help="Draft slug"),
+    take: list[str] = typer.Option([], "--take", metavar="mine:PATH|live:PATH", help="Settle a conflicted file."),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Update a draft with what was published to live since it was made.
+
+    Files changed on both sides that cannot merge are listed and nothing is written; run again with
+    --take mine:<path> or --take live:<path> for each. The draft restarts to pick the change up.
+
+    Server-only: the merge is made on the server, nothing is pulled locally.
+    """
+    resolutions: dict[str, dict[str, str]] = {}
+    for item in take:
+        choice, _, path = item.partition(":")
+        if choice not in ("mine", "live") or not path:
+            typer.echo("Failed: --take needs mine:<path> or live:<path>.", err=True)
+            raise typer.Exit(1)
+        resolutions[path] = {"take": choice}
+    head = api_get(f"/api/data-apps/{draft}/code/tree")
+    if head.status_code != 200:
+        _fail(head)
+    main = api_get(f"/api/data-apps/{draft}/code/tree", params={"ref": "main"})
+    if main.status_code != 200:
+        _fail(main)
+    resp = api_post(
+        f"/api/data-apps/{draft}/code/update",
+        json={"base": head.json().get("sha"), "main": main.json().get("sha"), "resolutions": resolutions},
+        timeout=120.0,
+    )
+    if resp.status_code == 409:
+        try:
+            problem = resp.json()
+        except Exception:
+            problem = {}
+        if problem.get("detail") == "update_conflicts":
+            if json:
+                typer.echo(json_lib.dumps(problem, indent=2, default=str))
+            else:
+                typer.echo("Changed in both drafts; nothing was written:", err=True)
+                for c in problem.get("conflicts", []):
+                    typer.echo(f"  {c.get('path')} ({c.get('kind')})", err=True)
+                typer.echo("Run again with --take mine:<path> or --take live:<path> for each.", err=True)
+            raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Updated {draft} from live as {str(body.get('sha', ''))[:10]}.")
+    if body.get("reload") == "restart":
+        typer.echo("The draft is restarting.")
+    typer.echo("source: server")

@@ -640,3 +640,97 @@ def _run_commit(slug: str, form: FormData, user: dict, row: dict, parent: dict):
         params={"puts": puts, "deletes": deletes, "moves": moves, "restores": restores, "sha": sha},
     )
     return CodeCommitOut(sha=sha, reload=reload_draft(row, actor_id=user["id"]))
+
+
+class _TakeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    take: Literal["mine", "live"]
+
+
+class _ContentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str
+
+
+class CodeUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base: str
+    main: str
+    resolutions: dict[str, _TakeIn | _ContentIn] = Field(default_factory=dict)
+
+
+class CodeUpdateOut(BaseModel):
+    sha: str
+    merged: list[str]
+    reload: Literal["hot", "restart"]
+
+
+class ConflictOut(BaseModel):
+    path: str
+    kind: Literal["content", "binary", "delete_modify"]
+    base: str | None
+    mine: str | None
+    live: str | None
+
+
+@router.post(
+    "/{slug}/code/update",
+    response_model=CodeUpdateOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+def update_code_from_live(
+    slug: str,
+    body: CodeUpdateIn,
+    authorized: tuple[dict, dict] = Depends(_authorize_commit),
+    user: dict = Depends(require_data_app_authoring),
+):
+    row, parent = authorized
+    cfg = _effective_config()
+    if not _SHA_RE.match(body.base) or not _SHA_RE.match(body.main):
+        raise HTTPException(status_code=400, detail="invalid_base")
+    max_file = int(cfg["code_upload_max_file_bytes"])
+    resolutions: dict[str, code_store.Resolution] = {}
+    for path, choice in body.resolutions.items():
+        cleaned = _clean(path)
+        if isinstance(choice, _TakeIn):
+            resolutions[cleaned] = "theirs" if choice.take == "live" else "mine"
+            continue
+        data = choice.content.encode("utf-8")
+        if len(data) > max_file:
+            return _problem(413, "upload_too_large", limit=max_file, field="file")
+        resolutions[cleaned] = data
+    name, email = _identity(user)
+    try:
+        result = code_store.merge_main(
+            parent["slug"],
+            row.get("draft_branch") or "",
+            base=body.base,
+            main=body.main,
+            resolutions=resolutions,
+            author_name=name,
+            author_email=email,
+            open_max_bytes=int(cfg["code_open_max_bytes"]),
+        )
+    except code_store.BranchMoved:
+        return _problem(409, "draft_moved")
+    except code_store.UnsafePath as exc:
+        raise HTTPException(status_code=400, detail=exc.code) from None
+    except code_store.CodeStoreError:
+        raise HTTPException(status_code=400, detail="invalid_update") from None
+    if result.sha is None:
+        return _problem(
+            409,
+            "update_conflicts",
+            conflicts=[
+                ConflictOut(path=c.path, kind=c.kind, base=c.base, mine=c.mine, live=c.theirs).model_dump()
+                for c in result.conflicts
+            ],
+            merged=result.merged,
+        )
+    log_safe(
+        user_id=user["id"],
+        action="data_app.code.update",
+        resource=f"data_app:{slug}",
+        params={"merged": len(result.merged), "resolved": len(resolutions), "sha": result.sha},
+    )
+    return CodeUpdateOut(sha=result.sha, merged=result.merged, reload=reload_draft(row, actor_id=user["id"]))

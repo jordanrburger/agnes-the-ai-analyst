@@ -1637,6 +1637,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
     "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
     "POST /api/data-apps/{slug}/code/commit": "data_app.code.save",
+    "POST /api/data-apps/{slug}/code/update": "data_app.code.update",
 }
 
 

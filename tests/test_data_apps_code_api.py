@@ -362,3 +362,47 @@ def test_commit_chunked_body_stops_at_the_total_limit(api_env, client_as_user, r
     r = api_env["client"].post(f"/api/data-apps/{draft}/code/commit", content=body(), headers=headers)
     assert r.status_code == 413, r.text
     assert r.json()["field"] == "total"
+
+
+def _fork_main_and_draft(api_env, client_as_user, draft_text, main_text):  # noqa: F811
+    draft = _draft(api_env, client_as_user, files={"a.txt": "1\n2\n3\n", "b.txt": "b\n"})
+    _commit_on(api_env["data_dir"], "wc", "zs", {"a.txt": draft_text}, "draft edit")
+    _commit_on(api_env["data_dir"], "wc", "main", {"a.txt": main_text}, "main edit", tag="m")
+    return draft, _rev(api_env["data_dir"], "wc", "refs/heads/zs"), _rev(api_env["data_dir"], "wc", "refs/heads/main")
+
+
+def test_update_route_409_lists_conflicts(api_env, client_as_user, reloads):  # noqa: F811
+    draft, base, main = _fork_main_and_draft(api_env, client_as_user, "1\nD\n3\n", "1\nM\n3\n")
+    r = client_as_user.post(f"/api/data-apps/{draft}/code/update", json={"base": base, "main": main})
+    assert r.status_code == 409 and r.json()["detail"] == "update_conflicts"
+    assert r.json()["conflicts"] == [
+        {"path": "a.txt", "kind": "content", "base": "1\n2\n3\n", "mine": "1\nD\n3\n", "live": "1\nM\n3\n"}
+    ]
+    assert _rev(api_env["data_dir"], "wc", "refs/heads/zs") == base and reloads == []
+
+
+def test_update_route_merges_with_a_decision_and_reloads(api_env, client_as_user, reloads):  # noqa: F811
+    draft, base, main = _fork_main_and_draft(api_env, client_as_user, "1\nD\n3\n", "1\nM\n3\n")
+    r = client_as_user.post(
+        f"/api/data-apps/{draft}/code/update",
+        json={"base": base, "main": main, "resolutions": {"a.txt": {"take": "live"}}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["reload"] == "restart" and reloads == [draft]
+    assert _rev(api_env["data_dir"], "wc", "refs/heads/zs") == r.json()["sha"]
+    shown = client_as_user.get(f"/api/data-apps/{draft}/code/file", params={"path": "a.txt"}).json()
+    assert shown["text"] == "1\nM\n3\n"
+
+
+def test_update_route_draft_moved_unsafe_paths_and_live_slug(api_env, client_as_user, reloads):  # noqa: F811
+    draft, base, main = _fork_main_and_draft(api_env, client_as_user, "1\nD\n3\n", "1\nM\n3\n")
+    url = f"/api/data-apps/{draft}/code/update"
+    assert client_as_user.post(url, json={"base": main, "main": main}).json()["detail"] == "draft_moved"
+    assert client_as_user.post(url, json={"base": base, "main": base}).json()["detail"] == "draft_moved"
+    r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {"../x": {"take": "mine"}}})
+    assert r.status_code == 400 and r.json()["detail"] == "invalid_path"
+    r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {"b.txt": {"take": "mine"}}})
+    assert r.status_code == 400 and r.json()["detail"] == "invalid_update"
+    r = client_as_user.post("/api/data-apps/wc/code/update", json={"base": base, "main": main})
+    assert r.status_code == 409 and r.json()["detail"] == "not_a_draft"
+    assert reloads == []

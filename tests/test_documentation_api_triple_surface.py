@@ -1735,6 +1735,10 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable via `agnes app code put`, deliberately never MCP-exposed: agents write an app's code "
         "through git, never through a tool"
     ),
+    "/api/data-apps/{slug}/code/update": (
+        "CLI-reachable via `agnes app code update`, deliberately never MCP-exposed: agents write an app's code "
+        "through git, never through a tool"
+    ),
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "

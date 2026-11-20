@@ -124,6 +124,7 @@ class TestAuthoringPostureIsDeclared:
             "POST /api/data-apps/{slug}/git-credential",
             "POST /api/data-apps/{slug}/drafts",
             "POST /api/data-apps/{slug}/code/commit",
+            "POST /api/data-apps/{slug}/code/update",
         ):
             assert name in routes, name
             assert require_data_app_authoring in _dependency_callables(routes[name]), name

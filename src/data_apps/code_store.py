@@ -397,3 +397,131 @@ def write_commit(
             raise BranchMoved(branch)
         raise CodeStoreError(updated.stderr.decode("utf-8", "replace").strip() or "git update-ref failed")
     return new
+
+
+Resolution = Literal["mine", "theirs"] | bytes
+
+_UPDATE_MESSAGE = "Updated the draft from live"
+
+
+@dataclass
+class Conflict:
+    path: str
+    kind: Literal["content", "binary", "delete_modify"]
+    base: Optional[str]
+    mine: Optional[str]
+    theirs: Optional[str]
+
+
+@dataclass
+class MergeResult:
+    sha: Optional[str]
+    conflicts: list[Conflict]
+    merged: list[str]
+
+
+def _stage_text(slug: str, blob: Optional[str], max_bytes: int) -> Optional[str]:
+    if blob is None or int(_run(slug, "cat-file", "-s", blob).strip()) > max_bytes:
+        return None
+    return _run(slug, "cat-file", "blob", blob).decode("utf-8")
+
+
+def _is_binary_blob(slug: str, blob: Optional[str]) -> bool:
+    if blob is None:
+        return False
+    data = _run(slug, "cat-file", "blob", blob)
+    if b"\x00" in data[:_BINARY_SNIFF_BYTES]:
+        return True
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def merge_main(
+    repo_slug: str,
+    branch: str,
+    *,
+    base: str,
+    main: str,
+    resolutions: dict[str, Resolution],
+    author_name: str,
+    author_email: str,
+    open_max_bytes: int = 524288,
+) -> MergeResult:
+    base = _sha(repo_slug, base)
+    main = _sha(repo_slug, main)
+    resolutions = {safe_path(p): r for p, r in resolutions.items()}
+    ref = f"refs/heads/{branch}"
+    head = _run(repo_slug, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    if head != base:
+        raise BranchMoved(branch)
+    current_main = _run(repo_slug, "rev-parse", "--verify", "refs/heads/main^{commit}").decode().strip()
+    if current_main != main:
+        raise BranchMoved("main")
+    merged_run = git(repo_path(repo_slug), "merge-tree", "--write-tree", "--no-messages", "-z", head, main)
+    if merged_run.returncode not in (0, 1):
+        raise CodeStoreError(merged_run.stderr.decode("utf-8", "replace").strip() or "git merge-tree failed")
+    records = [r for r in merged_run.stdout.split(b"\x00")]
+    tree = records[0].decode().strip()
+    stages: dict[str, dict[int, tuple[str, str]]] = {}
+    if merged_run.returncode == 1:
+        for record in records[1:]:
+            meta, tab, name = record.partition(b"\t")
+            if not tab:
+                continue
+            fields = meta.decode().split()
+            if len(fields) != 3:
+                continue
+            mode, blob, stage = fields
+            stages.setdefault(name.decode("utf-8", "replace"), {})[int(stage)] = (mode, blob)
+    unknown = sorted(set(resolutions) - set(stages))
+    if unknown:
+        raise CodeStoreError(f"not a conflicted path: {', '.join(unknown)}")
+    changed_raw = _run(repo_slug, "diff", "--name-only", "-z", "--no-renames", head, tree).split(b"\x00")
+    merged = sorted({p.decode("utf-8", "replace") for p in changed_raw if p} - set(stages))
+    unresolved: list[Conflict] = []
+    for path in sorted(stages):
+        if path in resolutions:
+            continue
+        s = stages[path]
+        blobs = {n: (s[n][1] if n in s else None) for n in (1, 2, 3)}
+        binary = any(_is_binary_blob(repo_slug, b) for b in blobs.values())
+        if binary:
+            kind: Literal["content", "binary", "delete_modify"] = "binary"
+            texts: dict[int, Optional[str]] = {1: None, 2: None, 3: None}
+        else:
+            kind = "delete_modify" if 1 in s and (2 not in s or 3 not in s) else "content"
+            texts = {n: _stage_text(repo_slug, blobs[n], open_max_bytes) for n in (1, 2, 3)}
+        unresolved.append(Conflict(path=path, kind=kind, base=texts[1], mine=texts[2], theirs=texts[3]))
+    if unresolved:
+        return MergeResult(sha=None, conflicts=unresolved, merged=merged)
+    identity = {
+        "GIT_AUTHOR_NAME": author_name,
+        "GIT_AUTHOR_EMAIL": author_email,
+        "GIT_COMMITTER_NAME": author_name,
+        "GIT_COMMITTER_EMAIL": author_email,
+    }
+    with tempfile.TemporaryDirectory(prefix=".index-", dir=repo_path(repo_slug)) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), "GIT_LITERAL_PATHSPECS": "1", **identity}
+        _run(repo_slug, "read-tree", tree, env=env)
+        for path, choice in resolutions.items():
+            if isinstance(choice, bytes):
+                blob = _run(repo_slug, "hash-object", "-w", "--stdin", input=choice).decode().strip()
+                existing = stages[path].get(2) or stages[path].get(3)
+                _set(repo_slug, env, path, (existing[0] if existing else "100644", blob))
+            elif choice in ("mine", "theirs"):
+                _set(repo_slug, env, path, stages[path].get(2 if choice == "mine" else 3))
+            else:
+                raise CodeStoreError(f"invalid resolution for {path}")
+        final = _run(repo_slug, "write-tree", env=env).decode().strip()
+        new = _run(repo_slug, "commit-tree", final, "-p", head, "-p", main, "-m", _UPDATE_MESSAGE, env=env)
+        new = new.decode().strip()
+    updated = git(repo_path(repo_slug), "update-ref", ref, new, head)
+    if updated.returncode != 0:
+        again = git(repo_path(repo_slug), "rev-parse", "--verify", f"{ref}^{{commit}}")
+        if again.returncode == 0 and again.stdout.decode().strip() != head:
+            raise BranchMoved(branch)
+        raise CodeStoreError(updated.stderr.decode("utf-8", "replace").strip() or "git update-ref failed")
+    return MergeResult(sha=new, conflicts=[], merged=merged)

@@ -3802,6 +3802,12 @@ CATALOG: dict[str, AuditEvent] = {
         "Files of a hosted data app's draft were saved, uploaded, renamed, deleted or restored as one commit. "
         "Params carry the operation counts and the new commit id, never file content.",
     ),
+    "data_app.code.update": AuditEvent(
+        "data_app.code.update",
+        "mutation",
+        "A hosted data app's draft was updated from live as one merge commit. "
+        "Params carry the counts of merged and resolved paths and the new commit id, never file content.",
+    ),
     "data_app.alerts_read": AuditEvent(
         "data_app.alerts_read",
         "read",
