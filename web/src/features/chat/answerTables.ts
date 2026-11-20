@@ -94,7 +94,12 @@ export interface KeyNumber {
 
 export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
   const row = table.rows[0]
-  if (table.truncated || table.rows.length !== 1 || !row || table.columns.length > MOST_LABELS + 1)
+  if (
+    (table.truncated && table.columns.length > 1) ||
+    table.rows.length !== 1 ||
+    !row ||
+    table.columns.length > MOST_LABELS + 1
+  )
     return null
   const measures = table.columns.filter((column) => {
     const value = row[column]

@@ -60,6 +60,8 @@ describe('answer tables', () => {
       lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01', 5]], truncated: true }),
     )
     expect(partial && keyNumberOf(partial)).toBeNull()
+    const partialCell = answerTableOf(lookup({ columns: ['n'], rows: [[7]], truncated: true }))
+    expect(partialCell && keyNumberOf(partialCell)).toMatchObject({ value: 7 })
     const two = answerTableOf(lookup({ columns: ['new', 'churned'], rows: [[12, 3]] }))
     expect(two && keyNumberOf(two)).toBeNull()
     const year = answerTableOf(lookup({ columns: ['year', 'deals'], rows: [[2026, 40]] }))
