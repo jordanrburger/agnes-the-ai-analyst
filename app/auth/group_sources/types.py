@@ -16,6 +16,7 @@ class Groups:
     groups: tuple[ExternalGroup, ...]
     person: ListedUser | None = None
     person_error: ListingError | None = None
+    person_age: float = 0.0
 
 
 @dataclass(frozen=True)

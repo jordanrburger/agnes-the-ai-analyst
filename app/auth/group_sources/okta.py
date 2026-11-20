@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -350,15 +351,22 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 groups.append(ExternalGroup(key=key, label=data.name or gid))
         elif key in held:
             groups.append(ExternalGroup(key=key, label=held[key] or data.name or gid))
-    return Groups(tuple(groups), person=_group_person(rows, okta_id, since) if wanted else None)
+    if not wanted:
+        return Groups(tuple(groups))
+    listed, age = _group_person(rows, okta_id, since)
+    return Groups(tuple(groups), person=listed, person_age=age)
 
 
-def _group_person(rows: list[tuple[str, _GroupData]], okta_id: str | None, since: float) -> ListedUser | None:
-    for _, data in rows:
-        fresh = data.loaded and data.people is not None and data.read_at >= since
-        if okta_id is not None and fresh and okta_id in data.ids:
-            return data.people.get(okta_id)
-    return None
+def _group_person(
+    rows: list[tuple[str, _GroupData]], okta_id: str | None, since: float
+) -> tuple[ListedUser | None, float]:
+    if okta_id is None:
+        return None, 0.0
+    found = [data for _, data in rows if data.loaded and data.people is not None and okta_id in data.ids]
+    if not found:
+        return None, 0.0
+    newest = max(found, key=lambda data: data.read_at)
+    return (newest.people or {}).get(okta_id), max(0.0, since - newest.read_at)
 
 
 def _user_groups(groups: tuple[ExternalGroup, ...], raw: dict | None) -> Groups:
@@ -441,7 +449,10 @@ def _apply(user_id: str, email: str) -> str:
         and (result.person is not None or result.person_error is not None)
     ):
         person.hand_over(
-            "okta", partial(person.known, result), proves_permission=not cfg.group_centric, read_at=started
+            "okta",
+            partial(person.known, result),
+            proves_permission=not cfg.group_centric,
+            read_at=started - timedelta(seconds=result.person_age),
         )
     return outcome
 

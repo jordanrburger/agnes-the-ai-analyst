@@ -829,6 +829,15 @@ def test_okta_group_mode_never_writes_a_cached_profile_over_a_newer_pass(one_syn
     assert _visible("alice@example.com")["title"] == "New title"
 
 
+def test_okta_group_mode_writes_the_cached_profile_of_the_next_member_of_a_group(one_sync):
+    from app.auth.directory_sync import person
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    assert _refresh(alice, "okta_sync") == "applied" and person.flush()
+    assert _refresh(bob, "okta_sync") == "applied" and person.flush()
+    assert {"alice@example.com", "bob@example.com"} <= _sync_emails("sync:okta")
+
+
 def test_google_groups_part_skips_per_user_outcomes_and_names_what_google_refused(one_sync):
     from src.repositories import google_group_sync_state_repo
 

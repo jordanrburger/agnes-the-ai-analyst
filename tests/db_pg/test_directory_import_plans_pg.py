@@ -216,6 +216,29 @@ def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts
     assert _held(client, admin) is None
 
 
+def test_a_revert_that_changes_no_row_still_brings_back_the_held_empty_fields(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    row = {"email": "p0@example.com", "unit": "Sales", "title": ""}
+    assert client.put(f"{BASE}/hr", json={"generated_at": OLD, "rows": [row]}, headers=admin).status_code == 200
+    lms = {"generated_at": OLD, "rows": [{**row, "title": "Engineer"}]}
+    assert client.put(f"{BASE}/lms", json=lms, headers=admin).status_code == 200
+    changed = _plan(client, admin, rows=[{**row, "unit": "Support"}]).json()
+    assert _apply(client, admin, changed["plan_id"]).status_code == 200
+    assert _apply(client, admin, _plan(client, admin, rows=[row]).json()["plan_id"]).status_code == 200
+
+    def title():
+        return client.get("/api/directory/person?email=p0@example.com", headers=admin).json().get("title")
+
+    assert title() == "Engineer"
+    assert client.patch(f"{BASE}/hr", json={"held_empty": ["title"]}, headers=admin).status_code == 200
+    assert title() in (None, "")
+    undo = client.post(f"{BASE}/hr/imports/{changed['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, undo["plan_id"]).status_code == 200
+    sources = client.get(BASE, headers=admin).json()["sources"]
+    assert next(s["held_empty"] for s in sources if s["source"] == "hr") == []
+    assert title() == "Engineer"
+
+
 def test_a_no_change_import_refreshes_the_source_and_an_old_plan_dies_with_a_removed_source(
     tmp_path, monkeypatch, pg_engine
 ):

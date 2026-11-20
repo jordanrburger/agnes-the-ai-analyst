@@ -99,7 +99,20 @@ def _state(conn: sa.Connection, source: str) -> SourceState:
     )
 
 
+def _source_people(conn: sa.Connection, source: str) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
+            {"source": source},
+        ).all()
+    ]
+
+
 def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, recreated: bool) -> None:
+    held_before = conn.execute(
+        sa.text("SELECT held_empty FROM org_sources WHERE source = :source"), {"source": source}
+    ).scalar()
     conn.execute(
         sa.text(
             """UPDATE org_sources SET
@@ -120,6 +133,9 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
         },
     )
     if not recreated:
+        held = meta.get("held_empty")
+        if held is not None and sorted(held) != sorted(held_before or []):
+            derive(conn, _source_people(conn, source), locked=True)
         return
     wanted = meta.get("rank")
     if wanted:
@@ -128,13 +144,7 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
             ordered.remove(source)
             ordered.insert(min(max(int(wanted), 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
-    people = [
-        r[0]
-        for r in conn.execute(
-            sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
-            {"source": source},
-        ).all()
-    ]
+    people = _source_people(conn, source)
     recompute_departure(conn, people)
     derive(conn, people, locked=True)
 
@@ -146,9 +156,12 @@ def _meta_differs(current: dict[str, Any] | None, payload: dict[str, Any]) -> bo
     if columns is not None and columns != current.get("columns"):
         return True
     restore = payload.get("restore")
-    if restore:
-        return any(restore.get(k) != current.get(k) for k in ("columns", "stale_after_hours", "mass_removal_threshold"))
-    return False
+    if not restore:
+        return False
+    if any(restore.get(k) != current.get(k) for k in ("columns", "stale_after_hours", "mass_removal_threshold")):
+        return True
+    held = restore.get("held_empty")
+    return held is not None and sorted(held) != sorted(current.get("held_empty") or [])
 
 
 def _public(row: dict[str, Any]) -> dict[str, Any]:
