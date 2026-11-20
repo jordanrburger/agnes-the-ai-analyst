@@ -842,6 +842,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     were left over after this tick's batch. ``unreadable`` counts uncovered
     tables the semantic-drafter identity cannot read: they are never drafted,
     since every ``schema``/``query`` call of such a session is refused.
+    On a process with no chat manager the sweep returns before selecting
+    any table, so every counter, ``remaining`` and ``unreadable`` included,
+    is 0.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -858,13 +861,14 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.audit_helpers import log_safe
     from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
     def _log_sweep(result: dict) -> None:
-        audit_repo().log(
+        log_safe(
             user_id=user.get("id"),
             client_kind=client_kind_from_user(user),
             action="semantic_auto_draft_sweep",
