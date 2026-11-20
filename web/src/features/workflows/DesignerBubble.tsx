@@ -47,8 +47,11 @@ export function DesignerBubble({
     const was = seen.current
     seen.current = view
     if (was === view) return
-    if (view === 'open') panel.current?.querySelector('iframe')?.focus()
-    else if (was === 'open') bubble.current?.focus()
+    if (view === 'open') {
+      const frame = panel.current?.querySelector('iframe')
+      if (frame) frame.focus()
+      else panel.current?.focus()
+    } else if (was === 'open') bubble.current?.focus()
   }, [view])
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
@@ -75,7 +78,9 @@ export function DesignerBubble({
         <section
           ref={panel}
           id={panelId}
+          role="dialog"
           aria-labelledby={titleId}
+          tabIndex={-1}
           className={SURFACE}
           onKeyDown={onKeyDown}
           style={{

@@ -1113,7 +1113,7 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
     await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    expect(await screen.findByRole('region', { name: 'Designer' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeInTheDocument()
   })
 
   it('says when a run of another version is drawn and drops the run when the version is switched', async () => {

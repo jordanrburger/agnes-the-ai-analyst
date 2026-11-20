@@ -264,7 +264,7 @@ function WorkflowRoute() {
           runNowButton
         ) : undefined,
         menu: [
-          ...(designable ? [{ label: 'Edit with designer', onSelect: openDesigner }] : []),
+          ...(designable ? [{ label: 'Ask the designer', onSelect: openDesigner }] : []),
           ...(controls.canPause
             ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
             : []),

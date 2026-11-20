@@ -51,12 +51,12 @@ function post(
   )
 }
 
-const designer = () => screen.queryByRole('region', { name: 'Designer' })
+const designer = () => screen.queryByRole('dialog', { name: 'Designer' })
 const bubble = () => screen.queryByRole('button', { name: 'Ask the designer' })
 
 async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
   const view = renderAt(path, { ...EDITING, ...overrides })
-  const region = await screen.findByRole('region', { name: 'Designer' })
+  const region = await screen.findByRole('dialog', { name: 'Designer' })
   const frame = region.querySelector('iframe')!
   return { view, region, frame }
 }
@@ -83,8 +83,8 @@ describe('Designer entry', () => {
     const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
     trigger.focus()
     fireEvent.keyDown(trigger, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit with designer' }))
-    expect(await screen.findByRole('region', { name: 'Designer' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask the designer' }))
+    expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeTruthy()
     expect(bubble()).toBeNull()
   })
 
