@@ -1,5 +1,5 @@
-import { humanize, isObj, items, list, stepLabel, type Obj } from '../present'
-import type { Definition, EditOp } from '../types'
+import { humanize, isObj, items, list, stepLabel, str, type Obj } from '../present'
+import type { ContractView, Definition, EditOp } from '../types'
 
 export type Titles = ReadonlyMap<string, string>
 
@@ -113,4 +113,55 @@ export function mergeable(last: EditOp | undefined, next: EditOp): boolean {
     return (last.step ?? null) === (next.step ?? null) && last.field === next.field
   if (last.op === 'set_binding' && next.op === 'set_binding') return last.name === next.name
   return false
+}
+
+export function contractMap(entries: readonly unknown[] | undefined): Map<string, ContractView> {
+  const out = new Map<string, ContractView>()
+  for (const entry of entries ?? []) {
+    if (!isObj(entry) || typeof entry.name !== 'string' || !Array.isArray(entry.inputs)) continue
+    out.set(entry.name, {
+      ...(entry as unknown as ContractView),
+      destinations: Array.isArray(entry.destinations)
+        ? (entry.destinations as ContractView['destinations'])
+        : [],
+    })
+  }
+  return out
+}
+
+const BINDING_REF = /^\$bindings\.([a-z][a-z0-9_]*)$/
+
+function destinationNames(contract: ContractView): Set<string> {
+  return new Set(contract.destinations.map((entry) => entry.path.replace(/\[\]$/, '')))
+}
+
+export function destinationChanged(
+  ops: readonly EditOp[],
+  definition: Definition | null | undefined,
+  contracts: ReadonlyMap<string, ContractView>,
+): boolean {
+  const steps = stepsOf(definition)
+  const contractOf = (body: Obj | undefined) =>
+    body ? contracts.get(str(body.call) || str(body.action)) : undefined
+  const bound = new Set<string>()
+  for (const body of steps.values()) {
+    const contract = contractOf(body)
+    if (!contract || !isObj(body.input)) continue
+    for (const name of destinationNames(contract)) {
+      const value = body.input[name]
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const match = typeof item === 'string' ? BINDING_REF.exec(item) : null
+        if (match) bound.add(match[1]!)
+      }
+    }
+  }
+  return ops.some((op) => {
+    if (op.op === 'set_binding' || op.op === 'remove_binding') return bound.has(op.name)
+    if (op.op !== 'set' || !op.step) return false
+    if (op.field === 'call' || op.field === 'action') return true
+    if (!op.field.startsWith('input.')) return false
+    const contract = contractOf(steps.get(op.step))
+    const name = op.field.slice('input.'.length).split('.')[0] ?? ''
+    return contract !== undefined && destinationNames(contract).has(name)
+  })
 }

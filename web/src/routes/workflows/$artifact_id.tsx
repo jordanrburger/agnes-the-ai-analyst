@@ -411,6 +411,11 @@ function WorkflowRoute() {
                         api={api}
                         viewerId={bootstrap.user.id ?? undefined}
                         onDesign={canOpenDesigner ? openDesigner : undefined}
+                        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+                        onActivate={
+                          mayOperate(show, role, 'activate') ? controls.activate : undefined
+                        }
+                        blockedReason={controls.versionBlockedReason}
                       />
                     ),
                   },

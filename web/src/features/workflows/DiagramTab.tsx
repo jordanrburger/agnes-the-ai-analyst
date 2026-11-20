@@ -2,7 +2,8 @@ import { useRouter, useRouterState } from '@tanstack/react-router'
 import { Button, Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useId, useMemo, useState, type ReactNode } from 'react'
-import { FactList, IconButton, Note, StateView, type Fact } from '../../patterns'
+import { FactList, IconButton, Note, StateView, useNarrow, type Fact } from '../../patterns'
+import { DialogShell } from '../../patterns/DialogShell'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
@@ -15,6 +16,9 @@ import { CollectionName, RunOverlayDiagram } from './RunOverlay'
 import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { DiagramEditor } from './editor/DiagramEditor'
+import type { EditorStart } from './editor/useWorkflowEditor'
+import { SavedVersionNote } from './SavedVersionNote'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -45,12 +49,18 @@ export function DiagramTab({
   viewerId,
   panel = false,
   onDesign,
+  canEdit = false,
+  onActivate,
+  blockedReason,
 }: {
   show: WorkflowShow
   api: ApiClient
   viewerId?: string
   panel?: boolean
   onDesign?: () => void
+  canEdit?: boolean
+  onActivate?: (version: number) => void
+  blockedReason?: (version: number) => string | undefined
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const [previewing, setPreviewing] = useState<string | null>(null)
@@ -62,6 +72,10 @@ export function DiagramTab({
   const active = show.active_version ?? null
   const basis = `${active}:${head}`
   const [pick, setPick] = useState<{ version: number; basis: string } | null>(null)
+  const narrow = useNarrow()
+  const [editing, setEditing] = useState<EditorStart | null>(null)
+  const [asking, setAsking] = useState<{ shown: number; from: Definition } | null>(null)
+  const [saved, setSaved] = useState<number | null>(null)
   const explicit = pick && pick.basis === basis ? pick.version : null
   const base = panel ? [] : versionChoices(active, head)
   const extras = [pick?.version ?? null].filter(
@@ -114,6 +128,23 @@ export function DiagramTab({
     },
     [basis, router],
   )
+  if (editing) {
+    return (
+      <DiagramEditor
+        api={api}
+        show={show}
+        start={editing}
+        isOwner={isOwner}
+        onCancel={() => setEditing(null)}
+        onSaved={(next) => {
+          setEditing(null)
+          setSaved(next)
+          setSelected(null)
+          setPick({ version: next, basis: `${active}:${next}` })
+        }}
+      />
+    )
+  }
   if (wanted === null) {
     return (
       <StateView
@@ -123,6 +154,13 @@ export function DiagramTab({
     )
   }
   const choice = choices.find((entry) => entry.value === wanted)
+  const editable = canEdit && !panel && head !== null
+  const startEdit = (shown: number, from: Definition) => {
+    if (head === null) return
+    setSaved(null)
+    if (shown < head) setAsking({ shown, from })
+    else setEditing({ head, from: head })
+  }
   const newer = !panel && active !== null && head !== null && head > active && wanted === active
   const picker = (
     <>
@@ -190,14 +228,32 @@ export function DiagramTab({
           id="workflow-diagram"
           title="Workflow diagram"
           actions={
-            onDesign && (
-              <IconButton
-                variant="secondary"
-                label="Edit this workflow with the designer chat"
-                onClick={onDesign}
-              >
-                Edit with designer
-              </IconButton>
+            (onDesign || editable) && (
+              <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+                {onDesign && (
+                  <IconButton
+                    variant="secondary"
+                    label="Edit this workflow with the designer chat"
+                    onClick={onDesign}
+                  >
+                    Edit with designer
+                  </IconButton>
+                )}
+                {editable && (
+                  <IconButton
+                    variant="secondary"
+                    label="Change the steps and settings in the diagram"
+                    disabledReason={
+                      narrow
+                        ? 'Editing in the diagram needs a wider screen. Use the designer chat or the Definition tab instead.'
+                        : undefined
+                    }
+                    onClick={() => startEdit(version.version_number, definition)}
+                  >
+                    Edit
+                  </IconButton>
+                )}
+              </span>
             )
           }
           description={`${choice?.label ?? `Version ${version.version_number}`}, drawn from its definition. Select a step to jump to its description below.`}
@@ -259,10 +315,65 @@ export function DiagramTab({
       </>
     )
   }
+  const startChoice =
+    asking && head !== null ? (
+      <DialogShell
+        open
+        title="Which version do you start from?"
+        onDismiss={() => setAsking(null)}
+        actions={
+          <>
+            <Button type="button" variant="invisible" onClick={() => setAsking(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setAsking(null)
+                setEditing({ head, from: asking.shown, definition: asking.from })
+              }}
+            >
+              {`Start from version ${asking.shown}`}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setAsking(null)
+                setEditing({ head, from: head })
+              }}
+            >
+              {`Start from version ${head}`}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          {`Version ${head} (newest${head === active ? ', active' : ', not active'}) is newer than version ${asking.shown}${asking.shown === active ? ' (active)' : ''}, which the diagram shows.`}
+        </p>
+        <p>
+          {`Starting from version ${asking.shown} does not carry over the changes saved in ${
+            asking.shown + 1 === head
+              ? `version ${head}`
+              : `versions ${asking.shown + 1} to ${head}`
+          }. Either way, saving adds a version after version ${head}.`}
+        </p>
+      </DialogShell>
+    ) : null
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
+      {saved !== null && (
+        <SavedVersionNote
+          show={show}
+          version={saved}
+          onActivate={onActivate}
+          blockedReason={blockedReason}
+          onDismiss={() => setSaved(null)}
+        />
+      )}
       {picker}
       {content}
+      {startChoice}
       {previewing !== null ? (
         <RecipientsPreviewDialog
           open

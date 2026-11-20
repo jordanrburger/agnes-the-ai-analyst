@@ -20,7 +20,7 @@ export interface EditStart {
   head: number
 }
 
-function refusalOf(error: unknown): string {
+export function refusalOf(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) {
     const detail = error.detail as { error?: string } | undefined
     return detail?.error === 'not_eligible'
@@ -30,7 +30,7 @@ function refusalOf(error: unknown): string {
   return `Nothing was saved: ${workflowError(error)}`
 }
 
-function savedText(version: number, active: number | null | undefined): string {
+export function savedText(version: number, active: number | null | undefined): string {
   return active
     ? `Version ${version} saved. Version ${active} still runs until you activate the new one.`
     : `Version ${version} saved. Nothing runs until you activate it.`

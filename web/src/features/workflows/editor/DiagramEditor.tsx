@@ -1,0 +1,415 @@
+import { Button } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import type { ApiClient } from '../../../api/client'
+import {
+  ConfirmAction,
+  Note,
+  StateView,
+  StatusMark,
+  byUrgency,
+  pluralize,
+  pluralWord,
+  type NoteItem,
+  type OverflowMenuItem,
+} from '../../../patterns'
+import { useFormSections } from '../../../patterns/FormPage'
+import { SectionCard } from '../../../patterns/SectionCard'
+import { toast } from '../../../patterns/toast'
+import { workflowsApi } from '../api'
+import { refusalOf, savedText } from '../DefinitionEditor'
+import { definitionProblems, staleBaseHead } from '../definitionCheck'
+import { diagramModel, WORKFLOW_LANES } from '../diagram'
+import { workflowError } from '../errors'
+import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
+import type { Definition, EditOp, WorkflowShow } from '../types'
+import { EditBar } from './EditBar'
+import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
+import { placeIssues, problemMarks, sentence } from './problems'
+import { SaveVersionDialog } from './SaveVersionDialog'
+import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
+import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
+
+const FlowDiagram = lazy(() =>
+  import('../../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
+)
+
+const DIRTY_ID = 'workflow-diagram-editor'
+
+function headOf(show: WorkflowShow): number | null {
+  return show.versions[0]?.version_number ?? show.version?.version_number ?? null
+}
+
+export function DiagramEditor({
+  api,
+  show,
+  start,
+  isOwner,
+  onCancel,
+  onSaved,
+}: {
+  api: ApiClient
+  show: WorkflowShow
+  start: EditorStart
+  isOwner: boolean
+  onCancel: () => void
+  onSaved: (version: number) => void
+}) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const forms = useFormSections()
+  const { onDirtyChange } = forms
+  const id = show.artifact_id
+  const instance = show.instance === true
+  const editor = useWorkflowEditor({ client, id, start })
+  const { rebase, flush } = editor
+  const head = headOf(show)
+  useEffect(() => {
+    if (head !== null && head > editor.base) rebase(head)
+  }, [head, editor.base, rebase])
+  useEffect(() => {
+    onDirtyChange(DIRTY_ID, editor.dirty)
+  }, [onDirtyChange, editor.dirty])
+
+  const dsl = useQuery({
+    queryKey: DSL_KEY(instance),
+    queryFn: () => client.dsl(instance),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const catalogue = dsl.data?.editor
+  const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
+  const preview = editor.preview
+  const definition = preview?.definition as Definition | undefined
+  const model = useMemo(
+    () => (definition ? diagramModel(definition, { edit: true }) : null),
+    [definition],
+  )
+  const steps = useMemo(() => stepsOf(definition), [definition])
+  const placed = useMemo(
+    () => (model && preview ? placeIssues(model, preview.errors, steps, catalogue) : []),
+    [model, preview, steps, catalogue],
+  )
+  const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
+
+  const [target, setTarget] = useState<PanelTarget | null>(null)
+  const [pendingInsert, setPendingInsert] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | undefined>(undefined)
+  const [discarding, setDiscarding] = useState(false)
+
+  const select = useCallback(
+    (next: PanelTarget | null) => {
+      flush()
+      setTarget(next)
+    },
+    [flush],
+  )
+  useEffect(() => {
+    if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
+  }, [target, definition, steps])
+  useEffect(() => {
+    if (pendingInsert === null) return
+    const op = editor.ops[pendingInsert]
+    if (!op || op.op !== 'insert') {
+      setPendingInsert(null)
+      return
+    }
+    if (op.name && steps.has(op.name)) {
+      setPendingInsert(null)
+      setTarget({ kind: 'step', name: op.name })
+    }
+  }, [pendingInsert, editor.ops, steps])
+
+  const selectedNode = useMemo(() => {
+    if (!model || !target) return null
+    if (target.kind === 'workflow') return model.nodes[0]?.id ?? null
+    let fallback: string | null = null
+    for (const [node, meta] of model.info) {
+      if (meta.stepKey !== target.name) continue
+      if ((meta.gate === true) === (target.focus === 'approval')) return node
+      fallback ??= node
+    }
+    return fallback
+  }, [model, target])
+
+  const open = useCallback(
+    (node: string) => {
+      if (!model) return
+      if (node === model.nodes[0]?.id) {
+        select({ kind: 'workflow' })
+        return
+      }
+      const meta = model.info.get(node)
+      if (!meta?.stepKey) return
+      select({ kind: 'step', name: meta.stepKey, focus: meta.gate ? 'approval' : undefined })
+    },
+    [model, select],
+  )
+  const { apply } = editor
+  const insertMenu = useCallback(
+    (slotId: string): readonly OverflowMenuItem[] => {
+      const slot = model?.slots.find((entry) => entry.id === slotId)
+      if (!slot || !catalogue) return []
+      return catalogue.insertable.map((entry) => ({
+        label: entry.label,
+        onSelect: () => {
+          setPendingInsert(editor.ops.length)
+          apply({
+            op: 'insert',
+            slot: { list: slot.list, after: slot.after },
+            kind: entry.kind as Extract<EditOp, { op: 'insert' }>['kind'],
+          })
+        },
+      }))
+    },
+    [model, catalogue, apply, editor.ops.length],
+  )
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
+    void queryClient.invalidateQueries({ queryKey: [...ALL_OF(id), 'version'] })
+    void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+    void queryClient.invalidateQueries({ queryKey: LIST_KEY })
+  }
+  const save = useMutation({
+    mutationFn: ({ yaml, base, note }: { yaml: string; base: number; note: string }) =>
+      client.saveVersion(id, yaml, base, note || null),
+    meta: { errorShownInline: true },
+    onSuccess: (saved) => {
+      toast.success(savedText(saved.version_number, show.active_version))
+      refresh()
+      onSaved(saved.version_number)
+    },
+    onError: async (error, { yaml }) => {
+      if (definitionProblems(error, yaml)) {
+        editor.retry()
+        setSaveError(
+          'Nothing was saved: your changes no longer pass the check. Keep editing to see the problems.',
+        )
+        return
+      }
+      if (staleBaseHead(error) === null) {
+        setSaveError(refusalOf(error))
+        return
+      }
+      refresh()
+      const newest = await client.show(id).then(headOf, () => null)
+      if (newest === null || newest <= editor.base) {
+        setSaveError(
+          'Someone saved a newer version while you were editing, so nothing was saved. Reload the page to see their version.',
+        )
+        return
+      }
+      setSaving(false)
+      rebase(newest)
+    },
+  })
+
+  const errors = preview?.errors.length ?? 0
+  const unchanged =
+    preview !== null && preview.changes.steps.length === 0 && preview.changes.other.length === 0
+  const saveBlocked = save.isPending
+    ? 'Saving the new version…'
+    : editor.failure
+      ? 'Your changes could not be checked. Try again first.'
+      : !preview || editor.checking
+        ? 'Checking your changes…'
+        : errors > 0
+          ? `Fix the ${pluralize(errors, 'problem')} first.`
+          : unchanged
+            ? `Change something first: this is the same as version ${editor.base}.`
+            : null
+
+  const titles = editor.titles
+  const items: NoteItem[] = []
+  if (editor.replayed) {
+    const count = editor.conflicts.length
+    items.push({
+      id: 'replayed',
+      tone: count > 0 ? 'warn' : 'neutral',
+      title: `Version ${editor.replayed.to} was saved while you edited`,
+      detail:
+        editor.from < editor.base
+          ? `Your copy still starts from version ${editor.from}; saving now adds a version after version ${editor.base}.`
+          : count > 0
+            ? `Your changes are applied to it; ${pluralize(count, 'change')} no longer ${pluralWord(count, 'applies', 'apply')}. Nothing is saved until you save again.`
+            : 'Your changes are applied to it. Nothing is saved until you save again.',
+      onDismiss: editor.dismissReplay,
+    })
+  }
+  for (const conflict of editor.conflicts) {
+    items.push({
+      id: `conflict:${conflict.index}`,
+      tone: 'warn',
+      title: conflict.title,
+      detail: conflict.detail,
+      action: { label: 'Drop it', onClick: () => editor.drop(conflict) },
+    })
+  }
+  if (editor.failure) {
+    items.push({
+      id: 'preview-failed',
+      tone: 'danger',
+      title: 'Your changes could not be checked',
+      detail: workflowError(editor.failure),
+      action: { label: 'Try again', onClick: editor.retry },
+    })
+  }
+  for (const entry of placed) {
+    if (entry.atField) continue
+    const step = entry.step
+    items.push({
+      id: `problem:${entry.id}`,
+      tone: 'danger',
+      title: entry.text,
+      detail: step ? `In the step “${titleOf(titles, step)}”.` : undefined,
+      action: step
+        ? { label: 'Show the step', onClick: () => select({ kind: 'step', name: step }) }
+        : undefined,
+    })
+  }
+  for (const [index, warning] of (preview?.warnings ?? []).entries()) {
+    items.push({
+      id: `warning:${index}`,
+      tone: 'neutral',
+      title: sentence(warning.message),
+      detail: 'A warning; you can still save.',
+    })
+  }
+
+  const cancel = () => {
+    if (editor.dirty) setDiscarding(true)
+    else onCancel()
+  }
+  const startsOlder = editor.from < editor.base
+  let body
+  if (!model) {
+    body = editor.failure ? (
+      <StateView
+        state="failed"
+        message={workflowError(editor.failure)}
+        action={
+          <Button type="button" variant="secondary" size="small" onClick={editor.retry}>
+            Try again
+          </Button>
+        }
+      />
+    ) : (
+      <StateView state="loading" message="Preparing the workflow for editing…" />
+    )
+  } else {
+    body = (
+      <div className="tw:flex tw:items-start tw:gap-4">
+        <div className="tw:min-w-0 tw:flex-1">
+          <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+            <FlowDiagram
+              label="Workflow diagram, editing"
+              nodes={model.nodes}
+              edges={model.edges}
+              lanes={WORKFLOW_LANES}
+              selectedId={selectedNode}
+              onOpen={open}
+              insertMenu={insertMenu}
+              problems={marks}
+            />
+          </Suspense>
+        </div>
+        {target ? (
+          <div className="tw:w-96 tw:shrink-0">
+            <StepPanel
+              key={targetKey(target)}
+              target={target}
+              editor={editor}
+              catalogue={catalogue}
+              contracts={contracts}
+              placed={placed}
+              forms={forms}
+              catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
+              onRetryCatalogue={() => void dsl.refetch()}
+              onClose={() => setTarget(null)}
+            />
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <SectionCard
+        id="workflow-diagram"
+        title={
+          startsOlder ? `Starting from version ${editor.from}` : `Changes to version ${editor.base}`
+        }
+        badges={
+          errors > 0 ? <StatusMark tone="failed" label={pluralize(errors, 'problem')} /> : undefined
+        }
+        meta={editor.checking && preview ? 'Checking your changes…' : undefined}
+        description={
+          startsOlder
+            ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
+            : 'Select a step or the start to change it. Saving adds a new version; nothing runs until the owner activates it.'
+        }
+        actions={
+          <EditBar
+            canUndo={editor.canUndo}
+            canRedo={editor.canRedo}
+            saving={save.isPending}
+            saveBlocked={saveBlocked}
+            onUndo={editor.undo}
+            onRedo={editor.redo}
+            onCancel={cancel}
+            onSave={() => {
+              setSaveError(undefined)
+              setSaving(true)
+            }}
+          />
+        }
+      >
+        {items.length > 0 ? (
+          <Note
+            heading={errors > 0 ? 'Fix these before saving' : undefined}
+            items={byUrgency(items)}
+          />
+        ) : null}
+        {body}
+      </SectionCard>
+      {saving && preview ? (
+        <SaveVersionDialog
+          base={editor.base}
+          changes={preview.changes}
+          titles={titles}
+          ownerSaves={isOwner}
+          destinationChanged={destinationChanged(editor.ops, definition, contracts)}
+          saving={save.isPending}
+          error={saveError}
+          onCancel={() => {
+            setSaving(false)
+            setSaveError(undefined)
+          }}
+          onSave={(note) => {
+            setSaveError(undefined)
+            save.mutate({ yaml: preview.yaml, base: editor.base, note })
+          }}
+        />
+      ) : null}
+      <ConfirmAction
+        open={discarding}
+        title="Discard your unsaved changes?"
+        body={`Your changes to version ${editor.base} are not saved and will be lost.`}
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        busy={false}
+        tone="danger"
+        onCancel={() => setDiscarding(false)}
+        onConfirm={() => {
+          setDiscarding(false)
+          onDirtyChange(DIRTY_ID, false)
+          onCancel()
+        }}
+      />
+      {forms.guard}
+    </>
+  )
+}
