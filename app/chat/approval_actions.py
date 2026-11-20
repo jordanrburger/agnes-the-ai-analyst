@@ -1110,19 +1110,36 @@ def _watch_add(ctx: _Ctx) -> None:
     _events(ctx)
 
 
+def _watched_channel(ctx: _Ctx) -> str | None:
+    watch_id = ctx.get("watch_id")
+    if not (ctx.artifact and isinstance(watch_id, str) and watch_id.strip()):
+        return None
+    try:
+        from src.artifacts.service import service
+
+        for w in service().list_watches(actor=_actor(ctx), artifact_id=str(ctx.artifact["id"])):
+            if str(w.get("id")) == watch_id.strip():
+                return _str(w.get("channel_name") or w.get("channel"))
+    except Exception:
+        logger.debug("action approval preview: watch lookup failed", exc_info=True)
+    return None
+
+
+def _watch_update(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    channel = _watched_channel(ctx)
+    ctx.strong("change what you watch")
+    ctx.text(" on ")
+    ctx.target()
+    if channel:
+        ctx.text(" through your channel ")
+        ctx.quoted(channel)
+    _events(ctx)
+
+
 def _watch_remove(ctx: _Ctx) -> None:
     _resolve(ctx)
-    channel = None
-    watch_id = ctx.get("watch_id")
-    if ctx.artifact and isinstance(watch_id, str) and watch_id.strip():
-        try:
-            from src.artifacts.service import service
-
-            for w in service().list_watches(actor=_actor(ctx), artifact_id=str(ctx.artifact["id"])):
-                if str(w.get("id")) == watch_id.strip():
-                    channel = _str(w.get("channel_name") or w.get("channel"))
-        except Exception:
-            logger.debug("action approval preview: watch lookup failed", exc_info=True)
+    channel = _watched_channel(ctx)
     ctx.strong("stop watching")
     ctx.text(" ")
     ctx.target()
@@ -1561,6 +1578,21 @@ def _admin_audience(ctx: _Ctx) -> None:
     if isinstance(groups, list) and not clear:
         labels = [g for g in (_group_label(ctx, x) for x in groups) if g]
         ctx.fact("Groups", _names(labels) if labels else "None")
+
+
+def _admin_public_link_off(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("turn off the public link")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("The old link stops working. Sharing with groups, people and guests stays, and the owner is notified.")
+
+
+def _admin_previews_retry(ctx: _Ctx) -> None:
+    ctx.strong("queue failed artifact previews again")
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("At most 500 per run; nothing is deleted.")
 
 
 def _admin_gc(ctx: _Ctx) -> None:
@@ -2183,6 +2215,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
+    "artifact_watch_update": ("Change what you watch on an artifact", _watch_update),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),
     "artifact_watch_channel_update": ("Change a watch channel", _channel_update),
@@ -2198,6 +2231,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),
+    "admin_artifacts_public_link_off": ("Turn off an artifact's public link", _admin_public_link_off),
+    "admin_artifacts_previews_retry": ("Retry failed artifact previews", _admin_previews_retry),
     "content_system_import_examples": ("Install example document types", _content_examples),
     "design_system_import_examples": ("Install starter design systems", _design_examples),
     "design_system_create": ("Create a design system", _design_create),

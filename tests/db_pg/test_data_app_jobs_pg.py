@@ -422,6 +422,51 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     ]
 
 
+def test_a_failure_whose_report_failed_part_way_reaches_every_admin_once_later(env, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from app.services import service_problems
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    users_repo().create(id="admin2", email="admin2@test.com", name="Second admin")
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member("admin2", admins["id"], source="system_seed")
+    second = _auth(create_access_token("admin2", "admin2@test.com"))
+    _deploy(env, JOBS)
+    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    identity = {"data_identity": f"service_account:{account.json()['id']}"}
+    assert client.patch("/api/data-apps/sync", json=identity, headers=admin).status_code == 200
+    posts: list[dict] = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
+    monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
+    real_upsert = NotificationsInboxPgRepository.upsert_rolling
+    writes: list[str] = []
+
+    def second_write_fails(self, **kwargs):
+        writes.append(kwargs["user_id"])
+        if len(writes) == 2:
+            raise RuntimeError("the inbox did not answer")
+        return real_upsert(self, **kwargs)
+
+    def alerts() -> list[dict]:
+        items = [i for h in (admin, second) for i in client.get("/api/notifications", headers=h).json()["items"]]
+        return [i for i in items if i["kind"] == service_problems.KIND]
+
+    run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    monkeypatch.setattr(NotificationsInboxPgRepository, "upsert_rolling", second_write_fails)
+    runner.exit(run["id"], 3, "ValueError: the source said 401\n")
+    _sweep()
+    [first] = alerts()
+    assert (_run(env, run["id"])["status"], posts) == ("failed", [])
+
+    for _ in range(2):
+        _sweep()
+        assert [(i["title"], i["resolved_at"]) for i in alerts()] == [("App Org sync jobs: Job sync failed", None)] * 2
+        assert first in alerts() and len(posts) == 1
+
+
 def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env):
     import jwt as pyjwt
 
@@ -524,7 +569,7 @@ def _instance_job(env, monkeypatch, job_scopes=None):
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     client, admin = env["client"], env["admin"]
     env["flags"].update(agent_workflows=False, agent_workflows_engine=True)
-    _deploy(env, JOBS)
+    _deploy(env, [{**JOBS[0], "schedule": "manual"}, *JOBS[1:]])
     account = client.post(
         "/api/admin/service-accounts",
         json={"name": "Sync HR", "slug": "sync-hr", "job_scopes": job_scopes or []},
@@ -651,7 +696,7 @@ def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_prob
             "/api/service-problems", json={"problems": [failure], "complete": complete}, headers=token
         )
         assert response.status_code == 200 and response.json()["handled"] == []
-        assert open_items() == before_report
+        assert open_items() >= before_report and len(open_items() - baseline) == 1 and len(posts) == 2
         assert finish(root, run, 1) == "failed"
         assert len(open_items() - baseline) == 1 and len(posts) == 2
         assert not notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
@@ -703,6 +748,12 @@ def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_prob
         if item["id"] in escalated and item["resolved_at"]
     }
     assert handled == escalated and outage <= handled
+
+    root, run, token = start()
+    assert client.put("/api/service-problems", json={"problems": [failure]}, headers=token).status_code == 200
+    assert len(open_items() - baseline) == 1 and len(posts) == 6
+    assert finish(root, run, 0) == "succeeded"
+    assert open_items() == baseline
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -767,6 +818,7 @@ def test_pruning_a_workflow_run_does_not_reopen_its_retained_job_failure(env, mo
     before_posts = len(posts)
     before_items = client.get("/api/notifications", headers=admin).json()["items"]
     before_generic = notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    env["flags"]["agent_workflows_engine"] = False
     manual = client.post("/api/data-apps/sync/jobs/report/runs", headers=env["owner"])
     assert manual.status_code == 202, manual.text
     runner.exit(manual.json()["id"], 0, "done\n")

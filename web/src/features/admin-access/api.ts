@@ -96,9 +96,14 @@ export function accessApi(api: ApiClient) {
       unwrap(api.POST('/api/admin/super-admins', { body: { email } })),
     removeSuperAdmin: (user_id: string) =>
       unwrap(api.DELETE('/api/admin/super-admins/{user_id}', { params: { path: { user_id } } })),
-    invite: (email: string) =>
+    invite: (email: string, confirmOutsideDomain = false) =>
       api.POST('/api/users', {
-        body: { email, name: email.split('@')[0] ?? email, send_invite: true },
+        body: {
+          email,
+          name: email.split('@')[0] ?? email,
+          send_invite: true,
+          confirm_outside_domain: confirmOutsideDomain,
+        },
       }),
     people: async (search: string) =>
       (

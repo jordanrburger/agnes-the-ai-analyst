@@ -140,6 +140,61 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
         "status": pub.get("status"),
         "head_version": pub.get("head_version"),
         "url": svc.reader_urls(pub).get("url"),
+        "share_url": svc.reader_urls(pub).get("share_url"),
+    }
+
+
+@router.get("/by-code/{words}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
+async def resolve_link_words(
+    request: Request, words: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> Any:
+    """``{id, share_id, title, status, head_version, url, share_url}`` for the
+    artifact a readable link (``https://<main host>/a/<words>``) points at,
+    only when the caller may read it. Draws from the same slowdown as the
+    link itself; a slowed-down caller gets ``429`` with ``Retry-After``."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import link_throttle
+
+    if not await link_throttle.admit(request, user):
+        return JSONResponse(
+            {"detail": {"error": "too_many_requests"}},
+            status_code=429,
+            headers={"Retry-After": str(link_throttle.RETRY_AFTER_S)},
+        )
+    return await run_in_threadpool(_resolve_link_words, words, user, svc)
+
+
+def _link_words_level(user: Any, pub: dict) -> str | None:
+    level = access.effective_level(user, pub)
+    if level is not None or pub.get("head_version") is None:
+        return level
+    return access.agent_read_level(user, pub, str(pub["share_id"]))
+
+
+def _resolve_link_words(words: str, user: Any, svc: Any) -> dict:
+    from src.artifacts.link_words import normalize
+
+    canonical = normalize(words)
+    pub = svc.repo.get_by_link_words(canonical) if canonical else None
+    readable = pub is not None and pub.get("status") != "trashed" and _link_words_level(user, pub) is not None
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.read",
+        resource=str(pub["id"]) if pub is not None and readable else "artifact_link",
+        params={"via": "readable_link_api", "found": readable},
+    )
+    if pub is None or not readable:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    urls = svc.reader_urls(pub)
+    return {
+        "id": pub["id"],
+        "share_id": pub["share_id"],
+        "title": pub.get("title"),
+        "status": pub.get("status"),
+        "head_version": pub.get("head_version"),
+        "url": urls.get("url"),
+        "share_url": urls.get("share_url"),
     }
 
 

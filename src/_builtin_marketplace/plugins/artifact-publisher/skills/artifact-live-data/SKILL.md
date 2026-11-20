@@ -166,8 +166,8 @@ Checked when you publish and again at every refresh:
 
 ### Let readers pick a date range (reader parameters)
 
-When the `artifact_reader_parameters` switch is on, a SQL query can declare
-typed `parameters` and use them as `$name` placeholders, so a reader picks
+A SQL query can declare typed `parameters` and use them as `$name`
+placeholders, so a reader picks
 the period instead of you precomputing every day. This is how a report with
 a custom From/To range (most Tableau dashboards) stays an artifact:
 
@@ -470,6 +470,52 @@ document.addEventListener("DOMContentLoaded", () => {
   Then open the link as a signed-in reader and confirm the panels load.
 - Both: open the page and check the console for CSP errors.
 
+### Check that the numbers agree
+
+A query that runs without an error can still show a wrong number. Readers
+lose trust in the whole page the moment two panels disagree, so check the
+figures themselves before you hand out the link, on every version you
+publish:
+
+- **One figure, one result.** Derive a total and its breakdown, or a number
+  shown in two places, from the same query result where you can. Otherwise
+  run both queries and compare them, then check the values the rendered page
+  shows, after rounding and any list cut-off.
+- **Compute every claim the text makes.** "The list sums to the change
+  above", "the segments add up to the total", "matches last week's report":
+  run the arithmetic on the real rows. On a live page, render such a
+  sentence from the data it describes, or leave it out; a hard-coded claim
+  goes false at the next refresh.
+- **One definition of each period.** Panels presented together share the
+  same start, end and data cutoff. Decide whether "last week" is the
+  previous calendar week or the last seven days, and say which. Compute a
+  relative period in SQL from today (`current_date - INTERVAL 7 DAY`), not
+  from dates typed into the query; keep fixed dates only when the user asked
+  for that historical period.
+- **The same population.** A total and its breakdown include and exclude
+  the same things (new customers, churned ones, internal accounts,
+  currencies).
+- **The defined source.** Take a business figure (revenue, ARR, churn,
+  pipeline) from where the organisation defines it: its semantic layer or
+  metric (`get_semantic_context`, `metric_get`) or the system its glossary
+  names. When they conflict or leave the source unclear, ask the user
+  before choosing a table that only resembles it.
+- **Viewer mode.** You cannot see the readers' rows, so run the same SQL
+  with the same parameters through `agnes query` (or the `query` tool) under
+  your own access and do these checks on that result. A query `over:
+  "fetches"` reads tables that exist only inside the artifact, so for it call
+  the same MCP tool yourself with the fetch's arguments, follow every page
+  the fetch follows, and check the figures on all the rows together, not on
+  one page. Either way
+  it checks your rows only: tell the user a reader's may differ, and never
+  put your validation totals into the page.
+
+Fix an unexplained difference before you publish. Only a difference that
+is intended may stay, labelled next to the number with what each side
+counts, and with no sentence saying the two reconcile. Report the checks you
+ran and their results ("the box and the list both give +12,400"), not only
+that the page loads.
+
 ## Live data from MCP tools (fetches)
 
 Only when the `artifact_mcp_live_data` switch is on. A report can take its
@@ -508,14 +554,23 @@ that answer pick:
 - `rows_path` — the dotted path to the LIST of rows (`issues` in Linear's
   `{"issues": [...], "hasNextPage": true, "cursor": "…"}`, `items` in
   GitHub's `{"total_count": …, "incomplete_results": false, "items":
-  [...]}`). Required; it must point at a list.
+  [...]}`). Required; it must point at a list, unless `key_column` is set.
+- `key_column` — only when the tool answers one entry per name instead of a
+  list, such as months in `{"series": {"total": {"2026-09": {...},
+  "2026-10": {...}}}}`. Set `rows_path` to that object (`series.total`) and
+  `key_column` to a new column name (`month`): each entry becomes one row,
+  the entry key lands in that `VARCHAR` column, first in the table, and
+  column paths are read inside the entry value. It must not repeat a
+  declared column name; `dedupe_on` may name it. A list at `rows_path` then
+  fails `fetch_not_tabular`.
 - `missing_rows_are_empty: true` — only when the tool leaves the list out
   (or sends null) on an empty answer, as GitHub search does with `items`;
   then no match is zero rows instead of `fetch_not_tabular`. With it on, a
   renamed list key also reads as zero rows, so leave it out for tools that
   always send the list.
 - `columns` — only what the page shows: `{name, path, type, required?}`
-  where `path` is a dotted path inside one row (`user.login`) and `type` is
+  where `path` is a dotted path inside one row (`user.login`; a key with an
+  inner space works too, `movements.Net New.accounts`) and `type` is
   `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
   Mark `required: true` on the key you group or dedupe by: if the tool
   changes its answer and the field disappears, the fetch fails
@@ -685,7 +740,7 @@ document.addEventListener("DOMContentLoaded", () => {
 ### 5. Verify
 
 `artifact_data(id)` lists the `fetches` Agnes stored (name, source, tool,
-rows_path, columns, paging, max_pages, missing_rows_are_empty); the Data panel shows the same.
+rows_path, columns, paging, max_pages, missing_rows_are_empty, key_column); the Data panel shows the same.
 Then open the report yourself as a signed-in reader: you need your own
 connection to each source. Check the panels, the note under each, and
 `Agnes.freshness().refusals` in the console. If a fetch fails, its query's

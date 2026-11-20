@@ -40,13 +40,18 @@ _BODY_STREAMING_HANDLERS = {
     "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}",
 }
 
+_THROTTLE_WAITING_HANDLERS = {
+    "/api/artifacts/by-code/{words}",
+}
+
 
 def test_main_origin_artifact_handlers_are_sync():
     offenders = [
         f"{route.path} {sorted(route.methods)}"
         for router in _routers()
         for route in router.routes
-        if inspect.iscoroutinefunction(getattr(route, "endpoint", None)) and route.path not in _BODY_STREAMING_HANDLERS
+        if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
+        and route.path not in _BODY_STREAMING_HANDLERS | _THROTTLE_WAITING_HANDLERS
     ]
     assert offenders == []
 
@@ -72,6 +77,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "data_filtered_run",
         "engagement_report",
         "presence_visibility",
+        "put_reader_draft",
         "reply",
         "upload_comment_image",
     ]

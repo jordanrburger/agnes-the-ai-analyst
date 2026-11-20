@@ -9,6 +9,7 @@ import {
   setSubmitError,
   TextInput,
   useAppForm,
+  useFieldContext,
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
@@ -109,6 +110,7 @@ export type FormField =
       compareTo?: string
       compareLabel?: string
       tools?: CodeTool[]
+      problems?: readonly string[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
   | (FieldBase & {
@@ -151,6 +153,7 @@ export interface SelectOption {
   value: string
   label: string
   hint?: ReactNode
+  unavailable?: string
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -520,6 +523,10 @@ function SearchableSelect({
         allowClear={false}
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
+        itemToDisabled={(option) => !!option.unavailable}
+        itemToLabel={(option) =>
+          option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+        }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
           if (next) onChange(next.value)
@@ -662,6 +669,25 @@ function SuggestingText({
   )
 }
 
+function ShownProblems({ problems }: { problems: readonly string[] }) {
+  const field = useFieldContext<string>()
+  const target = useRef(field)
+  target.current = field
+  useEffect(() => {
+    const shown = problems.length > 0 ? [...problems] : undefined
+    target.current.setMeta((meta) =>
+      meta.errorMap.onServer === undefined && shown === undefined
+        ? meta
+        : {
+            ...meta,
+            isBlurred: shown !== undefined || meta.isBlurred,
+            errorMap: { ...meta.errorMap, onServer: shown },
+          },
+    )
+  }, [problems])
+  return null
+}
+
 function FieldControl({
   spec,
   form,
@@ -772,6 +798,7 @@ function FieldControl({
           case 'code':
             return (
               <Suspense fallback={<SkeletonBlock label={`Loading ${spec.label}`} lines={6} />}>
+                {spec.problems && <ShownProblems problems={spec.problems} />}
                 <CodeField
                   label={spec.label}
                   value={String(field.state.value ?? '')}
@@ -822,7 +849,12 @@ function FieldControl({
                 tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
-                items={spec.options}
+                items={spec.options.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  hint: option.unavailable ?? option.hint,
+                  disabled: !!option.unavailable,
+                }))}
               />
             )
           case 'person':

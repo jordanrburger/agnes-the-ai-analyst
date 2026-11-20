@@ -1028,6 +1028,99 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
   })
 
+  it('gives an admin the operator controls of an instance workflow the server allows', async () => {
+    const instance = (operations: string[]) => () =>
+      json({ ...SHOW, owner_user_id: 'agnes', instance: true, instance_operations: operations })
+    const admin = { id: 'u-admin', email: 'admin@example.com' }
+    const { unmount } = renderAt(
+      PAGE,
+      {
+        [`GET /api/workflows/${WF_ID}`]: instance([
+          'activate',
+          'deactivate',
+          'pause',
+          'resume',
+          'start_run',
+          'test_run',
+          'save_version',
+        ]),
+      },
+      admin,
+    )
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
+    unmount()
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: instance(['pause', 'deactivate']) }, admin)
+    expect(await screen.findByText('Support watch')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
+  })
+
+  it('does not let an admin grant a job that still runs on its own schedule', async () => {
+    const user = userEvent.setup()
+    const job = (name: string, schedule: string, words: string) => ({
+      name,
+      command: `python ${name}.py`,
+      schedule,
+      schedule_words: words,
+      timeout_s: 600,
+      defined_at: '2026-11-01T09:00:00Z',
+    })
+    renderAt(
+      `${PAGE}?tab=settings`,
+      {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({
+            ...SHOW,
+            owner_user_id: 'agnes',
+            instance: true,
+            instance_operations: ['grant_job'],
+            version: {
+              ...SHOW.version,
+              definition: {
+                do: [{ sync: { call: 'app.run_job', input: { app: 'iwf-test', job: 'nightly' } } }],
+              },
+            },
+          }),
+        'GET /api/data-apps': () =>
+          json([
+            {
+              slug: 'iwf-test',
+              name: 'IWF test',
+              repo_mode: 'git',
+              data_identity: 'service_account',
+              service_account: { id: 'sa-1', name: 'iwf-test', active: true },
+            },
+          ]),
+        'GET /api/data-apps/iwf-test/jobs': () =>
+          json({
+            data: [
+              job('ping', 'manual', 'Run by hand only'),
+              job('nightly', 'daily 05:00', 'Every day at 05:00 UTC'),
+            ],
+            has_more: false,
+            enabled: true,
+          }),
+      },
+      { id: 'u-admin', email: 'admin@example.com' },
+    )
+    await user.click(await screen.findByRole('button', { name: 'Grant job…' }))
+    const dialog = await screen.findByRole('dialog')
+    const picker = await within(dialog).findByRole('combobox', { name: /^Job/ })
+    await waitFor(() => expect(picker).toHaveTextContent('nightly'))
+    const grant = () => within(dialog).getByRole('button', { name: 'Grant job' })
+    expect(grant()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(picker)
+    expect(await screen.findByRole('option', { name: /nightly/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await user.click(screen.getByRole('option', { name: /ping/ }))
+    await waitFor(() => expect(picker).toHaveTextContent('ping'))
+    expect(grant()).toHaveAttribute('aria-disabled', 'false')
+  })
+
   it('shows a deputy only the status, the reduced readiness and the pause controls', async () => {
     renderAt(
       PAGE,

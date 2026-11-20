@@ -36,6 +36,7 @@ from src.corporate_memory.signal_pass import (
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import (
     KEPT_REASON,
+    earlier_captures_on,
     finish_superseded,
     keep_quoted_on,
     quoted_in,
@@ -303,6 +304,7 @@ def store_signals(
     still_quoted: Callable[[dict], bool] | None = None,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
+    earlier_ends = earlier_captures_on()
 
     def reconcile(conn: Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
         if conversation_end is None:
@@ -317,6 +319,7 @@ def store_signals(
                 conversation_end=conversation_end,
                 prompt_version=prompt_version,
                 still_quoted=still_quoted,
+                **({"earlier_ends": True} if earlier_ends else {}),
             )
         except Exception as exc:
             raise ReconcileFailed(f"{source}/{thread_id}") from exc
@@ -333,6 +336,7 @@ def store_signals(
         agent_rows=agent_rows,
         **({"same_end_recapture": True} if recapture else {}),
         **({"reconcile_without_superseded": True} if still_quoted is not None else {}),
+        **({"earlier_ends": True} if earlier_ends else {}),
     )
     for result in superseded:
         outcome = finish_superseded(result)

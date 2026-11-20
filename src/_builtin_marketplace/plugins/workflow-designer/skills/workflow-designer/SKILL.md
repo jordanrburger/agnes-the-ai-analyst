@@ -35,7 +35,7 @@ said. You need:
 1. **Goal.** One sentence the process always heads for.
 2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
    cron schedule, N minutes or hours after the previous run finished (at least
-   1 minute; needs `budget.minutes`), a signed call from another system, or a new Jira issue in one
+   15 minutes; needs `budget.minutes`, at most 10080), a signed call from another system, or a new Jira issue in one
    project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
@@ -56,10 +56,27 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+step and pass the result to the agent as `input`. When none of these fits but the person has a connection with a suitable tool,
+use `tool.read` (only for a tool an admin marked read-only) or `tool.write` (any
+other tool, always with `approval: agent(...)` or `person(...)`): `input:
+{connection: $bindings.<connection binding>, tool: <tool name>, arguments:
+{...}}`, plus `output_schema` on a read when later steps use fields of its
+answer. An agent step may also list such a read tool in `tools:` as
+`$bindings.<connection binding>.<tool>` when the agent should choose the
+arguments itself; that agent always reads with the owner's own account, never
+with a connection someone lends, so for a lent connection use a `tool.read`
+step. Ask the person which tool does the job; never guess a tool's
+name.
+`web.fetch` (when listed) reads
 up to five public https pages from domains bound with `web_domain` bindings; the
-urls are written in the workflow or taken from a link an earlier fetch returned,
-and every outside write in such a workflow needs `approval: person`. If the user needs
+urls are written in the workflow or taken from a link an earlier fetch returned.
+Once a workflow reads content someone outside the organization can write, every
+outside write in it needs `approval: person($bindings.<person>)`, because that
+content could steer an agent. That content comes from:
+- web pages, Linear reads and a connection's tools;
+- email replies and phone calls;
+- `$run.input` of a webhook or Jira event trigger.
+Plan a person binding for it from the start. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -79,8 +96,8 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, `{schedule: "after 5m"}` (5 minutes after the previous run finished; needs
-  `budget.minutes`), `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
+  cron, `{schedule: "after 15m"}` (15 minutes after the previous run finished, at
+  least 15; needs `budget.minutes`, at most 10080), `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
   or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
@@ -88,11 +105,20 @@ YAML or JSON. Keep it small.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
-  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and, when it is in the schema
-  `workflow_dsl` returns, `rework`.
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and `rework`.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`. Never derive
   a destination from a step's output.
+- The one exception is people from data (when `workflow_dsl` lists
+  `agnes.recipients`): a call step `agnes.recipients` with a fixed `sql`,
+  `key`, `email` and/or `phone` and `name` columns, `max` (1 to 500) and
+  `approval: person($bindings.<who approves the list>)`, then a `for` loop over
+  `$<step>.output.recipients` whose `max_iterations` is at least `max`. Inside
+  it `email.send` takes `to: [$<item>.email]` and `phone.call` takes
+  `to: $<item>.phone`; nothing else may come from data. For email the list is
+  approved by `person($bindings.sender_person)` and each email needs at least
+  `approval: agent(...)`. Add `dedupe_by: $<item>.key`. Tell the person how
+  many people the query may reach and offer `workflow_recipients_preview`.
 - Compose text with references. A string input may mix words and references:
   `text: "Customer count: $count.output.rows.0.0"` sends "Customer count: 42"
   (query rows are lists of cells, so `rows.0.0` is the first cell of the first
@@ -113,7 +139,7 @@ YAML or JSON. Keep it small.
   inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
   or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than
   `artifact.update` is sent once and not repeated. `agent($bindings.x) or person($bindings.y)` lets the agent hand
-  the decision to a person when it is not sure. Offer it only when `rework` is in the schema.
+  the decision to a person when it is not sure.
 - A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
   backoff_seconds: 0-300}` and only for agent steps and reads, never for a
   write.
@@ -131,9 +157,28 @@ analysts fed by `agnes.query` and `agnes.search_collection`, a compliance agent
 whose `switch` ends the run, a `rework` block with an `agent(...) or person(...)`
 hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
 `jira.create_issue`, and `email.send` in the sender's name followed by
-`email.find_replies`. Use only the parts whose actions `workflow_dsl` lists.
+`email.find_replies`. It starts from a form naming the campaign, and the Slack
+hand-off, the Jira issue and the email each carry `dedupe_by:
+$run.input.campaign_id`: dedupe keys belong to the step, so starting a campaign
+again sends only what was not sent yet. Use only the parts whose actions
+`workflow_dsl` lists.
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
+
+## Start from a template
+
+Agnes ships a gallery of curated templates by department (finance, sales,
+customer support and success, marketing, engineering, people, IT), in this
+skill's `templates/` folder. `workflow_templates` lists them;
+`workflow_template_get` returns one with its definition. When the person
+names a template (the gallery's message carries its id), or when one is close
+to the process they describe, read it, say which template you start from and
+adapt it to their case: replace every placeholder binding (`your-...`,
+`example.com`) and placeholder table with theirs, change the schedule, steps,
+approvals and budgets to what they tell you, and drop what they do not need.
+A template is inspiration, not a contract: interview as for any new workflow.
+A template whose `available` is false uses an action this instance does not
+offer (`missing`): say so and build the closest workflow you can.
 
 ## Validate until clean
 
@@ -164,11 +209,13 @@ Ask whether to save it. Apply their changes and validate again.
 ## Size the budget
 
 Every agent step gets an explicit `budget.usd` sized to the work; a short
-write-up is typically 0.25 to 0.50 USD as a starting choice. A step is counted
-at its bound, not at what it actually spent, and a redo round counts again. The
-workflow `budget.usd` must cover one pass plus every redo round, so show the
-arithmetic to the user (for example 0.50 USD x 4 drafts = 2 USD before
-retries). Never say a cap is plenty without it.
+write-up is typically 0.25 to 0.50 USD as a starting choice. A run is charged
+what its steps really spend, but a step starts only while its whole bound still
+fits in the workflow budget on top of what the run has already spent, and a
+redo round needs it free again. Size the workflow `budget.usd` for one pass plus
+every redo round as if each step used its whole bound, and show the arithmetic
+to the user (for example 0.50 USD x 4 drafts = 2 USD before retries); say the
+run usually costs much less. Never say a cap is plenty without it.
 
 ## Save a version
 

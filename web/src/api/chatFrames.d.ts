@@ -40,6 +40,7 @@ export interface components {
             allow_session?: boolean | null;
             attended?: boolean | null;
             command: string;
+            command_cut?: boolean | null;
             id?: string | null;
             plan?: string | null;
             preview?: {
@@ -460,6 +461,7 @@ export interface components {
         };
         UserMessageNackFrame: {
             client_msg_id?: string | null;
+            message?: string | null;
             reason: string;
             type: "user_message_nack";
         };

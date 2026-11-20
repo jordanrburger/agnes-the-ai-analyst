@@ -9,6 +9,7 @@ export const StepRun = (props: {
   parts: readonly ToolPart[]
   live: boolean
   recovered: boolean
+  failed?: boolean
 }) => {
   const handsOn = computersAvailable()
   const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []

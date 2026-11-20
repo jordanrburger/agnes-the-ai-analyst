@@ -63,7 +63,6 @@ organization*, not *mutually hostile parties*.
 |---|---|---|
 | **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. The operator is whoever runs the host: the organization itself on its own infrastructure, or the company that hosts the instance for it. |
 | **Org admin** | Reading and administering organization data | God-mode by design (see below). Actions are audited, not consent-gated. |
-| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A person in the seeded `Maintainer` group, which grants no admin authority. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
 | **Authenticated user** | Their own grants | Bounded by RBAC; cannot self-elevate through the API. |
 | **The agent / its sandbox** | **Nothing** | The agent never makes authorization decisions. The server re-derives authority on every request. |
 | **Content the agent reads** | **Nothing** | Query results, connector data, skills, files, messages — all untrusted input. |
@@ -283,52 +282,20 @@ enforced by construction — a live-session tail, for example, is not audited.
 The scheduler's shared secret maps to an Admin-group identity, so it is
 admin-equivalent: treat it like a root credential.
 
-### Maintainer access
-
-An instance can let its operator see how it is doing without giving the
-operator an admin account. It sits behind a switch (`maintainer_ops`, an
-`instance.yaml` key an admin edits in `/admin/server-config`), off by default;
-turning it on applies after a restart and turning it off applies at once.
-
-- **What is read.** The `agnes-ops` data package (`agnes_ops_*`): LLM spend
-  and errors, session outcomes, tool and action counts, extraction runs, issue
-  counts, counts of people, the outcomes of analysed conversations and the
-  health of the company-memory loop. Most tables are totals per day; a few list
-  the most recent calls, failures and sessions, one row each, with opaque
-  trace, span, session, correlation and job ids. No table has an account id, an
-  e-mail address, a path, an IP or a column holding a prompt, message, title,
-  body or query text, and the memory tables are organisation-wide only, never a
-  person's own. Opaque ids can be matched against logs the operator holds, so
-  they are not unlinkable. Short labels (tool, origin, model, action names) pass
-  a filter that accepts any short identifier-like text and some are
-  client-reported, so they are not guaranteed free of names. **On an instance
-  with one active person, a day's totals are that person's numbers.** The
-  tables are never in the `agnes-usage` package, never sent to a laptop by
-  `agnes pull`, and chat and agent sessions are refused them.
-- **Who reads it.** A person an admin adds to the seeded `Maintainer` group
-  can read the tables with `agnes query`. The group starts with no members
-  and grants no admin authority. Each read is recorded in the audit log.
-  The separate [Ops export](#ops-export) can push the same numbers once a
-  day; turning off `maintainer_ops` does not stop that export.
-- **The organization's control.** An admin can remove the reader from the
-  group, revoke tokens or grants, or turn the switch off. While the switch is
-  off nothing can query the tables, admins included, and that applies at once.
-- **Who must agree.** Turn the switch on only when the organization that owns
-  the instance has agreed.
-
 ### Ops export
 
-The same operating numbers can leave the instance by push instead of pull. A
+An instance can send its operating numbers to its operator. A
 worker job reads the `ops_*` views with the application's own database rights
 (no account, token or group is involved) and, once a day, writes them to one
 Keboola Storage bucket through the Storage API and its import service, over
 HTTPS only, to a host on a `keboola.com` or `keboola.cloud` stack. It sits
 behind its own switch (`ops_export`, an `instance.yaml` key an admin edits in
-`/admin/server-config`), off by default and independent of `maintainer_ops`:
-turning `maintainer_ops` off does not stop it.
+`/admin/server-config`), off by default.
 
-- **What is sent.** The same 30 aggregates with the same limits as the pull, the
-  instance's version, build and health, and, unless `ops_export.include_recent`
+- **What is sent.** 30 aggregates (LLM spend and errors, session outcomes, tool
+  and action counts, extraction runs, issue counts, counts of people, the
+  outcomes of analysed conversations and the health of the company-memory loop),
+  the instance's version, build and health, and, unless `ops_export.include_recent`
   is turned off (it is on by default), the lists of recent calls, sessions and
   memory items with opaque ids. Every row carries the instance's name, which
   provisioning writes. No prompt, message, title, query, file name, account id
@@ -351,7 +318,7 @@ turning `maintainer_ops` off does not stop it.
 - **LLM provisioning.** The same bootstrap token also authorizes `POST
   /auth/llm/provision`, which points chat and the main AI provider at a Vertex
   project. It writes only `chat.llm` and `ai` provider, Vertex project and
-  region, Vertex request labels, the `vertex_request_labels` switch and
+  region, Vertex request labels, the instance slug and
   `chat.enabled = true` (it can turn chat on, never off) and, only while
   unset, `chat.llm.model`, `ai.model` and `chat.vertex_background_model`, through
   the server-config save with its validation and audit; it cannot replace a
@@ -363,9 +330,8 @@ turning `maintainer_ops` off does not stop it.
   explicit `false` and answers `409 opted_out`, so an organization that has
   refused stays refused through every later release and re-provisioning. Each
   run, setup and token change is recorded in the audit log.
-- **Who must agree.** The same caveat as maintainer access, stronger because
-  the numbers leave the instance: on an instance with one active person a
-  day's totals are that person's numbers. Leave the switch off, or keep the
+- **Who must agree.** The numbers leave the instance, and on an instance with
+  one active person a day's totals are that person's numbers. Leave the switch off, or keep the
   token cleared, unless the organization that owns the instance has agreed.
 
 ### The operator's host access is not recorded in the app

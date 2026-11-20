@@ -248,6 +248,8 @@ A file is visible to that reader only when **all** of these hold at read time:
 
 Anything else is invisible. A search returns no hit, a read answers `404`, and a list omits the file. A file that is not shared is never confirmed to exist.
 
+**No commit history.** The reader returns a file's text, path, label and the commit SHA of its version, never a commit message, author or the history behind it. A run's commit message can name private notes, people or topics, and only the owner's sessions and git fetches may read it. A future reader view of what changed in a Shared Area lists paths and times, never commit subjects.
+
 **Links to unshared notes** (ruling 16). Before a shared read or a search snippet is returned, the reader rewrites every `[[wikilink]]` and Markdown link whose target the same reader cannot see: `[[people/zdenek-srotyr|Zdeněk Šrotýř]]` becomes `Zdeněk Šrotýř`, and a link without display text becomes the bare basename of its target, without its folders. Links to notes the reader can see are kept. The rewrite uses `knowledge_repository_links` and the same visibility check, never the raw tree. Frontmatter is rewritten the same way, so `participants:` of a shared meeting note keeps names, not paths.
 
 **In a chat session**, the reader must be the session's starter and the session must be, or become, private to that starter, under the same conditions as the owner's own repository reads (Scout in Agnes §6, conditions 1–7, origins on `REPOSITORY_ORIGINS`). The first shared read claims the session private with reason `knowledge_repository_shared`. A refused read answers `403 session_not_private`. So shared notes never reach a team channel, a shared conversation, a Collaborative Session or another person's agent through the reader.

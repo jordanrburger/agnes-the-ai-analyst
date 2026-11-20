@@ -50,10 +50,12 @@ import base64
 import logging
 import re
 import time
-from collections.abc import Sequence
-from contextlib import ExitStack
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from threading import Lock
 from typing import Any, BinaryIO
 
@@ -118,6 +120,11 @@ _IMMEDIATE_SEND_GRACE_SECONDS = 120
 _BACKOFF_BASE_SECONDS = 60
 _BACKOFF_MAX_SECONDS = 6 * 3600
 
+RETRY_SOON_KEY = "support-sync:soon"
+RETRY_SOON_DEFER_SECONDS = _BACKOFF_BASE_SECONDS
+
+_retries_wanted: ContextVar[list[datetime] | None] = ContextVar("support_retries_wanted", default=None)
+
 #: **There is no status fallback, and that is the point.** A report leaves the
 #: queue permanently only when the tracker EXPLICITLY said so — its error
 #: contract carries ``{"ok": false, "error": <code>, "retryable": <bool>}`` on
@@ -173,6 +180,7 @@ class SendResult:
     #: without it — unlike a plain ``attempted=False``, which defers it.
     withdrawn: bool = False
     failure: str | None = None
+    retry_after_seconds: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -269,7 +277,22 @@ def _iso(value: datetime | None) -> str | None:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
-def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
+def _retry_after_seconds(value: str | None) -> float | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if raw.isascii() and raw.isdigit():
+        return float(raw)
+    try:
+        when = parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
+def _classify(status: int, body: Any, url: str, op: str, retry_after: float | None = None) -> SendResult:
     """Turn a non-2xx answer into a retry decision.
 
     **Only an explicit ``retryable: false`` is permanent.** The tracker states
@@ -303,6 +326,14 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
         detail = f"{status} {code}" if code else str(status)
         logger.warning("support %s refused permanently: %s (host %s)", op, detail, _redact(url))
         return SendResult(permanent_error=f"{detail} from support intake", failure=_failure(status, body))
+    if status == 429:
+        logger.warning(
+            "support %s rate limited (host %s)%s; will retry",
+            op,
+            _redact(url),
+            f", retry after {retry_after:.0f}s" if retry_after is not None else "",
+        )
+        return SendResult(failure="429 rate limited", retry_after_seconds=retry_after)
     if retryable is None and 400 <= status < 500:
         # A 4xx carrying no contract body: most likely not the tracker.
         logger.error(
@@ -314,7 +345,7 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
         )
         return SendResult(failure=f"{status} without a tracker error body")
     logger.warning("support %s failed with %s; will retry (host %s)", op, status, _redact(url))
-    return SendResult(failure=_failure(status, body))
+    return SendResult(failure=_failure(status, body), retry_after_seconds=retry_after)
 
 
 def _failure(status: int, body: Any) -> str:
@@ -398,7 +429,7 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         body = None
 
     if not (200 <= resp.status_code < 300):
-        return _classify(resp.status_code, body, url, op)
+        return _classify(resp.status_code, body, url, op, _retry_after_seconds(resp.headers.get("Retry-After")))
     if not isinstance(body, dict):
         # A success that is not a JSON object is not a delivery: a proxy's
         # HTML "OK" page would otherwise be read as a filed report.
@@ -657,6 +688,7 @@ def _send_participant(send: dict[str, Any]) -> bool:
             str(send["id"]), base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
         )
         logger.info("support participant send %s failed transiently (attempt %d); backing off", send["id"], attempts)
+        _retry_soon(attempts, result)
     return False
 
 
@@ -733,9 +765,9 @@ def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> b
             resource=issue_id,
             params={"external_key": key, "outcome": outcome},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        request_linked_report_refresh()
+        request_refresh()
         return True
     if result.permanent_error:
         triage.mark_withdraw_error(issue_id, key, error=result.permanent_error)
@@ -745,6 +777,7 @@ def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> b
             issue_id, key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
         )
         logger.info("support withdraw for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+        _retry_soon(attempts, result)
     return False
 
 
@@ -778,9 +811,9 @@ def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> boo
             resource=issue_id,
             params={"from_key": from_key, "external_key": answered_key},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        request_linked_report_refresh()
+        request_refresh()
         return True
     if result.permanent_error:
         triage.mark_relink_error(issue_id, from_key, error=result.permanent_error)
@@ -790,6 +823,7 @@ def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> boo
             issue_id, from_key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
         )
         logger.info("support relink for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+        _retry_soon(attempts, result)
     return False
 
 
@@ -899,6 +933,50 @@ def post_comment_attachment(upload: dict[str, Any]) -> SendResult:
 # ---------------------------------------------------------------------------
 
 
+def _backoff_seconds(attempts: int) -> int:
+    return min(_BACKOFF_MAX_SECONDS, _BACKOFF_BASE_SECONDS * 2 ** min(attempts - 1, 12))
+
+
+@contextmanager
+def collecting_retries() -> Iterator[list[datetime]]:
+    wanted: list[datetime] = []
+    token = _retries_wanted.set(wanted)
+    try:
+        yield wanted
+    finally:
+        _retries_wanted.reset(token)
+
+
+def enqueue_retry(run_after: datetime) -> None:
+    try:
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue("support-sync", {"retry": True}, run_after=run_after, idempotency_key=RETRY_SOON_KEY)
+    except Exception:
+        logger.warning("could not schedule an early support-sync; the next tick retries", exc_info=True)
+
+
+def _retry_soon(attempts: int, result: SendResult, *, not_before: datetime | None = None) -> None:
+    if attempts <= 0:
+        return
+    try:
+        now = datetime.now(UTC)
+        delay = max(float(_backoff_seconds(attempts)), result.retry_after_seconds or 0.0)
+        if not_before is not None:
+            delay = max(delay, (not_before - now).total_seconds())
+        if delay >= support_config.retry_interval_seconds():
+            return
+        run_after = now + timedelta(seconds=delay)
+    except Exception:
+        logger.warning("could not work out when to retry early; the next tick retries", exc_info=True)
+        return
+    wanted = _retries_wanted.get()
+    if wanted is None:
+        enqueue_retry(run_after)
+    else:
+        wanted.append(run_after)
+
+
 def _repo() -> Any:
     from src.repositories import issue_reports_repo
 
@@ -945,10 +1023,9 @@ def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool
         return False
     if current.get("status") == "resolved" and _repo().duplicate_of(issue_id) is None:
         return False
-    from src.issue_triage import withdraw_on
     from src.repositories import issue_triage_repo
 
-    if not withdraw_on() or not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
+    if not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
         return False
     logger.info("issue %s left the support tracker while %s was being filed; withdrawing that ticket", issue_id, key)
     deliver_withdraw(issue_id)
@@ -1046,10 +1123,10 @@ def _deliver_report(issue_id: str) -> bool:
             resource=issue_id,
             params={"external_key": result.external_id},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
         from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting
 
-        request_linked_report_refresh()
+        request_refresh()
         clear_awaiting(issue_id, NO_LONGER_WAITING)
         return True
     if result.permanent_error:
@@ -1083,6 +1160,7 @@ def _deliver_report(issue_id: str) -> bool:
         max_seconds=_BACKOFF_MAX_SECONDS,
     )
     logger.info("support file for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    _retry_soon(attempts, result, not_before=row["created_at"] + timedelta(seconds=_IMMEDIATE_SEND_GRACE_SECONDS))
     return False
 
 
@@ -1278,6 +1356,7 @@ def _post_upload(upload: dict[str, Any], repo: Any, attempts: int) -> tuple[Send
             str(upload["id"]), base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
         )
         logger.info("support upload %s failed transiently (attempt %d); backing off", upload["id"], attempts)
+        _retry_soon(attempts, result)
     return result, attempts
 
 
@@ -1558,12 +1637,6 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
 
 
-def follow_up_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("issue_reply_follow_up"))
-
-
 def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:
     issue_id, comment_id, from_key = str(issue["id"]), str(comment["id"]), str(issue["external_key"])
     result = post_rebind(issue_id, from_key, issue["number"])
@@ -1596,6 +1669,7 @@ def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | 
             comment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
         )
         logger.info("support rebind for %s failed transiently (attempt %d); the thread backs off", issue_id, attempts)
+        _retry_soon(attempts, result)
     return None
 
 
@@ -1627,6 +1701,7 @@ def _post_comment_with_files(
             comment["id"],
             attempts,
         )
+        _retry_soon(attempts, result)
         return False
     if result.ok and result.external_id:
         # **No audit row here, unlike the report path, and that asymmetry is

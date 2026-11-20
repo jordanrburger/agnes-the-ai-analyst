@@ -526,6 +526,10 @@ class AgentQuestionCard(BaseModel):
     answered: bool
     answered_late: bool
     for_owner: bool = False
+    why: str | None = Field(
+        default=None,
+        description="Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+    )
     exchange: AgentExchangeCard | None = None
 
 
@@ -535,6 +539,11 @@ class AgentHandoffPermission(BaseModel):
     state: str
     from_agent: str
     to_agent: str
+    other_owner: str | None = None
+    from_agent_owner: str | None = None
+    from_agent_id: str | None = None
+    to_agent_id: str | None = None
+    goal: str | None = None
 
 
 class AgentHandoffChainAgent(BaseModel):
@@ -545,6 +554,13 @@ class AgentHandoffChainAgent(BaseModel):
     openable: bool
 
 
+class AgentHandoffChainStep(BaseModel):
+    """Where one handoff in a chain stands, by the agent it was handed to."""
+
+    to_agent_id: str | None = None
+    status: str
+
+
 class AgentHandoffChain(BaseModel):
     """The agents a piece of work passed through, in order, and where it stands."""
 
@@ -552,6 +568,7 @@ class AgentHandoffChain(BaseModel):
     agents: list[AgentHandoffChainAgent]
     status: str
     stoppable: bool
+    steps: list[AgentHandoffChainStep] = []
 
 
 class AgentHandoffCard(BaseModel):

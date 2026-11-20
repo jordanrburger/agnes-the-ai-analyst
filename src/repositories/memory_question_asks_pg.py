@@ -13,8 +13,8 @@ from sqlalchemy.engine import Engine
 from src.models.memory_signals import MemoryQuestionAsk
 
 ASK_CHANNELS = ("inbox", "chat")
-ASK_OUTCOMES = ("answered", "not_me", "dismissed", "expired")
-ASK_ROUTES = ("metric_owner", "teacher", "curator", "admin")
+ASK_OUTCOMES = ("answered", "not_me", "dismissed", "expired", "escalated")
+ASK_ROUTES = ("metric_owner", "teacher", "curator", "decision_owner", "admin")
 
 
 class MemoryQuestionAsksPgRepository:

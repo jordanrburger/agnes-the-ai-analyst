@@ -47,6 +47,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from app.auth.group_sources.google_config import MOCK_ENV, SA_EMAIL_ENV, SUBJECT_ENV
 
@@ -105,30 +106,44 @@ def _detect_sa_email(explicit: str | None = None) -> str | None:
         return None
 
 
-def build_directory_service(subject: str, sa_email: str | None, key: dict | None):
+def directory_credentials(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE) -> Any:
     from google.auth import default, iam
-    from google.auth.transport.requests import Request
     from google.oauth2 import service_account
-    from googleapiclient.discovery import build
+
+    from app.auth.group_sources.google_client import BoundedRequest
 
     if key is not None:
-        creds = service_account.Credentials.from_service_account_info(key, scopes=[SCOPE], subject=subject)
-    else:
-        source, _ = default()
-        signer = iam.Signer(Request(), source, sa_email)
-        creds = service_account.Credentials(
-            signer=signer,
-            service_account_email=sa_email,
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=[SCOPE],
-            subject=subject,
-        )
+        return service_account.Credentials.from_service_account_info(key, scopes=[scope], subject=subject)
+    source, _ = default()
+    signer = iam.Signer(BoundedRequest(), source, sa_email)
+    return service_account.Credentials(
+        signer=signer,
+        service_account_email=sa_email,
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=[scope],
+        subject=subject,
+    )
+
+
+def build_directory_service(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE):
+    from googleapiclient.discovery import build
+
     return build(
         "admin",
         "directory_v1",
-        credentials=creds,
+        credentials=directory_credentials(subject, sa_email, key, scope),
         cache_discovery=False,
     )
+
+
+def keyless_credentials(subject: str, sa_email: str, scope: str) -> Any:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    account = _service_account(sa_email)
+    try:
+        return directory_credentials(subject, account, None, scope)
+    except DefaultCredentialsError as e:
+        raise GroupFetchUnavailable(f"no Google credentials to sign as {account}: {e}", "not_configured") from e
 
 
 def list_directory_groups(service, email: str) -> list[str]:
@@ -158,13 +173,12 @@ def _fetch_real(email: str) -> list[str]:
     return _fetch_real_outcome(email, detect_gone=False).groups
 
 
-def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
+def directory_settings() -> tuple[str, dict | None, str]:
     try:
         import google.auth  # noqa: F401
         import googleapiclient.discovery  # noqa: F401
-        from googleapiclient.errors import HttpError
     except ImportError as e:
-        raise GroupFetchUnavailable("google-api-python-client / google-auth not installed") from e
+        raise GroupFetchUnavailable("google-api-python-client / google-auth not installed", "not_configured") from e
 
     from app.auth.group_sources import google_config
 
@@ -172,7 +186,8 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
     subject = cfg.subject
     if not subject:
         raise GroupFetchUnavailable(
-            f"no Workspace admin address to impersonate ({SUBJECT_ENV} or group_sources.google.subject)"
+            f"no Workspace admin address to impersonate ({SUBJECT_ENV} or group_sources.google.subject)",
+            "not_configured",
         )
 
     key = None
@@ -182,21 +197,35 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
             if key is None and google_config.key_present():
                 raise ValueError("the stored key is not a usable service-account key")
         except Exception as e:
-            raise GroupFetchUnavailable(f"service-account key unavailable: {e}") from e
+            raise GroupFetchUnavailable(f"service-account key unavailable: {e}", "bad_key") from e
+    return subject, key, cfg.sa_email
 
-    sa_email = None
-    if key is None:
-        sa_email = _detect_sa_email(cfg.sa_email)
-        if not sa_email:
-            raise GroupFetchUnavailable(
-                "could not determine the VM service account email "
-                f"(metadata server unreachable and {SA_EMAIL_ENV} not set)"
-            )
+
+def _service_account(configured: str) -> str:
+    sa_email = _detect_sa_email(configured)
+    if not sa_email:
+        raise GroupFetchUnavailable(
+            f"could not determine the VM service account email (metadata server unreachable and {SA_EMAIL_ENV} not set)",
+            "not_configured",
+        )
+    return sa_email
+
+
+def _directory_credentials() -> tuple[str, str | None, dict | None]:
+    subject, key, configured = directory_settings()
+    return subject, None if key is not None else _service_account(configured), key
+
+
+def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
+    subject, sa_email, key = _directory_credentials()
+    from googleapiclient.errors import HttpError
+
+    from app.auth.group_sources.google import failure_code
 
     try:
         service = build_directory_service(subject, sa_email, key)
     except Exception as e:
-        raise GroupFetchUnavailable(f"Admin SDK init failed: {e}") from e
+        raise GroupFetchUnavailable(f"Admin SDK init failed: {e}", failure_code(e, sa_email, building=True)) from e
 
     try:
         return FetchOutcome(list_directory_groups(service, email))
@@ -204,13 +233,15 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
         if detect_gone and getattr(e.resp, "status", None) == 404:
             logger.info("Group fetch for %s: Workspace has no such user", email)
             return FetchOutcome(user_gone=True)
-        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}") from e
+        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}", failure_code(e, sa_email)) from e
     except Exception as e:
-        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}") from e
+        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}", failure_code(e, sa_email)) from e
 
 
 class GroupFetchUnavailable(Exception):
-    pass
+    def __init__(self, message: str = "", code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -218,6 +249,7 @@ class GroupAnswer:
     started_at: datetime | None
     groups: list[str] | None
     user_gone: bool = False
+    error: str | None = None
 
 
 SNAPSHOT_GRACE = timedelta(days=7)
@@ -242,7 +274,7 @@ def fetch_group_answer(email: str) -> GroupAnswer:
         groups = fetch_user_groups(email)
     except Exception as e:  # noqa: BLE001
         logger.warning("Group fetch failed for %s: %s", email, e)
-        return GroupAnswer(started_at, None)
+        return GroupAnswer(started_at, None, error=getattr(e, "code", None))
     return GroupAnswer(started_at, groups)
 
 
@@ -314,6 +346,7 @@ class SyncResult:
     # later was already applied (a concurrent sync won). Nothing was written.
     superseded: bool = False
     user_gone: bool = False
+    error: str | None = None
 
 
 def apply_user_groups(
@@ -353,6 +386,8 @@ def apply_user_groups(
         if result.superseded
         else "denied"
         if result.denied
+        else f"unavailable:{result.error}"
+        if result.error
         else "soft_failed"
     )
     if result.superseded:
@@ -431,6 +466,7 @@ def _apply_user_groups(
         answer = fetch_group_answer(email)
     if answer.groups is None:
         result.soft_failed = True
+        result.error = answer.error
         return result
     fetch_started_at = answer.started_at
     group_emails = answer.groups

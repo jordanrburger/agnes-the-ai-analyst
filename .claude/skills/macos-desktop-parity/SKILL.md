@@ -80,8 +80,9 @@ Pick one and say which:
    contracts, the vocabulary keys, what the web does) and hand it to the
    ship-with-astra loop (design → GPT Astra consult → build → PR → Astra
    review → auto-merge), or to `/agnes-build` when the work splits into
-   independent tasks. A missing CLI command is its own PR first; the desktop
-   change waits for it.
+   independent tasks. Ship a missing CLI command and its desktop consumer in
+   the same PR. Split only if the desktop work requires a deployed CLI release
+   to be verified first. Name the dependency in the brief.
 
 5. **Prove it live.** A gap is resolved only with evidence from the native
    app driving the real CLI from the branch: the feature switched on, an

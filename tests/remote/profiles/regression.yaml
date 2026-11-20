@@ -6,15 +6,12 @@ switches:
   chat_approvals:
     path: chat.approvals_enabled
     value: true
-  chat_bootstrap_marketplace:
-    path: chat.bootstrap_marketplace
-    value: true
   chat_broker_admin_reads:
     path: chat.broker_admin_reads
     value: true
   chat_provider:
     path: chat.provider
-    value: kai-agent
+    value: docker
   agent_profiles:
     path: agent_profiles.enabled
     value: true

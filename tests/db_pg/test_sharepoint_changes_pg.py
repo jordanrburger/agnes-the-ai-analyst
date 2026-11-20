@@ -244,6 +244,48 @@ def test_delete_records_a_deleted_event_with_name_path_and_stable_id(pg_repos):
     assert deleted["file_id"] == file_id
 
 
+def test_an_older_revision_never_overwrites_a_newer_one(pg_repos, monkeypatch, tmp_path):
+    import hashlib
+
+    from connectors.sharepoint.crawler import _Ingestor
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.ingest.runner.ingest_file", lambda *_a, **_k: "indexed")
+    older = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
+    newer = older + timedelta(minutes=5)
+    pg_repos.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    ingestor = _Ingestor()
+    files = pg_repos.corpus_files_repo()
+    sources = pg_repos.corpus_file_sources_repo()
+
+    def ingest(stable_id, markdown, modified_at):
+        return ingestor.ingest(
+            collection_id=CORPUS_ID,
+            stable_id=stable_id,
+            path=f"docs/{stable_id}.md",
+            filename=f"{stable_id}.md",
+            markdown=markdown,
+            source_sha256=hashlib.sha256(markdown.encode()).hexdigest(),
+            modified_at=modified_at,
+        )
+
+    file_id, _ = ingest("graph:b-then-a", "revision B", newer)
+    again, was_new = ingest("graph:b-then-a", "revision A", older)
+    assert (again, was_new) == (file_id, False)
+    assert files.get(file_id)["sha256"] == hashlib.sha256(b"revision B").hexdigest()
+    assert sources.get(file_id)["source_modified_at"] == newer
+
+    file_id, _ = ingest("graph:a-then-b", "revision A", older)
+    ingest("graph:a-then-b", "revision B", newer)
+    assert files.get(file_id)["sha256"] == hashlib.sha256(b"revision B").hexdigest()
+    assert sources.get(file_id)["source_modified_at"] == newer
+
+
 def test_sync_delete_records_a_deleted_event(pg_repos):
     from connectors.sharepoint.crawler import _Ingestor
 

@@ -7,9 +7,24 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 ## Dev workflow
 
-1. Work on a branch (or an isolated git worktree).
-2. No new test by default: verify the change by running it (the impacted
-   lane, the app, the CLI). A new test is written only under an exception in
+1. Deliver one task in one PR per repository. Use local branches, worktrees
+   and commits to build independent parts. Integrate them on the task branch.
+   Split delivery only when the next step depends on deploying and verifying
+   the preceding step. Name the deployed behavior and the observation that
+   must succeed before the next step can proceed.
+2. For a behavior change, verify the requested scenario through its real entry
+   point on the integrated candidate. Run it locally if the environment
+   faithfully exercises the behavior. Behavior that depends on the deployment
+   environment is verified on a test deployment: an instance whose operator has
+   agreed that it follows the branch image `:dev-<branch-slug>`, which
+   `release.yml` builds on every push that changes code
+   ([`docs/RELEASING.md`](docs/RELEASING.md#releaseyml--auto-build-on-every-push)),
+   never an instance a customer or another branch is using. With no such
+   instance, ask the person you work for before marking the PR ready. Record the
+   revision, environment, action and observed result in the PR. Fix failures in
+   the same PR and repeat the affected scenario; a later commit that changes
+   behavior, a review fix included, repeats it too. A change with no behavior to
+   observe (documentation, a refactor, tooling) needs no scenario. A new test is written only under an exception in
    `CONTRIBUTING.md` → *Tests are the exception, not the default*, named in the PR
    description.
 3. Keep customer-specific content out of what ships. The repository is private,
@@ -208,29 +223,36 @@ Not comments in this sense, and still allowed:
   release annotations beside pinned GitHub Action SHAs required by
   `tests/test_workflow_action_pins.py`.
 
-## New features ship behind a rollout switch
+## When a feature needs a rollout switch
 
-**A feature** is a change that a user, an admin or an agent can newly see or
-use, or that changes how an existing capability behaves for them: a page or
-route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
-integration or new outbound destination, a background job with a user-visible
-effect, a changed behaviour of an existing feature. **Not a feature**, no
-switch needed: a bug fix that restores intended behaviour, a security fix, a
-copy or text change, a refactor, internal tooling, CI, tests, dev skills and
-agents, documentation, a performance change without a behaviour change, and
-an additive low-risk improvement to an existing capability (it adds a field, a
-link or a clearer message and removes or changes nothing a user, caller or test
-relies on) when the PR author judges it so and says why in the PR description.
-Otherwise, when in doubt, it is a feature.
+A verified feature is available as soon as its release is deployed. Use a
+rollout switch when operators need to enable the capability in stages. When
+the only need is a rapid independent shutdown, use a default-on kill switch. State the operational
+reason in the plan and PR when a switch is needed.
 
-**The rule.** Every new feature ships behind a rollout switch: a `Switch` in
-`app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
-GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
-code path is unreachable while it is off. One switch gates one feature; a
-feature split over several PRs reuses its switch. The three purposes are
-`rollout` (temporary, gates a feature through its lifecycle), `kill` (a
-permanent emergency off switch for a shipped capability, default on) and
-`config` (a permanent per-instance setting, not part of a rollout).
+**Changes that always need an off control.** A change that sends instance data
+to a new outbound destination, exports data, adds a paid external call or
+opens a surface reachable without sign-in can be turned off by an operator
+without a deployment. The control is a default-on kill switch, a rollout
+switch that is kept as a kill switch when its rollout ends, an existing switch
+that already covers the path, or configuration without which the path does not
+run (a destination or credential an admin has to set). The PR names the
+control. The fleet telemetry export follows
+[its own rule](#telemetry-export--ask-before-a-column-or-table-is-exported)
+instead.
+
+Check whether an existing switch already controls that capability. Reuse it
+across the UI, API, CLI, MCP and background jobs that deliver the same outcome.
+A separate switch requires a separate operational decision. For example,
+if operators must be able to pause an external integration while the rest
+of a feature keeps working, identify that need before adding a switch.
+
+A new rollout `Switch` in `app/switches.py` has `purpose="rollout"`,
+`default=False`, the feature's GitHub `issue` and an `introduced` date.
+Read it with `switch_value(...)` so it gates the capability on every surface.
+A permanent emergency control uses `purpose="kill"` and defaults on, whether
+it ships together with the capability or is kept from its rollout switch.
+Permanent per-instance settings use `purpose="config"`.
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
@@ -244,22 +266,15 @@ with a one-line reason. A rollout switch past that window is overdue, and one st
 lifecycle job fails on both, so a feature cannot stay dark on every instance
 unnoticed.
 
-**Decided at the start.** When work on an issue begins, before planning,
-decide whether it is a feature and which rollout switch gates it (an existing
-one or a new one); when that is unclear, ask the person first. A Feature issue
-names its switch in a `## Feature switch` section
-(`.claude/skills/agnes-backlog/`). The full lifecycle and the fields are in
-[`docs/feature-flags.md`](docs/feature-flags.md) → "Lifecycle of a feature
-switch". A `UserPromptSubmit` hook
-(`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
-mentions an issue or a feature.
+When a feature needs a switch, name it under `## Feature switch` in its issue.
+See the [backlog instructions](.claude/skills/agnes-backlog/SKILL.md) and
+the [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 
 ## Telemetry export — ask before a column or table is exported
 
 Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
 `src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
-Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/` and its `_ops_table` in
-`connectors/internal/access.py`), changing what an exported column holds, or adding a table to
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/`), changing what an exported column holds, or adding a table to
 `src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
 
 - **Ask first.** Before writing it, ask with `AskUserQuestion` whether the column or table goes to telemetry or
@@ -887,7 +902,7 @@ mirror is missing.
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
-| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`, `_ops_table` in `connectors/internal/access.py`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
+| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` when the table is served through a DuckDB ATTACH view; an engine that ships each statement to the upstream (dispatched by `src/remote_engines.py`, e.g. Databricks) writes it only for its optional ATTACH | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
 | New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize`, with `discard_publish_temp` on every failure exit, for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
@@ -913,8 +928,8 @@ mirror is missing.
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
-| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
-| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change, nor an additive low-risk improvement its PR author exempts with a reason) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
+| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
+| A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
 | New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |

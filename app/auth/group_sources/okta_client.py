@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
@@ -30,9 +30,11 @@ _TOKEN_ERRORS = {
 
 
 class OktaUnavailable(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, retry_after: float | None = None, detail: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.retry_after = retry_after
+        self.detail = detail
 
 
 class OktaNotFound(Exception):
@@ -44,6 +46,7 @@ class OktaUser:
     id: str
     login: str
     status: str
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,7 @@ class OktaMember:
     login: str
     email: str
     status: str
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,33 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+def _vendor_message(response: httpx.Response) -> str | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    code = body.get("errorCode") or body.get("error")
+    summary = body.get("errorSummary") or body.get("error_description")
+    text = ": ".join(str(part) for part in (code, summary) if part)
+    return text[:500] or None
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    reset = response.headers.get("X-Rate-Limit-Reset")
+    if reset is not None:
+        try:
+            return max(0.0, float(reset) - time.time())
+        except ValueError:
+            pass
+    raw = response.headers.get("Retry-After")
+    try:
+        return max(0.0, float(raw)) if raw is not None else None
+    except ValueError:
+        return None
+
+
 def _error(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -74,9 +105,17 @@ def _error(response: httpx.Response) -> str:
 
 
 class OktaClient:
-    def __init__(self, domain: str, client_id: str, signing_key_pem: str, *, http: httpx.Client | None = None) -> None:
-        self._host = domain
-        self._base = f"https://{domain}"
+    def __init__(
+        self,
+        domain: str,
+        client_id: str,
+        signing_key_pem: str,
+        *,
+        http: httpx.Client | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self._domain = domain
+        self.set_base_url(base_url)
         self._client_id = client_id
         self._signing_key = signing_key_pem
         self._kid = okta_keys.public_jwk(signing_key_pem)["kid"]
@@ -91,6 +130,21 @@ class OktaClient:
         self._expires = 0.0
         self._lock = threading.Lock()
         self._scope = SCOPE
+
+    def set_base_url(self, base_url: str | None) -> None:
+        root = (base_url or "").rstrip("/")
+        if root:
+            parts = urlparse(root)
+            self._host = parts.hostname or self._domain
+            self._prefix = parts.path.rstrip("/")
+            self._base = root
+        else:
+            self._host = self._domain
+            self._prefix = ""
+            self._base = f"https://{self._domain}"
+
+    def base_url(self) -> str:
+        return self._base
 
     def set_scope(self, scope: str) -> None:
         with self._lock:
@@ -165,7 +219,9 @@ class OktaClient:
                 break
             self._raise_for_transport(response)
             if response.status_code != 200:
-                raise OktaUnavailable(_TOKEN_ERRORS.get(_error(response), "unauthorized"))
+                raise OktaUnavailable(
+                    _TOKEN_ERRORS.get(_error(response), "unauthorized"), detail=_vendor_message(response)
+                )
             try:
                 body = response.json()
                 self._access = str(body["access_token"])
@@ -178,9 +234,9 @@ class OktaClient:
     @staticmethod
     def _raise_for_transport(response: httpx.Response) -> None:
         if response.status_code == 429:
-            raise OktaUnavailable("rate_limited")
+            raise OktaUnavailable("rate_limited", _retry_after(response), _vendor_message(response))
         if response.status_code >= 500:
-            raise OktaUnavailable("server_error")
+            raise OktaUnavailable("server_error", _retry_after(response), _vendor_message(response))
 
     def _get(self, path: str, params: dict | None = None) -> httpx.Response:
         url = f"{self._base}{path}"
@@ -200,18 +256,20 @@ class OktaClient:
         if response.status_code == 401:
             with self._lock:
                 self._access = None
-            raise OktaUnavailable("unauthorized")
+            raise OktaUnavailable("unauthorized", detail=_vendor_message(response))
         if response.status_code == 403:
-            raise OktaUnavailable("role_missing")
+            raise OktaUnavailable("role_missing", detail=_vendor_message(response))
         if response.status_code == 404:
             raise OktaNotFound(path)
         if response.status_code != 200:
-            raise OktaUnavailable("bad_response")
+            raise OktaUnavailable("bad_response", detail=_vendor_message(response))
         return response
 
     @staticmethod
     def _user(raw: dict) -> OktaUser:
-        return OktaUser(id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""))
+        return OktaUser(
+            id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""), raw=raw
+        )
 
     def find_by_login(self, login: str) -> list[OktaUser]:
         if not login or '"' in login or "\\" in login:
@@ -240,6 +298,16 @@ class OktaClient:
         except (ValueError, KeyError, TypeError) as exc:
             raise OktaUnavailable("bad_response") from exc
 
+    def get_raw_user(self, user_id: str) -> dict:
+        response = self._get(f"/api/v1/users/{quote(user_id, safe='')}")
+        try:
+            raw = response.json()
+        except ValueError as exc:
+            raise OktaUnavailable("bad_response") from exc
+        if not isinstance(raw, dict):
+            raise OktaUnavailable("bad_response")
+        return raw
+
     def _paged(self, path: str, parse, overflow: str, extra: dict | None = None) -> list:
         base = {"limit": "200", **(extra or {})}
         params = dict(base)
@@ -255,10 +323,35 @@ class OktaClient:
                 return items
             target = urlparse(match.group(1))
             after = parse_qs(target.query).get("after", [""])[0]
-            if target.scheme != "https" or target.hostname != self._host or target.path != path or not after:
+            if not self._same_endpoint(target, path) or not after:
                 raise OktaUnavailable("bad_response")
             params = {**base, "after": after}
         raise OktaUnavailable(overflow)
+
+    def _same_endpoint(self, target, path: str) -> bool:
+        return (
+            target.scheme == "https"
+            and target.hostname == self._host
+            and target.port in (None, 443)
+            and target.path == f"{self._prefix}{path}"
+        )
+
+    def users_page(self, params: dict) -> tuple[list[dict], dict | None]:
+        response = self._get("/api/v1/users", params)
+        try:
+            rows = response.json()
+        except ValueError as exc:
+            raise OktaUnavailable("bad_response") from exc
+        if not isinstance(rows, list) or not all(isinstance(raw, dict) for raw in rows):
+            raise OktaUnavailable("bad_response")
+        match = _NEXT_LINK.search(response.headers.get("Link", ""))
+        if not match:
+            return rows, None
+        target = urlparse(match.group(1))
+        query = parse_qs(target.query)
+        if not self._same_endpoint(target, "/api/v1/users") or not query.get("after", [""])[0]:
+            raise OktaUnavailable("bad_response")
+        return rows, {key: values[0] for key, values in query.items() if values}
 
     def list_groups(self, user_id: str) -> list[OktaGroup]:
         return self._paged(
@@ -275,6 +368,7 @@ class OktaClient:
                 login=str(raw["profile"]["login"]).lower(),
                 email=str(raw["profile"].get("email") or "").lower(),
                 status=str(raw.get("status") or ""),
+                raw=raw,
             ),
             "too_many_members",
         )

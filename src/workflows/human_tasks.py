@@ -10,7 +10,7 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
-from src.workflows.approvals import approval_ttl, person_user_id
+from src.workflows.approvals import approval_ttl, person_binding_label, person_user_id
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -74,7 +74,7 @@ def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
         return None, "the human step does not name a person binding"
     user_id = person_user_id(ctx, match.group(1))
     if user_id is None:
-        return None, f"the person binding {match.group(1)!r} names nobody Agnes knows"
+        return None, f"the person binding {person_binding_label(ctx, match.group(1))} names nobody Agnes knows"
     return user_id, None
 
 
@@ -166,15 +166,17 @@ class HumanStepExecutor:
 
 
 def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
 
     label = " (test run)" if ctx.mode == "test" else ""
+    context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     if not deliver(
         task["assignee_user_id"],
         {
             "kind": TASK_KIND,
             "title": f"A workflow step waits for your answer{label}",
-            "body": f"Step {task['step_name']}",
+            "body": context or f"Step {humanise_step(str(task['step_name']))}",
             "url": f"/workflow-tasks/{task['id']}",
             "event_key": f"workflow-task:{task['id']}:open",
             "target_type": TASK_TARGET,

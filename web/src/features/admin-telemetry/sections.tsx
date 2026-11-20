@@ -2,6 +2,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
+import { stateAction } from '../../patterns/IndexBody'
 import {
   FacetChips,
   FacetFilter,
@@ -21,6 +22,7 @@ import {
   type Facet,
   type FacetSelection,
   type KpiTile,
+  type QueryLike,
   type TimeRangeOption,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
@@ -37,6 +39,7 @@ import {
   type GroupBy,
   type LlmGroup,
   type LlmWindow,
+  type McpClientRow,
   type QueryTableRow,
   type QuietMember,
   type QuietTelemetry,
@@ -76,6 +79,21 @@ const ROW_FILTERS: Partial<Record<GroupBy, FilterKey>> = {
   username: 'username',
   tool_name: 'tool_name',
   source: 'source',
+}
+
+function kpisQuery(api: ApiClient, filters: TelemetryFilters) {
+  return {
+    queryKey: [
+      'admin-telemetry',
+      'kpis',
+      filters.window,
+      filters.q,
+      ...FILTER_KEYS.map((key) => filters[key] ?? null),
+      filters.only_errors === true,
+    ],
+    queryFn: () => telemetryApi(api).kpis(filters),
+    placeholderData: keepPreviousData,
+  }
 }
 
 function filtered(filters: TelemetryFilters): boolean {
@@ -186,11 +204,7 @@ function KpiOverview({
   group: GroupBy | undefined
   hrefFor: HrefFor
 }) {
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'kpis', filters],
-    queryFn: () => telemetryApi(api).kpis(filters),
-    placeholderData: keepPreviousData,
-  })
+  const query = useQuery(kpisQuery(api, filters))
   if (query.data) {
     return (
       <KpiTiles
@@ -201,7 +215,11 @@ function KpiOverview({
     )
   }
   return query.isError ? (
-    <StateView state="failed" message="Failed to load usage metrics." />
+    <StateView
+      state="failed"
+      message="Failed to load usage metrics."
+      action={stateAction('failed', undefined, undefined, () => void query.refetch())}
+    />
   ) : (
     <StateView state="loading" message="Loading usage metrics…" />
   )
@@ -331,12 +349,16 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
   { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes ?? 0) },
 ]
 
-function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'queries', summaryWindow(window)],
-    queryFn: () => telemetryApi(api).queryTelemetry(window),
+function useTelemetrySummary(api: ApiClient, window: TelemetryWindow) {
+  return useQuery({
+    queryKey: ['admin-telemetry', 'summary', summaryWindow(window)],
+    queryFn: () => telemetryApi(api).summary(window),
   })
-  const data = query.data
+}
+
+function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
+  const query = useTelemetrySummary(api, window)
+  const data = query.data?.queryTelemetry
   const tables = data?.top_tables ?? []
   return (
     <>
@@ -372,6 +394,34 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
         }}
       />
     </>
+  )
+}
+
+const MCP_CLIENT_COLUMNS: Column<McpClientRow>[] = [
+  { id: 'client', header: 'Client', cell: (row) => row.client || 'Unknown' },
+  { id: 'calls', header: 'Tool calls', cell: (row) => count(row.tool_calls) },
+  { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
+  { id: 'users', header: 'People', cell: (row) => count(row.users) },
+]
+
+function McpClientsTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
+  const query = useTelemetrySummary(api, window)
+  const rows = query.data?.mcpClients ?? []
+  return (
+    <IndexBody<McpClientRow>
+      columns={MCP_CLIENT_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.client ?? ''}
+      state={
+        query.isPending ? 'loading' : query.isError ? 'failed' : rows.length > 0 ? 'ready' : 'empty'
+      }
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading MCP clients…',
+        empty: 'No MCP tool calls in this window.',
+        failed: 'Failed to load MCP clients.',
+      }}
+    />
   )
 }
 
@@ -496,12 +546,28 @@ function QuietTable({ quiet }: { quiet: QuietTelemetry }) {
   )
 }
 
-function quietSection(quiet: QuietTelemetry): DetailSection {
+function QuietBody({ query }: { query: QueryLike<QuietTelemetry> }) {
+  if (query.data) return <QuietTable quiet={query.data} />
+  return query.isError ? (
+    <StateView
+      state="failed"
+      message="Failed to load who went quiet."
+      action={stateAction('failed', undefined, undefined, () => void query.refetch?.())}
+    />
+  ) : (
+    <StateView state="loading" message="Loading who went quiet…" />
+  )
+}
+
+function quietSection(query: QueryLike<QuietTelemetry>): DetailSection {
+  const quiet = query.data
   return {
     id: 'quiet',
     title: 'Telemetry gone quiet',
-    meta: `Sessions uploaded in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`,
-    body: <QuietTable quiet={quiet} />,
+    meta: quiet
+      ? `Sessions uploaded in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`
+      : undefined,
+    body: <QuietBody query={query} />,
     footer: (
       <>
         Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not
@@ -548,7 +614,7 @@ function EventsToolbar({
 }: {
   api: ApiClient
   filters: TelemetryFilters
-  total: number
+  total: number | undefined
   term: string
   setTerm: (term: string) => void
   setFilters: (patch: Partial<TelemetrySearch>) => void
@@ -563,7 +629,13 @@ function EventsToolbar({
   const onChange = (next: FacetSelection) => setFilters(patchOf(next))
   return (
     <>
-      <ListSearch count={total} noun={EVENTS} value={term} onChange={setTerm} />
+      <ListSearch
+        count={total ?? 0}
+        noun={EVENTS}
+        value={term}
+        onChange={setTerm}
+        placeholder={total === undefined ? 'Search events' : undefined}
+      />
       <FacetFilter<never>
         label="Filter usage"
         facets={facets}
@@ -575,6 +647,37 @@ function EventsToolbar({
       />
       <FacetChips facets={facets} selection={selection} onChange={onChange} onEdit={menu.openAt} />
     </>
+  )
+}
+
+function EventsActions({
+  api,
+  filters,
+  term,
+  setTerm,
+  setFilters,
+}: {
+  api: ApiClient
+  filters: TelemetryFilters
+  term: string
+  setTerm: (term: string) => void
+  setFilters: (patch: Partial<TelemetrySearch>) => void
+}) {
+  const totals = useQuery({
+    ...kpisQuery(api, { window: filters.window, q: '' }),
+    placeholderData: undefined,
+  })
+  const total = totals.data?.events_total
+  if (!filtered(filters) && (totals.isPending || total === 0)) return null
+  return (
+    <EventsToolbar
+      api={api}
+      filters={filters}
+      total={total}
+      term={term}
+      setTerm={setTerm}
+      setFilters={setFilters}
+    />
   )
 }
 
@@ -590,10 +693,10 @@ export interface TelemetryContext {
   setTerm: (term: string) => void
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
-  quiet?: QuietTelemetry
+  quiet?: QueryLike<QuietTelemetry>
 }
 
-export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
+export function telemetrySections(context: TelemetryContext): DetailSection[] {
   const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
   const { llmWindow, onLlmWindowChange, quiet } = context
   return [
@@ -611,17 +714,15 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       id: 'events',
       title: 'Usage events',
       meta: 'Tool and skill invocations from Claude Code and chat',
-      actions:
-        kpis.events_total > 0 || filtered(filters) ? (
-          <EventsToolbar
-            api={api}
-            filters={filters}
-            total={kpis.events_total}
-            term={term}
-            setTerm={setTerm}
-            setFilters={setFilters}
-          />
-        ) : undefined,
+      actions: (
+        <EventsActions
+          api={api}
+          filters={filters}
+          term={term}
+          setTerm={setTerm}
+          setFilters={setFilters}
+        />
+      ),
       body: (
         <UrlTabs
           label="Group usage by"
@@ -649,6 +750,17 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       title: 'Query telemetry',
       meta: `Top tables · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
       body: <QueryTelemetryTable api={api} window={filters.window} />,
+    },
+    {
+      id: 'mcp-clients',
+      title: 'MCP clients',
+      meta: `Tool calls by client · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
+      body: <McpClientsTable api={api} window={filters.window} />,
+      footer: (
+        <>
+          Also: <code>agnes admin telemetry mcp-clients</code>.
+        </>
+      ),
     },
     {
       id: 'llm-cost',

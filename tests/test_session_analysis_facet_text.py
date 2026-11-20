@@ -4,7 +4,6 @@ decides what the clusters can discover, so its exclusions are guarded."""
 import pytest
 
 from src.session_analysis.facet_text import (
-    EMBEDDING_VERSION,
     compose_facet_text,
     text_sha256,
 )
@@ -44,8 +43,3 @@ def test_sha_is_stable_and_differs_on_content():
     assert text_sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert text_sha256("abc") != text_sha256("abd")
     assert len(text_sha256("abc")) == 64
-
-
-def test_embedding_version_is_an_int():
-    assert isinstance(EMBEDDING_VERSION, int)
-    assert EMBEDDING_VERSION >= 1

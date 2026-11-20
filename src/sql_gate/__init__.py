@@ -15,6 +15,7 @@ _SUBJECT_KEYS = {
     "sql_function_not_allowed": "function",
     "sql_file_reference": "path",
     "sql_reference_not_found": "table",
+    "input_name_collision": "input",
 }
 
 

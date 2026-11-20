@@ -1,6 +1,6 @@
 workflow: campaign-with-partner-email
-goal: "Every campaign is checked, written up, approved and sent to the partner once, with a Jira issue for the follow-up"
-trigger: manual
+goal: "The campaign the owner names is checked, written up, approved and sent to the partner once, with a Jira issue for the follow-up"
+trigger: {form: {fields: {campaign_id: string}}}
 bindings:
   owner: {person: owner@example.com}
   sender_person: {person: sender@example.com}
@@ -19,81 +19,77 @@ bindings:
   jira: {connection: "your-jira-connection"}
 budget: {usd: 12}
 do:
-  - campaign_ids:
-      call: agnes.query
-      input: {sql: "SELECT campaign_id FROM your_campaigns_table WHERE status = 'ready' ORDER BY campaign_id LIMIT 1"}
-  - fresh:
-      by: $campaign_ids.output.rows
-      scope: workflow
-  - proceed:
-      switch:
-        - when: $fresh.output.new
+  - gather:
+      fork:
+        sales:
           do:
-            - gather:
-                fork:
-                  sales:
-                    do:
-                      - sales_data:
-                          call: agnes.query
-                          input: {sql: "SELECT segment, SUM(amount) AS total FROM your_sales_table GROUP BY segment"}
-                      - sales_view:
-                          agent: $bindings.analyst_sales
-                          task: "Summarise what the sales figures say about the campaign. Quote the figures."
-                          input: {figures: $sales_data.output}
-                          output_schema: {summary: string}
-                          budget: {usd: 1, tokens: 40000, minutes: 5}
-                  market:
-                    do:
-                      - market_data:
-                          call: agnes.search_collection
-                          input: {collection: $bindings.campaigns, query: "past campaigns for this segment", top_k: 5}
-                      - market_view:
-                          agent: $bindings.analyst_market
-                          task: "Summarise what earlier campaigns teach. Quote the passages."
-                          input: {passages: $market_data.output.results}
-                          output_schema: {summary: string}
-                          budget: {usd: 1, tokens: 40000, minutes: 5}
-            - compliance_check:
-                agent: $bindings.compliance
-                task: "Check the two summaries against the communication rules. Approve only if nothing breaks them."
-                input: {sales: $sales_view.output.summary, market: $market_view.output.summary}
-                output_schema: {approved: bool, reasons: [string]}
-                budget: {usd: 1, tokens: 30000, minutes: 5}
-            - gate:
+            - sales_data:
+                call: agnes.query
+                input: {sql: "SELECT segment, SUM(amount) AS total FROM your_sales_table GROUP BY segment"}
+            - sales_view:
+                agent: $bindings.analyst_sales
+                task: "Summarise what the sales figures say about the campaign. Quote the figures."
+                input: {campaign: $run.input.campaign_id, figures: $sales_data.output}
+                output_schema: {summary: string}
+                budget: {usd: 1, tokens: 40000, minutes: 5}
+        market:
+          do:
+            - market_data:
+                call: agnes.search_collection
+                input: {collection: $bindings.campaigns, query: "past campaigns for this segment", top_k: 5}
+            - market_view:
+                agent: $bindings.analyst_market
+                task: "Summarise what earlier campaigns teach. Quote the passages."
+                input: {campaign: $run.input.campaign_id, passages: $market_data.output.results}
+                output_schema: {summary: string}
+                budget: {usd: 1, tokens: 40000, minutes: 5}
+  - compliance_check:
+      agent: $bindings.compliance
+      task: "Check the two summaries against the communication rules. Approve only if nothing breaks them."
+      input: {campaign: $run.input.campaign_id, sales: $sales_view.output.summary, market: $market_view.output.summary}
+      output_schema: {approved: bool, reasons: [string]}
+      budget: {usd: 1, tokens: 30000, minutes: 5}
+  - gate:
+      switch:
+        - when: $compliance_check.output.approved
+          do:
+            - round:
+                rework:
+                  max_repeats: 2
+                  do:
+                    - draft:
+                        agent: $bindings.writer
+                        task: "Write the campaign brief and the partner email. Earlier feedback, if any: $rework.feedback.reason"
+                        input: {campaign: $run.input.campaign_id, sales: $sales_view.output.summary, market: $market_view.output.summary}
+                        output_schema: {brief: string, subject: string, body: string}
+                        budget: {usd: 2, tokens: 60000, minutes: 10}
+                    - save_brief:
+                        call: artifact.update
+                        input: {artifact: $bindings.brief, markdown: $draft.output.brief}
+                        approval: person($bindings.owner)
+                    - hand_off:
+                        call: slack.post_message
+                        input: {channel: $bindings.channel, text: $draft.output.brief}
+                        approval: [agent($bindings.reviewer), person($bindings.owner)]
+                        dedupe_by: $run.input.campaign_id
+            - branch_call:
+                human: $bindings.owner
+                task: "Call the branch and note what they answered about the campaign."
+                output_schema: {answer: string}
+            - follow_up:
+                call: jira.create_issue
+                input: {project: $bindings.tracker, summary: "Campaign follow-up", description: $branch_call.output.answer}
+                approval: person($bindings.owner)
+                dedupe_by: $run.input.campaign_id
+            - mail:
+                call: email.send
+                input: {to: [$bindings.partner], subject: $draft.output.subject, body: $draft.output.body}
+                approval: [agent($bindings.cos), person($bindings.sender_person)]
+                dedupe_by: $run.input.campaign_id
+            - reply_check:
                 switch:
-                  - when: $compliance_check.output.approved
+                  - when: $mail.output.message_id
                     do:
-                      - round:
-                          rework:
-                            max_repeats: 2
-                            do:
-                              - draft:
-                                  agent: $bindings.writer
-                                  task: "Write the campaign brief and the partner email. Earlier feedback, if any: $rework.feedback.reason"
-                                  input: {sales: $sales_view.output.summary, market: $market_view.output.summary}
-                                  output_schema: {brief: string, subject: string, body: string}
-                                  budget: {usd: 2, tokens: 60000, minutes: 10}
-                              - save_brief:
-                                  call: artifact.update
-                                  input: {artifact: $bindings.brief, markdown: $draft.output.brief}
-                                  approval: none
-                              - hand_off:
-                                  call: slack.post_message
-                                  input: {channel: $bindings.channel, text: $draft.output.brief}
-                                  approval: agent($bindings.reviewer) or person($bindings.owner)
-                      - branch_call:
-                          human: $bindings.owner
-                          task: "Call the branch and note what they answered about the campaign."
-                          output_schema: {answer: string}
-                      - follow_up:
-                          call: jira.create_issue
-                          input: {project: $bindings.tracker, summary: "Campaign follow-up", description: $branch_call.output.answer}
-                          approval: none
-                      - mail:
-                          call: email.send
-                          input: {to: [$bindings.partner], subject: $draft.output.subject, body: $draft.output.body}
-                          approval: [agent($bindings.cos), person($bindings.sender_person)]
-                          dedupe_by: $campaign_ids.output.rows
                       - wait_for_reply:
                           human: $bindings.sender_person
                           task: "Has the partner replied? Check the mailbox, then answer."

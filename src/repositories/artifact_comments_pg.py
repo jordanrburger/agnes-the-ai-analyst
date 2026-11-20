@@ -111,6 +111,7 @@ class ArtifactCommentsPgRepository:
         author_guest_id: str | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
         link_assets: Callable[[Connection, str], None] | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -150,6 +151,8 @@ class ArtifactCommentsPgRepository:
                 in_transaction(conn)
             if link_assets is not None:
                 link_assets(conn, thread_id)
+            if with_thread is not None:
+                with_thread(conn, thread_id)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
@@ -646,3 +649,54 @@ class ArtifactCommentsPgRepository:
         for row in rows:
             grouped.setdefault(row["thread_id"], []).append(dict(row))
         return grouped
+
+    def capability_evidence(
+        self,
+        *,
+        since: datetime,
+        limit: int,
+        owner_user_id: str | None = None,
+        agent_id: str | None = None,
+        receiver_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "a.trashed_at IS NULL",
+            "c.author_user_id IS NOT NULL",
+            "c.created_at >= :since",
+            "c.author_user_id <> a.owner_user_id",
+            live_person_sql("c.author_user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if owner_user_id is not None:
+            clauses.append("a.owner_user_id = :owner")
+            params["owner"] = owner_user_id
+        if agent_id is not None:
+            clauses.append("a.created_by_agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("c.author_user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "WITH c AS ("
+                        "SELECT t.artifact_id, t.author_user_id, t.created_at FROM artifact_comment_threads t "
+                        "UNION ALL "
+                        "SELECT t.artifact_id, r.author_user_id, r.created_at FROM artifact_comment_replies r "
+                        "JOIN artifact_comment_threads t ON t.id = r.thread_id) "
+                        "SELECT c.artifact_id AS ref, a.owner_user_id, a.created_by_agent_id, "
+                        "c.author_user_id AS receiver_user_id, min(c.created_at) AS occurred_at "
+                        "FROM c JOIN artifacts a ON a.id = c.artifact_id "
+                        f"WHERE {' AND '.join(clauses)} "
+                        "GROUP BY c.artifact_id, a.owner_user_id, a.created_by_agent_id, c.author_user_id "
+                        "ORDER BY occurred_at DESC, c.artifact_id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

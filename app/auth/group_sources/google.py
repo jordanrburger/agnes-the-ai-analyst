@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass
 
 from app.auth.group_sources import google_config
+from app.auth.group_sources.google_client import RATE_REASONS, keyless_failure
 from app.auth.group_sources.google_config import GoogleConfig
 
 logger = logging.getLogger(__name__)
+
+_PROBE_CODES = {"scope_not_granted": "delegation_denied"}
 
 
 @dataclass(frozen=True)
@@ -32,15 +36,26 @@ class ProbeResult:
     groups: tuple[ProbeGroup, ...]
     admin_group: AdminGroupProbe | None = None
     would_deny_sign_in: bool = False
+    error_detail: str = ""
 
 
-def _failed(code: str, login: str) -> ProbeResult:
-    return ProbeResult(False, code, login, ())
+def _failed(code: str, login: str, detail: str = "") -> ProbeResult:
+    return ProbeResult(False, code, login, (), error_detail=detail)
 
 
-def _http_code(status: int | None) -> str:
+def _http_reason(exc: Exception) -> str | None:
+    try:
+        reason = json.loads(getattr(exc, "content", b"") or b"{}")["error"]["errors"][0]["reason"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return reason if isinstance(reason, str) else None
+
+
+def _http_code(status: int | None, reason: str | None = None) -> str:
     if status == 401:
         return "token_rejected"
+    if status == 403 and reason in RATE_REASONS:
+        return "rate_limited"
     if status == 403:
         return "permission_missing"
     if status == 404:
@@ -52,11 +67,20 @@ def _http_code(status: int | None) -> str:
     return "bad_response"
 
 
-def _refresh_code(exc: Exception) -> str:
-    text = " ".join(str(a) for a in exc.args).lower()
-    if "unauthorized_client" in text:
-        return "delegation_denied"
-    return "token_rejected"
+def failure_code(exc: Exception, sa_email: str | None, *, building: bool = False) -> str:
+    from google.auth.exceptions import DefaultCredentialsError, RefreshError, TransportError
+    from googleapiclient.errors import HttpError
+
+    if building:
+        if isinstance(exc, ValueError):
+            return "bad_key"
+        return "not_configured" if isinstance(exc, DefaultCredentialsError) else "network"
+    if isinstance(exc, HttpError):
+        return _http_code(getattr(exc.resp, "status", None), _http_reason(exc))
+    if isinstance(exc, RefreshError | TransportError):
+        code = keyless_failure(exc, sa_email).code
+        return _PROBE_CODES.get(code, code)
+    return "network" if isinstance(exc, OSError) else "bad_response"
 
 
 def effective_for_test(
@@ -126,10 +150,11 @@ def probe(login: str, cfg: GoogleConfig) -> ProbeResult:
     try:
         emails = group_sync.list_directory_groups(service, login)
     except HttpError as exc:
-        return _failed(_http_code(getattr(exc.resp, "status", None)), login)
-    except RefreshError as exc:
-        return _failed(_refresh_code(exc), login)
-    except (TransportError, OSError):
+        return _failed(_http_code(getattr(exc.resp, "status", None), _http_reason(exc)), login)
+    except (RefreshError, TransportError) as exc:
+        failure = keyless_failure(exc, sa_email)
+        return _failed(_PROBE_CODES.get(failure.code, failure.code), login, failure.detail or "")
+    except OSError:
         return _failed("network", login)
     except Exception:
         logger.warning("google group source: unexpected probe failure", exc_info=True)

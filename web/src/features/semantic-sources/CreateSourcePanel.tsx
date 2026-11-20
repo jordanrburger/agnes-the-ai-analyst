@@ -1,5 +1,6 @@
 import {
   Button,
+  FileUpload,
   FormGroup,
   Label,
   PasswordInput,
@@ -9,7 +10,7 @@ import {
   type SelectItem,
 } from '@keboola/design'
 import { useState } from 'react'
-import { SidePanel } from '../../patterns'
+import { pluralize, SidePanel } from '../../patterns'
 import type {
   CreateSemanticSourceRequest,
   SemanticSourceAdapter,
@@ -34,11 +35,36 @@ const ADAPTER_OPTIONS: SelectItem[] = [
   { value: 'keboola_metastore', label: 'keboola_metastore — Keboola project Metastore' },
 ]
 
+const FORMAT_OPTIONS: SelectItem[] = [
+  { value: 'native', label: 'Ossie document (YAML)' },
+  { value: 'powerbi_tmsl', label: 'Power BI model (model.bim, TMSL)' },
+  { value: 'powerbi_tmdl', label: 'Power BI project (TMDL folder)' },
+]
+
+type DocumentFormat = 'native' | 'powerbi_tmsl' | 'powerbi_tmdl'
+
+const GLOB_PLACEHOLDER: Record<DocumentFormat, string> = {
+  native: 'semantic/**/*.yaml',
+  powerbi_tmsl: '**/model.bim (default)',
+  powerbi_tmdl: '**/*.tmdl (default)',
+}
+
+async function readTmdlFiles(files: File[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  for (const file of files) {
+    const named = file as File & { path?: string; webkitRelativePath?: string }
+    const path = named.path || named.webkitRelativePath || file.name
+    if (path.toLowerCase().endsWith('.tmdl')) out[path] = await file.text()
+  }
+  return out
+}
+
 export interface CreateSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
   vaultToken?: boolean
+  powerbiImport?: boolean
   onSubmit: (body: CreateSemanticSourceRequest, token?: string) => void
   onValidationError: (message: string) => void
 }
@@ -48,6 +74,7 @@ export function CreateSourcePanel({
   onOpenChange,
   busy,
   vaultToken = false,
+  powerbiImport = false,
   onSubmit,
   onValidationError,
 }: CreateSourcePanelProps) {
@@ -59,6 +86,8 @@ export function CreateSourcePanel({
   const [tokenEnv, setTokenEnv] = useState('')
   const [token, setToken] = useState('')
   const [document, setDocument] = useState('')
+  const [format, setFormat] = useState<DocumentFormat>('native')
+  const [tmdlFiles, setTmdlFiles] = useState<Record<string, string>>({})
   const [adapter, setAdapter] = useState<SemanticSourceAdapter>('snowflake_semantic')
 
   const reset = () => {
@@ -70,6 +99,8 @@ export function CreateSourcePanel({
     setTokenEnv('')
     setToken('')
     setDocument('')
+    setFormat('native')
+    setTmdlFiles({})
     setAdapter('snowflake_semantic')
   }
 
@@ -97,23 +128,38 @@ export function CreateSourcePanel({
         onValidationError('Repository URL is required for a git source')
         return
       }
-      if (!trimmedGlob) {
+      if (!trimmedGlob && format === 'native') {
         onValidationError('Glob is required for a git source')
         return
       }
-      const config: Record<string, unknown> = { repo_url: trimmedRepoUrl, glob: trimmedGlob }
+      const config: Record<string, unknown> = { repo_url: trimmedRepoUrl }
+      if (trimmedGlob) config.glob = trimmedGlob
       const trimmedRef = ref.trim()
       if (trimmedRef) config.ref = trimmedRef
       const trimmedTokenEnv = tokenEnv.trim()
       if (trimmedTokenEnv) config.token_env = trimmedTokenEnv
       const trimmedToken = vaultToken ? token.trim() : ''
       onSubmit(
-        { name: trimmedName, kind, adapter: 'native', config, enabled: true },
+        { name: trimmedName, kind, adapter: format, config, enabled: true },
         trimmedToken || undefined,
       )
       return
     }
     if (kind === 'upload') {
+      if (format === 'powerbi_tmdl') {
+        if (Object.keys(tmdlFiles).length === 0) {
+          onValidationError('Choose a Power BI project folder that contains .tmdl files')
+          return
+        }
+        onSubmit({
+          name: trimmedName,
+          kind,
+          adapter: format,
+          config: { files: tmdlFiles },
+          enabled: true,
+        })
+        return
+      }
       if (!document.trim()) {
         onValidationError('Paste a document for an upload source')
         return
@@ -121,7 +167,7 @@ export function CreateSourcePanel({
       onSubmit({
         name: trimmedName,
         kind,
-        adapter: 'native',
+        adapter: format,
         config: { documents: [document] },
         enabled: true,
       })
@@ -172,6 +218,24 @@ export function CreateSourcePanel({
           />
         </FormGroup>
 
+        {(kind === 'git' || kind === 'upload') && (
+          <FormGroup>
+            <Label htmlFor="new-format">Format</Label>
+            <Select
+              id="new-format"
+              items={powerbiImport ? FORMAT_OPTIONS : FORMAT_OPTIONS.slice(0, 1)}
+              value={format}
+              onValueChange={(value) => setFormat(value as DocumentFormat)}
+            />
+            {powerbiImport && format !== 'native' && (
+              <FormGroup.Help>
+                A Power BI model is imported as a semantic model; a DAX measure is shown as a
+                definition and is never run.
+              </FormGroup.Help>
+            )}
+          </FormGroup>
+        )}
+
         {kind === 'git' && (
           <>
             <FormGroup>
@@ -202,7 +266,7 @@ export function CreateSourcePanel({
                 id="new-glob"
                 value={glob}
                 onValueChange={setGlob}
-                placeholder="semantic/**/*.yaml"
+                placeholder={GLOB_PLACEHOLDER[format]}
                 autoComplete="off"
               />
             </FormGroup>
@@ -241,9 +305,30 @@ export function CreateSourcePanel({
           </>
         )}
 
-        {kind === 'upload' && (
+        {kind === 'upload' && format === 'powerbi_tmdl' && (
           <FormGroup>
-            <Label htmlFor="new-document">Ossie document (YAML)</Label>
+            <Label htmlFor="new-tmdl-folder">Power BI project folder</Label>
+            <FileUpload
+              accept={{ 'text/plain': ['.tmdl'] }}
+              maxFiles={5000}
+              onFilesChange={(files) => {
+                void readTmdlFiles(files).then(setTmdlFiles)
+              }}
+            >
+              <FileUpload.DropZone inputId="new-tmdl-folder" />
+            </FileUpload>
+            <FormGroup.Help>
+              {pluralize(Object.keys(tmdlFiles).length, '.tmdl file')} read. Drop the project folder
+              that holds the .SemanticModel folders.
+            </FormGroup.Help>
+          </FormGroup>
+        )}
+
+        {kind === 'upload' && format !== 'powerbi_tmdl' && (
+          <FormGroup>
+            <Label htmlFor="new-document">
+              {format === 'powerbi_tmsl' ? 'Power BI model (model.bim)' : 'Ossie document (YAML)'}
+            </Label>
             <Textarea
               id="new-document"
               value={document}

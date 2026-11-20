@@ -582,6 +582,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -622,6 +635,30 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _capability_evidence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no capability-evidence row")
+        return None
+    return "every 6h"
+
+
+def _directory_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no directory-sweep row")
+        return None
+    return "every 5m"
 
 
 def _computers_idle_sweep_schedule() -> "str | None":
@@ -745,6 +782,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
     return "every 1h"
 
 
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
+
+
 def _issue_connector_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -839,6 +888,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
+
+
+def _telemetry_identity_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
         return None
     return "every 1h"
 
@@ -965,18 +1026,20 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     return "every 1m", "daily 00:15"
 
 
-def _product_events_schedules() -> "tuple[str, str, str] | None":
+def _product_events_schedules() -> "tuple[str, str, str | None] | None":
     try:
+        from src.product_events import emit
         from src.product_events.sink import settings
         from src.repositories import use_pg
 
         if not use_pg():
             return None
         flush_interval_s = int(settings()["flush_interval_s"])
+        recording = emit.enabled()
     except Exception:
         logger.exception("scheduler: could not read the product events settings; no product-events rows")
         return None
-    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m"
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m" if recording else None
 
 
 def _ops_export_schedule() -> "str | None":
@@ -1224,6 +1287,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1309,6 +1373,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "capability-evidence": {
+        "kind": "capability-evidence",
+        "idempotency_key": "capability-evidence",
+    },
+    "directory-sweep": {
+        "kind": "directory-sweep",
+        "idempotency_key": "directory-sweep",
+    },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
@@ -1332,6 +1404,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -1393,6 +1469,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
     },
+    "telemetry-identity-watch": {
+        "kind": "telemetry-identity-watch",
+        "idempotency_key": "telemetry-identity-watch",
+    },
     "service-account-token-expiry": {
         "kind": "service-account-token-expiry",
         "idempotency_key": "service-account-token-expiry",
@@ -1408,6 +1488,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "service-problem-posts": {
+        "kind": "service-problem-posts",
+        "idempotency_key": "service-problem-posts",
     },
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
@@ -1902,6 +1986,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
+            )
+        )
+
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
         jobs.append(
@@ -2026,6 +2123,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    capability_evidence_sched = _capability_evidence_schedule()
+    if capability_evidence_sched is not None:
+        jobs.append(
+            (
+                "capability-evidence",
+                capability_evidence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["capability-evidence"],
+            )
+        )
+
+    directory_sweep_sched = _directory_sweep_schedule()
+    if directory_sweep_sched is not None:
+        jobs.append(
+            (
+                "directory-sweep",
+                directory_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["directory-sweep"],
+            )
+        )
+
     computers_sweep_sched = _computers_idle_sweep_schedule()
     if computers_sweep_sched is not None:
         jobs.append(
@@ -2114,6 +2237,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 
@@ -2270,6 +2406,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    identity_watch_sched = _telemetry_identity_watch_schedule()
+    if identity_watch_sched is not None:
+        jobs.append(
+            (
+                "telemetry-identity-watch",
+                identity_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["telemetry-identity-watch"],
+            )
+        )
+
     token_expiry_sched = _service_account_token_expiry_schedule()
     if token_expiry_sched is not None:
         jobs.append(
@@ -2334,6 +2483,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_BODIES["agent-job-deliveries"],
             )
         )
+        jobs.append(
+            (
+                "service-problem-posts",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-problem-posts"],
+            )
+        )
 
     if deliveries_sched is not None:
         jobs.append(
@@ -2395,10 +2554,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     product_events_scheds = _product_events_schedules()
     if product_events_scheds is not None:
-        for name, sched in zip(
+        for name, event_sched in zip(
             ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
         ):
-            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+            if event_sched is None:
+                continue
+            jobs.append((name, event_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     ops_export_sched = _ops_export_schedule()
     if ops_export_sched is not None:

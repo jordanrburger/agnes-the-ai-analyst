@@ -1,0 +1,353 @@
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any
+
+from src.artifacts.queries import CONCAT, RELATIVE_DATE, Fetch, _build_fetch, _fetch_caps, _fetch_error
+from src.query_inputs import InputRelation
+from src.semantic.certified_query import NAME_RE, CertifiedQueryError, ParamSpec
+
+SWITCH = "certified_query_mcp_inputs"
+BINDING_PREFIX = "$"
+INPUT_FORBIDDEN = "input_forbidden"
+INPUT_NEEDS_CONNECTION = "input_needs_connection"
+INPUT_UNAVAILABLE = "input_unavailable"
+INPUT_TRUNCATED = "input_truncated"
+INPUT_TYPE_MISMATCH = "input_type_mismatch"
+INPUT_FAILED = "input_failed"
+RUN_CERTIFY = "certify"
+RUN_CHECK = "check"
+RUN_REQUESTED = "run"
+VIA_PREFIX = "certified_query:"
+SUBJECT = "a certified query"
+KIND_CODES = {
+    "needs_connection": INPUT_NEEDS_CONNECTION,
+    "forbidden": INPUT_FORBIDDEN,
+    "unavailable": INPUT_UNAVAILABLE,
+    "throttled": "input_throttled",
+    "budget_exhausted": "input_budget_exhausted",
+    "deadline": "input_deadline",
+    "too_large": "input_too_large",
+}
+
+Path = tuple[str | int, ...]
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def normalize_inputs(raw: Any) -> list[Fetch]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise CertifiedQueryError("input_spec_invalid", "inputs must be a list of input specs")
+    cap, page_cap = _fetch_caps(False)
+    if len(raw) > cap:
+        raise CertifiedQueryError(
+            "inputs_too_many", f"a certified query may declare at most {cap} inputs ({len(raw)} given)"
+        )
+    fetches: list[Fetch] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw):
+        name = item.get("name") if isinstance(item, dict) else None
+        label = f"input {name}" if isinstance(name, str) else f"input {index + 1}"
+        error = _fetch_error(item, page_cap)
+        if error is not None:
+            raise CertifiedQueryError("input_spec_invalid", f"{label}: {error}", index=index)
+        assert isinstance(item, dict) and isinstance(name, str)
+        if name in seen:
+            raise CertifiedQueryError("input_spec_invalid", f"input {name} is declared twice", index=index)
+        seen.add(name)
+        fetches.append(_build_fetch(item))
+    return fetches
+
+
+def stored(fetches: Iterable[Fetch]) -> list[dict[str, Any]]:
+    return [fetch.as_dict() for fetch in fetches]
+
+
+def names(inputs: Iterable[dict[str, Any]] | None) -> frozenset[str]:
+    return frozenset(str(item["name"]) for item in inputs or ())
+
+
+def binding_name(value: Any) -> str | None:
+    if isinstance(value, str) and value.startswith(BINDING_PREFIX) and NAME_RE.fullmatch(value[1:]):
+        return value[1:]
+    return None
+
+
+def bindings(arguments: Any) -> list[tuple[Path, str]]:
+    found: list[tuple[Path, str]] = []
+
+    def walk(value: Any, path: Path) -> None:
+        name = binding_name(value)
+        if name is not None:
+            found.append((path, name))
+        elif isinstance(value, dict):
+            if list(value) in ([RELATIVE_DATE], [CONCAT]):
+                return
+            for key, item in value.items():
+                walk(item, (*path, key))
+        elif isinstance(value, list):
+            for position, item in enumerate(value):
+                walk(item, (*path, position))
+
+    walk(arguments, ())
+    return found
+
+
+def check_bindings(fetches: Iterable[Fetch], specs: Iterable[ParamSpec]) -> frozenset[str]:
+    declared = {spec.name for spec in specs}
+    used: set[str] = set()
+    for fetch in fetches:
+        for path, name in bindings(fetch.arguments):
+            if name not in declared:
+                where = ".".join(str(p) for p in path)
+                raise CertifiedQueryError(
+                    "input_parameter_unknown",
+                    f"input {fetch.name}: argument {where} binds ${name}, which is not a declared parameter",
+                )
+            used.add(name)
+    return frozenset(used)
+
+
+def check_names(fetches: Iterable[Fetch], catalog_rows: Iterable[dict[str, Any]]) -> None:
+    taken: set[str] = set()
+    for row in catalog_rows:
+        for key in ("id", "name"):
+            if row.get(key):
+                taken.add(str(row[key]).casefold())
+    for fetch in fetches:
+        if fetch.name.casefold() in taken:
+            raise CertifiedQueryError(
+                "input_name_collision", f"input {fetch.name} has the name of a registered table; rename the input"
+            )
+
+
+def admission_arguments(arguments: dict[str, Any], specs: Iterable[ParamSpec]) -> tuple[dict[str, Any], list[Path]]:
+    defaults = {spec.name: spec.as_dict()["default"] for spec in specs}
+    unbound: list[Path] = []
+
+    def substitute(value: Any, path: Path) -> Any:
+        name = binding_name(value)
+        if name is not None:
+            if defaults.get(name) is None:
+                unbound.append(path)
+                return value
+            return defaults[name]
+        if isinstance(value, dict):
+            if list(value) in ([RELATIVE_DATE], [CONCAT]):
+                return value
+            return {key: substitute(item, (*path, key)) for key, item in value.items()}
+        if isinstance(value, list):
+            return [substitute(item, (*path, position)) for position, item in enumerate(value)]
+        return value
+
+    return substitute(arguments, ()), unbound
+
+
+def admit(fetches: Iterable[Fetch], specs: list[ParamSpec], user: dict[str, Any]) -> None:
+    for fetch in fetches:
+        _admit(fetch, specs, user)
+
+
+def _refused(code: str, fetch: Fetch, message: str, **extra: Any) -> CertifiedQueryError:
+    return CertifiedQueryError(code, f"input {fetch.name}: {message}", input=fetch.name, **extra)
+
+
+def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> None:
+    from app.api.mcp_policy import sign_in_plan
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    reader = authority.driver_user_id if authority.driven_by_non_owner else authority.user_id
+    try:
+        signed_in, _ = sign_in_plan(source, authority)
+    except AgentCredentialUnavailable:
+        raise _refused(INPUT_UNAVAILABLE, fetch, f"could not check how {fetch.source} signs in for you") from None
+    if not reader or signed_in != reader:
+        raise _refused(
+            INPUT_FORBIDDEN, fetch, f"{fetch.source} would sign in with another person's login; an input uses your own"
+        )
+
+
+def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
+    from app.api.mcp_policy import caller_authority
+    from app.services.passthrough_call import (
+        FORBIDDEN,
+        NEEDS_CONNECTION,
+        OK,
+        PassthroughContext,
+        check_passthrough,
+    )
+    from src.artifacts.mcp_fetch import resolve_tool_id
+    from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    ref = fetch.tool_ref
+    source = mcp_sources_repo().get_by_name(fetch.source)
+    tool_id = resolve_tool_id(fetch.source, fetch.tool) if source is not None else None
+    tool = tool_registry_repo().get(tool_id) if tool_id else None
+    if source is None or not source.get("enabled", True) or tool is None or not tool.get("enabled", True):
+        raise _refused("input_unavailable", fetch, f"{ref} is not an enabled passthrough tool of an enabled MCP source")
+    if str(source.get("scope") or "shared").lower() != "per_user":
+        raise _refused(
+            "input_source_not_per_user",
+            fetch,
+            f"the MCP source {fetch.source} does not sign in each person with their own account",
+        )
+    if tool.get("mutating") is not False:
+        raise _refused("input_tool_not_read_only", fetch, f"{ref} can change data, and an input may only read")
+    arguments, unbound = admission_arguments(fetch.arguments, specs)
+    checked = replace(fetch, arguments=arguments)
+    code, message = _schema_refusal(checked, tool.get("input_schema"), ignored_paths=unbound)
+    if code is not None:
+        raise _refused("input_arguments_invalid", fetch, str(message))
+    context = PassthroughContext(authority=caller_authority(user), reader_credential_only=True)
+    outcome = check_passthrough(str(tool_id), first_page_arguments(checked), context)
+    if outcome.kind == OK:
+        _require_own_login(fetch, source, context.authority)
+        return
+    if outcome.kind == FORBIDDEN:
+        raise _refused(INPUT_FORBIDDEN, fetch, outcome.message or f"you may not call {ref}")
+    if outcome.kind == NEEDS_CONNECTION:
+        from src.artifacts.fetch_live import connect_url
+
+        raise _refused(
+            INPUT_NEEDS_CONNECTION,
+            fetch,
+            outcome.message or f"connect your account to {fetch.source}",
+            connect_url=connect_url(source["id"]),
+        )
+    raise _refused("input_unavailable", fetch, outcome.message or f"{ref} is not available")
+
+
+@dataclass(frozen=True)
+class FetchedInputs:
+    relations: dict[str, InputRelation]
+    detail: dict[str, dict[str, int]]
+    fetched_at: datetime
+
+
+def via(query_id: str) -> str:
+    return f"{VIA_PREFIX}{query_id}"
+
+
+def bound_names(raw_inputs: Any, specs: Iterable[ParamSpec]) -> frozenset[str]:
+    return check_bindings(normalize_inputs(raw_inputs), specs)
+
+
+def bound_arguments(arguments: Any, values: dict[str, Any]) -> Any:
+    name = binding_name(arguments)
+    if name is not None:
+        return values[name]
+    if isinstance(arguments, dict):
+        if list(arguments) in ([RELATIVE_DATE], [CONCAT]):
+            return arguments
+        return {key: bound_arguments(item, values) for key, item in arguments.items()}
+    if isinstance(arguments, list):
+        return [bound_arguments(item, values) for item in arguments]
+    return arguments
+
+
+class InputSkippingCatalog:
+    def __init__(self, catalog: Any, input_names: Iterable[str]) -> None:
+        self._catalog = catalog
+        self._names = {name.casefold() for name in input_names}
+
+    def _named_like_input(self, row: dict[str, Any]) -> bool:
+        return any(str(row.get(key) or "").casefold() in self._names for key in ("id", "name"))
+
+    def list_all(self) -> list[dict[str, Any]]:
+        return [row for row in self._catalog.list_all() if not self._named_like_input(row)]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._catalog, name)
+
+
+def admit_run(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], caller: Any) -> None:
+    for spec in normalize_inputs(query.get("inputs")):
+        _admit(replace(spec, arguments=bound_arguments(spec.arguments, values)), specs, caller)
+
+
+def _run_admission(declared: dict[str, Fetch], specs: list[ParamSpec], owner: Any) -> Callable[[dict[str, Any]], None]:
+    from app.services.passthrough_call import FORBIDDEN, UNAVAILABLE
+    from src.artifacts.mcp_fetch import AdmissionRefused
+
+    def admit(fetch: dict[str, Any]) -> None:
+        spec = declared.get(str(fetch.get("name")))
+        if spec is None:
+            raise AdmissionRefused(FORBIDDEN, "fetch_not_declared", "this call is not an input of the query")
+        try:
+            _admit(replace(spec, arguments=fetch.get("arguments") or {}), specs, owner)
+        except CertifiedQueryError as exc:
+            if exc.code == INPUT_NEEDS_CONNECTION:
+                return
+            kind = UNAVAILABLE if exc.code == INPUT_UNAVAILABLE else FORBIDDEN
+            raise AdmissionRefused(kind, exc.code, exc.message) from None
+
+    return admit
+
+
+def _failure(result: Any) -> CertifiedQueryError | None:
+    from src.artifacts.mcp_fetch import INVALID
+
+    if result.ok and result.complete:
+        return None
+    if result.ok:
+        code = INPUT_TRUNCATED
+    elif result.kind == INVALID and result.reason == "fetch_type_error":
+        code = INPUT_TYPE_MISMATCH
+    else:
+        code = KIND_CODES.get(result.kind, INPUT_FAILED)
+    extra: dict[str, Any] = {"input": result.name, "fetch_kind": result.kind, "fetch_reason": result.reason}
+    if code == INPUT_NEEDS_CONNECTION:
+        from src.artifacts.fetch_live import connect_url
+
+        extra["connect_url"] = connect_url(result.source_id)
+    message = result.message or f"input {result.name} returned only part of its rows ({result.reason})"
+    return CertifiedQueryError(code, message, **extra)
+
+
+def fetch(
+    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
+) -> FetchedInputs:
+    from app.instance_config import artifacts_limits
+    from app.services.passthrough_call import RunAttribution, reader_context
+    from src.artifacts.mcp_fetch import run_fetches
+    from src.request_memo import without_request_memo
+    from src.run_async import run_async
+
+    declared = normalize_inputs(query.get("inputs"))
+    fetches = [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
+    limits = artifacts_limits()
+    attribution = RunAttribution(via=via(query["id"]), run_kind=run_kind, subject=SUBJECT)
+    with without_request_memo():
+        run = run_async(
+            run_fetches(
+                fetches,
+                owner,
+                run_date=datetime.now(UTC).date(),
+                deadline=time.monotonic() + max(1, int(limits["query_timeout_s"])),
+                attribution=attribution,
+                admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
+                limits=limits,
+                context_factory=reader_context,
+            )
+        )
+    fetched_at = datetime.now(UTC)
+    relations: dict[str, InputRelation] = {}
+    detail: dict[str, dict[str, int]] = {}
+    for spec in declared:
+        result = run.fetches[spec.name]
+        failure = _failure(result)
+        if failure is not None:
+            raise failure
+        relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
+        detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
+    return FetchedInputs(relations, detail, fetched_at)

@@ -14,9 +14,7 @@ from src.repositories.workflow_engine_pg import CancelPending, merge_step_decisi
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.run_record import record_finished_run
 from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
-from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -27,6 +25,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
+from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
     FEATURE_DISABLED,
@@ -39,6 +38,8 @@ from src.workflows.errors import (
     WorkflowPaused,
 )
 from src.workflows.fence import Fence, LeaseLost
+from src.workflows.locks import activation_runs
+from src.workflows.run_record import record_finished_run
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,45 @@ class RunBudget:
 
     def release(self, reservation_id: str) -> bool:
         return bool(self._repo.release(reservation_id, fence=self._fence))
+
+
+RERUN_CHAIN_LIMIT = 100
+UNKNOWN_SEND_KEYS = ("receipt_id", "unknown_output")
+
+
+def _settled_output(step: dict[str, Any], receipt: dict[str, Any]) -> dict[str, Any]:
+    from src.workflows.actions.email import recorded_output
+
+    decision = step["decision"] or {}
+    output = dict(decision.get("unknown_output") or {}) if decision.get("receipt_id") == receipt["id"] else {}
+    if receipt.get("provider_ref"):
+        output.setdefault("ref", receipt["provider_ref"])
+    for key, value in recorded_output(decision.get("send_record")).items():
+        output.setdefault(key, value)
+    return output
+
+
+def rerun_source_steps(
+    source_run_id: str, steps: list[dict[str, Any]], invocations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    accepted = {
+        invocation["step_run_id"]: invocation["receipts"][-1]
+        for invocation in invocations
+        if invocation["state"] == "succeeded"
+        and invocation["receipts"]
+        and invocation["receipts"][-1]["state"] == "reconciled_accepted"
+        and contract_registry.in_flight_contract(str(invocation["contract_name"])) is None
+    }
+    result: list[dict[str, Any]] = []
+    for step in steps:
+        if step["run_id"] != source_run_id:
+            continue
+        receipt = accepted.get(step["id"])
+        closed_by_the_run = step["state"] == "failed" and bool((step["decision"] or {}).get("cancelled"))
+        if closed_by_the_run and receipt is not None:
+            step = step | {"state": "succeeded", "output": _settled_output(step, receipt)}
+        result.append(step)
+    return result
 
 
 def parse_start_step(trigger_key: str | None) -> str | None:
@@ -320,7 +360,37 @@ class Coordinator:
             if step["run_id"] == source["id"]
         }
 
+    def rerun_source(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        if run["parent_run_id"] is not None or not run.get("rerun_of_run_id"):
+            return None
+        return self.engine.get_run(run["rerun_of_run_id"])
+
+    def rerun_steps(self, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        source = self.rerun_source(run)
+        if source is None:
+            return {}
+        root_id = source["root_run_id"]
+        steps = rerun_source_steps(
+            source["id"], self.engine.steps_for_root(root_id), self.engine.invocations_for_root(root_id)
+        )
+        return {step["invocation_key"]: step for step in steps}
+
+    def rerun_origin(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        origin = self.rerun_source(run)
+        for _ in range(RERUN_CHAIN_LIMIT):
+            if origin is None or not origin.get("rerun_of_run_id"):
+                return origin
+            origin = self.engine.get_run(origin["rerun_of_run_id"])
+        return origin
+
     def load_info(self, run: dict[str, Any]) -> RunInfo | S.Status:
+        if (
+            run["parent_run_id"] is None
+            and run.get("mode") == "live"
+            and run["trigger_kind"] == "rerun"
+            and self.rerun_source(run) is None
+        ):
+            return S.failed("the failed run this one continues no longer exists")
         row = self.engine.definition_for(run["activation_id"])
         if row is None:
             return S.failed("the activation of this run no longer exists")
@@ -333,7 +403,7 @@ class Coordinator:
                 WORKFLOW_PAUSED,
             )
         if (
-            row["activation_state"] != "active"
+            not activation_runs(row["activation_state"], run.get("mode"))
             or row["activation_epoch"] != row["current_epoch"]
             or run["authority_epoch"] != row["current_epoch"]
         ):
@@ -644,13 +714,15 @@ class Coordinator:
         self.cleanup(root_run_id)
         any_unconfirmed = False
         for step in self.engine.open_step_runs(root_run_id):
-            unconfirmed = bool((step.get("decision") or {}).get("stop_unconfirmed"))
+            decision = step.get("decision") or {}
+            unconfirmed = bool(decision.get("stop_unconfirmed"))
             any_unconfirmed = any_unconfirmed or unconfirmed
             self.engine.finish_step(
                 root_run_id,
                 step["id"],
                 "failed",
-                {"cancelled": True, "error": f"the run {reason}"}
+                {key: decision[key] for key in UNKNOWN_SEND_KEYS if key in decision}
+                | {"cancelled": True, "error": f"the run {reason}"}
                 | ({"stop_unconfirmed": True, "error_code": STOP_UNCONFIRMED} if unconfirmed else {}),
                 None,
                 fence=self.fence,
@@ -661,6 +733,7 @@ class Coordinator:
                 self.engine.set_run_state(
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
+        self.engine.cancel_planned_invocations(root_run_id, fence=self.fence)
         return any_unconfirmed
 
     def reconcile_agent_costs(self, root_run_id: str) -> None:

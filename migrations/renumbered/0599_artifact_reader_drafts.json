@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0599_oauth_refresh_rotated_at",
+    "0600_business_owner_routing"
+  ],
+  "stamp": "0601_artifact_reader_drafts"
+}

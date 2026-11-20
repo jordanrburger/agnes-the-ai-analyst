@@ -1,0 +1,40 @@
+template:
+  title: Support escalation watch
+  department: Customer support
+  summary: Every two hours, reads new issues in the support project, lets an agent pick the ones that need a senior engineer and posts each of them once to the escalation channel after the support lead approves.
+definition:
+  workflow: support-escalation-watch
+  goal: "Every support issue that needs a senior engineer reaches the escalation channel within two hours, once"
+  trigger: {schedule: "every 2h"}
+  bindings:
+    triage: {agent: your-support-triage-agent}
+    support_lead: {person: support-lead@example.com}
+    project: {linear_project: "Your support project"}
+    channel: {slack_channel: "#your-escalation-channel"}
+    linear: {connection: "your-linear-connection"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - read:
+        call: linear.read_issues
+        input: {project: $bindings.project, since: $run.previous_success}
+        retry: {max_attempts: 3, backoff_seconds: 30}
+    - fresh:
+        by: $read.output.issues
+        scope: workflow
+    - judge:
+        agent: $bindings.triage
+        task: "Decide whether any of these issues needs a senior engineer now: a customer blocked, data at risk or a security concern. Quote the issue text."
+        input: {issues: $fresh.output.new}
+        output_schema: {escalate: bool, reason: string}
+        sandbox: {network: none}
+        budget: {usd: 0.5, tokens: 40000, minutes: 5}
+    - route:
+        switch:
+          - when: $judge.output.escalate
+            do:
+              - escalate:
+                  call: slack.post_message
+                  input: {channel: $bindings.channel, text: "Needs a senior engineer: $judge.output.reason"}
+                  approval: person($bindings.support_lead)
+          - default: end

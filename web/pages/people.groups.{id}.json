@@ -1,0 +1,15 @@
+{
+  "path": "/people/groups/{id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Group",
+    "chrome": "app",
+    "admin": false,
+    "guard": "people",
+    "sheet": true,
+    "entity": "people_group"
+  }
+}

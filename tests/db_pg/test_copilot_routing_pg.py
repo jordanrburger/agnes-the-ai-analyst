@@ -15,7 +15,15 @@ from app import instance_config
 from app.api import broker
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_runtime import CopilotBridge, _model_request_handler
-from app.chat.manager import ChatManager, LiveSession, get_current_chat_manager, set_current_chat_manager
+from app.chat.manager import (
+    ChatManager,
+    LiveSession,
+    daily_spend_usd,
+    frame_spend_usd,
+    get_current_chat_manager,
+    set_current_chat_manager,
+    turn_spend_usd,
+)
 from app.chat.runner import TurnStopSignal
 from app.chat.session_status import publish_executing_turn
 from app.chat.turn_context import TurnRecord, publish_turn
@@ -1359,6 +1367,10 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         app.state.chat_config = SimpleNamespace(
             llm_provider="vertex", vertex_project_id="test-project", vertex_region="global", agent_api_utility_models=[]
         )
+        instance_config._instance_config["chat"]["llm"] = {
+            "provider": "vertex",
+            "vertex": {"project_id": "test-project", "region": "global"},
+        }
         monkeypatch.setattr("app.auth.vertex_gcp.get_vertex_access_token", lambda: "fixture-credential")
 
     async def run():
@@ -2268,7 +2280,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert (frame["llm_calls"], frame["llm_duration_ms"], frame["llm_ttfb_ms"]) == (
         (2, 100, 20) if ledger_calls == 0 else (3, 900, None)
     )
-    saved = manager._repo.append_message(
+    frame["spend_usd"] = frame_spend_usd(frame)
+    manager._repo.append_message(
         session_id=session.id,
         role="assistant",
         turn_id="route-turn",
@@ -2284,13 +2297,21 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
                 "llm_calls",
                 "llm_duration_ms",
                 "llm_ttfb_ms",
+                "spend_usd",
             )
         },
     )
-    manager._record_daily_tokens(session.user_email, saved.tokens_in, saved.tokens_out, saved.cache_creation_tokens)
+    manager._record_daily_spend(session.user_email, frame["spend_usd"])
     manager._record_turn_usage(live, frame)
     assert manager._repo.session_total_tokens(session.id) == 60040
-    assert manager._daily_token_totals(session.user_email) == (60020, 20)
+    assert frame["spend_usd"] == pytest.approx(
+        turn_spend_usd("routed", tokens_in=60000, tokens_out=20, cache_read_tokens=300, cache_creation_tokens=20),
+        abs=1e-6,
+    )
+    assert daily_spend_usd(manager._repo, session.user_email) == pytest.approx(frame["spend_usd"])
+    assert [row["spend_usd"] for row in manager._repo.daily_usage_by_model(session.user_email)] == [
+        pytest.approx(frame["spend_usd"])
+    ]
     with engine.connect() as conn:
         usage_row = conn.execute(
             sa.text(
@@ -4409,9 +4430,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(
-        copilot_model_providers=True, llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True
-    )
+    settings["features"].update(llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True)
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
@@ -4518,7 +4537,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
                     headers=headers,
                 )
                 assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
-                settings["features"]["copilot_model_providers"] = False
+                settings["features"]["llm_model_routing_enabled"] = False
                 switched_off = await client.post(path, json=body, headers=headers)
                 assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
                     503,
@@ -4569,7 +4588,7 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["features"].update(llm_model_routing_enabled=True)
     settings["ai"] = {
         "providers": {
             "local": {
@@ -4674,8 +4693,6 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
                     copilot_runner_policy, "route-agent", surface="web", session_id=session.id
                 )
 
-            assert await choose("claude-opus-5-5") == (409, "model_choice_unavailable")
-            settings["features"]["copilot_model_choice"] = True
             offered = await client.get("/api/chat/models", headers=owner)
             assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
             assert await choose("not-served") == (422, "model_not_allowed")
@@ -4693,9 +4710,8 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
             assert await choose("claude-opus-5-5") == (409, "model_choice_locked")
             assert (await frame())["model"] == "claude-sonnet-5-5"
             agents_repo().update("route-agent", model=None)
-            settings["features"]["copilot_model_choice"] = False
-            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
             assert await choose(None) == (200, None)
+            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
 
     asyncio.run(run())
 

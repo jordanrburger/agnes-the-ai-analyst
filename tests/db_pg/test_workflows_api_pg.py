@@ -50,10 +50,13 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
     switch["on"] = False
     for method, path, body in (
         ("get", "/api/workflows/dsl", None),
+        ("get", "/api/workflows/templates", None),
+        ("get", "/api/workflows/templates/weekly-cloud-cost-check", None),
         ("post", "/api/workflows/validate", {"yaml": _yaml()}),
         ("get", "/api/workflows", None),
         ("post", "/api/workflows", {"yaml": _yaml()}),
         ("get", "/api/workflows/anything", None),
+        ("post", "/api/workflows/anything/recipients-preview", {"step": "debtors"}),
         ("post", "/api/workflows/anything/versions", {"yaml": _yaml(), "base_version": 1}),
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
@@ -71,6 +74,20 @@ def test_the_mcp_tools_are_hidden_while_the_switch_is_off(state_backend, seeded_
 
 
 @pytest.mark.pg_only
+def test_the_template_gallery_lists_by_department_and_reads_one_template(state_backend, seeded_app_both, switch):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    listed = c.get("/api/workflows/templates", headers=tok).json()
+    assert 10 <= len(listed["templates"]) <= 15 and listed["departments"][0] == "Finance"
+    finance = c.get("/api/workflows/templates", params={"department": "finance"}, headers=tok).json()
+    assert {t["department"] for t in finance["templates"]} == {"Finance"}
+    one = c.get("/api/workflows/templates/release-notes-draft", headers=tok).json()
+    assert one["definition"]["workflow"] == "release-notes-draft" and "rework:" in one["yaml"]
+    for missing in ("no-such-template", "..%2Fsecrets"):
+        r = c.get(f"/api/workflows/templates/{missing}", headers=tok)
+        assert r.status_code == 404, missing
+
+
+@pytest.mark.pg_only
 def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_both, switch):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
@@ -84,10 +101,13 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert c.post("/api/workflows/validate", json={}, headers=tok).status_code == 400
     assert c.post("/api/workflows/validate", json={"yaml": "a: 1\na: 2"}, headers=tok).status_code == 400
 
-    bad = _yaml().replace("approval: none", "")
+    bad = _yaml().replace("approval: person($bindings.lead)", "")
     refused = c.post("/api/workflows", json={"yaml": bad}, headers=tok)
     assert refused.status_code == 422
-    assert [e["code"] for e in refused.json()["detail"]["errors"]] == ["approval_required"]
+    assert [e["code"] for e in refused.json()["detail"]["errors"]] == [
+        "approval_required",
+        "outside_write_needs_person",
+    ]
 
     made = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok)
     assert made.status_code == 201, made.text
@@ -491,6 +511,7 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     wf = created.json()["artifact_id"]
     shown = c.get(f"/api/workflows/{wf}", headers=admin).json()
     assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
+    assert {"activate", "pause", "resume", "deactivate", "start_run", "test_run"} <= set(shown["instance_operations"])
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
 
     account_id = str(uuid.uuid4())
@@ -510,8 +531,23 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     granted = c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin)
     assert granted.status_code == 200, granted.text
     assert granted.json()["service_account_id"] == account_id
+    shown_grant = c.get(f"/api/workflows/{wf}", headers=admin).json()
+    assert "grant_job" in shown_grant["instance_operations"]
+    assert {k: shown_grant["job_grant"][k] for k in ("app_name", "job_name", "service_account_name", "granted_by")} == {
+        "app_name": "data-sync",
+        "job_name": "sync",
+        "service_account_name": "data-sync",
+        "granted_by": "admin1",
+    }
     assert check_job_start(wf, app_id, "sync") is None
     assert check_job_start(wf, app_id, "report") == "job_not_granted"
+    scheduled = {"name": "sync", "command": "python sync.py", "schedule": "every 15m", "timeout_s": 600, "position": 0}
+    data_app_jobs_repo().replace_jobs(app_id, [scheduled], deployment_id=None, sha="abd")
+    assert check_job_start(wf, app_id, "sync") == "job_has_schedule"
+    assert c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin).status_code == 409
+    not_ready = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert not_ready.status_code == 422 and "job_has_schedule" in not_ready.text, not_ready.text
+    data_app_jobs_repo().replace_jobs(app_id, [{**scheduled, "schedule": "manual"}], deployment_id=None, sha="abe")
 
     activated = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
     assert activated.status_code == 200, activated.text
@@ -542,3 +578,15 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
     handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
     assert handed.status_code in (400, 409), handed.text
+    assert wf not in [row["artifact_id"] for row in c.get("/api/workflows", headers=user).json()["data"]]
+    assert wf in [row["artifact_id"] for row in c.get("/api/workflows", headers=admin).json()["data"]]
+
+    from src.repositories import workflow_runs_repo
+
+    run, _ = workflow_runs_repo().create_root_run(
+        activation_id=activated.json()["id"], initiator_user_id="admin1", trigger_kind="manual", trigger_key=None
+    )
+    switch["on"], switch["engine"] = False, False
+    assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
+    stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
+    assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text

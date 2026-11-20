@@ -52,10 +52,10 @@ def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
 def _require_authoring(user: Any, *, instance: bool) -> None:
     if not exposure.authoring_on_for(user, instance=instance):
         if instance and exposure.visible():
-            raise HTTPException(
-                status_code=403,
-                detail={"error": "not_eligible", "message": "only an admin creates an instance workflow"},
-            )
+            message = "only an admin creates an instance workflow"
+            if not exposure.instance_ops_on() and exposure.is_instance_admin(user, stopping=True):
+                message = "instance workflows are off on this server: an admin turns on agent_workflows_engine first"
+            raise HTTPException(status_code=403, detail={"error": "not_eligible", "message": message})
         raise _feature_disabled()
     pub_access.ensure_artifacts_enabled()
 
@@ -196,11 +196,37 @@ class WorkflowVersionOut(BaseModel):
     last_activation: LastActivationOut | None = None
     definition: dict[str, Any] | None = None
     yaml: str | None = None
+    form_fields: dict[str, Any] | None = Field(
+        default=None,
+        description="With the definition: the form this version starts from, as the JSON Schema a test run's "
+        "input is checked against; null when it does not start from a form.",
+    )
+    test_refusal: str | None = Field(
+        default=None,
+        description="When the caller may test saved versions but not this one, why: an Editor tests only a version "
+        "the owner saved or one that was activated. Null otherwise.",
+    )
 
 
 class PausedOut(BaseModel):
     at: datetime
     reason: str
+    deputy_name: str | None = Field(
+        default=None, description="The deputy who paused the workflow, when a deputy paused it; empty otherwise."
+    )
+
+
+class WorkflowJobGrantShown(BaseModel):
+    app_id: str
+    app_slug: str
+    app_name: str | None = Field(default=None, description="The app's name; null when it cannot be read.")
+    job_name: str
+    service_account_id: str = Field(description="The service account the job runs as.")
+    service_account_name: str | None = None
+    granted_by: str = Field(description="The admin who granted the job.")
+    granted_by_name: str | None = None
+    granted_by_email: str | None = None
+    granted_at: datetime
 
 
 class WorkflowShow(BaseModel):
@@ -221,6 +247,10 @@ class WorkflowShow(BaseModel):
         default=False, description="True when the caller is an active deputy of the workflow's owner."
     )
     can_manage: bool = False
+    can_test_versions: bool = Field(
+        default=False,
+        description="True when the caller may start a test run of any saved version, not only the active one.",
+    )
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     undo_target: int | None = Field(
@@ -228,8 +258,16 @@ class WorkflowShow(BaseModel):
     )
     version: WorkflowVersionOut | None = None
     instance: bool = Field(default=False, description="An instance workflow: owned by Agnes, operated by admins.")
-    job_grant: dict[str, Any] | None = Field(
+    job_grant: WorkflowJobGrantShown | None = Field(
         default=None, description="The one service app job an instance workflow may start; null when none."
+    )
+    instance_operations: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, "
+            "start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only "
+            "the stopping ones; empty otherwise."
+        ),
     )
 
 
@@ -246,6 +284,29 @@ def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
     if not ids:
         return {}
     return users_repo().get_info_by_ids(ids)
+
+
+def _shown_job_grant(grant: dict[str, Any] | None) -> dict[str, Any] | None:
+    if grant is None:
+        return None
+    from src.repositories import data_apps_repo
+
+    people = people_info([grant["granted_by"], grant["service_account_id"]])
+    admin = people.get(grant["granted_by"]) or {}
+    account = people.get(grant["service_account_id"]) or {}
+    app = data_apps_repo().get(grant["app_id"]) or {}
+    return {
+        "app_id": grant["app_id"],
+        "app_slug": grant["app_slug"],
+        "app_name": app.get("name"),
+        "job_name": grant["job_name"],
+        "service_account_id": grant["service_account_id"],
+        "service_account_name": account.get("name"),
+        "granted_by": grant["granted_by"],
+        "granted_by_name": admin.get("name"),
+        "granted_by_email": admin.get("email"),
+        "granted_at": grant["granted_at"],
+    }
 
 
 def _invalid(result: ValidationResult) -> HTTPException:
@@ -277,6 +338,51 @@ def get_dsl(
     """The workflow language: its JSON Schema and the action contracts a call step may use."""
     _require_authoring(user, instance=instance)
     return workflows.dsl_description()
+
+
+class WorkflowTemplateOut(BaseModel):
+    id: str
+    title: str
+    department: str
+    summary: str
+    actions: list[str] = Field(description="The actions the template uses, by their contract titles.")
+    missing: list[str] = Field(description="The actions and workflow features it uses that are off on this instance.")
+    available: bool = Field(description="True when nothing it uses is off here.")
+
+
+class WorkflowTemplateListOut(BaseModel):
+    templates: list[WorkflowTemplateOut]
+    departments: list[str]
+
+
+class WorkflowTemplateDetailOut(WorkflowTemplateOut):
+    definition: dict[str, Any]
+    yaml: str
+
+
+@router.get("/templates", response_model=WorkflowTemplateListOut)
+def list_workflow_templates(
+    department: str | None = Query(default=None, max_length=100, description="Only this department's templates."),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """The curated workflow templates, grouped by department: starting points the designer adapts to a case."""
+    from src.workflows import templates
+
+    _require_authoring(user, instance=False)
+    rows = templates.list_templates(department)
+    return {"templates": rows, "departments": templates.departments_of(rows)}
+
+
+@router.get("/templates/{template_id}", response_model=WorkflowTemplateDetailOut)
+def get_workflow_template(template_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """One curated workflow template with its definition, as data and as YAML. Nothing is saved."""
+    from src.workflows import templates
+
+    _require_authoring(user, instance=False)
+    found = templates.get_template(template_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail={"error": "template_not_found"})
+    return found
 
 
 @router.post("/validate", response_model=ValidationOut)
@@ -340,6 +446,26 @@ def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user),
     return saved
 
 
+def _may_test_versions(user: Any, artifact_id: str) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return engine_runs.may_test_versions(user, workflows_repo().get(artifact_id), human_id(user))
+
+
+def _mark_untestable_versions(user: Any, artifact_id: str, versions: list[dict[str, Any]]) -> None:
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    refusals = engine_runs.version_test_refusals(user, workflows_repo().get(artifact_id), human_id(user), versions)
+    for version in versions:
+        reason = refusals.get(int(version["version_number"]))
+        version["test_refusal"] = f"{reason[:1].upper()}{reason[1:]}." if reason else None
+
+
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
@@ -359,6 +485,14 @@ def show_workflow(
     from src.repositories import workflow_activations_repo, workflow_authority_repo
 
     owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
+    paused = shown["paused"]
+    if paused and paused["reason"] == "owner_request":
+        from src.workflows.operators import pausing_deputy
+
+        deputy_id = pausing_deputy(pub["id"], paused["at"])
+        if deputy_id:
+            deputy = people_info([deputy_id]).get(deputy_id) or {}
+            shown["paused"] = {**paused, "deputy_name": deputy.get("name") or deputy.get("email") or "a deputy"}
     active = workflow_activations_repo().get_active(pub["id"])
     active_epoch = active["authority_epoch"] if active else None
     out = {
@@ -369,6 +503,9 @@ def show_workflow(
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
+        "can_test_versions": level is not None
+        and pub_access.at_least(level, "manage")
+        and _may_test_versions(user, pub["id"]),
         "undo_target": workflows.undo_target(pub["id"]) if level is not None else None,
         "viewer_is_deputy": level is None
         or (
@@ -377,10 +514,15 @@ def show_workflow(
             and workflow_authority_repo().is_active_deputy(pub["id"], human_id(user), datetime.now(UTC))
         ),
     }
+    if out["can_test_versions"]:
+        _mark_untestable_versions(user, pub["id"], [*out["versions"], *([out["version"]] if out["version"] else [])])
     if exposure.is_instance_workflow(shown):
         from src.workflows.job_grants import job_grant
+        from src.workflows.operators import instance_operations_for
 
-        out.update(instance=True, job_grant=job_grant(pub["id"]))
+        out.update(
+            instance=True, job_grant=_shown_job_grant(job_grant(pub["id"])), instance_operations=instance_operations_for(user)
+        )
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
     return out

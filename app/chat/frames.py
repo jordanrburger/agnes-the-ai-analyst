@@ -100,6 +100,7 @@ class UserMessageNackFrame(_Frame):
     type: Literal["user_message_nack"]
     reason: str
     client_msg_id: str | None = None
+    message: str | None = None
 
 
 class SteerResultFrame(_TurnStamped):
@@ -313,6 +314,7 @@ class ApprovalRequestFrame(_TurnStamped):
     request_id: str
     tool: str
     command: str
+    command_cut: bool | None = None
     reason: str
     timeout_seconds: int
     plan: str | None = None

@@ -190,6 +190,11 @@ def test_telemetry_kpis(seeded_app_both):
     from src.repositories import usage_repo
 
     _seed_events(usage_repo())
+    when = datetime.now(timezone.utc) - timedelta(days=5)
+    usage_repo().upsert_events(
+        [_event(username="carol@test.com", tool_name=None, event_type="skill", is_error=True, occurred_at=when)],
+        processor_version=1,
+    )
     client = seeded_app_both["client"]
     r = client.get(
         "/api/admin/telemetry/kpis",
@@ -197,11 +202,11 @@ def test_telemetry_kpis(seeded_app_both):
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["events_total"] == 8
-    assert body["distinct_users"] == 2
+    assert body["events_total"] == 9
+    assert body["distinct_users"] == 3
     assert body["distinct_tools"] == 2
-    assert body["errors"] == 1
-    assert round(body["error_rate"], 4) == round(1 / 8, 4)
+    assert body["errors"] == 2
+    assert round(body["error_rate"], 4) == round(2 / 9, 4)
 
 
 def test_telemetry_kpis_filtered_by_tool(seeded_app_both):

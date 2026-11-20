@@ -69,14 +69,14 @@ export function canPreview(row: ArtifactRowData): boolean {
 }
 
 export type CoverFields = {
-  cover_source?: 'author' | 'extracted' | 'generated'
+  cover_source?: 'author' | 'extracted' | 'rendered' | 'generated'
   cover_url?: string
 }
 
 export function coverImageUrl(row: ArtifactRowData): string | null {
   const { cover_source, cover_url } = row as ArtifactRowData & CoverFields
   if (!cover_url) return null
-  return cover_source === 'author' || cover_source === 'extracted' ? cover_url : null
+  return cover_source && cover_source !== 'generated' ? cover_url : null
 }
 
 export function isDocument(row: ArtifactRowData): boolean {
@@ -89,24 +89,40 @@ export function ArtifactPreview({
   row,
   api,
   staticOnly = false,
+  thumb = null,
+  memberThumb,
 }: {
   row: ArtifactRowData
   api: FiltersApi
   staticOnly?: boolean
+  thumb?: string | null
+  memberThumb?: (id: string) => string | null
 }) {
   const next = useLookNext()
+  if (thumb) return <CoverImage url={thumb} title={row.title} next={next} />
   const cover = coverImageUrl(row)
   if (cover) return <CoverImage url={cover} title={row.title} next={next} />
-  if (row.is_space) return <SpaceCover row={row} />
+  if (row.is_space) return <SpaceCover row={row} memberThumb={memberThumb} />
   if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
 }
 
-function SpaceCover({ row, ratio = PREVIEW_RATIO }: { row: ArtifactRowData; ratio?: string }) {
-  const covers = (row.space_preview ?? []).map((title, index) => ({
-    id: `${row.id}-${index}`,
-    title,
-  }))
+function SpaceCover({
+  row,
+  ratio = PREVIEW_RATIO,
+  memberThumb,
+}: {
+  row: ArtifactRowData
+  ratio?: string
+  memberThumb?: (id: string) => string | null
+}) {
+  const covers = row.space_preview_items
+    ? row.space_preview_items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        picture: memberThumb?.(item.id) ?? null,
+      }))
+    : (row.space_preview ?? []).map((title, index) => ({ id: `${row.id}-${index}`, title }))
   return <SpaceStack covers={covers} ratio={ratio} />
 }
 
@@ -136,8 +152,8 @@ function CoverImage({
     >
       <img
         src={url}
-        srcSet={`${url}&w=480 480w, ${url} 1200w`}
-        sizes="(max-width: 640px) 100vw, 33vw"
+        srcSet={url.startsWith('data:') ? undefined : `${url}&w=480 480w, ${url} 1200w`}
+        sizes={url.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'}
         alt={title || 'Artifact cover'}
         width={1200}
         height={630}

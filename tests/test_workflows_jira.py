@@ -7,17 +7,11 @@ import pytest
 
 from src.workflows import contracts
 from src.workflows.canonical import parse_definition_text
-from src.workflows.dsl import BINDING_KINDS
-from src.workflows.validator import SUPPORTED_DISCLOSURE_PAIRS, supported_disclosure_pairs, validate_definition
+from src.workflows.validator import supported_disclosure_pairs, validate_definition
 
 FIXTURE = Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml"
 SITE = "11111111-2222-3333-4444-555555555555"
 PROJECT = f"{SITE}/SUP/Task"
-
-
-@pytest.fixture
-def jira_on(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
 
 
 def _definition(project: str = PROJECT) -> dict:
@@ -29,24 +23,14 @@ def _definition(project: str = PROJECT) -> dict:
             "file": {
                 "action": "jira.create_issue",
                 "input": {"project": "$bindings.ticket", "summary": "Quotes: $assess.output.quotes"},
-                "approval": "none",
+                "approval": "person($bindings.lead)",
             }
         }
     )
     return raw
 
 
-def test_the_jira_contract_does_not_exist_while_the_switch_is_off(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: False)
-    assert contracts.get_contract("jira.create_issue") is None
-    assert "jira.create_issue" not in [c.name for c in contracts.list_contracts()]
-    assert "jira_project" in BINDING_KINDS
-    assert not validate_definition(_definition()).valid
-    drift = contracts.detect_drift({"jira.create_issue": "sha256:" + "0" * 64})
-    assert [d.code for d in drift] == ["removed"]
-
-
-def test_the_jira_contract_is_a_once_write_to_a_bound_project(jira_on):
+def test_the_jira_contract_is_a_once_write_to_a_bound_project():
     contract = contracts.get_contract("jira.create_issue")
     assert contract is not None
     assert (contract.effect, contract.retry, contract.provider) == ("write", "once", "jira")
@@ -57,7 +41,7 @@ def test_the_jira_contract_is_a_once_write_to_a_bound_project(jira_on):
     assert ("linear_project", "jira_project") in supported_disclosure_pairs()
 
 
-def test_a_definition_files_an_issue_only_into_a_fixed_project(jira_on):
+def test_a_definition_files_an_issue_only_into_a_fixed_project():
     result = validate_definition(_definition())
     assert result.valid, [i.public() for i in result.errors]
     assert "jira.create_issue" in result.contracts
@@ -70,12 +54,6 @@ def test_a_definition_files_an_issue_only_into_a_fixed_project(jira_on):
     literal = _definition()
     literal["do"][3]["route"]["switch"][0]["do"][-1]["file"]["input"]["project"] = PROJECT
     assert any(i.code == "destination_not_bound" for i in validate_definition(literal).errors)
-
-
-def test_a_disclosure_pair_into_jira_is_unsupported_while_the_switch_is_off(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: False)
-    assert supported_disclosure_pairs() == SUPPORTED_DISCLOSURE_PAIRS
-    assert ("linear_project", "jira_project") not in SUPPORTED_DISCLOSURE_PAIRS
 
 
 def test_the_project_binding_splits_into_site_project_and_issue_type():
@@ -226,14 +204,14 @@ def _readiness_run(monkeypatch, outcome, definition=None):
     return [(c.code, c.status) for c in run.checks]
 
 
-def test_readiness_refuses_an_issue_type_with_extra_required_fields(jira_on, monkeypatch):
+def test_readiness_refuses_an_issue_type_with_extra_required_fields(monkeypatch):
     assert _readiness_run(monkeypatch, (["Customer"], False)) == [("jira_required_fields", "red")]
     assert _readiness_run(monkeypatch, ([], False)) == [("jira_issue_type_simple", "ok")]
     assert _readiness_run(monkeypatch, None) == [("jira_issue_type_unchecked", "unknown")]
     assert _readiness_run(monkeypatch, LookupError("no such type")) == [("jira_issue_type_unchecked", "unknown")]
 
 
-def test_readiness_requires_the_step_to_give_a_description_when_the_issue_type_needs_one(jira_on, monkeypatch):
+def test_readiness_requires_the_step_to_give_a_description_when_the_issue_type_needs_one(monkeypatch):
     assert _readiness_run(monkeypatch, ([], True)) == [("jira_description_required", "red")]
     given = _definition()
     given["do"][3]["route"]["switch"][0]["do"][-1]["file"]["input"]["description"] = "$assess.output.quotes"
@@ -243,7 +221,7 @@ def test_readiness_requires_the_step_to_give_a_description_when_the_issue_type_n
     assert _readiness_run(monkeypatch, ([], True), blank) == [("jira_description_required", "red")]
 
 
-def test_readiness_asks_jira_as_the_lender_when_the_connection_is_lent(jira_on, monkeypatch):
+def test_readiness_asks_jira_as_the_lender_when_the_connection_is_lent(monkeypatch):
     from src.workflows import consents
 
     lent = SimpleNamespace(connection="jira", person_user_id="lender", operations=("jira.create_issue",))
@@ -310,13 +288,13 @@ def test_the_real_issue_type_reply_resolves_a_name_to_its_id(monkeypatch):
     assert calls[1][1]["cloudId"] == SITE and calls[1][1]["issueTypeId"] == "10131"
 
 
-def test_the_real_field_reply_with_only_the_basics_is_ready_even_when_total_is_larger(jira_on, monkeypatch):
+def test_the_real_field_reply_with_only_the_basics_is_ready_even_when_total_is_larger(monkeypatch):
     result, _calls = _fetch(monkeypatch, _fields_reply())
     assert result == ([], False)
     assert _readiness_run(monkeypatch, result) == [("jira_issue_type_simple", "ok")]
 
 
-def test_the_real_field_reply_with_a_required_custom_field_is_red(jira_on, monkeypatch):
+def test_the_real_field_reply_with_a_required_custom_field_is_red(monkeypatch):
     custom = {
         "required": True,
         "name": "Customer",
@@ -357,14 +335,14 @@ def test_an_issue_type_on_the_second_page_is_found(monkeypatch):
     assert calls[-1][1]["issueTypeId"] == "900"
 
 
-def test_a_required_field_on_the_second_page_is_red(jira_on, monkeypatch):
+def test_a_required_field_on_the_second_page_is_red(monkeypatch):
     full = {"fields": [{"fieldId": f"f{i}", "required": False} for i in range(50)]}
     custom = {"fields": [{"fieldId": "customfield_1", "name": "Customer", "required": True}]}
     result, _calls = _paged(monkeypatch, [ISSUE_TYPES_REPLY], [full, custom])
     assert result == (["Customer"], False)
 
 
-def test_hitting_the_page_bound_is_unknown_never_green(jira_on, monkeypatch):
+def test_hitting_the_page_bound_is_unknown_never_green(monkeypatch):
     full = {"fields": [{"fieldId": f"f{i}", "required": False} for i in range(50)]}
     result, calls = _paged(monkeypatch, [ISSUE_TYPES_REPLY], [full])
     assert result is None

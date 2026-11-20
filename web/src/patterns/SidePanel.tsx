@@ -170,6 +170,7 @@ export interface SidePanelProps {
   tabs?: SidePanelTabs
   bar?: SidePanelBar
   closeLabel?: string
+  closable?: boolean
   fill?: boolean
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
@@ -473,6 +474,7 @@ function DockedPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  closable = true,
   fill = false,
   bodyRef,
   onBodyScroll,
@@ -539,7 +541,7 @@ function DockedPanel({
                 {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
               </div>
               {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-              {!hasRow && close}
+              {!hasRow && closable && close}
             </div>
           )}
           <div

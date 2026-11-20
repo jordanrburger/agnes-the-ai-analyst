@@ -15,13 +15,17 @@ _TERMINAL = "('rejected', 'failed', 'cancelled', 'succeeded')"
 _ELIGIBLE = f"""
 WITH ranked AS (
     SELECT r.id, r.artifact_id, r.state, r.finished_at, r.owner_user_id,
-           row_number() OVER (PARTITION BY r.artifact_id, r.mode ORDER BY r.created_at DESC, r.id DESC) AS newest
+           row_number() OVER (PARTITION BY r.artifact_id, r.mode ORDER BY r.created_at DESC, r.id DESC) AS newest,
+           row_number() OVER (
+               PARTITION BY r.artifact_id, r.mode, r.state = 'succeeded' ORDER BY r.finished_at DESC NULLS LAST, r.id DESC
+           ) AS newest_of_result
     FROM workflow_runs r
     WHERE r.parent_run_id IS NULL
 ),
 eligible AS (
     SELECT k.id, k.artifact_id, k.finished_at FROM ranked k
     WHERE k.newest > :keep
+      AND NOT (k.state = 'succeeded' AND k.newest_of_result = 1)
       AND k.state IN {_TERMINAL}
       AND k.finished_at IS NOT NULL
       AND (
@@ -37,7 +41,13 @@ eligible AS (
       )
       AND NOT EXISTS (
         SELECT 1 FROM workflow_runs o
-        WHERE (o.seeded_from_run_id = k.id OR o.replayed_from_run_id = k.id) AND o.state IN {_OPEN}
+        WHERE (o.seeded_from_run_id = k.id OR o.replayed_from_run_id = k.id)
+          AND o.state IN {_OPEN}
+      )
+      AND NOT EXISTS (SELECT 1 FROM workflow_runs o WHERE o.rerun_of_run_id = k.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM workflow_invocations i
+        WHERE i.root_run_id = k.id AND i.state IN ('claimed', 'sent', 'outcome_unknown')
       )
       AND NOT EXISTS (
         SELECT 1 FROM workflow_budget_reservations b
@@ -55,13 +65,13 @@ eligible AS (
       )
 )
 """
-_RECORDED = (
-    "(EXISTS (SELECT 1 FROM audit_log a WHERE a.resource = g.artifact_id AND a.action = 'workflow.run.finish' "
-    "AND a.params ->> 'run_id' = g.id) OR (CAST(:audit_before AS TIMESTAMPTZ) IS NOT NULL "
-    "AND g.finished_at < CAST(:audit_before AS TIMESTAMPTZ)))"
-)
 _DELETE = (
-    f"{_ELIGIBLE}, victims AS (SELECT g.id FROM eligible g WHERE {_RECORDED} ORDER BY g.finished_at LIMIT :batch) "
+    f"{_ELIGIBLE}, recorded AS ("
+    "SELECT DISTINCT a.params ->> 'run_id' AS run_id FROM audit_log a "
+    "WHERE a.action = 'workflow.run.finish' AND a.resource IN (SELECT e.artifact_id FROM eligible e)), "
+    "victims AS (SELECT g.id FROM eligible g LEFT JOIN recorded d ON d.run_id = g.id "
+    "WHERE d.run_id IS NOT NULL OR (CAST(:audit_before AS TIMESTAMPTZ) IS NOT NULL "
+    "AND g.finished_at < CAST(:audit_before AS TIMESTAMPTZ)) ORDER BY g.finished_at LIMIT :batch) "
     "DELETE FROM workflow_runs WHERE id IN (SELECT id FROM victims)"
 )
 

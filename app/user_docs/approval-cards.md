@@ -24,6 +24,17 @@ the card, and arguments named like passwords, tokens or keys are not quoted.
 
 The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
+A command is shown on the card itself, without opening anything, when it deletes something, when
+it holds more than one command, or when the card's title is the agent's own description of it:
+read the command, not only the title, before you allow it.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer.
+
+A command or call longer than 2,000 characters does not fit on the card. The card then shows only
+its beginning, on the card itself, with a warning that says so. Such a command is never titled
+with the agent's own description of it: the card reads "Run a shell script in your workspace", or
+"Delete files?" when the part shown deletes something, and it does not offer to allow the command
+for the rest of the chat. Allowing it runs all of it, including the part you cannot see. When you
+cannot tell what the rest does, choose **Deny** and ask the agent to do the work in shorter
+steps.

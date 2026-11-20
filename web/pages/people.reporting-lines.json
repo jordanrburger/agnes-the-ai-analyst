@@ -1,0 +1,17 @@
+{
+  "path": "/people/reporting-lines",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "People",
+    "chrome": "app",
+    "admin": false,
+    "guard": "people",
+    "sheet": true
+  },
+  "gate": {
+    "skip": "Retired: the route only redirects to /people?view=chart, keeping ?from and ?focus. /people is gated directly."
+  }
+}

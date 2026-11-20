@@ -544,7 +544,7 @@ def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
             command = args.get("command")
             if isinstance(command, str) and "artifact" in command:
                 for use in _uses_from_cli(command, None):
-                    token = _ref_token(use.ref)
+                    token = _parsed_token(use.ref)
                     if token:
                         refs.add(token.lower())
             continue
@@ -552,7 +552,7 @@ def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
         if name is None or name not in _TOOL_ROLES:
             continue
         ref = _str_or_none(args.get("artifact_id"))
-        token = _ref_token(ref) if ref else None
+        token = _parsed_token(ref) if ref else None
         if token:
             refs.add(token.lower())
     return refs
@@ -589,7 +589,16 @@ def strip_prior_parts(newest_first: Iterable[Any]) -> list[Any]:
 Resolver = Callable[[str, Any], dict[str, Any] | None]
 
 
-def _ref_token(ref: str) -> str | None:
+def _parsed_token(ref: str) -> str | None:
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    try:
+        return parse_artifact_ref(ref)[1]
+    except ArtifactRefError:
+        return None
+
+
+def _ref_token(ref: str, user: Any) -> str | None:
     """The id or share id ``ref`` names, parsed with the same helper the
     tools use (``src.artifacts.refs.parse_artifact_ref``): a reader link
     (``https://<host>/p/<share_id>[/…]``) is its share id — which keeps the
@@ -599,10 +608,11 @@ def _ref_token(ref: str) -> str | None:
     calling the route, but the persisted ARGS keep the URL the model
     passed, so resolving the raw ref found nothing (review on #3017).
     ``None`` for anything that is not a ref at all."""
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from app.artifacts.access import ref_token
+    from src.artifacts.refs import ArtifactRefError
 
     try:
-        return parse_artifact_ref(ref)[1]
+        return ref_token(ref, user)
     except ArtifactRefError:
         return None
 
@@ -619,7 +629,7 @@ def resolve_artifact(ref: str, user: Any) -> dict[str, Any] | None:
     shows no artifact chip. ``url``/``review_url`` are ``None`` without a
     configured reader host (``reader_urls_for``'s own rule).
     """
-    token = _ref_token(ref) if ref else None
+    token = _ref_token(ref, user) if ref else None
     if not token:
         return None
     try:

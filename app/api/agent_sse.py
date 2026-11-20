@@ -129,6 +129,8 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         # resolution's `reason` is: a client tells a plan card from a
         # command card by this field's PRESENCE, and a `plan: null` on
         # every ordinary approval would make that check meaningless.
+        if frame.get("command_cut"):
+            request["command_cut"] = True
         if frame.get("plan"):
             request["plan"] = frame.get("plan")
         if frame.get("tool_use_id"):

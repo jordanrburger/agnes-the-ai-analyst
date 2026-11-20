@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
+from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
 _UPDATABLE = frozenset(
     {
@@ -50,6 +51,43 @@ _UPDATABLE = frozenset(
         "slug",
     }
 )
+
+
+def transfer_owner_on(
+    conn: sa.engine.Connection, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str
+) -> bool:
+    now = datetime.now(timezone.utc)
+    moved = conn.execute(
+        sa.text(
+            "UPDATE agents SET owner_user_id = :to_user, slug = :slug, updated_at = :now "
+            "WHERE id = :agent_id AND owner_user_id = :from_user AND deleted_at IS NULL RETURNING id"
+        ),
+        {"to_user": to_user_id, "slug": slug, "now": now, "agent_id": agent_id, "from_user": from_user_id},
+    ).first()
+    if moved is None:
+        return False
+    conn.execute(
+        sa.text(
+            "UPDATE agent_scope SET granted_by = :to_user "
+            "WHERE agent_id = :agent_id AND (granted_by = :from_user OR granted_by IS NULL)"
+        ),
+        {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE agent_runs SET owner_user_id = :to_user WHERE agent_id = :agent_id AND owner_user_id = :from_user"
+        ),
+        {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+    )
+    conn.execute(sa.text("DELETE FROM agent_webhooks WHERE agent_id = :agent_id"), {"agent_id": agent_id})
+    AgentHandoffsPgRepository.drop_permissions_of_agent_on(conn, agent_id)
+    conn.execute(
+        sa.text(
+            "UPDATE personal_access_tokens SET revoked_at = :now WHERE agent_id = :agent_id AND revoked_at IS NULL"
+        ),
+        {"now": now, "agent_id": agent_id},
+    )
+    return True
 
 
 class AgentsPgRepository:
@@ -304,52 +342,26 @@ class AgentsPgRepository:
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
-            moved = conn.execute(
-                sa.text(
-                    "UPDATE agents SET owner_user_id = :to_user, slug = :slug, updated_at = :now "
-                    "WHERE id = :agent_id AND owner_user_id = :from_user AND deleted_at IS NULL RETURNING id"
-                ),
-                {
-                    "to_user": to_user_id,
-                    "slug": slug,
-                    "now": datetime.now(timezone.utc),
-                    "agent_id": agent_id,
-                    "from_user": from_user_id,
-                },
-            ).first()
-            if moved is None:
-                return False
-            conn.execute(
-                sa.text(
-                    "UPDATE agent_scope SET granted_by = :to_user "
-                    "WHERE agent_id = :agent_id AND (granted_by = :from_user OR granted_by IS NULL)"
-                ),
-                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
-            )
-            conn.execute(
-                sa.text(
-                    "UPDATE agent_runs SET owner_user_id = :to_user "
-                    "WHERE agent_id = :agent_id AND owner_user_id = :from_user"
-                ),
-                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
-            )
-            conn.execute(sa.text("DELETE FROM agent_webhooks WHERE agent_id = :agent_id"), {"agent_id": agent_id})
-            conn.execute(
-                sa.text(
-                    "UPDATE personal_access_tokens SET revoked_at = :now "
-                    "WHERE agent_id = :agent_id AND revoked_at IS NULL"
-                ),
-                {"now": datetime.now(timezone.utc), "agent_id": agent_id},
-            )
-        return True
+            return transfer_owner_on(conn, agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
 
     def soft_delete(self, agent_id: str) -> None:
         assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id"),
+            deleted = conn.execute(
+                sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id RETURNING id"),
                 {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
+            ).first()
+            if deleted is None:
+                return
+            conn.execute(
+                sa.text(
+                    "UPDATE agents AS child SET parent_agent_id = gone.parent_agent_id, "
+                    "unit_path = CASE WHEN gone.parent_agent_id IS NULL THEN gone.unit_path END, updated_at = now() "
+                    "FROM agents AS gone WHERE gone.id = :id AND child.parent_agent_id = :id AND child.id <> :id"
+                ),
+                {"id": agent_id},
             )
+            conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :id"), {"id": agent_id})
 
     def clear_memory_auto_notice(self, agent_id: str) -> None:
         with self._engine.begin() as conn:
