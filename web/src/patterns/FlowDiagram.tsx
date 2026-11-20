@@ -394,7 +394,7 @@ function SlotNode({ data }: NodeProps<FlowSlot>) {
   const { spec, vertical, onInsert, menu } = data
   const button = (
     <IconButton
-      variant="secondary"
+      variant="invisible"
       size="icon-xs"
       label={spec.title}
       onClick={menu ? undefined : () => onInsert?.(spec.id)}

@@ -1,0 +1,296 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Definition, EditOp, EditPreview, EditPreviewRequest } from '../types'
+import { mergeable, opText, reasonText, stepTitles } from './ops'
+
+export const PREVIEW_DELAY_MS = 600
+
+export interface EditorStart {
+  head: number
+  from: number
+  definition?: Definition
+}
+
+export interface PreviewClient {
+  previewEdits: (id: string, body: EditPreviewRequest) => Promise<EditPreview>
+}
+
+export interface EditConflict {
+  op: EditOp
+  index: number
+  title: string
+  detail: string
+}
+
+export interface Replayed {
+  from: number
+  to: number
+}
+
+export interface WorkflowEditor {
+  base: number
+  from: number
+  ops: readonly EditOp[]
+  preview: EditPreview | null
+  answered: number
+  checking: boolean
+  failure: unknown
+  revision: number
+  dirty: boolean
+  canUndo: boolean
+  canRedo: boolean
+  conflicts: readonly EditConflict[]
+  replayed: Replayed | null
+  titles: ReadonlyMap<string, string>
+  apply: (op: EditOp) => void
+  undo: () => void
+  redo: () => void
+  drop: (conflict: EditConflict) => void
+  rebase: (head: number) => void
+  restart: (start: EditorStart) => void
+  flush: () => void
+  retry: () => void
+  dismissReplay: () => void
+}
+
+interface Core {
+  start: EditorStart
+  ops: EditOp[]
+  redo: EditOp[]
+  edits: number
+  now: boolean
+  merge: boolean
+  revision: number
+  replayed: Replayed | null
+}
+
+interface Answer {
+  edits: number
+  preview: EditPreview
+  ops: EditOp[]
+}
+
+function named(ops: EditOp[], preview: EditPreview): EditOp[] {
+  let changed = false
+  const out = ops.map((op, index) => {
+    if (op.op !== 'insert' || op.name) return op
+    const result = preview.ops.find((entry) => entry.index === index)
+    if (!result?.applied || !result.name) return op
+    changed = true
+    return { ...op, name: result.name }
+  })
+  return changed ? out : ops
+}
+
+export function useWorkflowEditor({
+  client,
+  id,
+  start,
+  scopeFor = [],
+}: {
+  client: PreviewClient
+  id: string
+  start: EditorStart
+  scopeFor?: readonly string[]
+}): WorkflowEditor {
+  const [core, setCore] = useState<Core>(() => ({
+    start,
+    ops: [],
+    redo: [],
+    edits: 0,
+    now: true,
+    merge: false,
+    revision: 0,
+    replayed: null,
+  }))
+  const [answer, setAnswer] = useState<Answer | null>(null)
+  const [failure, setFailure] = useState<{ edits: number; error: unknown } | null>(null)
+  const [answered, setAnswered] = useState(0)
+  const coreRef = useRef(core)
+  coreRef.current = core
+  const scopeKey = scopeFor.join('\n')
+  const scopeRef = useRef(scopeFor)
+  scopeRef.current = scopeFor
+  const titlesRef = useRef(new Map<string, string>())
+  const waiting = useRef(false)
+  const seenScope = useRef(scopeKey)
+
+  useEffect(() => {
+    if (seenScope.current === scopeKey) return
+    seenScope.current = scopeKey
+    setCore((c) => ({ ...c, edits: c.edits + 1, now: true }))
+  }, [scopeKey])
+
+  useEffect(() => {
+    let live = true
+    const send = () => {
+      waiting.current = false
+      const sent = coreRef.current
+      const body: EditPreviewRequest = {
+        base_version: sent.start.head,
+        ops: sent.ops,
+        scope_for: [...scopeRef.current],
+      }
+      if (sent.start.definition) body.definition = sent.start.definition
+      client.previewEdits(id, body).then(
+        (preview) => {
+          if (!live) return
+          for (const [name, title] of stepTitles(preview.definition))
+            titlesRef.current.set(name, title)
+          const ops = named(sent.ops, preview)
+          if (ops !== sent.ops)
+            setCore((c) => (c.edits === sent.edits && c.ops === sent.ops ? { ...c, ops } : c))
+          setFailure(null)
+          setAnswer({ edits: sent.edits, preview, ops })
+          setAnswered((count) => count + 1)
+        },
+        (error: unknown) => {
+          if (!live) return
+          setFailure({ edits: sent.edits, error })
+        },
+      )
+    }
+    if (coreRef.current.now) {
+      send()
+      return () => {
+        live = false
+      }
+    }
+    waiting.current = true
+    const timer = window.setTimeout(send, PREVIEW_DELAY_MS)
+    return () => {
+      live = false
+      waiting.current = false
+      window.clearTimeout(timer)
+    }
+  }, [client, id, core.edits])
+
+  const apply = useCallback((op: EditOp) => {
+    setCore((c) => {
+      const last = c.ops[c.ops.length - 1]
+      const ops = c.merge && mergeable(last, op) ? [...c.ops.slice(0, -1), op] : [...c.ops, op]
+      return { ...c, ops, redo: [], edits: c.edits + 1, now: false, merge: true }
+    })
+  }, [])
+  const undo = useCallback(() => {
+    setCore((c) => {
+      const last = c.ops[c.ops.length - 1]
+      if (!last) return c
+      return {
+        ...c,
+        ops: c.ops.slice(0, -1),
+        redo: [last, ...c.redo],
+        edits: c.edits + 1,
+        now: false,
+        merge: false,
+        revision: c.revision + 1,
+      }
+    })
+  }, [])
+  const redo = useCallback(() => {
+    setCore((c) => {
+      const [next, ...rest] = c.redo
+      if (!next) return c
+      return {
+        ...c,
+        ops: [...c.ops, next],
+        redo: rest,
+        edits: c.edits + 1,
+        now: false,
+        merge: false,
+        revision: c.revision + 1,
+      }
+    })
+  }, [])
+  const drop = useCallback((conflict: EditConflict) => {
+    setCore((c) => {
+      const at = c.ops.indexOf(conflict.op)
+      if (at < 0) return c
+      return {
+        ...c,
+        ops: c.ops.filter((_, index) => index !== at),
+        edits: c.edits + 1,
+        now: true,
+        merge: false,
+        revision: c.revision + 1,
+      }
+    })
+  }, [])
+  const rebase = useCallback((head: number) => {
+    setCore((c) => {
+      if (head <= c.start.head) return c
+      const kept = c.start.definition !== undefined
+      return {
+        ...c,
+        start: kept ? { ...c.start, head } : { head, from: head },
+        edits: c.edits + 1,
+        now: true,
+        merge: false,
+        revision: c.revision + 1,
+        replayed: c.ops.length > 0 ? { from: c.replayed?.from ?? c.start.head, to: head } : null,
+      }
+    })
+  }, [])
+  const restart = useCallback((next: EditorStart) => {
+    setCore((c) => ({
+      start: next,
+      ops: [],
+      redo: [],
+      edits: c.edits + 1,
+      now: true,
+      merge: false,
+      revision: c.revision + 1,
+      replayed: null,
+    }))
+  }, [])
+  const flush = useCallback(() => {
+    if (!waiting.current) return
+    setCore((c) => ({ ...c, edits: c.edits + 1, now: true }))
+  }, [])
+  const retry = useCallback(() => setCore((c) => ({ ...c, edits: c.edits + 1, now: true })), [])
+  const dismissReplay = useCallback(() => setCore((c) => ({ ...c, replayed: null })), [])
+
+  const conflicts = useMemo<EditConflict[]>(() => {
+    if (!answer) return []
+    const titles = titlesRef.current
+    return answer.preview.ops.flatMap((result) => {
+      const op = answer.ops[result.index]
+      if (result.applied || !op) return []
+      return [
+        {
+          op,
+          index: result.index,
+          title: `${opText(op, titles)} no longer applies`,
+          detail: reasonText(result.reason, titles),
+        },
+      ]
+    })
+  }, [answer])
+
+  const current = answer !== null && answer.edits === core.edits
+  const failed = failure !== null && failure.edits === core.edits
+  return {
+    base: core.start.head,
+    from: core.start.from,
+    ops: core.ops,
+    preview: answer?.preview ?? null,
+    answered,
+    checking: !current && !failed,
+    failure: failed ? failure.error : null,
+    revision: core.revision,
+    dirty: core.ops.length > 0,
+    canUndo: core.ops.length > 0,
+    canRedo: core.redo.length > 0,
+    conflicts,
+    replayed: core.replayed,
+    titles: titlesRef.current,
+    apply,
+    undo,
+    redo,
+    drop,
+    rebase,
+    restart,
+    flush,
+    retry,
+    dismissReplay,
+  }
+}
