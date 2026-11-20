@@ -66,7 +66,8 @@ const notices = (
   ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
 ]
 
-const shownCode = (view: ApprovalView) => (view.danger || view.cut) && Boolean(view.code)
+const shownCode = (view: ApprovalView) =>
+  (view.danger || view.codeOpen || view.cut) && Boolean(view.code)
 
 const hasDetails = (view: ApprovalView) =>
   Boolean(view.message) ||
