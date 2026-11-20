@@ -68,8 +68,8 @@ const CATALOGUE: EditorCatalogue = {
     for: { label: 'Repeat', fields: [TITLE], structure: [], yaml_only: [] },
   },
   insertable: [
-    { kind: 'agent', label: 'Agent' },
-    { kind: 'call', label: 'Action' },
+    { kind: 'agent', label: 'Agent', category: 'An agent', icon: 'agent', description: 'Works.' },
+    { kind: 'call', label: 'Action', category: 'A system', icon: 'action', description: 'Acts.' },
   ],
 }
 

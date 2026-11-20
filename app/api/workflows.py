@@ -15,7 +15,7 @@ from src.audit_helpers import log_safe
 from src.workflows import edits as workflow_edits
 from src.workflows import exposure
 from src.workflows import service as workflows
-from src.workflows.dsl import NAME_PATTERN, EditorControl
+from src.workflows.dsl import NAME_PATTERN, EditorControl, EditorIcon
 from src.workflows.validator import ValidationResult
 
 
@@ -329,12 +329,28 @@ class WorkflowEditorKind(WorkflowEditorPart):
 class WorkflowEditorInsertable(BaseModel):
     kind: str
     label: str
+    category: str = Field(description="The heading the kind is listed under in the add-a-step menu.")
+    icon: EditorIcon
+    description: str = Field(description="One line on what a step of this kind does.")
+
+
+class WorkflowEditorUnavailableAction(BaseModel):
+    name: str = Field(description="The action contract's name.")
+    label: str
+    service: str
+    service_icon: EditorIcon
+    description: str
+    reason: str = Field(description="Why the action cannot be added here, and what makes it available.")
 
 
 class WorkflowEditorCatalogue(BaseModel):
     workflow: WorkflowEditorPart
     kinds: dict[str, WorkflowEditorKind]
     insertable: list[WorkflowEditorInsertable]
+    unavailable_actions: list[WorkflowEditorUnavailableAction] = Field(
+        default_factory=list,
+        description="Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
+    )
 
 
 class DslOut(BaseModel):
@@ -406,7 +422,7 @@ def get_dsl(
 ) -> dict:
     """The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue."""
     _require_authoring(user, instance=instance)
-    return workflows.dsl_description()
+    return workflows.dsl_description(instance=instance)
 
 
 class WorkflowTemplateOut(BaseModel):

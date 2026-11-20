@@ -358,6 +358,27 @@ EditorControl = Literal[
 ]
 EDITOR_CONTROLS: tuple[str, ...] = get_args(EditorControl)
 
+EditorIcon = Literal[
+    "agent",
+    "person",
+    "action",
+    "decision",
+    "fork",
+    "repeat",
+    "rework",
+    "linear",
+    "slack",
+    "jira",
+    "artifact",
+    "data",
+    "connection",
+    "web",
+    "email",
+    "phone",
+    "app",
+]
+EDITOR_ICONS: tuple[str, ...] = get_args(EditorIcon)
+
 _STEP_LIST_OPERATIONS = ("insert", "move", "delete")
 _PICKED_CONTROLS = ("select", "binding", "approval")
 _TEXT_LIMITS = ("min_length", "max_length", "pattern")
@@ -464,9 +485,9 @@ def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
             _field(
                 schema,
                 "trigger",
-                "Starts",
-                "How a run starts: by hand, on a schedule (every N minutes or hours, a cron expression, or N minutes "
-                "after the previous run) or when another system calls its webhook.",
+                "How a run starts",
+                "By hand, on a schedule (every N minutes or hours, a cron expression, or N minutes after the previous "
+                "run) or when another system calls its webhook.",
                 "trigger",
                 options=[
                     {"value": "manual", "label": "By hand"},
@@ -544,10 +565,48 @@ def _kind(
     }
 
 
-_INSERTABLE_KINDS = ("agent", "human", "call", "switch", "fork", "for", "rework")
+_AGENT_DOES = "An agent does a task"
+_PERSON_DOES = "A person answers or approves"
+_SYSTEM_DOES = "Do something in a connected system"
+_FLOW = "Control the flow"
+
+_INSERTABLE: tuple[tuple[str, str, EditorIcon, str], ...] = (
+    (
+        "agent",
+        _AGENT_DOES,
+        "agent",
+        "An agent works on a task with what you let it read, and answers in the fields you set.",
+    ),
+    ("human", _PERSON_DOES, "person", "Asks one person a question or for a decision; the run waits for the answer."),
+    (
+        "call",
+        _SYSTEM_DOES,
+        "action",
+        "Reads or changes something in another system, such as posting to Slack or running a query.",
+    ),
+    ("switch", _FLOW, "decision", "Runs different steps depending on a condition."),
+    ("fork", _FLOW, "fork", "Runs two or more branches at the same time."),
+    ("for", _FLOW, "repeat", "Runs steps for each item of a list, or while a condition holds."),
+    ("rework", _FLOW, "rework", "Starts its steps again when an approval inside it is rejected."),
+)
 
 
-def editor_catalogue(contracts: Iterable[ActionContract] = ()) -> dict[str, Any]:
+def _unavailable(contract: ActionContract, reason: str) -> dict[str, Any]:
+    shown = contract.public()
+    return {
+        "name": contract.name,
+        "label": contract.title,
+        "service": shown["service"],
+        "service_icon": shown["service_icon"],
+        "description": shown["description"],
+        "reason": reason,
+    }
+
+
+def editor_catalogue(
+    contracts: Iterable[ActionContract] = (),
+    unavailable: Iterable[tuple[ActionContract, str]] = (),
+) -> dict[str, Any]:
     schema = workflow_json_schema()
     step = schema["$defs"]["step_body"]
     offered = [c for c in contracts if c.via == "call"]
@@ -578,8 +637,8 @@ def editor_catalogue(contracts: Iterable[ActionContract] = ()) -> dict[str, Any]
                 _field(
                     step,
                     "tools",
-                    "Tools",
-                    "What the agent may read while it works; anything that writes is an action step of its own.",
+                    "What the agent may use",
+                    "The agent only reads with these. To change something, add an action step after this one.",
                     "select",
                     options=tools,
                 ),
@@ -798,9 +857,13 @@ def editor_catalogue(contracts: Iterable[ActionContract] = ()) -> dict[str, Any]
             [],
         ),
     }
-    insertable = [{"kind": kind, "label": kinds[kind]["label"]} for kind in _INSERTABLE_KINDS]
+    insertable = [
+        {"kind": kind, "label": kinds[kind]["label"], "category": category, "icon": icon, "description": text}
+        for kind, category, icon, text in _INSERTABLE
+    ]
     return {
         "workflow": _workflow_part(schema),
         "kinds": kinds,
         "insertable": insertable,
+        "unavailable_actions": [_unavailable(contract, reason) for contract, reason in unavailable],
     }

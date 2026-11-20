@@ -19,13 +19,23 @@ const CATALOGUE: EditorCatalogue = {
   workflow: { fields: [], structure: [], yaml_only: [] },
   kinds: {},
   insertable: [
-    { kind: 'agent', label: 'Agent' },
-    { kind: 'human', label: 'Person step' },
-    { kind: 'call', label: 'Action' },
-    { kind: 'switch', label: 'Decision' },
-    { kind: 'fork', label: 'At the same time' },
-    { kind: 'for', label: 'Repeat' },
-    { kind: 'rework', label: 'Rework block' },
+    { kind: 'agent', label: 'Agent', category: 'An agent', icon: 'agent', description: 'A' },
+    { kind: 'human', label: 'Person step', category: 'A person', icon: 'person', description: 'P' },
+    { kind: 'call', label: 'Action', category: 'A system', icon: 'action', description: 'C' },
+    { kind: 'switch', label: 'Decision', category: 'Flow', icon: 'decision', description: 'D' },
+    { kind: 'fork', label: 'At the same time', category: 'Flow', icon: 'fork', description: 'F' },
+    { kind: 'for', label: 'Repeat', category: 'Flow', icon: 'repeat', description: 'R' },
+    { kind: 'rework', label: 'Rework block', category: 'Flow', icon: 'rework', description: 'W' },
+  ],
+  unavailable_actions: [
+    {
+      name: 'app.run_job',
+      label: 'Run a job of an app',
+      service: 'Apps',
+      service_icon: 'app',
+      description: 'Starts one job.',
+      reason: 'Only an instance workflow runs a job of an app.',
+    },
   ],
 }
 
@@ -48,15 +58,33 @@ function contract(
 }
 
 const CONTRACTS: ContractView[] = [
-  contract('slack.post_message', 'slack', 'write', { title: 'Slack: post a message' }),
-  contract('linear.read_issues', 'linear', 'read', { title: 'Linear: read issues' }),
-  contract('agnes.query', 'agnes', 'read', { title: 'Agnes data: run a fixed query' }),
+  contract('slack.post_message', 'slack', 'write', {
+    title: 'Post a Slack message',
+    service: 'Slack',
+    description: 'Posts a message.',
+  }),
+  contract('linear.read_issues', 'linear', 'read', {
+    title: 'Read Linear issues',
+    service: 'Linear',
+    description: 'Lists issues.',
+  }),
+  contract('agnes.query', 'agnes', 'read', {
+    title: 'Run a fixed query',
+    service: 'Agnes data',
+    description: 'Runs one query.',
+  }),
   contract('email.send', 'agnes', 'write', {
-    title: 'Email: send in a person’s name',
+    title: 'Send an email in a person’s name',
+    service: 'Email',
+    description: 'Sends an email.',
     requires_person_approval: true,
   }),
-  contract('agent.start', 'agnes', 'write', { title: 'Agent: start a run', via: 'agent_step' }),
-  contract('app.run_job', 'agnes', 'write', { title: 'Service app: run its job' }),
+  contract('agent.start', 'agnes', 'write', { title: 'Start an agent run', via: 'agent_step' }),
+  contract('app.run_job', 'agnes', 'write', {
+    title: 'Run a job of an app',
+    service: 'Apps',
+    description: 'Starts one job.',
+  }),
 ]
 
 const DEFINITION = {
@@ -86,7 +114,7 @@ const DEFINITION = {
 const labels = (menu: readonly OverflowMenuItem[]) => menu.map((item) => item.label)
 
 describe('the kind menu behind a +', () => {
-  it('offers every kind, with the actions grouped by provider and writes marked', () => {
+  it('offers every kind under its category, with the actions grouped by service', () => {
     const onPick = vi.fn()
     const menu = kindMenu({
       catalogue: CATALOGUE,
@@ -105,15 +133,40 @@ describe('the kind menu behind a +', () => {
       'Repeat',
       'Rework block',
     ])
+    expect(menu.map((item) => item.heading)).toEqual([
+      'An agent',
+      'A person',
+      'A system',
+      'Flow',
+      undefined,
+      undefined,
+      undefined,
+    ])
+    expect(menu[0]).toMatchObject({ description: 'A' })
+    expect(menu.every((item) => item.icon)).toBe(true)
     const actions = menu[2]!.items ?? []
     expect(labels(actions)).toEqual([
-      'Agnes data: run a fixed query',
-      'Email: send in a person’s name (needs a person’s approval)',
-      'Linear: read issues',
-      'Slack: post a message (needs an approval)',
+      'Run a fixed query',
+      'Run a job of an app',
+      'Send an email in a person’s name',
+      'Read Linear issues',
+      'Post a Slack message',
     ])
-    expect(actions.map((item) => item.separator === true)).toEqual([false, false, true, true])
-    actions[3]!.onSelect?.()
+    expect(actions.map((item) => item.heading)).toEqual([
+      'Agnes data',
+      'Apps',
+      'Email',
+      'Linear',
+      'Slack',
+    ])
+    expect(actions[1]).toMatchObject({
+      disabled: true,
+      disabledReason: 'Only an instance workflow runs a job of an app.',
+    })
+    expect(actions[2]!.description).toBe('Sends an email. A person approves it before it runs.')
+    expect(actions[3]!.description).toBe('Lists issues.')
+    expect(actions[4]!.description).toBe('Posts a message. Needs an approval before it runs.')
+    actions[4]!.onSelect?.()
     expect(onPick).toHaveBeenLastCalledWith('call', CONTRACTS[0])
     menu[3]!.onSelect?.()
     expect(onPick).toHaveBeenLastCalledWith('switch')
@@ -121,11 +174,16 @@ describe('the kind menu behind a +', () => {
 
   it('offers an instance workflow only its job, and only in its own list', () => {
     const onPick = vi.fn()
-    const base = { catalogue: CATALOGUE, loading: false, contracts: CONTRACTS, onPick }
+    const ready = { ...CATALOGUE, unavailable_actions: [] }
+    const base = { catalogue: ready, loading: false, contracts: CONTRACTS, onPick }
     const menu = kindMenu({ ...base, instance: true, root: true })
-    expect(labels(menu)).toEqual(['Service app: run its job'])
+    expect(labels(menu)).toEqual(['Run a job of an app'])
+    expect(menu[0]).toMatchObject({ heading: 'Apps', description: 'Starts one job.' })
     menu[0]!.onSelect?.()
     expect(onPick).toHaveBeenCalledWith('call', CONTRACTS[5])
+    expect(kindMenu({ ...base, catalogue: CATALOGUE, instance: true, root: true })).toEqual([
+      expect.objectContaining({ label: 'Run a job of an app', disabled: true }),
+    ])
     expect(kindMenu({ ...base, instance: true, root: false })).toEqual([
       expect.objectContaining({
         disabled: true,

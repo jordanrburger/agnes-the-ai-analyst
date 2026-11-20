@@ -7,6 +7,7 @@ from src.workflows import service
 from src.workflows.dsl import (
     _STEP_BODY_KEYS,
     EDITOR_CONTROLS,
+    EDITOR_ICONS,
     editor_catalogue,
     workflow_json_schema,
 )
@@ -93,6 +94,35 @@ def test_contract_labels_stay_out_of_the_fingerprint():
             )
             kept = [{k: v for k, v in e.items() if k in d} for e, d in zip(shown, definition[part], strict=True)]
             assert kept == definition[part]
+
+
+def test_every_insertable_kind_says_what_it_is():
+    for entry in CATALOGUE["insertable"]:
+        assert entry["category"] and entry["description"], entry["kind"]
+        assert entry["icon"] in EDITOR_ICONS, entry["kind"]
+
+
+def test_every_contract_names_its_service_outside_the_fingerprint():
+    for contract in contract_registry.REGISTRY.values():
+        public = contract.public()
+        assert public["service"] and public["description"], contract.name
+        assert public["service_icon"] in EDITOR_ICONS, contract.name
+        assert not {"service", "service_icon", "description"} & set(contract.definition())
+
+
+def test_an_app_job_that_cannot_be_added_says_why(monkeypatch):
+    def held(**kwargs):
+        editor = service.dsl_description(**kwargs)["editor"]
+        return {entry["name"]: entry["reason"] for entry in editor["unavailable_actions"]}
+
+    monkeypatch.setattr(contract_registry, "switch_on", lambda contract: False)
+    assert "turn" in held()[contract_registry.APP_JOB_CONTRACT]
+    monkeypatch.setattr(contract_registry, "switch_on", lambda contract: True)
+    assert "instance workflow" in held()[contract_registry.APP_JOB_CONTRACT]
+    monkeypatch.setattr(service, "_service_app_ready", lambda: False)
+    assert "service account" in held(instance=True)[contract_registry.APP_JOB_CONTRACT]
+    monkeypatch.setattr(service, "_service_app_ready", lambda: True)
+    assert contract_registry.APP_JOB_CONTRACT not in held(instance=True)
 
 
 def test_dsl_route_model_keeps_the_whole_catalogue():

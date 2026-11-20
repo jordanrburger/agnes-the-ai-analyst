@@ -1,10 +1,13 @@
 import { DropdownMenu } from '@keboola/design'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
-import { Fragment, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react'
 
 export interface OverflowMenuItem {
   label: string
+  description?: string
+  icon?: ReactNode
+  heading?: string
   href?: string
   onSelect?: () => void
   danger?: boolean
@@ -27,6 +30,76 @@ export interface OverflowMenuProps {
   onOpenChange?: (open: boolean) => void
 }
 
+function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
+  const width = items.some((item) => item.description) ? 'pattern-menu--described' : undefined
+  return [base, width].filter(Boolean).join(' ') || undefined
+}
+
+function ItemText({ item }: { item: OverflowMenuItem }) {
+  const reason = item.disabled ? item.disabledReason : undefined
+  const line = reason ?? item.description
+  if (!line) return <>{item.label}</>
+  return (
+    <span className="pattern-menu__labelled">
+      {item.label}
+      <span className={reason ? 'pattern-menu__reason' : 'pattern-menu__description'}>{line}</span>
+    </span>
+  )
+}
+
+interface Run {
+  heading?: string
+  from: number
+  items: OverflowMenuItem[]
+}
+
+function runsOf(items: readonly OverflowMenuItem[]): Run[] {
+  const runs: Run[] = []
+  items.forEach((item, index) => {
+    const last = runs[runs.length - 1]
+    if (!last || item.heading !== undefined)
+      runs.push({ heading: item.heading, from: index, items: [item] })
+    else last.items.push(item)
+  })
+  return runs
+}
+
+function Entries({
+  items,
+  onKeepFocus,
+  onDone,
+}: {
+  items: readonly OverflowMenuItem[]
+  onKeepFocus: () => void
+  onDone: () => void
+}) {
+  const id = useId()
+  return runsOf(items).map((run, r) => {
+    const rows = run.items.map((item, k) => {
+      const index = run.from + k
+      return (
+        <Fragment key={index}>
+          {item.separator && index > 0 && (k > 0 || run.heading === undefined) && (
+            <DropdownMenu.Separator />
+          )}
+          <Item item={item} onKeepFocus={onKeepFocus} onDone={onDone} />
+        </Fragment>
+      )
+    })
+    if (run.heading === undefined) return <Fragment key={`run-${r}`}>{rows}</Fragment>
+    const labelId = `${id}-${r}`
+    return (
+      <Fragment key={`run-${r}`}>
+        {run.items[0]?.separator && run.from > 0 && <DropdownMenu.Separator />}
+        <DropdownMenu.Group aria-labelledby={labelId}>
+          <DropdownMenu.Label id={labelId}>{run.heading}</DropdownMenu.Label>
+          {rows}
+        </DropdownMenu.Group>
+      </Fragment>
+    )
+  })
+}
+
 function Item({
   item,
   onKeepFocus,
@@ -40,14 +113,11 @@ function Item({
   if (item.items && item.items.length > 0) {
     return (
       <DropdownMenu.Sub>
-        <DropdownMenu.SubTrigger disabled={item.disabled}>{item.label}</DropdownMenu.SubTrigger>
-        <DropdownMenu.SubContent>
-          {item.items.map((child, i) => (
-            <Fragment key={i}>
-              {child.separator && i > 0 && <DropdownMenu.Separator />}
-              <Item item={child} onKeepFocus={onKeepFocus} onDone={onDone} />
-            </Fragment>
-          ))}
+        <DropdownMenu.SubTrigger disabled={item.disabled} icon={item.icon}>
+          <ItemText item={item} />
+        </DropdownMenu.SubTrigger>
+        <DropdownMenu.SubContent className={described(item.items, 'pattern-menu__sub')}>
+          <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
         </DropdownMenu.SubContent>
       </DropdownMenu.Sub>
     )
@@ -70,6 +140,7 @@ function Item({
       className={className}
       disabled={item.disabled}
       title={item.disabled ? item.disabledReason : undefined}
+      icon={item.icon}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
@@ -77,14 +148,7 @@ function Item({
       }}
       asModalTrigger
     >
-      {item.disabled && item.disabledReason ? (
-        <span className="pattern-menu__labelled">
-          {item.label}
-          <span className="pattern-menu__reason">{item.disabledReason}</span>
-        </span>
-      ) : (
-        item.label
-      )}
+      <ItemText item={item} />
     </DropdownMenu.Item>
   )
 }
@@ -120,24 +184,20 @@ export function OverflowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
         align={align}
+        className={described(safe)}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
           if (keepFocus.current || openDialogShown()) event.preventDefault()
           keepFocus.current = false
         }}
       >
-        {safe.map((item, i) => (
-          <Fragment key={i}>
-            {item.separator && i > 0 && <DropdownMenu.Separator />}
-            <Item
-              item={item}
-              onKeepFocus={() => {
-                keepFocus.current = true
-              }}
-              onDone={() => setOpen(false)}
-            />
-          </Fragment>
-        ))}
+        <Entries
+          items={safe}
+          onKeepFocus={() => {
+            keepFocus.current = true
+          }}
+          onDone={() => setOpen(false)}
+        />
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
           <Item

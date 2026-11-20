@@ -1,9 +1,36 @@
-import type { ReactNode } from 'react'
+import {
+  AppWindowIcon,
+  DatabaseIcon,
+  FileTextIcon,
+  GlobeIcon,
+  LayersIcon,
+  ListTodoIcon,
+  MailIcon,
+  MessageSquareIcon,
+  PhoneIcon,
+  PlugIcon,
+  RepeatIcon,
+  RotateCcwIcon,
+  SparklesIcon,
+  SplitIcon,
+  TicketIcon,
+  UserIcon,
+  ZapIcon,
+} from '@keboola/design/icons'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { OverflowMenuItem } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import type { Slot } from '../diagram'
 import { isObj, items, list, type Obj } from '../present'
-import type { ContractView, Definition, EditOp, EditSlot, EditorCatalogue } from '../types'
+import type {
+  ContractView,
+  Definition,
+  EditOp,
+  EditSlot,
+  EditorCatalogue,
+  EditorIcon,
+  EditorUnavailableAction,
+} from '../types'
 import type { Control } from './fields'
 import { stepsOf, titleOf, type Titles } from './ops'
 
@@ -27,32 +54,91 @@ export interface KindMenuOptions {
   onPick: (kind: InsertKind, contract?: ContractView) => void
 }
 
+const MENU_ICONS: Record<EditorIcon, ComponentType<{ 'aria-hidden'?: boolean }>> = {
+  agent: SparklesIcon,
+  person: UserIcon,
+  action: ZapIcon,
+  decision: SplitIcon,
+  fork: LayersIcon,
+  repeat: RepeatIcon,
+  rework: RotateCcwIcon,
+  linear: ListTodoIcon,
+  slack: MessageSquareIcon,
+  jira: TicketIcon,
+  artifact: FileTextIcon,
+  data: DatabaseIcon,
+  connection: PlugIcon,
+  web: GlobeIcon,
+  email: MailIcon,
+  phone: PhoneIcon,
+  app: AppWindowIcon,
+}
+
+const OTHER_SERVICE = 'Other actions'
+
+export function menuIcon(name: EditorIcon | undefined): ReactNode {
+  const icon = name ? MENU_ICONS[name] : undefined
+  return icon ? createElement(icon, { 'aria-hidden': true }) : undefined
+}
+
 function unavailable(reason: string): OverflowMenuItem[] {
   return [{ label: 'Add a step', disabled: true, disabledReason: reason }]
 }
 
-function approvalMark(contract: ContractView): string {
-  if (contract.effect !== 'write') return ''
-  return contract.requires_person_approval === true
-    ? ' (needs a person’s approval)'
-    : ' (needs an approval)'
+export function actionLine(contract: ContractView, instance: boolean): string {
+  const about = contract.description ?? ''
+  if (instance) return about
+  const approval =
+    contract.requires_person_approval === true
+      ? 'A person approves it before it runs.'
+      : contract.effect === 'write'
+        ? 'Needs an approval before it runs.'
+        : ''
+  return [about, approval].filter(Boolean).join(' ')
+}
+
+interface ActionEntry {
+  label: string
+  service: string
+  icon: EditorIcon | undefined
+  item: Pick<OverflowMenuItem, 'description' | 'onSelect' | 'disabled' | 'disabledReason'>
 }
 
 function actionItems(
   contracts: readonly ContractView[],
+  held: readonly EditorUnavailableAction[],
+  instance: boolean,
   onPick: KindMenuOptions['onPick'],
 ): OverflowMenuItem[] {
-  const groups = new Map<string, ContractView[]>()
-  for (const contract of contracts) {
-    const provider = contract.provider ?? ''
-    groups.set(provider, [...(groups.get(provider) ?? []), contract])
-  }
-  return [...groups.keys()].sort().flatMap((provider, group) =>
-    (groups.get(provider) ?? []).map((contract, index) => ({
-      label: `${contract.title}${approvalMark(contract)}`,
-      ...(group > 0 && index === 0 ? { separator: true } : {}),
-      onSelect: () => onPick('call', contract),
+  const entries: ActionEntry[] = [
+    ...contracts.map((contract) => ({
+      label: contract.title,
+      service: contract.service || OTHER_SERVICE,
+      icon: contract.service_icon,
+      item: {
+        description: actionLine(contract, instance) || undefined,
+        onSelect: () => onPick('call', contract),
+      },
     })),
+    ...held.map((action) => ({
+      label: action.label,
+      service: action.service,
+      icon: action.service_icon,
+      item: { disabled: true, disabledReason: action.reason },
+    })),
+  ]
+  const services = [...new Set(entries.map((entry) => entry.service))].sort((a, b) =>
+    a.localeCompare(b),
+  )
+  return services.flatMap((service, group) =>
+    entries
+      .filter((entry) => entry.service === service)
+      .map((entry, index): OverflowMenuItem => ({
+        label: entry.label,
+        icon: menuIcon(entry.icon),
+        ...entry.item,
+        ...(index === 0 ? { heading: service, separator: group > 0 } : {}),
+      })),
   )
 }
 
@@ -64,30 +150,38 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
         ? 'Loading the kinds of step…'
         : 'The kinds of step could not be loaded. Reload the page to try again.',
     )
-  const actions = contracts.filter(
-    (contract) => contract.via === 'call' && INSTANCE_ACTIONS.has(contract.name) === instance,
+  const held = (catalogue.unavailable_actions ?? []).filter(
+    (action) => !instance || INSTANCE_ACTIONS.has(action.name),
   )
+  const heldNames = new Set(held.map((action) => action.name))
+  const offered = contracts.filter(
+    (contract) =>
+      contract.via === 'call' &&
+      INSTANCE_ACTIONS.has(contract.name) === instance &&
+      !heldNames.has(contract.name),
+  )
+  const actions = actionItems(offered, held, instance, onPick)
   if (instance) {
     if (!root) return unavailable('An instance workflow keeps all its steps in one list.')
     if (actions.length === 0)
       return unavailable(
         'An instance workflow only starts its granted job, and this Agnes offers no job to start.',
       )
-    return actions.map((contract) => ({
-      label: contract.title,
-      onSelect: () => onPick('call', contract),
-    }))
+    return actions
   }
-  return catalogue.insertable.map((entry): OverflowMenuItem => {
+  return catalogue.insertable.map((entry, index): OverflowMenuItem => {
     const kind = entry.kind as InsertKind
-    if (kind !== 'call') return { label: entry.label, onSelect: () => onPick(kind) }
+    const first = catalogue.insertable[index - 1]?.category !== entry.category
+    const base: OverflowMenuItem = {
+      label: entry.label,
+      icon: menuIcon(entry.icon),
+      description: entry.description,
+      ...(first ? { heading: entry.category, separator: index > 0 } : {}),
+    }
+    if (kind !== 'call') return { ...base, onSelect: () => onPick(kind) }
     if (actions.length === 0)
-      return {
-        label: entry.label,
-        disabled: true,
-        disabledReason: 'This Agnes offers no actions yet.',
-      }
-    return { label: entry.label, items: actionItems(actions, onPick) }
+      return { ...base, disabled: true, disabledReason: 'This Agnes offers no actions yet.' }
+    return { ...base, items: actions }
   })
 }
 

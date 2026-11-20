@@ -1,3 +1,4 @@
+import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { fn } from 'storybook/test'
@@ -103,5 +104,51 @@ export const GenericTooltip: Story = {
     label: 'More for Sales Watch',
     tooltip: 'More actions',
     items: [{ label: 'Rename', onSelect: () => {} }],
+  },
+}
+
+export const GroupedWithDescriptions: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A menu of things to add: `heading` starts a labelled group, `icon` leads the item and `description` is one muted line under its label. A disabled item shows its `disabledReason` in that line instead. A menu with descriptions has a fixed width, so the lines wrap.',
+      },
+    },
+  },
+  args: {
+    label: 'Add a step after Draft summary',
+    items: [
+      {
+        label: 'Agent step',
+        heading: 'An agent does a task',
+        icon: <SparklesIcon aria-hidden />,
+        description: 'An agent works on a task with what you let it read.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Person step',
+        heading: 'A person answers or approves',
+        separator: true,
+        icon: <UserIcon aria-hidden />,
+        description: 'Asks one person a question; the run waits for the answer.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Decision',
+        heading: 'Control the flow',
+        separator: true,
+        icon: <SplitIcon aria-hidden />,
+        description: 'Runs different steps depending on a condition.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Repeat',
+        icon: <RepeatIcon aria-hidden />,
+        description: 'Runs steps for each item of a list.',
+        disabled: true,
+        disabledReason: 'A loop cannot sit inside two other loops.',
+      },
+    ],
   },
 }

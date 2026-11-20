@@ -54,4 +54,30 @@ describe('OverflowMenu', () => {
     await userEvent.click(items[1]!)
     expect(onArchive).not.toHaveBeenCalled()
   })
+
+  it('groups items under headings and shows a line under each, or the reason it is off', async () => {
+    render(
+      <OverflowMenu
+        label="More actions for Sales orders"
+        items={[
+          { label: 'Agent step', description: 'An agent works on a task.', heading: 'Agents' },
+          { label: 'Decision', description: 'Runs steps by a condition.', heading: 'Flow' },
+          {
+            label: 'Repeat',
+            description: 'Runs steps again.',
+            disabled: true,
+            disabledReason: 'Off here.',
+          },
+        ]}
+      />,
+    )
+    await open()
+    const flow = await screen.findByRole('group', { name: 'Flow' })
+    expect(screen.getByRole('group', { name: 'Agents' })).toHaveTextContent(
+      'Agent stepAn agent works on a task.',
+    )
+    expect(flow).toHaveTextContent('DecisionRuns steps by a condition.')
+    expect(flow).toHaveTextContent('RepeatOff here.')
+    expect(flow).not.toHaveTextContent('Runs steps again.')
+  })
 })
