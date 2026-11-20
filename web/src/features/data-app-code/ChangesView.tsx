@@ -28,7 +28,7 @@ export function ChangesView({
   isDraft: boolean
   onOpenFile: (path: string) => void
 }) {
-  const { changes } = session
+  const changes = session.reviewRange ? session.rangeChanges : session.changes
   if (changes.isPending)
     return <StateView state="loading" size="inline" message="Loading the changes" />
   if (changes.isError)
@@ -41,7 +41,11 @@ export function ChangesView({
       />
     )
   const { files, commits } = changes.data
-  const since = isDraft ? 'since the draft started' : 'since the last deploy'
+  const since = session.reviewRange
+    ? "in Agnes's last turn"
+    : isDraft
+      ? 'since the draft started'
+      : 'since the last deploy'
   if (files.length === 0)
     return <StateView state="empty" size="inline" message={`No files changed ${since}.`} />
   const items: ActivityRowItem[] = files.map((change) => ({
@@ -57,9 +61,16 @@ export function ChangesView({
   }))
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
-      <h3 className="tw:m-0 tw:text-sm tw:font-medium">
-        {pluralize(files.length, 'file')} changed {since}
-      </h3>
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+        <h3 className="tw:m-0 tw:text-sm tw:font-medium">
+          {pluralize(files.length, 'file')} changed {since}
+        </h3>
+        {session.reviewRange ? (
+          <Button variant="secondary" size="small" onClick={() => session.setReviewRange(null)}>
+            Show all changes
+          </Button>
+        ) : null}
+      </div>
       <ActivityList label="Changed files" items={items} />
       {commits.length ? (
         <ActivityList

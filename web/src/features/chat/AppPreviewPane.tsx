@@ -7,6 +7,8 @@ import { ConfirmAction, Note, StateView, StatusMark, Timestamp, pluralize } from
 import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
+import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
+import { useTurnChanges } from '../data-app-code/useTurnChanges'
 import { useCodeSession } from '../data-app-code/useCodeSession'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
@@ -92,6 +94,7 @@ function CodePane({
 }) {
   const detailApi = useMemo(() => dataAppDetailApi(api), [api])
   const session = useCodeSession({ api, app, slug: app.slug, locked: turnInFlight })
+  const turn = useTurnChanges({ api, slug: session.slug, turnInFlight })
   const [tab, setTab] = useState<'preview' | 'code' | 'changes'>('preview')
   const [restarting, setRestarting] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
@@ -104,6 +107,11 @@ function CodePane({
   })
   const deployedAt = (liveSlug === app.slug ? app : live.data)?.last_deploy_at ?? null
   const changed = session.changes.data?.files.length ?? 0
+
+  const { setReviewRange } = session
+  useEffect(() => {
+    if (!turn.last) setReviewRange(null)
+  }, [turn.last, setReviewRange])
 
   const latest = useRef(session)
   useEffect(() => {
@@ -234,6 +242,15 @@ function CodePane({
                 Agnes is working on the app. You can edit again when she finishes.
               </Note>
             ) : null}
+            <TurnChangesNote
+              turn={turn}
+              canUndo={Boolean(app.can_edit) && !turnInFlight}
+              onReview={() => {
+                if (!turn.last) return
+                session.setReviewRange({ base: turn.last.start, head: turn.last.end })
+                setTab('changes')
+              }}
+            />
             <CodeWorkspace
               session={session}
               view={tab}

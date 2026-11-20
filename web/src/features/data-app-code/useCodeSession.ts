@@ -22,6 +22,11 @@ export interface CodeConflict {
   paths: string[]
 }
 
+export interface ReviewRange {
+  base: string
+  head: string
+}
+
 export interface CodeSession {
   slug: string
   liveSlug: string
@@ -34,6 +39,9 @@ export interface CodeSession {
   file: UseQueryResult<CodeFile>
   baseFile: UseQueryResult<CodeFile>
   changes: UseQueryResult<CodeChanges>
+  reviewRange: ReviewRange | null
+  setReviewRange: (range: ReviewRange | null) => void
+  rangeChanges: UseQueryResult<CodeChanges>
   buffers: Record<string, string>
   dirty: boolean
   edit: (path: string, text: string) => void
@@ -91,6 +99,7 @@ export function useCodeSession({
   const [notice, setNotice] = useState<string | null>(null)
   const [editorVersion, setEditorVersion] = useState(0)
   const [createdDraft, setCreatedDraft] = useState<string | null>(null)
+  const [reviewRange, setReviewRange] = useState<ReviewRange | null>(null)
   const [saved, setSaved] = useState<CodeSession['saved']>(null)
   const onDraft = Boolean(app.is_draft) || activeSlug !== slug
   const liveSlug = app.parent_slug ?? slug
@@ -123,6 +132,12 @@ export function useCodeSession({
   const changes = useQuery({
     queryKey: CODE_CHANGES_KEY(activeSlug, undefined, undefined),
     queryFn: () => client.changes(activeSlug, {}),
+  })
+
+  const rangeChanges = useQuery({
+    queryKey: CODE_CHANGES_KEY(activeSlug, reviewRange?.base, reviewRange?.head),
+    queryFn: () => client.changes(activeSlug, reviewRange ?? {}),
+    enabled: reviewRange !== null,
   })
 
   const settle = useCallback(
@@ -318,6 +333,9 @@ export function useCodeSession({
     file,
     baseFile,
     changes,
+    reviewRange,
+    setReviewRange,
+    rangeChanges,
     buffers,
     dirty,
     edit,
