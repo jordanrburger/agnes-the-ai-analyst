@@ -39,3 +39,14 @@ that `chat_messages`, `usage_turns` and the exported spans share. Content
 export (spans and the engine's relay) is governed by
 `observability.content_export` in `instance.yaml`, never by an environment
 variable — see `docs/observability.md` → *Content policy*.
+
+## Every Vertex call carries a workload from the vocabulary
+A call to Vertex AI (Claude through the chat broker or a server-side client, Gemini through the
+Vertex SDK) runs inside a bound `LlmCallContext` with a `workload`, because that is where its
+`agnes_workload` billing label comes from (`src/llm_vertex_labels.py`); without one the call's
+spend cannot be attributed in a Vertex project shared by several instances. The `workload` is a
+name from `WORKLOADS` in `src/observability/llm_context.py`. A new kind of work adds its name
+there and to the list in [`docs/observability.md`](../../docs/observability.md) → *LLM call
+ledger* in the same PR; a call site never passes a name that is not in the vocabulary. No check
+enforces this yet, so review holds it: a new `workload="..."` literal or a new Vertex client call
+without a bound context is a blocking finding.

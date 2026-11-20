@@ -826,7 +826,8 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`, `home`, `voice_summary`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `chat_channels`, `agent_review`,
+`issue_triage`, `home`, `voice_summary`, `voice_call`; the vocabulary is `WORKLOADS` in that file),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -1071,6 +1072,13 @@ split per instance:
 | `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
 | `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
 | anything in `ai.vertex.request_labels` | the static value set there; `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` cannot be set there |
+
+**Every call to Vertex AI has a workload.** A call to Vertex, Claude or Gemini, brokered or
+server-side, runs inside a bound `LlmCallContext` whose `workload` is a name from `WORKLOADS` in
+`src/observability/llm_context.py`. A call with no context goes out without `agnes_workload`, and
+in a Vertex project that several instances share that is spend nobody can attribute to a part of
+the application. A new kind of work adds its name to `WORKLOADS` and to the list under *LLM call
+ledger* in the same change; a call site never invents a name of its own.
 
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
