@@ -6374,7 +6374,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -8422,6 +8422,9 @@ agnes artifact sheet rebase <id>                           # after publish refus
 agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers: drop unpublished edits
 
 agnes admin artifacts usage [--json]
+agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--json]
+agnes admin artifacts public-link-off <id> --reason "…"
+agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
 agnes admin artifacts owned-by <user> [--json]
