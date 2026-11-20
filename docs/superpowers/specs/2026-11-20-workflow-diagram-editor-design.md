@@ -469,6 +469,10 @@ needs B, C and D; F, G and H need E and can run side by side.
 | **W101 G** references and bindings | "Insert a value" in text fields from the preview's scope; the bindings section (add, change, remove, used by); output and answer fields as rows | E | A task that uses an earlier step's output is written without typing a `$` reference; a binding is added and used in one save |
 | **W101 H** YAML and the designer chat | Show as YAML with the comparison; Edit as YAML and Edit in the diagram; the editor in designer mode's diagram pane with replay on the chat's saves; Ask the designer | E | A change made in the diagram, then in the chat, then in YAML ends in versions that each show the other changes, and no unsaved change is lost |
 
+Linear issues, all in the "Agentic workflows" project and related to TEAG-2297:
+A TEAG-2328, B TEAG-2330, C TEAG-2331, D TEAG-2329, E TEAG-2332, F TEAG-2333,
+G TEAG-2334, H TEAG-2335.
+
 Every slice ships under `agent_workflows` without a switch of its own, runs the
 tests of the files it touches, and is checked by running it (the web slices on a
 local instance through `verify-agnes-app`).
