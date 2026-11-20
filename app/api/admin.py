@@ -7564,7 +7564,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sizes": {
                     "kind": "array",
                     "item_kind": "int",
-                    "default": [480, 240],
+                    "default": [720, 480, 240],
                     "hint": (
                         "Widths in pixels of the small WebP copies of each artifact's cover that cards load, at "
                         "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "

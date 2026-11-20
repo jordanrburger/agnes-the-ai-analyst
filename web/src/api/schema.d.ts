@@ -101704,7 +101704,7 @@ export interface operations {
                 roots_offset?: number;
                 highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
                 unit?: string;
-                access_group?: string;
+                access_group?: string[];
                 reveal?: boolean;
                 reveal_offset?: number;
             };

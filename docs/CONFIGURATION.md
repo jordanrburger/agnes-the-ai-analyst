@@ -773,7 +773,7 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
 | `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
-| `render.previews.sizes` | `[480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
+| `render.previews.sizes` | `[720, 480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
 
 The preview service ([`architecture.md` → Preview service](architecture.md#preview-service))
 photographs artifact versions without a picture of their own. It uses the

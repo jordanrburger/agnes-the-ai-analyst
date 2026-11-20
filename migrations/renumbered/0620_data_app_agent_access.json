@@ -2,7 +2,8 @@
   "apply": [
     "0620_remove_maintainer_ops",
     "0621_semantic_translator_version",
-    "0622_sp_label_observations"
+    "0622_sp_label_observations",
+    "0623_artifact_previews_4x3"
   ],
-  "stamp": "0623_data_app_agent_access"
+  "stamp": "0624_data_app_agent_access"
 }
