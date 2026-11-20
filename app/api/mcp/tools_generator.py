@@ -54,7 +54,7 @@ from src.artifacts.action_dispatch import (
     forward_guarded,
     prepare_guard,
 )
-from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_tool_shape import OPEN_ARGUMENTS_SCHEMA, passthrough_schema_problem
 from src.mcp_images import (
     begin_call_image_audit,
     effective_is_error,
@@ -471,7 +471,7 @@ def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None)
     return MCPTool(
         name=row["exposed_name"],
         description=description,
-        input_schema=schema or {"type": "object", "additionalProperties": True},
+        input_schema=schema or dict(OPEN_ARGUMENTS_SCHEMA),
         annotations=passthrough_annotations(row.get("mutating")),
     )
 

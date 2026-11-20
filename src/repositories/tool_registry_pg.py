@@ -75,7 +75,7 @@ class ToolRegistryPgRepository:
                            exposed_name  = EXCLUDED.exposed_name,
                            mode          = EXCLUDED.mode,
                            table_id      = EXCLUDED.table_id,
-                           input_schema  = COALESCE(EXCLUDED.input_schema, tool_registry.input_schema),
+                           input_schema  = EXCLUDED.input_schema,
                            description   = EXCLUDED.description,
                            mutating      = EXCLUDED.mutating,
                            pii_fields    = EXCLUDED.pii_fields,

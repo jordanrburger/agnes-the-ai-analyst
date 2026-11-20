@@ -285,7 +285,7 @@ def test_set_projection_map_sets_and_clears(repo):
     assert repo.get("t-set")["projection_map"] is None
 
 
-def test_reupsert_without_the_mapping_or_schema_preserves_them(repo):
+def test_reupsert_without_the_mapping_preserves_it(repo):
     """Re-registering a tool must not silently un-map it.
 
     A reclassify or a schedule change goes through ``upsert`` and does not
@@ -302,7 +302,6 @@ def test_reupsert_without_the_mapping_or_schema_preserves_them(repo):
         exposed_name="kbc_data_apps",
         mode=MATERIALIZE,
         schedule="daily 04:00",
-        input_schema={"type": "object", "properties": {"branch": {"type": "string"}}},
         projection_map={"id": "data_app_id", "url": "deployment_url"},
     )
     repo.upsert(
@@ -316,7 +315,6 @@ def test_reupsert_without_the_mapping_or_schema_preserves_them(repo):
     row = repo.get("t-keep")
     assert row["schedule"] == "daily 06:00"
     assert row["projection_map"] == {"id": "data_app_id", "url": "deployment_url"}
-    assert row["input_schema"] == {"type": "object", "properties": {"branch": {"type": "string"}}}
 
 
 # ---------------------------------------------------------------------------
