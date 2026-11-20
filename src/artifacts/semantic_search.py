@@ -121,10 +121,10 @@ def refresh_stale_index(repo: Any) -> None:
 
     try:
         config = embeddings_config()
-        stale = repo.has_stale_index() or (
-            config is not None
-            and artifact_search_sections_repo().stale_ids(config.fingerprint, 1, pages=_pages_enabled())
-        )
+        stale = repo.has_stale_index()
+        if not stale and config is not None:
+            sections = artifact_search_sections_repo()
+            stale = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled())) or sections.vector_pending()
         if stale:
             enqueue_index(strict=True)
     except Exception:

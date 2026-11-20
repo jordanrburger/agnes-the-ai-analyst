@@ -941,6 +941,33 @@ def array_sections(monkeypatch):
     sections.enable_vector()
 
 
+def test_a_search_starts_the_pgvector_conversion_when_nothing_is_stale(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, semantic_search
+    from src.repositories import artifacts_repo
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    sections, _ = array_sections
+    with artifacts_repo().engine.connect() as conn:
+        if not conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first():
+            pytest.skip("pgvector is not installed on the test Postgres server")
+    enqueued: list[str | None] = []
+    monkeypatch.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+
+    semantic_search.refresh_stale_index(ArtifactsPgRepository(None))
+    assert enqueued == [None]
+
+    links.run_index_job({})
+    assert sections.vector_enabled() and not sections.vector_pending()
+
+
 def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
