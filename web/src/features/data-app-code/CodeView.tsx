@@ -20,6 +20,15 @@ export function CodeView({
         This draft was published or removed
       </Note>
     )
+  if (session.viewGone)
+    return (
+      <Note
+        tone="warn"
+        action={{ label: 'Back to your draft', onClick: () => session.setViewing({ kind: 'mine' }) }}
+      >
+        This draft was published or removed
+      </Note>
+    )
   if (session.tree.isPending)
     return <StateView state="loading" size="inline" message="Loading the files" />
   if (session.tree.isError)

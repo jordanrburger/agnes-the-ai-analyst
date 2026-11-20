@@ -82,6 +82,13 @@ function Item({
           {item.label}
           <span className="pattern-menu__reason">{item.disabledReason}</span>
         </span>
+      ) : item.label.includes('\n') ? (
+        <span className="pattern-menu__labelled">
+          {item.label.slice(0, item.label.indexOf('\n'))}
+          <span className="pattern-menu__reason">
+            {item.label.slice(item.label.indexOf('\n') + 1)}
+          </span>
+        </span>
       ) : (
         item.label
       )}

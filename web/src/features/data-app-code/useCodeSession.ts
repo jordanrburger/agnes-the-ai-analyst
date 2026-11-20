@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -19,8 +25,21 @@ import {
   type CommitResult,
 } from './api'
 import { dataAppDetailApi } from '../data-app-detail/api'
+import { DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY } from '../data-app-detail/keys'
+import {
+  compareOptions,
+  resolveCompare,
+  type CompareOption,
+  type DraftRef,
+  type Viewing,
+} from './compareOptions'
 import { draftBranchFor } from './draftBranch'
 import { CODE_CHANGES_KEY, CODE_FILE_KEY, CODE_KEY_ROOT, CODE_TREE_KEY } from './keys'
+
+export interface DraftSummary {
+  files: number | null
+  at: string | null
+}
 
 export interface CodeConflict {
   paths: string[]
@@ -35,6 +54,19 @@ export interface CodeSession {
   slug: string
   liveSlug: string
   editable: boolean
+  viewing: Viewing
+  setViewing: (next: Viewing) => void
+  compare: CompareOption
+  compareChoices: CompareOption[]
+  setCompare: (key: string) => void
+  draftRefs: DraftRef[]
+  mainAhead: boolean
+  mineChanges: UseQueryResult<CodeChanges>
+  theirChanges: UseQueryResult<CodeChanges>
+  summaries: Record<string, DraftSummary>
+  loadSummaries: (on: boolean) => void
+  viewGone: boolean
+  onDraft: boolean
   openPath: string
   open: (path: string) => void
   showDiff: boolean
@@ -43,6 +75,7 @@ export interface CodeSession {
   file: UseQueryResult<CodeFile>
   baseFile: UseQueryResult<CodeFile>
   changes: UseQueryResult<CodeChanges>
+  viewChanges: UseQueryResult<CodeChanges>
   reviewRange: ReviewRange | null
   setReviewRange: (range: ReviewRange | null) => void
   rangeChanges: UseQueryResult<CodeChanges>
@@ -85,12 +118,18 @@ export interface CodeSession {
 export const PUBLISH_STARTING_NOTE =
   'Published. The app is still starting; your draft stays until it serves.'
 
+const NO_BUFFERS: Record<string, string> = {}
+
 function currentEmail(): string {
   try {
     return readBootstrap().user.email ?? ''
   } catch {
     return ''
   }
+}
+
+function ownsBranch(branch: string | null | undefined, mine: string): boolean {
+  return Boolean(branch) && (branch === mine || branch?.replace(/-\d$/, '') === mine)
 }
 
 function isNotFound(error: unknown): boolean {
@@ -127,13 +166,63 @@ export function useCodeSession({
   const [pendingConflicts, setPendingConflicts] = useState<UpdateConflicts | null>(null)
   const [choices, setChoices] = useState<Record<string, Resolution>>({})
   const [publishNote, setPublishNote] = useState<string | null>(null)
+  const [viewing, setViewingState] = useState<Viewing>({ kind: 'mine' })
+  const [compareKey, setCompareKey] = useState<string | null>(null)
+  const [summariesOn, setSummariesOn] = useState(false)
   const onDraft = Boolean(app.is_draft) || activeSlug !== slug
   const liveSlug = app.parent_slug ?? slug
-  const editable = Boolean(app.can_edit) && app.repo_mode !== 'external' && !locked
+  const isMine = viewing.kind === 'mine'
+  const editable = isMine && Boolean(app.can_edit) && app.repo_mode !== 'external' && !locked
+  const viewRef =
+    viewing.kind === 'draft' ? viewing.slug : viewing.kind === 'mine' ? undefined : viewing.kind
 
-  const tree = useQuery({
+  const detailClient = useMemo(() => dataAppDetailApi(api), [api])
+  const parent = useQuery({
+    queryKey: DETAIL_QUERY_KEY(liveSlug),
+    queryFn: () => detailClient.get(liveSlug),
+    enabled: Boolean(app.can_edit) && liveSlug !== slug,
+  })
+  const deploymentsQuery = useQuery({
+    queryKey: DEPLOYMENTS_QUERY_KEY(liveSlug),
+    queryFn: () => detailClient.deployments(liveSlug),
+    enabled: Boolean(app.can_edit),
+  })
+  const mineTree = useQuery({
     queryKey: CODE_TREE_KEY(activeSlug, undefined, undefined),
     queryFn: () => client.tree(activeSlug, {}),
+  })
+  const mineChanges = useQuery({
+    queryKey: CODE_CHANGES_KEY(activeSlug, undefined, undefined),
+    queryFn: () => client.changes(activeSlug, {}),
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
+  })
+  const myEmailBranch = draftBranchFor(currentEmail())
+  const draftRefs = useMemo<DraftRef[]>(() => {
+    const listed = (app.is_draft ? parent.data?.drafts : app.drafts) ?? []
+    return listed.map((draft) => ({
+      slug: draft.slug,
+      who: draft.branch ?? draft.slug,
+      mine: onDraft ? draft.slug === activeSlug : ownsBranch(draft.branch, myEmailBranch),
+    }))
+  }, [app.is_draft, app.drafts, parent.data, onDraft, activeSlug, myEmailBranch])
+  const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
+  const compareChoices = useMemo(
+    () =>
+      compareOptions(viewing, {
+        drafts: draftRefs,
+        deployments: deploymentsQuery.data?.deployments ?? [],
+        behind: Boolean(mineChanges.data?.behind),
+        mainAhead,
+        onDraft,
+      }),
+    [viewing, draftRefs, deploymentsQuery.data, mineChanges.data, mainAhead, onDraft],
+  )
+  const compare = resolveCompare(compareChoices, compareKey)
+  const compareBase = compare.ref || undefined
+  const tree = useQuery({
+    queryKey: CODE_TREE_KEY(activeSlug, viewRef, compareBase),
+    queryFn: () => client.tree(activeSlug, { ref: viewRef, base: compareBase }),
   })
   const entries = tree.data?.entries
   const openPath =
@@ -143,6 +232,7 @@ export function useCodeSession({
     ''
   const sha = tree.data?.sha
   const baseSha = tree.data?.base_sha ?? undefined
+  const mineSha = mineTree.data?.sha ?? ''
   const entry = entries?.find((candidate) => candidate.path === openPath)
   const file = useQuery({
     queryKey: CODE_FILE_KEY(activeSlug, sha, openPath),
@@ -155,11 +245,33 @@ export function useCodeSession({
     queryFn: () => client.file(activeSlug, openPath, baseSha),
     enabled: Boolean(showDiff && baseSha && openPath && entry?.status === 'M'),
   })
-  const changes = useQuery({
-    queryKey: CODE_CHANGES_KEY(activeSlug, undefined, undefined),
-    queryFn: () => client.changes(activeSlug, {}),
-    refetchOnWindowFocus: true,
-    refetchInterval: 60_000,
+  const changes = mineChanges
+  const viewChanges = useQuery({
+    queryKey: CODE_CHANGES_KEY(activeSlug, compareBase, viewRef),
+    queryFn: () => client.changes(activeSlug, { base: compareBase, head: viewRef }),
+  })
+  const theirDraft = viewing.kind === 'draft' ? viewing.slug : null
+  const theirChanges = useQuery({
+    queryKey: CODE_CHANGES_KEY(activeSlug, undefined, theirDraft ?? ''),
+    queryFn: () => client.changes(activeSlug, { head: theirDraft ?? undefined }),
+    enabled: theirDraft !== null,
+  })
+  const others = draftRefs.filter((draft) => !draft.mine)
+  const summaryQueries = useQueries({
+    queries: others.map((draft) => ({
+      queryKey: CODE_CHANGES_KEY(activeSlug, undefined, draft.slug),
+      queryFn: () => client.changes(activeSlug, { head: draft.slug }),
+      enabled: summariesOn,
+      retry: false,
+    })),
+  })
+  const summaries: Record<string, DraftSummary> = {}
+  others.forEach((draft, index) => {
+    const data = summaryQueries[index]?.data
+    summaries[draft.slug] = {
+      files: data ? data.files.length : null,
+      at: data?.commits.map((commit) => commit.at).sort().at(-1) ?? null,
+    }
   })
 
   const rangeChanges = useQuery({
@@ -183,6 +295,7 @@ export function useCodeSession({
           }),
         ),
         queryClient.invalidateQueries({ queryKey: [...CODE_KEY_ROOT(target), 'changes'] }),
+        queryClient.invalidateQueries({ queryKey: [...CODE_KEY_ROOT(target), 'tree'] }),
       ])
     },
     [client, queryClient],
@@ -197,7 +310,7 @@ export function useCodeSession({
     ): Promise<{ target: string; result: CommitResult; paths: string[]; created: boolean }> => {
       let createdNow = false
       let target = activeSlug
-      let base = tree.data?.sha ?? ''
+      let base = mineSha
       if (!onDraft) {
         const draft = await client.createDraft(liveSlug, draftBranchFor(currentEmail()))
         target = draft.slug
@@ -274,7 +387,7 @@ export function useCodeSession({
 
   const revertFile = useCallback(
     async (path: string) => {
-      const from = baseSha
+      const from = mineTree.data?.base_sha ?? undefined
       if (!from) return
       try {
         await commit.mutateAsync((_base) => ({
@@ -286,7 +399,7 @@ export function useCodeSession({
       }
       discard(path)
     },
-    [baseSha, commit, discard],
+    [mineTree.data, commit, discard],
   )
 
   const apply = useCallback(
@@ -320,7 +433,7 @@ export function useCodeSession({
   const updateMutation = useMutation({
     mutationFn: async (resolutions: Record<string, Resolution>) => {
       const main = (await client.tree(activeSlug, { ref: 'main' })).sha
-      return client.update(activeSlug, { base: tree.data?.sha ?? '', main, resolutions })
+      return client.update(activeSlug, { base: mineSha, main, resolutions })
     },
     onSuccess: async (result) => {
       setPendingConflicts(null)
@@ -364,12 +477,21 @@ export function useCodeSession({
   }, [updateMutation])
 
   const publishMutation = useMutation({
-    mutationFn: () => client.publish(liveSlug, activeSlug, tree.data?.sha ?? ''),
+    mutationFn: () => client.publish(liveSlug, activeSlug, mineSha),
     onSuccess: (result) => setPublishNote(result.draft_removed ? null : PUBLISH_STARTING_NOTE),
     meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const dirty = Object.keys(buffers).length > 0
+  const setViewing = useCallback((next: Viewing) => {
+    setViewingState(next)
+    setCompareKey(null)
+    setPicked('')
+    setShowDiff(false)
+    setReviewRange(null)
+  }, [])
+  const setCompare = useCallback((key: string) => setCompareKey(key), [])
+  const loadSummaries = useCallback((on: boolean) => setSummariesOn(on), [])
   useEffect(() => {
     if (!createdDraft || dirty || !onDraftCreated) return
     setCreatedDraft(null)
@@ -399,12 +521,26 @@ export function useCodeSession({
     void queryClient.invalidateQueries({ queryKey: CODE_KEY_ROOT(activeSlug) })
   }, [activeSlug, conflict, queryClient])
 
-  const gone = onDraft && (isNotFound(tree.error) || isNotFound(file.error))
+  const gone = onDraft && isMine && (isNotFound(tree.error) || isNotFound(file.error))
+  const viewGone = !isMine && (isNotFound(tree.error) || isNotFound(viewChanges.error))
 
   return {
     slug: activeSlug,
     liveSlug,
     editable,
+    viewing,
+    setViewing,
+    compare,
+    compareChoices,
+    setCompare,
+    draftRefs,
+    mainAhead,
+    mineChanges,
+    theirChanges,
+    summaries,
+    loadSummaries,
+    viewGone,
+    onDraft,
     openPath,
     open: setPicked,
     showDiff,
@@ -413,10 +549,11 @@ export function useCodeSession({
     file,
     baseFile,
     changes,
+    viewChanges,
     reviewRange,
     setReviewRange,
     rangeChanges,
-    buffers,
+    buffers: isMine ? buffers : NO_BUFFERS,
     dirty,
     edit,
     save,

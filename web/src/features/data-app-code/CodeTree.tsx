@@ -157,7 +157,7 @@ export function CodeTree({ session }: { session: CodeSession }) {
       }}
     >
       <div className="tw:flex tw:items-center tw:justify-end tw:gap-2">
-        <CloneButton session={session} />
+        {session.viewing.kind === 'mine' ? <CloneButton session={session} /> : null}
         {session.editable ? <AddMenu onAction={onAction} /> : null}
       </div>
       <ContentsTree label="Files" items={items} />

@@ -293,4 +293,138 @@ describe('CodeWorkspace', () => {
     expect(await screen.findByText('This draft was published or removed')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Show live' })).toBeTruthy()
   })
+
+  describe('other drafts', () => {
+    const DRAFTS = [
+      { id: '1', slug: 'demo--me', branch: 'me', state: 'running', url: '/x' },
+      { id: '2', slug: 'demo--ann', branch: 'ann', state: 'running', url: '/y' },
+    ]
+    const change = (path: string) => ({
+      path,
+      status: 'M',
+      added: 1,
+      removed: 0,
+      binary: false,
+      old_path: null,
+      authors: [],
+      agent: false,
+    })
+    const seen: string[] = []
+
+    function stubDrafts() {
+      seen.length = 0
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(new Request(input, init).url)
+        seen.push(`${url.pathname}${url.search}`)
+        if (url.pathname === '/api/data-apps/demo') return json({ slug: 'demo', drafts: DRAFTS })
+        if (url.pathname.endsWith('/deployments')) return json({ count: 0, deployments: [] })
+        if (url.pathname.endsWith('/code/tree'))
+          return json({
+            ref: 'draft',
+            sha: (url.searchParams.get('ref') ? 'e' : 'a').repeat(40),
+            base_sha: 'b'.repeat(40),
+            truncated: false,
+            limits: LIMITS,
+            entries: [{ path: 'public/app.js', size: 12, binary: false, status: null }],
+          })
+        if (url.pathname.endsWith('/code/file'))
+          return json({
+            path: 'public/app.js',
+            sha: 'f1',
+            size: 3,
+            binary: false,
+            too_large: false,
+            text: 'hi\n',
+          })
+        if (url.pathname.endsWith('/code/changes')) {
+          const files = [change('public/app.js')]
+          if (url.searchParams.get('head') === 'demo--ann') files.push(change('only-ann.js'))
+          return json({
+            base_sha: 'b1',
+            head_sha: 'h1',
+            files,
+            commits: [],
+            undeployed_main: [],
+            behind: null,
+          })
+        }
+        return json({}, 404)
+      })
+    }
+
+    function DraftHarness({ view }: { view: 'code' | 'changes' }) {
+      const app = {
+        slug: 'demo--me',
+        parent_slug: 'demo',
+        is_draft: true,
+        can_edit: true,
+        repo_mode: 'internal',
+      } as DataAppDetail
+      const session = useCodeSession({
+        api: createApiClient('csrf', 'http://localhost'),
+        app,
+        slug: 'demo--me',
+      })
+      return (
+        <>
+          <button type="button" onClick={() => session.setCompare(`draft:demo--me`)}>
+            compare-mine
+          </button>
+          <CodeWorkspace session={session} view={view} isDraft />
+        </>
+      )
+    }
+
+    function mountDraft(view: 'code' | 'changes') {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      return render(
+        <QueryClientProvider client={client}>
+          <DraftHarness view={view} />
+        </QueryClientProvider>,
+      )
+    }
+
+    it('opens another draft read-only and goes back', async () => {
+      stubDrafts()
+      mountDraft('code')
+      const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+      expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+      expect(editor.getAttribute('aria-readonly')).toBe('false')
+      await userEvent.click(await screen.findByRole('button', { name: 'Switch between drafts' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: /ann's draft/ }))
+      expect(
+        await screen.findByText(
+          "You are looking at ann's draft. It is read-only; the preview and Publish stay on your draft.",
+        ),
+      ).toBeTruthy()
+      await waitFor(() =>
+        expect(seen.some((u) => u.includes('/code/tree') && u.includes('ref=demo--ann'))).toBe(true),
+      )
+      expect(screen.queryByRole('button', { name: 'Add to the draft' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Back to your draft' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByText(/You are looking at ann's draft/),
+        ).toBeNull(),
+      )
+    })
+
+    it('marks a file changed in both drafts', async () => {
+      stubDrafts()
+      mountDraft('changes')
+      await userEvent.click(await screen.findByRole('button', { name: 'Switch between drafts' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: /ann's draft/ }))
+      await userEvent.click(await screen.findByRole('button', { name: 'compare-mine' }))
+      expect(
+        await screen.findByText('2 files differ between your draft and ann\'s draft'),
+      ).toBeTruthy()
+      expect(await screen.findByText('Changed in both drafts')).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Whoever publishes second updates their draft first and decides the lines you both changed.',
+        ),
+      ).toBeTruthy()
+    })
+  })
 })

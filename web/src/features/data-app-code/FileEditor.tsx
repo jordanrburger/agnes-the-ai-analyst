@@ -53,7 +53,7 @@ export function FileEditor({
   const picked = useEditorSelection(
     host,
     session.buffers[openPath] ?? file.data?.text ?? '',
-    Boolean(onAsk),
+    Boolean(onAsk) && session.viewing.kind === 'mine',
   )
   if (!openPath)
     return <StateView state="empty" size="inline" message="This app has no files yet." />
@@ -89,7 +89,11 @@ export function FileEditor({
   const canCompare = status === 'M'
   const unsaved = openPath in session.buffers
   const text = session.buffers[openPath] ?? opened.text ?? ''
-  const canRevert = session.editable && canCompare && Boolean(session.tree.data?.base_sha)
+  const canRevert =
+    session.editable &&
+    canCompare &&
+    session.compare.ref === '' &&
+    Boolean(session.tree.data?.base_sha)
   return (
     <div
       ref={host}
@@ -117,7 +121,7 @@ export function FileEditor({
               <Segmented.Item value="diff">Changes in this file</Segmented.Item>
             </Segmented>
           ) : null}
-          {picked && onAsk && session.tree.data ? (
+          {picked && onAsk && session.viewing.kind === 'mine' && session.tree.data ? (
             <Button
               variant="secondary"
               size="small"

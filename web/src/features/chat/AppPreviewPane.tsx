@@ -111,6 +111,12 @@ function CodePane({
   const deployedAt = (liveSlug === app.slug ? app : live.data)?.last_deploy_at ?? null
   const changed = session.changes.data?.files.length ?? 0
 
+  const { setViewing } = session
+  const viewingOther = session.viewing.kind !== 'mine'
+  useEffect(() => {
+    if (turnInFlight && viewingOther) setViewing({ kind: 'mine' })
+  }, [turnInFlight, viewingOther, setViewing])
+
   const { setReviewRange } = session
   useEffect(() => {
     if (!turn.last) setReviewRange(null)
