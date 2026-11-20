@@ -2914,20 +2914,6 @@
   gap: 8px;
 }
 
-.up-next__also {
-  display: none;
-}
-
-.list-row:is(:hover, :has(:focus-visible)) .up-next__also {
-  display: inline-flex;
-}
-
-@media (hover: none) {
-  .up-next__also {
-    display: inline-flex;
-  }
-}
-
 .landing-section__sub {
   margin: 0 0 10px;
   font-size: var(--fs-13, 13px);
@@ -3288,6 +3274,7 @@
     .list-row[data-action-reveal]:is(:hover, :focus-within)
     .list-row__end {
     margin-inline-end: 0;
+    visibility: hidden;
   }
 }
 
@@ -3307,4 +3294,21 @@
   .metric-tile {
   border-color: color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
   background: color-mix(in srgb, var(--ds-surface) 68%, transparent);
+}
+
+@media (hover: hover) {
+  .whats-next
+    .list-row[data-action-reveal]:is(:hover, :focus-within)
+    :is(.list-row__title, .list-row__sub) {
+    padding-inline-end: 112px;
+  }
+
+  .whats-next
+    .list-row[data-action-reveal]:has(.list-row__action :is(button, a) ~ :is(button, a)):is(
+      :hover,
+      :focus-within
+    )
+    :is(.list-row__title, .list-row__sub) {
+    padding-inline-end: 216px;
+  }
 }

@@ -182,6 +182,7 @@ export function NeedItemRow({
   lines = 1,
   dense = false,
   kind,
+  reveal = false,
 }: {
   item: DayItem
   now: Date
@@ -190,7 +191,9 @@ export function NeedItemRow({
   lines?: 1 | 2
   dense?: boolean
   kind?: string
+  reveal?: boolean
 }) {
+  const revealed = reveal ? ('hover' as const) : undefined
   const withKind = (sub: ReactNode) =>
     kind ? (
       <>
@@ -283,6 +286,7 @@ export function NeedItemRow({
         sub={withKind(item.context)}
         clamp={lines}
         action={action}
+        actionReveal={revealed}
       />
     ) : (
       <ListRow
@@ -292,6 +296,7 @@ export function NeedItemRow({
         sub={withKind(item.context)}
         clamp={lines}
         action={action}
+        actionReveal={revealed}
       />
     )
   }
@@ -326,6 +331,7 @@ export function NeedItemRow({
       sub={withKind(item.context)}
       clamp={lines}
       action={action}
+      actionReveal={revealed}
     />
   ) : (
     <ListRow
@@ -335,6 +341,7 @@ export function NeedItemRow({
       sub={withKind(item.context)}
       clamp={lines}
       action={action}
+      actionReveal={revealed}
     />
   )
 }

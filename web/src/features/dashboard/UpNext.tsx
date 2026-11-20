@@ -231,6 +231,7 @@ function InboxRow({
         aria-haspopup="dialog"
         mark={<InboxMark kind={item.kind} targetType={item.target_type} size={28} />}
         title={day.title}
+        actionReveal="hover"
         sub={
           <>
             {(day.context ?? whyLine(day)).startsWith(kindLabel(item)) ? (
@@ -299,6 +300,7 @@ function FindingRow({
       aria-haspopup="dialog"
       mark={<InboxMark kind={day.item.kind} targetType={day.item.target_type} size={28} />}
       title={`${finding.name} needs attention`}
+      actionReveal="hover"
       sub={
         <>
           <span className="landing-day__kind">A number you follow</span>
@@ -315,18 +317,16 @@ function FindingRow({
       clamp={1}
       action={
         <span className="up-next__finding-actions">
-          <span className="up-next__also">
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              aria-label={`Not a problem: ${finding.name}`}
-              disabledReason={monitoring?.busy ? 'Agnes is saving your last change.' : undefined}
-              onClick={() => monitoring?.dismissFinding(findingId)}
-            >
-              Not a problem
-            </Button>
-          </span>
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            aria-label={`Not a problem: ${finding.name}`}
+            disabledReason={monitoring?.busy ? 'Agnes is saving your last change.' : undefined}
+            onClick={() => monitoring?.dismissFinding(findingId)}
+          >
+            Not a problem
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -359,6 +359,7 @@ function AskAdminRow({ item, onAsk }: { item: AgentDay; onAsk: (item: AgentDay) 
       href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
       mark={<AgentMark agent={item.agent} />}
       title={item.title}
+      actionReveal="hover"
       sub={
         <>
           <span className="landing-day__kind">Your agent</span>
@@ -438,6 +439,7 @@ function Rows({
             now={now}
             opensRow
             dense
+            reveal
             kind={ROW_KIND[item.kind]}
           />
         )
