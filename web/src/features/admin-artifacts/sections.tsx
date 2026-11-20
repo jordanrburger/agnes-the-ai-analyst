@@ -626,7 +626,7 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                   ],
                 }}
               />
-              {data.outside_total > data.outside_page_size && (
+              {(data.outside_total > data.outside_page_size || data.outside_page > 1) && (
                 <Pager
                   label="Exposed artifact pages"
                   page={data.outside_page}

@@ -52,7 +52,7 @@ function AdminArtifactsRoute() {
           page,
           onWindowChange: (value) =>
             void navigate({
-              search: (prev) => ({ ...prev, window: value }),
+              search: (prev) => ({ ...prev, window: value, page: undefined }),
               replace: true,
               resetScroll: false,
             }),
