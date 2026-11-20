@@ -303,6 +303,7 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     # Which mode the app runs in — `viewer` means the proxy also sends
     # `X-Agnes-Viewer-Token` and the app should query with it.
     env["AGNES_DATA_IDENTITY"] = data_identity_of(app_row)
+    env["AGNES_RUN_MODE"] = "draft" if app_row.get("is_draft") else "live"
     env.update(egress_env(defaults))
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):

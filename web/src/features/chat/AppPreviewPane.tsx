@@ -8,6 +8,7 @@ import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
+import { DraftJobs } from '../data-app-code/DraftJobs'
 import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
 import { useTurnChanges } from '../data-app-code/useTurnChanges'
@@ -256,6 +257,7 @@ function CodePane({
           {onDraft ? (
             <CopyFromLiveNote api={api} app={app} onRestart={() => setRestartNonce((n) => n + 1)} />
           ) : null}
+          {app.is_draft ? <DraftJobs api={api} app={app} liveApp={live.data} /> : null}
           <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
         </div>
         {tab !== 'preview' ? (

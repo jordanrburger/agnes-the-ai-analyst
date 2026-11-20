@@ -70,6 +70,30 @@ def schedulable(row: dict) -> bool:
     )
 
 
+def _draft_source(row: dict) -> tuple[str, str] | None:
+    from src.data_apps.git_repos import resolve_ref
+
+    if not (row.get("is_draft") and row.get("parent_app_id") and row.get("repo_mode") == "internal"):
+        return None
+    parent = data_apps_repo().get(row["parent_app_id"])
+    if parent is None:
+        return None
+    head = resolve_ref(parent["slug"], f"refs/heads/{row.get('draft_branch') or ''}")
+    return (parent["slug"], head) if head else None
+
+
+def repo_slug_of(row: dict) -> str:
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent is not None:
+            return parent["slug"]
+    return row["slug"]
+
+
+def draft_startable(row: dict) -> bool:
+    return bool(row.get("is_draft")) and row.get("trashed_at") is None
+
+
 def starts_allowed() -> bool:
     from app.instance_config import feature_enabled
 
@@ -152,6 +176,8 @@ def start_run(
     slug = row["slug"]
     run_id = run_id or uuid.uuid4().hex
     limit = int(job["timeout_s"]) if timeout_s is None else min(int(timeout_s), int(job["timeout_s"]))
+    if row.get("is_draft"):
+        audit_extra = {**(audit_extra or {}), "draft": True}
     run = repo.start_run(
         run_id=run_id,
         app_id=row["id"],
@@ -170,7 +196,7 @@ def start_run(
     credentials: list[str] = []
     sending = False
     try:
-        identity = api._runtime_identity(row)
+        identity = _runtime_identity(row)
         if not bool(identity.get("active", True)):
             raise JobIdentityInactive(str(identity["id"]))
         lifetime = timedelta(seconds=limit + CREDENTIAL_MARGIN_S)
@@ -208,13 +234,22 @@ def _mark_started(repo: Any, run: dict) -> Any:
         return run["started_at"]
 
 
-def _require_same_identity(row: dict, identity: dict, minted: list[str]) -> None:
+def _runtime_identity(row: dict) -> dict:
     from app.api import data_apps as api
 
+    if not row.get("is_draft"):
+        return api._runtime_identity(row)
+    owner = users_repo().get_by_id(row["owner_user_id"])
+    if not owner:
+        raise api.OwnerNotFoundError(row["owner_user_id"])
+    return owner
+
+
+def _require_same_identity(row: dict, identity: dict, minted: list[str]) -> None:
     fresh = data_apps_repo().get(row["id"])
-    if fresh is None or not schedulable(fresh):
+    if fresh is None or not (draft_startable(fresh) if row.get("is_draft") else schedulable(fresh)):
         raise JobIdentityChanged(row["slug"])
-    current = api._runtime_identity(fresh)
+    current = _runtime_identity(fresh)
     if str(current["id"]) != str(identity["id"]) or not bool(current.get("active", True)):
         raise JobIdentityChanged(row["slug"])
     if job_token_scopes(fresh, current) != minted:
@@ -277,14 +312,15 @@ def mint_job_credentials(row: dict, identity: dict, *, run_id: str, lifetime: ti
     token_id, jwt_token = _mint_job_token(row, identity, run_id=run_id, lifetime=lifetime)
     credentials = [token_id]
     try:
+        repo_slug = repo_slug_of(row)
         git_token_id, git_token = api._mint_container_git_token(
-            slug, slug, identity, lifetime=lifetime, name=f"data-app-git:{slug} (job {run_id})"
+            repo_slug, slug, identity, lifetime=lifetime, name=f"data-app-git:{slug} (job {run_id})"
         )
         credentials.append(git_token_id)
         config_json = build_config_json(
             row,
             secrets=api._decrypt_secrets(row),
-            clone_url=f"{AGNES_INTERNAL_URL}/data-apps.git/{slug}",
+            clone_url=f"{AGNES_INTERNAL_URL}/data-apps.git/{repo_slug}",
             clone_token=git_token,
             service_token=jwt_token,
             viewer_secret=derive_viewer_secret(slug, token_id),
@@ -722,7 +758,48 @@ def run_out(run: dict, emails: dict[str, str | None], *, full: bool = False) -> 
     return out
 
 
+def draft_jobs(row: dict) -> tuple[dict[str, Any], list[grammar.JobSpec], str | None]:
+    source = _draft_source(row)
+    if source is None:
+        return {"status": "skipped", "reason": "no_head"}, [], None
+    repo_slug, head = source
+    outcome, jobs = _read_jobs_file(repo_slug, head)
+    return outcome, jobs, head
+
+
+def draft_jobs_payload(row: dict) -> dict[str, Any]:
+    outcome, specs, _ = draft_jobs(row)
+    repo = data_app_jobs_repo()
+    last = repo.last_runs([row["id"]])
+    runs = [last.get((row["id"], spec.name)) for spec in specs]
+    emails = _emails([run for run in runs if run is not None])
+    data = [
+        {
+            "name": spec.name,
+            "command": spec.command,
+            "schedule": spec.schedule,
+            "schedule_words": schedule_words(spec.schedule),
+            "timeout_s": spec.timeout_s,
+            "deployment_id": None,
+            "defined_at": None,
+            "next_run_at": None,
+            "applies_after_publish": spec.schedule != grammar.MANUAL,
+            "last_run": run_out(run, emails) if run is not None else None,
+        }
+        for spec, run in zip(specs, runs, strict=True)
+    ]
+    return {
+        "data": data,
+        "has_more": False,
+        "next_cursor": None,
+        "enabled": grammar.jobs_enabled(),
+        "jobs_file_error": outcome.get("error"),
+    }
+
+
 def jobs_payload(row: dict) -> dict[str, Any]:
+    if row.get("is_draft"):
+        return draft_jobs_payload(row)
     repo = data_app_jobs_repo()
     jobs = repo.list_jobs(row["id"])
     last = repo.last_runs([row["id"]])
@@ -748,6 +825,12 @@ def jobs_payload(row: dict) -> dict[str, Any]:
 
 
 def job_of(row: dict, name: str) -> dict | None:
+    if row.get("is_draft"):
+        _, specs, head = draft_jobs(row)
+        for spec in specs:
+            if spec.name == name and head:
+                return {**spec.as_dict(), "sha": head, "deployment_id": None}
+        return None
     if not jobs_supported(row):
         return None
     return data_app_jobs_repo().get_job(row["id"], name)

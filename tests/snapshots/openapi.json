@@ -51531,16 +51531,29 @@
       "DataAppJobOut": {
         "description": "One job an app's deployed `agnes-config/jobs.json` declares.",
         "properties": {
+          "applies_after_publish": {
+            "default": false,
+            "description": "A draft's job with a schedule: the schedule applies once the draft is published.",
+            "title": "Applies After Publish",
+            "type": "boolean"
+          },
           "command": {
             "description": "What the job's container runs with its shell, in the app's code directory.",
             "title": "Command",
             "type": "string"
           },
           "defined_at": {
-            "description": "When the job first appeared with this schedule.",
-            "format": "date-time",
-            "title": "Defined At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the job first appeared with this schedule; null for a draft's job.",
+            "title": "Defined At"
           },
           "deployment_id": {
             "anyOf": [
@@ -51601,8 +51614,7 @@
           "command",
           "schedule",
           "schedule_words",
-          "timeout_s",
-          "defined_at"
+          "timeout_s"
         ],
         "title": "DataAppJobOut",
         "type": "object"
@@ -51880,6 +51892,18 @@
             "default": false,
             "title": "Has More",
             "type": "boolean"
+          },
+          "jobs_file_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a draft: why its `agnes-config/jobs.json` could not be read, when it could not.",
+            "title": "Jobs File Error"
           },
           "next_cursor": {
             "anyOf": [
@@ -248930,7 +248954,7 @@
     },
     "/api/data-apps/{slug}/jobs": {
       "get": {
-        "description": "The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.\n\nThe app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback\nreplaces it with the jobs of the code it deploys.",
+        "description": "The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.\n\nThe app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback\nreplaces it with the jobs of the code it deploys. For a draft it follows the draft's latest commit, a job's\nschedule is marked `applies_after_publish` and the draft's jobs are never scheduled.",
         "operationId": "list_data_app_jobs_api_data_apps__slug__jobs_get",
         "parameters": [
           {
@@ -249097,7 +249121,7 @@
         ]
       },
       "post": {
-        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account.",
+        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account. A draft runs the job once from its latest commit as the\napp's owner, never as a service account, with `AGNES_RUN_MODE=draft`; anything the job sends outside Agnes\nhappens for real.",
         "operationId": "start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post",
         "parameters": [
           {

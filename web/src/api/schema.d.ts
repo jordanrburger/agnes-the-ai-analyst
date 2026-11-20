@@ -35203,8 +35203,9 @@ export interface components {
             secrets: components["schemas"]["DataAppFilesSecretStatus"][];
         };
         DataAppJobOut: {
+            applies_after_publish: boolean;
             command: string;
-            defined_at: string;
+            defined_at?: string | null;
             deployment_id?: string | null;
             last_run?: components["schemas"]["DataAppJobRunOut"] | null;
             name: string;
@@ -35250,6 +35251,7 @@ export interface components {
             data: components["schemas"]["DataAppJobOut"][];
             enabled: boolean;
             has_more: boolean;
+            jobs_file_error?: string | null;
             next_cursor?: string | null;
         };
         DataAppLabelCount: {
