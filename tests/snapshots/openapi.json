@@ -165370,12 +165370,41 @@
         "title": "WorkingCopyBlocked",
         "type": "object"
       },
+      "WorkingCopyChangeItem": {
+        "properties": {
+          "before": {
+            "default": "",
+            "title": "Before",
+            "type": "string"
+          },
+          "new": {
+            "default": "",
+            "title": "New",
+            "type": "string"
+          },
+          "old": {
+            "default": "",
+            "title": "Old",
+            "type": "string"
+          }
+        },
+        "title": "WorkingCopyChangeItem",
+        "type": "object"
+      },
       "WorkingCopyChanges": {
         "properties": {
           "formatting": {
             "default": 0,
             "title": "Formatting",
             "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkingCopyChangeItem"
+            },
+            "title": "Items",
+            "type": "array"
           },
           "text": {
             "default": 0,
@@ -166244,6 +166273,7 @@
             "$ref": "#/components/schemas/WorkingCopyChanges",
             "default": {
               "formatting": 0,
+              "items": [],
               "text": 0
             }
           },

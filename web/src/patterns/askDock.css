@@ -143,3 +143,15 @@
   color: var(--ds-text-secondary);
   font-size: 13px;
 }
+
+:root[data-copy-bar] [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: 88px;
+}
+
+@media (hover: none) {
+  .viewer-embed .ProseMirror-focused {
+    border-radius: var(--ds-radius-btn);
+    outline: var(--ds-focus-outline, 2px solid var(--ds-primary));
+    outline-offset: 6px;
+  }
+}

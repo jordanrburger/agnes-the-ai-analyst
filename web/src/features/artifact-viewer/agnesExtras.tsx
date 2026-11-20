@@ -10,6 +10,16 @@ const REFUSED =
 export const cantChange = (answer: AskAnswer) =>
   answer.status === 'done' && REFUSED.test(answer.text)
 
+const CHANGE_ASK =
+  /^\s*(?:change|replace)\s+["'\u201c\u2018](.+?)["'\u201d\u2019]\s+(?:to|with)\s+["'\u201c\u2018](.+?)["'\u201d\u2019]\s*\.?\s*$/i
+
+export function commentFromQuestion(question: string): string {
+  const asked = CHANGE_ASK.exec(question)
+  return asked
+    ? `Could this say \u201c${asked[2]}\u201d instead of \u201c${asked[1]}\u201d?`
+    : question
+}
+
 export function LeaveComment({ onClick }: { onClick: () => void }) {
   return (
     <div className="ask-answer__edits">
@@ -29,6 +39,7 @@ export function ChangePill({
   liveData,
   onToggle,
   onStep,
+  onReaders,
 }: {
   shown: boolean
   count: number | null
@@ -37,6 +48,7 @@ export function ChangePill({
   liveData: boolean
   onToggle: () => void
   onStep: (dir: 1 | -1) => void
+  onReaders?: () => void
 }) {
   const hint = `Readers see v${readers}.${liveData ? ' Live data charts don’t show here.' : ''}`
   return (
@@ -88,6 +100,11 @@ export function ChangePill({
           </Button>
         </Tooltip>
       </TooltipProvider>
+      {onReaders && (
+        <Button type="button" variant="invisible" size="small" onClick={onReaders}>
+          Readers’ version
+        </Button>
+      )}
     </div>
   )
 }

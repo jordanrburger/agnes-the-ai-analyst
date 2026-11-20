@@ -593,7 +593,7 @@
     bar.style.cssText = "all:initial;position:absolute;z-index:2147483647;display:flex;gap:6px;visibility:hidden;";
     document.documentElement.appendChild(bar);
     var room = 40 + (quickKeys.length ? quickKeys.length * 30 + 16 : 0);
-    var opensUp = rect.top - room > 4;
+    var opensUp = rect.bottom + 8 + room > window.innerHeight && rect.top - room > 4;
     if (editAt) {
       bar.appendChild(chipAction(chipButton("Edit text", "Edit the selected text"), function () {
         hideChip();
@@ -814,7 +814,7 @@
       setHeld(VIEWER && data.held === true);
       if (!mayEdit && editing && !editing.pending) { revertEdit(""); }
       if (!editable()) { clearHover(); }
-      if (pop && ((pop.kind === "undo" && !mayUndo) || (pop.kind === "reader" && !readOnly))) { hidePop(); }
+      if (pop && ((pop.kind === "undo" && !mayUndo) || (pop.kind === "reader" && !readOnly) || (pop.kind === "tap" && !editable()))) { hidePop(); }
       if (!chipWanted()) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-edit-result" && event.source === window.parent && event.origin === ORIGIN) {
@@ -822,6 +822,9 @@
     }
     if (data.type === "pub-undo-result" && event.source === window.parent && event.origin === ORIGIN) {
       settleUndo(data);
+    }
+    if (data.type === "pub-undo-who" && event.source === window.parent && event.origin === ORIGIN) {
+      showChangedBy(data);
     }
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
@@ -1310,7 +1313,7 @@
     hover = { first: found.run.first, parent: found.run.parent, box: box };
     if (editHint && !hintShown) {
       hintShown = true;
-      showNote(rect, lastPointer === "touch" ? "Press and hold to edit" : "Click to edit", false);
+      showNote(rect, lastPointer === "touch" ? "Tap to edit" : "Click to edit", false);
       editNoteTimer = window.setTimeout(hideNote, NOTE_MS);
       post({ type: "pub-edit-hint-shown" });
     }
@@ -1340,6 +1343,7 @@
     if (state.timer !== null) { window.clearTimeout(state.timer); }
     var rect = state.host.getBoundingClientRect();
     endEdit(state, null);
+    post(onPage({ type: "pub-edit-close", id: state.id }));
     if (message) {
       showNote(rect, message, true);
       announce(message);
@@ -1362,7 +1366,11 @@
     endEdit(state, document.createTextNode(state.lead.nodeValue + state.typed + state.trail.nodeValue));
     announce("Saved to unpublished changes.");
     var next = state.next;
+    var queued = state.queued;
     if (next && editable() && mayEdit && within(next)) { startEdit(next, 0); }
+    else if (queued && editable() && mayEdit && within(queued.node) && startEdit(queued.node, queued.offset) && queued.keys) {
+      document.execCommand("insertText", false, queued.keys);
+    }
   }
 
   function commitEdit() {
@@ -1767,7 +1775,7 @@
     };
   }
 
-  function openUndo(el, rect) {
+  function openUndo(el, rect, caret) {
     var change = reverseOf(el);
     if (!change) {
       showPop("undo", rect, "Use Undo in the Agnes panel to undo this change.", [], "Change", NOTE_MS, false);
@@ -1779,10 +1787,28 @@
     if (mayEdit) {
       actions.push({ label: "Edit text", run: function () {
         hidePop();
-        if (within(change.anchor)) { startEdit(change.anchor, 0); }
+        if (caret && within(caret.node) && eligible(caret.node)) { startEdit(caret.node, caret.offset); }
+        else if (within(change.anchor)) { startEdit(change.anchor, 0); }
       } });
     }
     showPop("undo", rect, "", actions, "Change", 0, true);
+    if (pop && pop.kind === "undo") { pop.id = id; }
+  }
+
+  function offerEdit(caret, rect) {
+    showPop("tap", rect, "", [{ label: "Edit", run: function () {
+      hidePop();
+      if (within(caret.node)) { beginFrom(caret.node, caret.offset); }
+    } }], "Edit text", NOTE_MS, false);
+  }
+
+  function showChangedBy(data) {
+    if (!pop || pop.kind !== "undo" || pop.id !== data.id) { return; }
+    if (data.by !== "agnes" && data.by !== "you") { return; }
+    var who = document.createElement("span");
+    who.style.cssText = "all:initial;font:inherit;color:inherit;opacity:.75;";
+    who.textContent = data.by === "agnes" ? "Changed by Agnes" : "Changed by you";
+    pop.el.insertBefore(who, pop.el.firstChild);
   }
 
   function sendUndo(id, change, rect) {
@@ -1870,26 +1896,46 @@
     document.addEventListener("click", function (event) {
       if (!event.isTrusted || event.defaultPrevented || event.detail > 1) { return; }
       if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+      if (editing && editing.pending && !presenting() && mayEdit && lastPointer !== "touch") {
+        var queued = caretFor(event, event.clientX, event.clientY);
+        if (queued && eligible(queued.node) && !editing.host.contains(queued.node)) {
+          editing.queued = { node: queued.node, offset: queued.offset, keys: "" };
+        }
+        return;
+      }
       if (editing || presenting()) { return; }
       var change = mayUndo && !held ? changeAt(event.target) : null;
       if (change) {
         event.preventDefault();
-        openUndo(change, change.getBoundingClientRect());
+        var at = caretAt(event.clientX, event.clientY);
+        openUndo(change, change.getBoundingClientRect(), at && at.node && at.node.nodeType === 3 ? at : null);
         return;
       }
-      if (lastPointer === "touch" && !readOnly) { return; }
+      if (lastPointer === "touch" && !readOnly && !editable()) { return; }
       var selection = window.getSelection();
       if (selection && !selection.isCollapsed) { return; }
       var caret = caretFor(event, event.clientX, event.clientY);
       if (!caret || !eligible(caret.node)) { return; }
       if (editable()) {
         if (lastPointer !== "touch") { beginFrom(caret.node, caret.offset); }
+        else { offerEdit(caret, pointRect(event.clientX, event.clientY)); }
         return;
       }
       readerNote(caret.node, caret.offset, pointRect(event.clientX, event.clientY));
     });
 
     document.addEventListener("keydown", function (event) {
+      if (event.isTrusted && editing && editing.pending && editing.queued &&
+          !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (typeof event.key === "string" && event.key.length === 1) {
+          event.preventDefault();
+          editing.queued.keys += event.key;
+        } else if (event.key === "Backspace" && editing.queued.keys) {
+          event.preventDefault();
+          editing.queued.keys = editing.queued.keys.slice(0, -1);
+        }
+        return;
+      }
       if (!event.isTrusted || event.isComposing || editing) { return; }
       var mod = event.metaKey || event.ctrlKey;
       var lower = String(event.key || "").toLowerCase();

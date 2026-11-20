@@ -188,16 +188,16 @@ class HtmlWorkingCopies:
         return view
 
     @staticmethod
-    def _counted(copy: dict) -> dict[str, int]:
-        from src.artifacts.visual_diff import removed_words
+    def _counted(copy: dict) -> dict[str, Any]:
+        from src.artifacts.visual_diff import change_items, removed_words
 
         repo = _repo()
         start = repo.revision(copy["id"], 0)
         current = repo.revision(copy["id"], int(copy["revision"]))
         if start is None or current is None:
-            return {"text": 0, "formatting": 0}
-        found = removed_words(current["html"], start["html"])
-        return {"text": sum(len(items) for items in found.values()), "formatting": 0}
+            return {"text": 0, "formatting": 0, "items": []}
+        found = [change for items in removed_words(current["html"], start["html"]).values() for change in items]
+        return {"text": len(found), "formatting": 0, "items": change_items(found)}
 
     def preview_source(
         self, actor: Any, working_copy_id: str, revision: int, vs_revision: int | None = None

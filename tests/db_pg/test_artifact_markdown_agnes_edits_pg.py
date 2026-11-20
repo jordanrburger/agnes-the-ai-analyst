@@ -93,7 +93,7 @@ def test_an_edit_on_a_markdown_page_lands_in_the_draft_and_publish_makes_the_ver
     copy = _copies().get(actor=OWNER, artifact_id=aid, content=True)
     assert (copy["kind"], copy["stale"], copy["readers_see_version"]) == ("markdown", False, 1)
     assert copy["content"]["markdown"] == MARKDOWN.replace("12 percent", "14 percent")
-    assert copy["changes"] == {"text": 1, "formatting": 0}
+    assert (copy["changes"]["text"], copy["changes"]["formatting"]) == (1, 0)
     assert [(turn["before_revision"], turn["after_revision"], turn["clean"]) for turn in copy["turns"]] == [
         (1, 2, True)
     ]

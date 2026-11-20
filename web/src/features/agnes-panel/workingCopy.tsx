@@ -99,6 +99,28 @@ export function changeWords(text: number | null, formatting: number): string | n
   return parts.length ? parts.join(' and ') : null
 }
 
+const LISTED = 5
+const LINE_MAX = 60
+
+const clip = (text: string) => {
+  const flat = text.split(/\s+/).filter(Boolean).join(' ')
+  return flat.length <= LINE_MAX ? flat : `${flat.slice(0, LINE_MAX - 1).trimEnd()}\u2026`
+}
+
+export function changeLines(copy: WorkingCopy): string[] {
+  const { text, formatting } = changesOf(copy)
+  const lines = (copy.changes?.items ?? []).slice(0, LISTED).map((item) => {
+    const before = item.before ? `${item.before} ` : ''
+    if (!item.old) return `Added: ${clip(`${before}${item.new}`)}`
+    if (!item.new) return `Removed: ${clip(item.old)}`
+    return clip(`${before}${item.old} \u2192 ${item.new}`)
+  })
+  const more = Math.max(0, text - lines.length)
+  if (more) lines.push(`and ${more} more`)
+  if (formatting) lines.push(pluralize(formatting, 'formatting change'))
+  return lines
+}
+
 const HAS_PAGES = 'This page has unpublished draft pages. Publish from the editor.'
 
 export function copyError(error: unknown): string {
@@ -236,6 +258,7 @@ export function useWorkingCopyTools({
   )
   const by = publisher?.(head) ?? null
   const counted = changeWords(changeCount, changesOf(copy).formatting)
+  const listed = changeLines(copy)
   const dialogs = (
     <>
       <ConfirmAction
@@ -250,7 +273,15 @@ export function useWorkingCopyTools({
         confirmDisabledReason={pending ?? undefined}
         onCancel={() => setConfirm(null)}
         onConfirm={() => publish.mutate(false)}
-      />
+      >
+        {listed.length > 0 && (
+          <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+            {listed.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        )}
+      </ConfirmAction>
       <ConfirmAction
         open={confirm === 'discard'}
         title="Discard unpublished changes?"

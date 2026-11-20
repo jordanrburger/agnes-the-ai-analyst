@@ -24,7 +24,7 @@ const copy: WorkingCopy = {
   readers_see_version: 4,
   stale: false,
   has_changes: true,
-  changes: { text: 1, formatting: 0 },
+  changes: { text: 1, formatting: 0, items: [] },
   revision: 2,
   revisions: [],
   turns: [

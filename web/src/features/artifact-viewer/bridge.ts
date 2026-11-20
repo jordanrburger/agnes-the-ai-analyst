@@ -355,3 +355,51 @@ export class FrameActions {
     return opened.old === edit.old && this.now() - opened.at < OPEN_TTL_MS
   }
 }
+
+export interface FramePassage {
+  exact: string
+  prefix: string
+  suffix: string
+}
+
+const PASSAGE_MAX = 2000
+const PASSAGE_CONTEXT = 64
+const WORD_TAIL = /(?:[\p{L}\p{N}\p{M}]+['\u2019])*[\p{L}\p{N}\p{M}]+$/u
+const WORD_HEAD = /^[\p{L}\p{N}\p{M}]+(?:['\u2019][\p{L}\p{N}\p{M}]+)*/u
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u
+
+export function wholeWords(passage: FramePassage): FramePassage {
+  let { exact, prefix, suffix } = passage
+  if (WORD_CHAR.test(exact.charAt(0))) {
+    const tail = WORD_TAIL.exec(prefix)?.[0] ?? ''
+    exact = tail + exact
+    prefix = prefix.slice(0, prefix.length - tail.length)
+  }
+  if (WORD_CHAR.test(exact.charAt(exact.length - 1))) {
+    const head = WORD_HEAD.exec(suffix)?.[0] ?? ''
+    exact += head
+    suffix = suffix.slice(head.length)
+  }
+  return { exact, prefix, suffix }
+}
+
+export function framePassage(msg: FrameMessage): FramePassage | null {
+  const raw = typeof msg.exact === 'string' ? msg.exact : ''
+  const lead = raw.length - raw.trimStart().length
+  const exact = raw.trim()
+  if (!exact || exact.length > PASSAGE_MAX) return null
+  const prefix = typeof msg.prefix === 'string' ? msg.prefix : ''
+  const suffix = typeof msg.suffix === 'string' ? msg.suffix : ''
+  const snapped = wholeWords({
+    exact,
+    prefix: lead ? `${prefix}${raw.slice(0, lead)}` : prefix,
+    suffix:
+      raw.length - lead - exact.length ? `${raw.slice(lead + exact.length)}${suffix}` : suffix,
+  })
+  if (snapped.exact.length > PASSAGE_MAX) return null
+  return {
+    exact: snapped.exact,
+    prefix: snapped.prefix.slice(-PASSAGE_CONTEXT),
+    suffix: snapped.suffix.slice(0, PASSAGE_CONTEXT),
+  }
+}

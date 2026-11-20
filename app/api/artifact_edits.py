@@ -169,9 +169,16 @@ class WorkingCopyTurn(BaseModel):
     clean: bool
 
 
+class WorkingCopyChangeItem(BaseModel):
+    old: str = ""
+    new: str = ""
+    before: str = ""
+
+
 class WorkingCopyChanges(BaseModel):
     text: int = 0
     formatting: int = 0
+    items: list[WorkingCopyChangeItem] = []
 
 
 class WorkingCopyRead(BaseModel):

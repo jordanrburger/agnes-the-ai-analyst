@@ -734,6 +734,7 @@ export function CommentComposer({
   page,
   artifactId,
   imagesEnabled = false,
+  owner = null,
 }: {
   state: CommentsState
   head: number | null
@@ -742,6 +743,7 @@ export function CommentComposer({
   page?: { id: string; title: string; version?: number | null } | null
   artifactId?: string
   imagesEnabled?: boolean
+  owner?: string | null
 }) {
   const titleId = useId()
   const bodyId = useId()
@@ -857,6 +859,13 @@ export function CommentComposer({
               ? `About v${showing}, an older version.`
               : `About v${head ?? '—'}, the current version.`}{' '}
             Markdown works.
+          </FormGroup.Help>
+        )}
+        {expanded && owner !== null && (
+          <FormGroup.Help>
+            {owner.trim()
+              ? `${owner.trim()} can see this comment.`
+              : 'The owner can see this comment.'}
           </FormGroup.Help>
         )}
         {expanded && guestDiscussionNote(state.query.data?.guest_visibility) && (

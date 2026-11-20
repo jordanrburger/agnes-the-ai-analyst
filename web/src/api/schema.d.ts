@@ -51431,8 +51431,14 @@ export interface components {
             code: string;
             message: string;
         };
+        WorkingCopyChangeItem: {
+            before: string;
+            new: string;
+            old: string;
+        };
         WorkingCopyChanges: {
             formatting: number;
+            items: components["schemas"]["WorkingCopyChangeItem"][];
             text: number;
         };
         WorkingCopyCreate: {

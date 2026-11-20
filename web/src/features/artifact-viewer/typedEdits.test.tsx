@@ -2,7 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { WorkingCopy } from '../agnes-panel/workingCopy'
+import { toast } from '../../patterns/toast'
 import { useTypedEdits, type TypedEditsOptions } from './typedEdits'
+
+vi.mock('../../patterns/toast', () => ({
+  toast: Object.assign(vi.fn(), { warning: vi.fn(), error: vi.fn(), info: vi.fn() }),
+}))
 
 const activation = { isActive: true }
 Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true })
@@ -177,4 +182,35 @@ it('ignores an undo-one-change request without a user gesture', async () => {
   send(undoChange)
   await Promise.resolve()
   expect(calls).toEqual([])
+})
+
+it('reverts the change its toast names, not the newest one', async () => {
+  const page = new Map([
+    ['s1_a', 'EMEA grew 8%'],
+    ['s2_b', 'APAC grew 3%'],
+  ])
+  let revision = 2
+  const calls = serve((path, body) => {
+    if (path.endsWith('/outline')) return outline([...page].map(([id, text]) => ({ id, text })))
+    const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
+    page.set(op.span, op.new)
+    return json({ working_copy_revision: ++revision, receipt: { text_changes: 1 } })
+  })
+  const onUndone = vi.fn()
+  const { onChanged, send } = setup({ onUndone })
+  send(open)
+  send({ ...edit, occurrence: 1, count: 1 })
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
+  send({ type: 'pub-edit-open', id: 'e2abc', old: 'APAC grew 3%' })
+  send({ ...edit, id: 'e2abc', old: 'APAC grew 3%', new: 'APAC grew 4%', occurrence: 1, count: 1 })
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(4))
+  const first = vi
+    .mocked(toast)
+    .mock.calls.find(([title]) => title === 'Changed \u201cEMEA grew 9%\u201d')
+  act(() => first?.[2]?.action?.onClick())
+  await waitFor(() => expect(onUndone).toHaveBeenCalledWith(5))
+  expect(calls.at(-1)?.body).toMatchObject({
+    ops: [{ op: 'replace_text', span: 's1_a', new: 'EMEA grew 8%' }],
+  })
+  expect(page.get('s2_b')).toBe('APAC grew 4%')
 })

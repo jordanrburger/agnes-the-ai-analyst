@@ -95,6 +95,7 @@ import { useArtifactSave } from './settings/autosave'
 import { ApiError } from '../../api/errors'
 import {
   frameMessage,
+  framePassage,
   navigateRequest,
   openHref,
   openRequest,
@@ -125,7 +126,7 @@ import {
   type AgnesPassage,
 } from '../agnes-panel/panel'
 import type { AskAnswer } from '../ask-dock/useAskThread'
-import { ChangePill, LeaveComment, cantChange } from './agnesExtras'
+import { ChangePill, LeaveComment, cantChange, commentFromQuestion } from './agnesExtras'
 import {
   AnswerEdits,
   changeWords,
@@ -755,6 +756,15 @@ export function useArtifactViewer(
   const [changeCount, setChangeCount] = useState<number | null>(null)
   const copyRevision = wc.copy ? `${wc.copy.id}:${wc.copy.revision}` : null
   useEffect(() => setChangeCount(null), [copyRevision])
+  const [justTyped, setJustTyped] = useState(false)
+  useEffect(() => setJustTyped(false), [copyRevision])
+  const barSpace = narrow && !trashed && panel === null && (!!wc.copy || typedBusy || justTyped)
+  useEffect(() => {
+    if (!barSpace) return
+    const html = document.documentElement
+    html.setAttribute('data-copy-bar', '')
+    return () => html.removeAttribute('data-copy-bar')
+  }, [barSpace])
   const leaveCommentRef = useRef<(answer: AskAnswer) => void>(() => undefined)
   const wcTools = useWorkingCopyTools({
     copy: trashed ? null : wc.copy,
@@ -978,10 +988,12 @@ export function useArtifactViewer(
       reloadFrame()
     },
     onChanged: () => {
-      if (!copyShownRef.current) scrollTo.current = scrolled.current
+      setJustTyped(true)
+      scrollTo.current = scrolled.current
       void wc.query.refetch()
     },
     onUndone: () => {
+      scrollTo.current = scrolled.current
       void wc.query.refetch().then(reloadFrame)
     },
   })
@@ -1141,7 +1153,7 @@ export function useArtifactViewer(
         ? { exact: answer.quote, prefix: '', suffix: '' }
         : null,
     )
-    comments.setDraft(answer.question)
+    comments.setDraft(commentFromQuestion(answer.question))
     setPanel('comments')
   }
   const canComment = comments.query.data?.may_comment === true && !trashed
@@ -1237,23 +1249,13 @@ export function useArtifactViewer(
           window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
         }
       } else if (msg.type === 'pub-comment') {
-        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
-        if (!exact || exact.length > 2000 || mayComment.current !== true || copyShownRef.current)
-          return
-        setPassage({
-          exact,
-          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
-          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
-        })
+        const quote = framePassage(msg)
+        if (!quote || mayComment.current !== true || copyShownRef.current) return
+        setPassage(quote)
         setPanel('comments')
       } else if (msg.type === 'pub-ask') {
-        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
-        if (!exact || exact.length > 2000 || !agnesOnRef.current || msg.page != null) return
-        const asked = {
-          exact,
-          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
-          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
-        }
+        const asked = framePassage(msg)
+        if (!asked || !agnesOnRef.current || msg.page != null) return
         if (msg.quick !== undefined) {
           if (isQuickPrompt(msg.quick) && quickOnRef.current && typedRef.current.allowAction())
             askAgnesRef.current(QUICK_PROMPTS[msg.quick], asked)
@@ -1263,13 +1265,8 @@ export function useArtifactViewer(
         openAgnesRef.current()
       } else if (msg.type === 'pub-select') {
         if (msg.pending === true) return
-        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
-        if (!exact || exact.length > 2000) return
-        const selected = {
-          exact,
-          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
-          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
-        }
+        const selected = framePassage(msg)
+        if (!selected) return
         if (panelNow.current === AGNES_PANEL) {
           if (agnesOnRef.current && msg.page == null) setAgnesPassage(selected)
           return
@@ -1662,7 +1659,7 @@ export function useArtifactViewer(
     showing,
     versions: versionRows ?? [],
     onView: (n: number) => {
-      pick(n)
+      viewVersion(n)
       setComparing(null)
       if (onPage) goHome()
     },
@@ -1671,14 +1668,24 @@ export function useArtifactViewer(
       if (onPage) goHome()
     },
   }
-  const copyShown =
-    !!wc.copy && !onPage && picked === null && !comparing && !trashed && !embedTarget
-  copyShownRef.current = copyShown
+  const viewVersion = (n: number) => {
+    if (wc.copy && !trashed && n === head) setPicked(n)
+    else pick(n)
+  }
   const framed = useRef<{ id: string; revision: number } | null>(null)
+  const copyShown =
+    !!wc.copy &&
+    !onPage &&
+    picked === null &&
+    !comparing &&
+    !trashed &&
+    !embedTarget &&
+    !(typed.editing && framed.current === null)
+  copyShownRef.current = copyShown
   if (!wc.copy || !copyShown) framed.current = null
   else if (
     framed.current?.id !== wc.copy.id ||
-    (wc.copy.revision !== framed.current.revision && !typed.typed(wc.copy.revision))
+    (wc.copy.revision !== framed.current.revision && !typed.editing)
   )
     framed.current = { id: wc.copy.id, revision: wc.copy.revision }
   const frameRevision = framed.current?.revision ?? 0
@@ -1686,7 +1693,11 @@ export function useArtifactViewer(
     const copy = wc.copy
     if (!copy || trashed || onPage) return null
     if (!copyShown && !embedVisible)
-      return picked !== null ? (
+      return picked !== null && picked === readersSee(copy) ? (
+        <Note tone="neutral" action={{ label: 'Back to your changes', onClick: () => pick(null) }}>
+          {`This is what readers see (v${picked}).`}
+        </Note>
+      ) : picked !== null ? (
         <Note
           tone="neutral"
           action={{ label: 'Back to unpublished changes', onClick: () => pick(null) }}
@@ -1731,6 +1742,7 @@ export function useArtifactViewer(
                   }
                   artifactId={id}
                   imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
+                  owner={manage ? null : (viewer?.owner_name ?? '')}
                 />
               )
             }
@@ -1780,7 +1792,7 @@ export function useArtifactViewer(
   const embedCanvas = (regular: () => ReactNode): ReactNode =>
     embedTarget ? (
       <>
-        <div className={embedVisible ? 'tw:contents' : 'tw:hidden'}>
+        <div className={embedVisible ? 'viewer-embed tw:contents' : 'tw:hidden'}>
           <EmbeddedEditor
             key={embedTarget.id}
             client={api}
@@ -1888,7 +1900,7 @@ export function useArtifactViewer(
               readerVersion={versionsCtx.readerVersion}
               fresh={!!changes && changes.items.length > 0}
               onPick={(n) => {
-                pick(n)
+                viewVersion(n)
                 setHighlight(false)
                 setComparing(null)
               }}
@@ -2240,6 +2252,7 @@ export function useArtifactViewer(
                 readers={readersSee(wc.copy)}
                 liveData={(a.data_mode ?? 'none') !== 'none'}
                 onToggle={() => setDiffShown((v) => !v)}
+                onReaders={() => setPicked(readersSee(wc.copy!))}
                 onStep={(dir) =>
                   frameRef.current?.contentWindow?.postMessage(
                     { type: 'agnes-embed-diff-step', dir },

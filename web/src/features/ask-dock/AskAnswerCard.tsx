@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { AppLink, StateView } from '../../patterns'
 import { AnswerMarkdown } from '../chat/AnswerMarkdown'
 import { ApprovalDecisionView } from '../chat/ApprovalDecisionView'
@@ -47,18 +47,42 @@ export function AskAnswerCard({ thread, brand, earlier, components, extra }: Ask
 
 export function AskThreadView({
   after,
+  fold = 0,
   ...props
-}: Omit<AskAnswerCardProps, 'earlier'> & { after?: (answer: AskAnswer) => ReactNode }) {
+}: Omit<AskAnswerCardProps, 'earlier'> & {
+  after?: (answer: AskAnswer) => ReactNode
+  fold?: number
+}) {
+  const [openedAt, setOpenedAt] = useState<number | null>(null)
+  const hidden = fold > 0 && openedAt !== fold ? fold : 0
+  const history = props.thread.history
   return (
     <div className="ask-thread">
-      {props.thread.history.map((earlier, i) => (
-        <Fragment key={earlier.turnId ?? `${i}:${earlier.question}`}>
-          <AskAnswerCard {...props} earlier={earlier} />
-          {after?.(earlier)}
-        </Fragment>
-      ))}
-      <AskAnswerCard {...props} />
-      {props.thread.answer && after?.(props.thread.answer)}
+      {fold > 0 && (
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-expanded={!hidden}
+          onClick={() => setOpenedAt(hidden ? fold : null)}
+        >
+          {hidden ? 'Earlier conversation' : 'Hide earlier conversation'}
+        </Button>
+      )}
+      {history.map((earlier, i) =>
+        i < hidden ? null : (
+          <Fragment key={earlier.turnId ?? `${i}:${earlier.question}`}>
+            <AskAnswerCard {...props} earlier={earlier} />
+            {after?.(earlier)}
+          </Fragment>
+        ),
+      )}
+      {history.length >= hidden && (
+        <>
+          <AskAnswerCard {...props} />
+          {props.thread.answer && after?.(props.thread.answer)}
+        </>
+      )}
     </div>
   )
 }

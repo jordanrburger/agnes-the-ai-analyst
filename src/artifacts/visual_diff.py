@@ -139,6 +139,21 @@ MAX_CHANGES_PER_BLOCK = 20
 ANCHOR_WORDS = 6
 
 
+CHANGE_ITEMS = 5
+CHANGE_ITEM_CHARS = 80
+
+
+def change_items(changes: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [
+        {
+            "old": str(c.get("old") or "")[:CHANGE_ITEM_CHARS],
+            "new": str(c.get("new") or "")[:CHANGE_ITEM_CHARS],
+            "before": " ".join(str(c.get("before") or "").split()[-3:])[-CHANGE_ITEM_CHARS:],
+        }
+        for c in changes[:CHANGE_ITEMS]
+    ]
+
+
 def _whole(text: str) -> dict[str, str]:
     return {"old": text[:MAX_REMOVED_CHARS], "new": "", "before": ""}
 

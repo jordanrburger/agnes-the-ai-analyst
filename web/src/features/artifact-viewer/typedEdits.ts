@@ -26,6 +26,7 @@ const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
 const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
 const NOTHING_TO_UNDO = 'Nothing to undo here.'
+const GONE = 'That text isn’t on the page any more.'
 const OUTLINE_PAGE = 500
 const OUTLINE_PAGES = 20
 
@@ -51,7 +52,7 @@ export interface TypedEdits {
   handle: (event: MessageEvent) => boolean
   allowAction: () => boolean
   busy: boolean
-  typed: (revision: number) => boolean
+  editing: boolean
 }
 
 type EditOp = { op: 'replace_text'; new: string } & ({ old: string } | { span: string })
@@ -91,9 +92,10 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   const { api, artifactId } = options
   const client = useMemo(() => workingCopyApi(api, artifactId), [api, artifactId])
   const inFlight = useRef(false)
-  const typedRevisions = useRef(new Set<number>())
   const lastTyped = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const gate = useRef<FrameActions | null>(null)
   gate.current ??= new FrameActions()
@@ -206,6 +208,53 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
     return humanError(error)
   }, [])
 
+  const revert = useCallback(
+    async (edit: PubEdit) => {
+      if (inFlight.current) {
+        toast.warning(BUSY)
+        return
+      }
+      inFlight.current = true
+      setBusy(true)
+      try {
+        const { copy, head, kind } = opts.current
+        const base = copy()?.base_version ?? head()
+        if (base === null) throw new Refused(STALE)
+        let op: EditOp = { op: 'replace_text', old: edit.new, new: edit.old }
+        if (kind === 'html') {
+          const found = await exactMatches(edit.new, base)
+          const span =
+            found.ids.length === 1
+              ? found.ids[0]
+              : found.ids.length === edit.count
+                ? found.ids[edit.occurrence - 1]
+                : undefined
+          if (!span) throw new Refused(found.ids.length ? AMBIGUOUS : GONE)
+          op = { op: 'replace_text', span, new: edit.old }
+        }
+        let applied: Applied
+        try {
+          applied = await submit(op, base)
+        } catch (error) {
+          if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+          throw error
+        }
+        const revision = applied.working_copy_revision
+        lastTyped.current = null
+        opts.current.onUndone(revision)
+        toast('Change undone', '', {
+          action: { label: 'Redo', onClick: () => void undo(revision) },
+        })
+      } catch (error) {
+        toast.error(refusal(error))
+      } finally {
+        inFlight.current = false
+        setBusy(false)
+      }
+    },
+    [submit, exactMatches, undo, refusal],
+  )
+
   const run = useCallback(
     async (edit: PubEdit) => {
       const answer = reply('pub-edit-result', edit.id, opts.current.post)
@@ -218,11 +267,12 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       try {
         const applied = await apply(edit)
         const revision = applied.working_copy_revision
-        if (landedAsShown(applied, edit, opts.current.kind)) typedRevisions.current.add(revision)
         lastTyped.current = revision
         answer(true)
         opts.current.onChanged(revision)
-        toast('Changed', '', { action: { label: 'Undo', onClick: () => void undo(revision) } })
+        toast(`Changed \u201c${named(edit.new)}\u201d`, '', {
+          action: { label: 'Undo', onClick: () => void revert(edit) },
+        })
       } catch (error) {
         answer(false, refusal(error))
       } finally {
@@ -230,7 +280,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
         setBusy(false)
       }
     },
-    [apply, undo, refusal],
+    [apply, revert, refusal],
   )
 
   const undoChange = useCallback(
@@ -293,8 +343,13 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
           opts.current.post({ type: 'pub-undo-result', id, ok: false, message: CLICK_AGAIN })
         if (msg.type === 'pub-undo-open') {
           const request = parsePubEditOpen(msg, 'pub-undo-open')
-          if (request && !actions.open({ id: UNDO_KEY + request.id, old: request.old }))
+          if (!request) return true
+          if (!actions.open({ id: UNDO_KEY + request.id, old: request.old })) {
             refuse(request.id)
+            return true
+          }
+          const by = changedBy(opts.current.copy(), request.old)
+          if (by) opts.current.post({ type: 'pub-undo-who', id: request.id, by })
           return true
         }
         const change = parsePubUndoChange(msg)
@@ -319,8 +374,17 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       }
       const { enabled, kind } = opts.current
       if (!enabled || (kind !== 'html' && kind !== 'composed')) return true
+      if (msg.type === 'pub-edit-close') {
+        if (settle.current) clearTimeout(settle.current)
+        settle.current = setTimeout(() => setEditing(false), QUIET_MS)
+        return true
+      }
       if (msg.type === 'pub-edit-open') {
         const request = parsePubEditOpen(msg)
+        if (request) {
+          if (settle.current) clearTimeout(settle.current)
+          setEditing(true)
+        }
         if (request && !actions.open(request))
           opts.current.post({
             type: 'pub-edit-result',
@@ -332,6 +396,8 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       }
       const edit = parsePubEdit(msg)
       if (!edit) return true
+      if (settle.current) clearTimeout(settle.current)
+      settle.current = setTimeout(() => setEditing(false), QUIET_MS)
       if (!actions.claim(edit) || !actions.allowed()) {
         opts.current.post({ type: 'pub-edit-result', id: edit.id, ok: false, message: CLICK_AGAIN })
         return true
@@ -344,39 +410,45 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
 
   const allowAction = useCallback(() => gate.current!.allowed('ask'), [])
 
-  const typed = useCallback((revision: number) => typedRevisions.current.has(revision), [])
-
-  return { handle, allowAction, busy, typed }
+  return { handle, allowAction, busy, editing }
 }
 
 const FRAME_TYPES = new Set([
   'pub-edit',
   'pub-edit-open',
+  'pub-edit-close',
   'pub-edit-begin',
   'pub-undo-open',
   'pub-undo-change',
   'pub-undo',
 ])
 const UNDO_KEY = 'undo:'
+const QUIET_MS = 1500
 
 const reply =
   (type: string, id: string, post: TypedEditsOptions['post']) => (ok: boolean, message?: string) =>
     post({ type, id, ok, ...(message ? { message } : {}) })
 
-const quoted = (text: string) => {
+const NAMED_MAX = 28
+
+const named = (text: string) => {
   const flat = text.split(/\s+/).filter(Boolean).join(' ')
-  return flat.length <= 70 ? flat : `${flat.slice(0, 69).trimEnd()}\u2026`
+  if (flat.length <= NAMED_MAX) return flat
+  const tail = flat.slice(-(NAMED_MAX - 1))
+  const space = tail.indexOf(' ')
+  return `\u2026${space > 0 && space < tail.length - 4 ? tail.slice(space + 1) : tail}`
 }
 
-function landedAsShown(applied: Applied, edit: PubEdit, kind: TypedEditsOptions['kind']): boolean {
-  const receipt = applied.receipt
-  if (!receipt) return false
-  if (receipt.text_changes !== 1) return false
-  if (kind !== 'html') return true
-  return (
-    typeof receipt.summary === 'string' &&
-    receipt.summary.startsWith(
-      `Changed \u201c${quoted(edit.old)}\u201d to \u201c${quoted(edit.new)}\u201d.`,
-    )
-  )
+const SUMMARY_RE = /^Changed \u201c([\s\S]*)\u201d to \u201c([\s\S]*)\u201d\./
+
+export function changedBy(copy: WorkingCopy | null, shown: string): 'agnes' | 'you' | null {
+  const revisions = [...(copy?.revisions ?? [])].sort((a, b) => b.revision - a.revision)
+  for (const r of revisions) {
+    if (r.restored_from != null) continue
+    const added = SUMMARY_RE.exec(r.summary ?? '')?.[2]
+      ?.replace(/\u2026$/, '')
+      .trim()
+    if (added && shown.includes(added)) return r.turn_id || r.chat_session_id ? 'agnes' : 'you'
+  }
+  return null
 }

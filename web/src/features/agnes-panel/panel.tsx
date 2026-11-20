@@ -124,6 +124,11 @@ export function useAgnesPanel(
     </div>
   )
   const talking = thread.answer !== null || thread.history.length > 0
+  const said = thread.answer ? [...thread.history, thread.answer] : thread.history
+  const fold = outcomes
+    ? said.reduce((last, answer, i) => (answer.turnId && outcomes[answer.turnId] ? i + 1 : last), 0)
+    : 0
+  const fresh = fold === said.length
   const outcome = (answer: AskAnswer) => {
     const text = answer.turnId ? outcomes?.[answer.turnId] : undefined
     return text ? (
@@ -148,7 +153,15 @@ export function useAgnesPanel(
             brand={brand}
             extra={answerExtra ? (answer) => answerExtra(answer, thread) : undefined}
             after={outcomes ? outcome : undefined}
+            fold={fold}
           />
+          {fresh && (
+            <p className="ask-panel__intro">
+              {editing
+                ? 'Ask a question or describe a change. Changes stay private until you publish.'
+                : `Ask ${brand} about this page.`}
+            </p>
+          )}
           <ThreadEnd
             follow={`${thread.history.length}:${thread.answer?.text.length ?? 0}:${thread.answer?.status ?? ''}`}
           />
