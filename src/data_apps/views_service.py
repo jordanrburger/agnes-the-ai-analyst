@@ -270,10 +270,10 @@ def set_agent_access(
         if missing:
             raise ViewAccessError("agent_not_found", 422, {"agents": missing})
         agents = ids
-    if enabled is not None:
-        _repo().set_enabled(str(row["id"]), enabled, user_id)
     if agents is not UNSET:
         _repo().set_allowed_agents(str(row["id"]), agents, user_id)
+    if enabled is not None:
+        _repo().set_enabled(str(row["id"]), enabled, user_id)
     return public_state(agent_access_state(row))
 
 
@@ -426,6 +426,15 @@ def _identity_headers(
     return out
 
 
+def _record_app_activity(row: Mapping[str, Any]) -> None:
+    from app.api.data_apps_proxy import _touch
+
+    try:
+        _touch(dict(row))
+    except Exception:
+        logger.warning("could not record activity for data app %s", row.get("slug"), exc_info=True)
+
+
 def run_action(
     row: Mapping[str, Any],
     action_name: str,
@@ -474,6 +483,7 @@ def run_action(
         raise ViewAccessError("app_unreachable", 502) from exc
     except UnicodeError as exc:
         raise ViewAccessError("app_unreachable", 502) from exc
+    _record_app_activity(row)
     raw = b"".join(chunks)
     content = raw[:ACTION_BODY_MAX_BYTES]
     truncated = len(raw) > ACTION_BODY_MAX_BYTES

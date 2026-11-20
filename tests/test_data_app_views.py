@@ -158,6 +158,7 @@ class TestActionDeclaration:
             ({"identity_headers": {"x-agnes-viewer": "x"}}, "identity_header_name_invalid"),
             ({"identity_headers": {"authorization": "x"}}, "identity_header_name_invalid"),
             ({"identity_headers": {"x-user": "{password}"}}, "identity_header_value_invalid"),
+            ({"identity_headers": {"x-user": "r\u00f4le {email}"}}, "identity_header_value_invalid"),
             ({"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]}, "action_method_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/../b"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "//evil.example"}]}, "action_path_invalid"),
@@ -194,6 +195,23 @@ class TestActionDeclaration:
 
 
 class TestAgentAllowlist:
+    def test_the_limit_is_saved_before_agent_access_is_turned_on(self, monkeypatch):
+        calls: list[str] = []
+
+        class Recorder(_FakeAccessRepo):
+            def set_allowed_agents(self, app_id, agent_ids, updated_by):
+                calls.append("agents")
+                super().set_allowed_agents(app_id, agent_ids, updated_by)
+
+            def set_enabled(self, app_id, enabled, updated_by):
+                calls.append("enabled")
+                super().set_enabled(app_id, enabled, updated_by)
+
+        monkeypatch.setattr(views_service, "_repo", lambda: Recorder({}))
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+        views_service.set_agent_access({"id": "a1", "slug": "demo"}, True, "u1", agents=None)
+        assert calls == ["agents", "enabled"]
+
     def test_only_the_listed_agents_may_read(self, monkeypatch):
         store: dict = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1"]}}
         monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
@@ -707,6 +725,7 @@ class TestAgentAccessRoutes:
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["ok"] is True and out["status_code"] == 201 and out["body"] == {"id": 7}
+        assert data_apps_repo().get_by_slug("demo")["last_request_at"] is not None
         assert seen["url"] == "http://agnes-dataapp-demo:8888/api/accounts/A/entries"
         assert seen["headers"]["x-user-role"] == "AGENT"
         assert seen["headers"]["x-user-code"] == "owner@test.com"

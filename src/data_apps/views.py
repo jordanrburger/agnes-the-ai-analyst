@@ -528,7 +528,12 @@ def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
     for header, template in raw.items():
         if not isinstance(header, str) or not _HEADER_NAME.fullmatch(header) or header.startswith("x-agnes"):
             raise _invalid("identity_header_name_invalid", header=header if isinstance(header, str) else None)
-        if not isinstance(template, str) or len(template) > 200 or any(ord(c) < 32 for c in template):
+        if (
+            not isinstance(template, str)
+            or len(template) > 200
+            or not template.isascii()
+            or any(ord(c) < 32 for c in template)
+        ):
             raise _invalid("identity_header_value_invalid", header=header)
         unknown = sorted({f for f in _BRACED.findall(template) if f not in IDENTITY_FIELDS})
         if unknown:

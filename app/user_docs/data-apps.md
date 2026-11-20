@@ -729,7 +729,7 @@ parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
 `DELETE`). Agnes calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
-`identity_headers`. A header value is text with `{email}`, `{name}`, `{id}`
+`identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
 (`owner`, `person` or `service_account`) in it. The agent cannot set any of
 these headers; Agnes writes them from the verified identity, and repeats the values in

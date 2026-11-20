@@ -335,7 +335,9 @@ def _emit(
         for channel, target_id, extra in destinations
     ]
     if wait:
-        with ThreadPoolExecutor(max_workers=min(max(len(jobs), 1), TEST_CONCURRENCY), thread_name_prefix="data-app-alerts-test") as pool:
+        with ThreadPoolExecutor(
+            max_workers=min(max(len(jobs), 1), TEST_CONCURRENCY), thread_name_prefix="data-app-alerts-test"
+        ) as pool:
             futures = [pool.submit(_run_delivery, repo, context, base, *job) for job in jobs]
             return [future.result() for future in futures]
     results: list[dict[str, Any]] = []
