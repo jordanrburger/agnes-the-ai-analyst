@@ -265,9 +265,12 @@ Offload it:
   `threading.RLock`, a thread-local) inside one of them.
 - FastAPI reads, decodes and validates a JSON request body on the loop,
   before a `def` handler starts, and `await request.body()` also joins every
-  chunk into one buffer there. An endpoint that accepts large bodies enforces
-  a small byte limit that also holds without `Content-Length`; moving the
-  parsing into the handler instead is an API contract change (see below).
+  chunk into one buffer there. A body FastAPI buffers and parses this way gets
+  a small byte limit that also holds without `Content-Length`. An endpoint
+  that supports large uploads keeps its configured limit, enforces it as the
+  bytes arrive, and streams or offloads the expensive work
+  (`app/api/artifact_assets.py`); moving parsing into the handler is an API
+  contract change (see below).
 - Otherwise offload the blocking part with `run_in_threadpool`
   (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
   threadpool, or `asyncio.to_thread`, which uses the loop's default executor
@@ -276,9 +279,11 @@ Offload it:
   `to_thread_drain_on_cancel` (`app/api/health_probes.py`). Its wait is bounded
   by the shared shutdown budget and then abandons the thread, so a resource it
   closes afterwards must survive a call that is still running.
-- Pure-Python work that holds the GIL for long stretches (a long `re` match,
-  dulwich pack generation) starves the loop from a worker thread too; run it
-  as a subprocess or bound the algorithm (`app/marketplace_server/git_router.py`,
+- Work that holds the GIL for long stretches starves the loop from a worker
+  thread too: a long `re` match, dulwich pack generation, a one-shot
+  `json.dumps` of a very large object (the C encoder keeps the GIL for the
+  whole call). Run it as a subprocess, bound the algorithm, or encode in
+  steps (`app/marketplace_server/git_router.py`,
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
   route. A route that returns a materialized body of megabytes encodes it in
