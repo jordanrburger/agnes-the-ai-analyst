@@ -1,8 +1,16 @@
-import { Button, ButtonInline, Label, Textarea } from '@keboola/design'
+import { Button, ButtonGroup, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { ChoiceList, FactList, Note, StateView, TagChip, type ChoiceListItem } from '../../patterns'
+import {
+  ChoiceList,
+  FactList,
+  Note,
+  pluralize,
+  StateView,
+  TagChip,
+  type ChoiceListItem,
+} from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
@@ -78,6 +86,7 @@ export function NewWorkflowDialog({
 }) {
   const notesId = useId()
   const hintId = useId()
+  const examplesId = useId()
   const navigate = useNavigate()
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
@@ -185,17 +194,23 @@ export function NewWorkflowDialog({
         <ChoiceList label="Templates" items={items} value={pending} onChange={setPending} />
       ) : (
         <>
-          <Label htmlFor={notesId}>What should happen, and when?</Label>
-          <Textarea
-            id={notesId}
-            aria-describedby={hintId}
-            minRows={3}
-            maxRows={6}
-            maxLength={2000}
-            value={notes}
-            placeholder="Every Monday, tell finance which cloud services cost more than last week"
-            onValueChange={setNotes}
-          />
+          <FormGroup>
+            <Label htmlFor={notesId}>What should happen, and when?</Label>
+            <Textarea
+              id={notesId}
+              aria-describedby={hintId}
+              minRows={3}
+              maxRows={6}
+              maxLength={2000}
+              value={notes}
+              placeholder="Every Monday, tell finance which cloud services cost more than last week"
+              onValueChange={setNotes}
+            />
+            <FormGroup.Help id={hintId}>
+              A chat with the designer opens to work out the details. Nothing runs until you turn it
+              on.
+            </FormGroup.Help>
+          </FormGroup>
           {templates.isPending ? (
             <StateView state="loading" message="Loading examples…" />
           ) : templates.isError ? (
@@ -209,13 +224,9 @@ export function NewWorkflowDialog({
               }
             />
           ) : rows.length > 0 ? (
-            <>
-              <p>Or start from an example</p>
-              <div
-                role="group"
-                aria-label="Examples"
-                className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
-              >
+            <FormGroup role="group" aria-labelledby={examplesId}>
+              <FormGroup.Help id={examplesId}>Or start from an example</FormGroup.Help>
+              <FormGroup.Help>
                 {exampleChips(rows, chosen).map((t) => (
                   <TagChip
                     key={t.id}
@@ -227,34 +238,27 @@ export function NewWorkflowDialog({
                   </TagChip>
                 ))}
                 <ButtonInline type="button" variant="link" onClick={browse}>
-                  All {rows.length} templates
+                  {`All ${pluralize(rows.length, 'template')}`}
                 </ButtonInline>
-              </div>
-              {chosen ? <p>{chosen.summary}</p> : null}
+              </FormGroup.Help>
+              {chosen ? <FormGroup.Help>{chosen.summary}</FormGroup.Help> : null}
               {missing ? (
                 <Note tone="warn" role="status">
                   {missing}
                 </Note>
               ) : null}
-            </>
+            </FormGroup>
           ) : null}
-          <p id={hintId}>
-            A chat with the designer opens to work out the details. Nothing runs until you turn it
-            on.
-          </p>
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          <ButtonGroup variant="inline" space="small">
             <ButtonInline type="button" variant="link" onClick={write}>
               Write YAML instead
             </ButtonInline>
             {canInstance ? (
-              <>
-                {' · '}
-                <ButtonInline type="button" variant="link" onClick={setUp}>
-                  Run an app job
-                </ButtonInline>
-              </>
+              <ButtonInline type="button" variant="link" onClick={setUp}>
+                Run an app job
+              </ButtonInline>
             ) : null}
-          </p>
+          </ButtonGroup>
         </>
       )}
     </DialogShell>

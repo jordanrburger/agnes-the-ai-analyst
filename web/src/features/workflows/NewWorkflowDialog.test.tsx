@@ -1,17 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { peekComposerDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
 import { NewWorkflowDialog } from './NewWorkflowDialog'
 
 const navigate = vi.hoisted(() => vi.fn())
-const seed = vi.hoisted(() => vi.fn((_email: string, _text: string) => true))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
   useNavigate: () => navigate,
 }))
-vi.mock('../chat/useComposerDraft', () => ({ seedNewChatDraft: seed }))
 
 function template(id: string, title: string, available = true) {
   return {
@@ -58,7 +57,7 @@ function mount(canInstance = false) {
 
 beforeEach(() => {
   navigate.mockClear()
-  seed.mockClear()
+  sessionStorage.clear()
 })
 
 describe('NewWorkflowDialog', () => {
@@ -75,11 +74,9 @@ describe('NewWorkflowDialog', () => {
       target: { value: 'for finance' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(seed).toHaveBeenCalledWith(
-      'a@example.com',
-      expect.stringContaining('workflow template b'),
-    )
-    expect(seed.mock.calls[0]?.[1]).toContain('for finance')
+    const draft = peekComposerDraft('a@example.com', null)
+    expect(draft).toContain('workflow template b')
+    expect(draft).toContain('for finance')
     expect(navigate).toHaveBeenCalledWith({ to: '/chat' })
     fireEvent.click(beta)
     expect(beta).toHaveAttribute('aria-pressed', 'false')
