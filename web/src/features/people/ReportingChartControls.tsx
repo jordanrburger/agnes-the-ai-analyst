@@ -1,8 +1,6 @@
 import { Button } from '@keboola/design'
-import type { ReactNode } from 'react'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
-import { GroupLensPicker } from './GroupLensPicker'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
 
 export function StartChip({
@@ -27,11 +25,7 @@ export function ReportingChartControls({
   startLabel,
   from,
   up,
-  filter,
-  accessGroup,
   levels,
-  agents,
-  onAgents,
   onTop,
   onExpandAll,
   onCollapseAll,
@@ -41,11 +35,7 @@ export function ReportingChartControls({
   startLabel: string
   from: boolean
   up?: { name: string; onUp: () => void }
-  filter?: ReactNode
-  accessGroup?: { value?: string; onChange: (id: string | undefined) => void }
   levels: number
-  agents: boolean
-  onAgents?: (shown: boolean) => void
   onTop: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
@@ -60,8 +50,6 @@ export function ReportingChartControls({
     <OrgChartControls
       chip={
         <>
-          {filter}
-          {accessGroup && <GroupLensPicker {...accessGroup} />}
           {from && <StartChip startLabel={startLabel} fromTop onTop={onTop} />}
           {up && (
             <Button variant="invisible" size="small" onClick={up.onUp}>
@@ -80,24 +68,13 @@ export function ReportingChartControls({
             value: String(levels),
             onChange: (value) => onLevels(Number(value)),
           }}
-          fields={
-            onAgents
-              ? {
-                  label: 'Show',
-                  items: [{ key: 'agents', label: 'Agents' }],
-                  shown: agents ? ['agents'] : [],
-                  onChange: (shown) => onAgents(shown.includes('agents')),
-                }
-              : undefined
-          }
-          changed={levels !== DEFAULT_LEVELS || !agents}
+          changed={levels !== DEFAULT_LEVELS}
           onReset={() => {
             if (onResetDisplay) {
               onResetDisplay()
               return
             }
             onLevels(DEFAULT_LEVELS)
-            onAgents?.(true)
           }}
         />
       }

@@ -21,7 +21,6 @@ import { peopleApi, personKey } from './api'
 import { GroupChips } from './GroupChips'
 import { NOT_IN_DIRECTORY } from './peopleView'
 import {
-  lensNote,
   needsWord,
   personHref,
   matchedCapability,
@@ -145,7 +144,7 @@ function PersonPreview({ row }: { row: PeopleSearchRow }) {
 }
 
 function agentMeta(row: PeopleSearchRow, links: PeopleLinks): ReactNode {
-  const facts = [row.agent?.role, row.agent?.trust, lensNote(row)].filter(Boolean).join(' · ')
+  const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
   const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
   const chip = lead ? (
     <>
@@ -193,9 +192,7 @@ function NameCell({ row, links }: { row: PeopleSearchRow; links: PeopleLinks }) 
       mark={<PersonPreview row={row} />}
       title={rowName(row)}
       href={href}
-      meta={
-        [row.title, personStatusLabel(row), lensNote(row)].filter(Boolean).join(' · ') || undefined
-      }
+      meta={[row.title, personStatusLabel(row)].filter(Boolean).join(' · ') || undefined}
     />
   )
 }
@@ -205,13 +202,28 @@ function ReportsTo({ row }: { row: PeopleSearchRow }) {
   return row.manager ? <>{personName(row.manager)}</> : null
 }
 
-export function peopleColumns(links: PeopleLinks): Column<PeopleSearchRow>[] {
+export interface WhyColumn {
+  header: string
+  cell: (row: PeopleSearchRow) => ReactNode
+}
+
+export function peopleColumns(links: PeopleLinks, why?: WhyColumn): Column<PeopleSearchRow>[] {
   return [
     {
       id: 'person',
       header: 'Person',
       cell: (row) => <NameCell row={row} links={links} />,
     },
+    ...(why
+      ? [
+          {
+            id: 'why',
+            header: why.header,
+            cell: why.cell,
+            col: { width: '260px' },
+          } satisfies Column<PeopleSearchRow>,
+        ]
+      : []),
     {
       id: 'answers_for',
       header: ANSWERS_HEADER,

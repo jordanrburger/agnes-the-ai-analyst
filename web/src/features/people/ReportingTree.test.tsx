@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionFetch } from '../../api/sessionExpiry'
+import { IDENTITY_COLORS } from '../../patterns/identityColors'
 import { ReportingTree } from './ReportingTree'
 
 function node(id: string, parent: string | null, count: number) {
@@ -88,7 +89,7 @@ vi.mock('../../api/sessionExpiry', () => ({
 afterEach(() => vi.restoreAllMocks())
 
 describe('Reporting lines after Expand all', () => {
-  it('settles instead of re-rendering in a loop, so typing in Find a person keeps the page up', async () => {
+  it('settles instead of re-rendering in a loop', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     let commits = 0
     render(
@@ -106,7 +107,6 @@ describe('Reporting lines after Expand all', () => {
             onLevels={() => undefined}
             onFrom={() => undefined}
             onFocus={() => undefined}
-            onFind={() => undefined}
           />
         </Profiler>
       </QueryClientProvider>,
@@ -117,9 +117,6 @@ describe('Reporting lines after Expand all', () => {
     const settled = commits
     await new Promise((done) => setTimeout(done, 300))
     expect(commits - settled).toBeLessThan(5)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Find a person' }), {
-      target: { value: 'Lena Esk' },
-    })
     expect(screen.getByRole('tree', { name: 'Org chart' })).toBeTruthy()
     const depth = errors.mock.calls.filter((call) =>
       String(call[0]).includes('Maximum update depth'),
@@ -145,7 +142,6 @@ describe('Reporting lines with a view', () => {
           onLevels={() => undefined}
           onFrom={() => undefined}
           onFocus={() => undefined}
-          onFind={() => undefined}
         />
       </QueryClientProvider>,
     )
@@ -167,7 +163,7 @@ describe('Reporting lines with a view', () => {
   })
 })
 
-function mountView(group: 'my_unit' | 'leads', onClearGroup = vi.fn()) {
+function mountView(group: 'my_unit' | 'leads', onClearWho = vi.fn()) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -180,43 +176,15 @@ function mountView(group: 'my_unit' | 'leads', onClearGroup = vi.fn()) {
         focus={undefined}
         viewer="ana@x.test"
         isAdmin={false}
-        onClearGroup={onClearGroup}
+        onClearWho={onClearWho}
         onLevels={() => undefined}
         onFrom={() => undefined}
         onFocus={() => undefined}
-        onFind={() => undefined}
       />
     </QueryClientProvider>,
   )
-  return onClearGroup
+  return onClearWho
 }
-
-describe('the Org chart card', () => {
-  it('holds the views row above the chart', async () => {
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <ReportingTree
-          show="people"
-          views={<span>Views row</span>}
-          levels={3}
-          from={undefined}
-          focus={undefined}
-          viewer="ana@x.test"
-          isAdmin={false}
-          onLevels={() => undefined}
-          onFrom={() => undefined}
-          onFocus={() => undefined}
-          onFind={() => undefined}
-        />
-      </QueryClientProvider>,
-    )
-    await screen.findByRole('tree', { name: 'Org chart' })
-    expect(screen.getByRole('heading', { name: 'Org chart' })).toBeTruthy()
-    expect(document.getElementById('org-chart')?.textContent).toContain('Views row')
-  })
-})
 
 describe('Reporting lines with a view from one person down', () => {
   it('names the person the chart starts from instead of the company', async () => {
@@ -235,7 +203,6 @@ describe('Reporting lines with a view from one person down', () => {
           onLevels={() => undefined}
           onFrom={() => undefined}
           onFocus={() => undefined}
-          onFind={() => undefined}
         />
       </QueryClientProvider>,
     )
@@ -259,7 +226,6 @@ describe('Reporting lines with a view from one person down', () => {
           onLevels={() => undefined}
           onFrom={from}
           onFocus={() => undefined}
-          onFind={() => undefined}
         />
       </QueryClientProvider>,
     )
@@ -269,13 +235,13 @@ describe('Reporting lines with a view from one person down', () => {
 })
 
 describe('Reporting lines when a view cannot run', () => {
-  it('says the viewer has no unit and offers everyone instead of a dead Try again', async () => {
+  it('says the viewer has no unit and offers the whole company instead of a dead Try again', async () => {
     const clear = mountView('my_unit')
     expect(
       await screen.findByText(/not in the directory yet, so there is no unit of yours/),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show everyone' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the whole company' }))
     expect(clear).toHaveBeenCalled()
   })
 
@@ -295,7 +261,7 @@ describe('Reporting lines when a view cannot run', () => {
   })
 })
 
-function mountGroup(accessGroup: string | undefined, onAccessGroup = vi.fn()) {
+function mountGroup(accessGroup: string, onClearGroup = vi.fn()) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -304,7 +270,7 @@ function mountGroup(accessGroup: string | undefined, onAccessGroup = vi.fn()) {
         show="people"
         group="access_group"
         accessGroup={accessGroup}
-        onAccessGroup={onAccessGroup}
+        onClearGroup={onClearGroup}
         levels={3}
         from={undefined}
         focus={undefined}
@@ -313,13 +279,12 @@ function mountGroup(accessGroup: string | undefined, onAccessGroup = vi.fn()) {
         onLevels={() => undefined}
         onFrom={() => undefined}
         onFocus={() => undefined}
-        onFind={() => undefined}
       />
     </QueryClientProvider>,
   )
 }
 
-describe('the Group view', () => {
+describe('the Groups highlight with one group', () => {
   it('asks for the group, counts its members and says nothing else is lit', async () => {
     vi.mocked(sessionFetch).mockClear()
     mountGroup('g1')
@@ -329,20 +294,80 @@ describe('the Group view', () => {
     expect(screen.getByText(/2 members in the company/)).toBeTruthy()
   })
 
-  it('asks for no highlight until a group is picked', async () => {
-    vi.mocked(sessionFetch).mockClear()
-    mountGroup(undefined)
-    await screen.findByRole('tree', { name: 'Org chart' })
-    const paths = vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
-    expect(paths.some((path) => path.includes('highlight='))).toBe(false)
-    expect(screen.getByText('Pick a group to light up its members.')).toBeTruthy()
-  })
-
-  it('says a group that is not shown is gone and keeps the picker within reach', async () => {
-    mountGroup('gone')
+  it('says a group that is not shown is gone and offers to clear it', async () => {
+    const clear = vi.fn()
+    mountGroup('gone', clear)
     expect(
       await screen.findByText('That group is not shown in People any more. Choose another group.'),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Choose a group…' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the group' }))
+    expect(clear).toHaveBeenCalled()
+  })
+})
+
+function layerOf() {
+  const guild = {
+    id: 'g1',
+    label: 'Platform guild',
+    origin: undefined,
+    memberCount: 2,
+    colour: IDENTITY_COLORS[0],
+    members: new Set(['ana@x.test', 'ben@x.test']),
+    loading: false,
+    failed: false,
+    retry: () => undefined,
+  }
+  const leads = {
+    ...guild,
+    id: 'g2',
+    label: 'CS leads',
+    memberCount: 1,
+    colour: IDENTITY_COLORS[1],
+    members: new Set(['ana@x.test']),
+  }
+  return {
+    active: true,
+    groups: [guild, leads],
+    coloured: ['g1', 'g2'],
+    membership: new Map([
+      ['ana@x.test', [guild, leads]],
+      ['ben@x.test', [guild]],
+    ]),
+    overlaps: [{ key: 'g1|g2', first: 'Platform guild', second: 'CS leads', count: 1 }],
+    rows: [],
+    loading: false,
+    full: false,
+    toggle: vi.fn(),
+    add: vi.fn(),
+  }
+}
+
+describe('the Groups highlight on the chart', () => {
+  it('draws a named dot per group on a card, fades the others and shows the overlap in the legend', async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReportingTree
+          show="people"
+          layer={layerOf()}
+          onHover={() => undefined}
+          levels={3}
+          from={undefined}
+          focus={undefined}
+          viewer="ana@x.test"
+          isAdmin={false}
+          onLevels={() => undefined}
+          onFrom={() => undefined}
+          onFocus={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('tree', { name: 'Org chart' })
+    expect(screen.getAllByRole('img', { name: 'Platform guild' })).toHaveLength(2)
+    expect(screen.getAllByRole('img', { name: 'CS leads' })).toHaveLength(1)
+    expect(screen.getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: /^Platform guild/ })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: /^cleo/ }).closest('[data-muted]')).toBeTruthy()
   })
 })

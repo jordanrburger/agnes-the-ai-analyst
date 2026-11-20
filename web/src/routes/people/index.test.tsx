@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -21,6 +21,29 @@ const UNITS = {
 
 const search: { body: unknown } = { body: undefined }
 
+const requested: URL[] = []
+
+const MEMBER = (email: string, name: string) => ({
+  email,
+  name,
+  has_photo: false,
+  in_directory: true,
+  status: 'active',
+  title: 'Analyst',
+  unit: 'Sales',
+  unit_path: ['Sales'],
+})
+
+const GROUP = (id: string, label: string, members: ReturnType<typeof MEMBER>[]) => ({
+  id,
+  label,
+  name: label,
+  origin: 'okta',
+  unlisted: false,
+  member_count: members.length,
+  members: { data: members, has_more: false, next_cursor: null, total: members.length },
+})
+
 const SEARCH = {
   data: [],
   has_more: false,
@@ -39,11 +62,24 @@ function json(body: unknown, status = 200) {
 
 beforeEach(() => {
   localStorage.clear()
+  requested.length = 0
   search.body = SEARCH
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
+    requested.push(url)
     if (url.pathname === '/api/directory/units') return json(UNITS)
+    if (url.pathname === '/api/directory/groups/g1')
+      return json(
+        GROUP('g1', 'Platform guild', [
+          MEMBER('ana@example.com', 'Ana Group'),
+          MEMBER('ben@example.com', 'Ben Group'),
+        ]),
+      )
+    if (url.pathname === '/api/directory/groups/g2')
+      return json(GROUP('g2', 'CS leads', [MEMBER('ben@example.com', 'Ben Group')]))
+    if (url.pathname === '/api/directory/groups')
+      return json({ data: [], has_more: false, next_cursor: null, total: 0 })
     if (url.pathname === '/api/directory/people') return json(search.body)
     if (url.pathname === '/api/directory/reporting-lines')
       return json({
@@ -112,15 +148,70 @@ describe('the People route', () => {
   })
 })
 
-describe('the chart views', () => {
-  it('offers the Group view after Agents', async () => {
+describe('the People toolbar', () => {
+  it('shows one search, Who and Highlight, and no views row', async () => {
+    mount('/people?view=chart&who=mine')
+    expect(
+      await screen.findByRole('searchbox', { name: 'Find a person, unit or group' }),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Who: My unit' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Highlight: Nothing' })).toBeTruthy()
+    expect(document.querySelector('.view-tabs')).toBeNull()
+  })
+
+  it('reads an old group link as a Highlight', async () => {
+    mount('/people?view=chart&group=leads')
+    expect(await screen.findByRole('button', { name: 'Highlight: Leads' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Who: Whole company' })).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        requested.some(
+          (url) =>
+            url.pathname === '/api/directory/reporting-lines' &&
+            url.searchParams.get('highlight') === 'leads',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('keeps the same toolbar in the same place when the tab changes', async () => {
     mount('/people?view=chart')
-    await screen.findByRole('link', { name: 'Group' })
-    const tabs = within(document.querySelector('.view-tabs') as HTMLElement)
-    const names = tabs
-      .getAllByRole('link')
-      .map((tab) => tab.getAttribute('aria-label') ?? tab.textContent)
-    expect(names.indexOf('Group')).toBe(names.indexOf('Agents') + 1)
+    const find = await screen.findByRole('searchbox', { name: 'Find a person, unit or group' })
+    const strip = find.closest('.index-toolbar')?.previousElementSibling
+    expect(strip).toBeTruthy()
+    fireEvent.click(screen.getByText('List'))
+    await waitFor(() =>
+      expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(true),
+    )
+    const after = screen.getByRole('searchbox', { name: 'Find a person, unit or group' })
+    expect(after).toBe(find)
+    expect(after.closest('.index-toolbar')?.previousElementSibling).toBe(strip)
+  })
+})
+
+describe('the List highlighted', () => {
+  it('asks the directory for the highlighted view and the unit it is narrowed to', async () => {
+    mount('/people?view=list&who=unit&unit=Sales&hl=leads')
+    await waitFor(() =>
+      expect(
+        requested.some(
+          (url) =>
+            url.pathname === '/api/directory/people' &&
+            url.searchParams.get('view') === 'leads' &&
+            url.searchParams.get('unit') === 'Sales',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('lists only the members of the coloured groups, with a Groups column', async () => {
+    mount('/people?view=list&hl=groups&groups=g1%2Cg2')
+    expect(await screen.findByText('Ana Group')).toBeTruthy()
+    expect(screen.getByText('Ben Group')).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'Groups' })).toBeTruthy()
+    expect(screen.getAllByRole('img', { name: 'CS leads' })).toHaveLength(1)
+    expect(screen.getAllByRole('img', { name: 'Platform guild' })).toHaveLength(2)
+    expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(false)
   })
 })
 
@@ -150,11 +241,11 @@ describe('Not in the directory on the List', () => {
       data: [row('in@x.test', 'Inside Person', true), row('out@x.test', 'Outside Person', false)],
       total: 2,
     }
-    mount('/people?view=list&unit=%21outside')
+    mount('/people?view=list&who=unit&unit=%21outside')
     expect(await screen.findByText('Outside Person')).toBeTruthy()
     expect(screen.queryByText('Inside Person')).toBeNull()
     expect(screen.getByRole('link', { name: /Outside Person/ }).getAttribute('href')).toBe(
-      '/people?view=list&unit=%21outside&person=out%40x.test',
+      '/people?view=list&who=unit&unit=%21outside&person=out%40x.test',
     )
   })
 })
