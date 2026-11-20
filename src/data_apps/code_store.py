@@ -7,11 +7,16 @@ from typing import Literal, Optional
 from src.data_apps.git_repos import repo_path
 from src.knowledge_repository.storage import git
 
-AGENT_GIT_NAME = "Agnes Agent"
+AGENT_GIT_NAME = "Agnes"
 AGENT_GIT_EMAIL = "agent@agnes.invalid"
 
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _BINARY_SNIFF_BYTES = 8000
+_BINARY_CHUNK = 500
+
+
+class CodeStoreError(RuntimeError):
+    pass
 
 
 class UnsafePath(ValueError):
@@ -77,9 +82,11 @@ def safe_path(path: str) -> str:
     return path
 
 
-def _out(slug: str, *args: str) -> Optional[bytes]:
+def _run(slug: str, *args: str) -> bytes:
     r = git(repo_path(slug), *args)
-    return r.stdout if r.returncode == 0 else None
+    if r.returncode != 0:
+        raise CodeStoreError(r.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
+    return r.stdout
 
 
 def _numstat(raw: bytes) -> list[tuple[str, str, str, Optional[str]]]:
@@ -103,15 +110,8 @@ def _numstat(raw: bytes) -> list[tuple[str, str, str, Optional[str]]]:
 
 
 def list_tree(repo_slug: str, sha: str, *, max_entries: int) -> TreeListing:
-    ls = _out(repo_slug, "ls-tree", "-r", "-l", "-z", sha)
-    if ls is None:
-        return TreeListing(sha=sha, entries=[], truncated=False)
-    binary_paths = set()
-    stat = _out(repo_slug, "diff", "--numstat", "-z", "--no-renames", _EMPTY_TREE, sha)
-    for added, _removed, path, _old in _numstat(stat or b""):
-        if added == "-":
-            binary_paths.add(path)
-    entries: list[TreeEntry] = []
+    ls = _run(repo_slug, "ls-tree", "-r", "-l", "-z", sha)
+    selected: list[tuple[str, int]] = []
     truncated = False
     for record in ls.split(b"\x00"):
         if not record:
@@ -120,25 +120,32 @@ def list_tree(repo_slug: str, sha: str, *, max_entries: int) -> TreeListing:
         fields = meta.decode().split()
         if len(fields) != 4 or fields[1] != "blob":
             continue
-        if len(entries) >= max_entries:
+        if len(selected) >= max_entries:
             truncated = True
             break
-        path = raw_path.decode("utf-8", "replace")
-        entries.append(TreeEntry(path=path, size=int(fields[3]), binary=path in binary_paths))
+        selected.append((raw_path.decode("utf-8", "replace"), int(fields[3])))
+    binary_paths: set[str] = set()
+    for start in range(0, len(selected), _BINARY_CHUNK):
+        chunk = [f":(literal){path}" for path, _ in selected[start : start + _BINARY_CHUNK]]
+        stat = _run(repo_slug, "diff", "--numstat", "-z", "--no-renames", _EMPTY_TREE, sha, "--", *chunk)
+        for added, _removed, path, _old in _numstat(stat):
+            if added == "-":
+                binary_paths.add(path)
+    entries = [TreeEntry(path=path, size=size, binary=path in binary_paths) for path, size in selected]
     return TreeListing(sha=sha, entries=entries, truncated=truncated)
 
 
 def read_file(repo_slug: str, sha: str, path: str, *, max_bytes: int) -> Optional[FileContent]:
     spec = f"{sha}:{path}"
-    size_raw = _out(repo_slug, "cat-file", "-s", spec)
-    if size_raw is None:
+    if git(repo_path(repo_slug), "cat-file", "-e", sha).returncode != 0:
+        raise CodeStoreError(f"unknown revision {sha}")
+    size_run = git(repo_path(repo_slug), "cat-file", "-s", spec)
+    if size_run.returncode != 0:
         return None
-    size = int(size_raw.strip())
+    size = int(size_run.stdout.strip())
     if size > max_bytes:
         return FileContent(path=path, size=size, binary=False, too_large=True, text=None)
-    data = _out(repo_slug, "cat-file", "blob", spec)
-    if data is None:
-        return None
+    data = _run(repo_slug, "cat-file", "blob", spec)
     if b"\x00" in data[:_BINARY_SNIFF_BYTES]:
         return FileContent(path=path, size=size, binary=True, too_large=False, text=None)
     try:
@@ -149,10 +156,8 @@ def read_file(repo_slug: str, sha: str, path: str, *, max_bytes: int) -> Optiona
 
 
 def changes(repo_slug: str, base: str, head: str) -> list[FileChange]:
-    stat = _out(repo_slug, "diff", "--numstat", "-z", "-M", base, head)
-    status = _out(repo_slug, "diff", "--name-status", "-z", "-M", base, head)
-    if stat is None or status is None:
-        return []
+    stat = _run(repo_slug, "diff", "--numstat", "-z", "-M", base, head)
+    status = _run(repo_slug, "diff", "--name-status", "-z", "-M", base, head)
     tokens = status.split(b"\x00")
     letters: list[str] = []
     i = 0
@@ -182,23 +187,33 @@ def changes(repo_slug: str, base: str, head: str) -> list[FileChange]:
 
 def commits_between(repo_slug: str, base: Optional[str], head: str, *, limit: int = 200) -> list[CommitInfo]:
     rev = f"{base}..{head}" if base else head
-    raw = _out(
+    raw = _run(
         repo_slug,
-        "-c",
-        "core.quotepath=off",
         "log",
+        "-z",
+        "--raw",
+        "--no-renames",
         f"--max-count={limit}",
-        "--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%B%x1f",
-        "--name-only",
+        "--format=%H%x00%an%x00%ae%x00%aI%x00%B",
         rev,
     )
-    if raw is None:
-        return []
+    tokens = raw.decode("utf-8", "replace").split("\x00")
     commits: list[CommitInfo] = []
-    for record in raw.decode("utf-8", "replace").split("\x1e"):
-        if not record.strip():
+    i = 0
+    while i < len(tokens):
+        if tokens[i] == "":
+            i += 1
             continue
-        sha, name, email, at, message, names = record.split("\x1f", 5)
+        if i + 4 >= len(tokens):
+            raise CodeStoreError("malformed git log output")
+        sha, name, email, at, message = tokens[i : i + 5]
+        i += 5
+        files: list[str] = []
+        while i < len(tokens) and tokens[i].lstrip("\n").startswith(":"):
+            if i + 1 >= len(tokens):
+                raise CodeStoreError("malformed git log output")
+            files.append(tokens[i + 1])
+            i += 2
         commits.append(
             CommitInfo(
                 sha=sha,
@@ -206,7 +221,7 @@ def commits_between(repo_slug: str, base: Optional[str], head: str, *, limit: in
                 author_email=email,
                 at=datetime.fromisoformat(at),
                 message=message.strip(),
-                files=[f for f in names.split("\n") if f],
+                files=files,
                 agent=email == AGENT_GIT_EMAIL,
             )
         )
@@ -214,9 +229,18 @@ def commits_between(repo_slug: str, base: Optional[str], head: str, *, limit: in
 
 
 def merge_base(repo_slug: str, a: str, b: str) -> Optional[str]:
-    out = _out(repo_slug, "merge-base", a, b)
-    return out.decode().strip() or None if out is not None else None
+    r = git(repo_path(repo_slug), "merge-base", a, b)
+    if r.returncode == 0:
+        return r.stdout.decode().strip() or None
+    if r.returncode == 1 and not r.stderr.strip():
+        return None
+    raise CodeStoreError(r.stderr.decode("utf-8", "replace").strip() or "git merge-base failed")
 
 
 def is_ancestor(repo_slug: str, a: str, b: str) -> bool:
-    return git(repo_path(repo_slug), "merge-base", "--is-ancestor", a, b).returncode == 0
+    r = git(repo_path(repo_slug), "merge-base", "--is-ancestor", a, b)
+    if r.returncode == 0:
+        return True
+    if r.returncode == 1:
+        return False
+    raise CodeStoreError(r.stderr.decode("utf-8", "replace").strip() or "git merge-base failed")

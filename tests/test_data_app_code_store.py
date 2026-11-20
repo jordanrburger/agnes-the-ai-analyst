@@ -19,7 +19,7 @@ def _git(slug, *args, input=None, env=None):
     return r.stdout.decode().strip()
 
 
-def _commit(slug, files, parent, author_email, tmp_index="index.tmp"):
+def _commit(slug, files, parent, author_email, tmp_index="index.tmp", message="msg"):
     index = {"GIT_INDEX_FILE": str(repo_path(slug) / tmp_index)}
     for name, data in files.items():
         blob = _git(slug, "hash-object", "-w", "--stdin", input=data)
@@ -32,7 +32,7 @@ def _commit(slug, files, parent, author_email, tmp_index="index.tmp"):
         "GIT_COMMITTER_NAME": "A",
         "GIT_COMMITTER_EMAIL": author_email,
     }
-    args = ["commit-tree", tree, "-m", "msg"] + (["-p", parent] if parent else [])
+    args = ["commit-tree", tree, "-m", message] + (["-p", parent] if parent else [])
     sha = _git(slug, *args, env=env)
     _git(slug, "update-ref", "refs/heads/main", sha)
     return sha
@@ -78,6 +78,28 @@ def test_changes_counts_lines_and_marks_agent_commits(repo):
     assert code_store.merge_base(repo, a, b) == a
     assert code_store.is_ancestor(repo, a, b) is True
     assert code_store.is_ancestor(repo, b, a) is False
+
+
+def test_git_failures_raise_instead_of_looking_empty(repo):
+    a = _commit(repo, {"app.js": b"1\n"}, None, "p@x")
+    missing = "0" * 40
+    for call in (
+        lambda: code_store.list_tree(repo, missing, max_entries=10),
+        lambda: code_store.changes(repo, a, missing),
+        lambda: code_store.commits_between(repo, a, missing),
+        lambda: code_store.is_ancestor(repo, a, missing),
+        lambda: code_store.read_file(repo, missing, "app.js", max_bytes=10),
+    ):
+        with pytest.raises(code_store.CodeStoreError):
+            call()
+
+
+def test_commit_message_cannot_forge_a_commit_record(repo):
+    a = _commit(repo, {"a.js": b"1\n"}, None, "p@x")
+    forged = "x\x1e" + "f" * 40 + "\x1fn\x1f" + code_store.AGENT_GIT_EMAIL + "\x1f2026-01-01T00:00:00+00:00\x1fm\x1f"
+    _commit(repo, {"a.js": b"2\n"}, a, "p@x", message=forged)
+    log = code_store.commits_between(repo, a, "main")
+    assert len(log) == 1 and log[0].agent is False and log[0].files == ["a.js"]
 
 
 @pytest.mark.parametrize(
