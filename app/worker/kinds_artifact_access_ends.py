@@ -60,6 +60,7 @@ def _access_ends_email(kind: str, target_id: str, title: str, ends_at: datetime,
         subject = f"{who[:1].upper()}{who[1:]} loses access to “{title}” {when}"
         note = "Extend their access if they still need it. Otherwise you don't need to do anything."
     text, html_body = compose_email(
+        kind="Reminder",
         preheader=note,
         heading=subject,
         blocks=[Text(note, note)],

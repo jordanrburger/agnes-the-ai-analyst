@@ -252,11 +252,34 @@ class TestComposeEmail:
         assert "Decline:\nhttps://analyst.example.com/b" in text
         assert "<plan>" not in html_body and "&lt;plan&gt;" in html_body and "&lt;this&gt;" in html_body
         assert ">Accept</a>" in html_body and ">Decline</a>" in html_body
-        assert ">PN</div>" in html_body
-        assert "Acme Analyst · analyst.example.com" in text
+        assert "Petra Novak wrote" in html_body
+        assert "is the AI analyst at Acme Analyst · analyst.example.com" in text
 
     def test_days_phrase_and_human_day(self):
         from app.auth.email_templates import days_phrase, human_day
 
         assert [days_phrase(n) for n in (-1, 0, 1, 3)] == ["today", "today", "tomorrow", "in 3 days"]
         assert human_day(datetime(2026, 11, 21, tzinfo=UTC)) == "Sat 21 Nov 2026"
+
+
+class TestInstanceBranding:
+    """The header band uses the instance's own colour and names its AI analyst."""
+
+    def test_band_uses_the_instance_primary_colour_and_brand(self, named_instance, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "#0F766E"})
+        monkeypatch.setattr("app.instance_config.get_instance_brand", lambda: "Foundry AI")
+        _, text, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
+        assert "background-color:#0f766e" in html_body
+        assert ">Foundry AI</div>" in html_body and ">Acme Analyst</div>" in html_body
+        assert "Foundry AI is the AI analyst at Acme Analyst" in text
+
+    def test_pale_colour_switches_to_dark_text(self, named_instance, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "#ffd34d"})
+        _, _, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
+        assert "color:#ffffff;font-family" not in html_body
+        assert "padding:12px 22px;color:#14151f;" in html_body
+
+    def test_unusable_colour_falls_back_to_the_default(self, named_instance, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "var(--x)"})
+        _, _, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
+        assert "background-color:#4338ca" in html_body

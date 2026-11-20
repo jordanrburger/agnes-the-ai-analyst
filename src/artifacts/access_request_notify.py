@@ -82,6 +82,7 @@ def _owner_email(
         cta = ("Review request", review)
         secondary = None
     return compose_email(
+        kind="Access request",
         preheader=_one_line(message)[:140] if message else f"{name} wants to read it.",
         heading=f"{name} asks for access to “{title}”",
         blocks=blocks,
@@ -97,6 +98,7 @@ def _declined_email() -> tuple[str, str]:
 
     again = f"You can ask again in {DECLINE_COOLDOWN.days} days from the link you used."
     return compose_email(
+        kind="Access request",
         preheader=again,
         heading=DECLINED_SENTENCE,
         blocks=[Text(again, html.escape(again))],

@@ -171,6 +171,7 @@ def _send_code(to_email: str, title: str, code: str, link: str, challenge_id: st
     ttl = human_ttl(timedelta(seconds=guests.CHALLENGE_TTL_SECONDS))
     hint = f"Enter it on the page you have open to read {quoted}."
     text, html_body = compose_email(
+        kind="Sign-in code",
         preheader=f"Enter it on the page you have open. It expires in {ttl}.",
         heading="Your sign-in code",
         blocks=[Code(code), Text(hint, html.escape(hint))],

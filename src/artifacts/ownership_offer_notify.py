@@ -82,6 +82,7 @@ def _offer_email(name: str, title: str, message: str, url: str, readable: bool) 
     elsewhere = _answer_elsewhere(url, readable)
     blocks.extend([Text(note, html.escape(note)), Text(elsewhere, html.escape(elsewhere))])
     return compose_email(
+        kind="Ownership",
         preheader=_one_line(message)[:140] if message else "Nothing changes until you accept.",
         heading=f"{name} wants to make you the owner of “{title}”",
         blocks=blocks,
@@ -101,6 +102,7 @@ def _outcome_email(name: str, title: str, accepted: bool, url: str) -> tuple[str
         heading = f"{name} declined ownership of “{title}”"
         notice = Notice("You're still the owner. You can offer it to someone else from its sharing settings.", "warn")
     return compose_email(
+        kind="Ownership",
         preheader=notice.text,
         heading=heading,
         blocks=[notice],
