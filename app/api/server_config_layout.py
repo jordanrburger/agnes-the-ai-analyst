@@ -5453,6 +5453,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
         "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
+        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
         "Off by default.",
         "control": "toggle",
     },

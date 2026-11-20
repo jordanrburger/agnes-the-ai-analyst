@@ -1491,6 +1491,8 @@ exactly one enabled tool of an enabled source whose registry row has
 read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
 workflows use (`marked_read_only`). A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
+`admin_read_only` is stored only on the Postgres app-state backend; on the
+legacy DuckDB backend no row is ever marked, so every tool keeps asking.
 The check is one more grant source in `ChatManager._allow_without_prompt`
 (`tool_approvals.read_only_tool_for_frame`), so it applies with a person
 present and in unattended agent-API runs alike, and it audits

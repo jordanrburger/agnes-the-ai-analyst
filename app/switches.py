@@ -590,8 +590,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "A connected-service tool that an admin marked read-only by hand (Admin > MCP tools, mutating off) "
             "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
-            "expose under the same name, and a call that shares with everyone or publicly still ask. Off: every "
-            "connected-service tool asks as before."
+            "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
+            "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
+            "every tool keeps asking there. Off: every connected-service tool asks as before."
         ),
     ),
     Switch(
