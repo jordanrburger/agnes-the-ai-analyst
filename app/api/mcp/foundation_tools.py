@@ -21358,9 +21358,10 @@ def register_foundation_tools(
         {step, when, at}, ``remove_case`` {step, index}, ``add_branch`` {step, branch, kind},
         ``remove_branch`` {step, branch}. A slot is ``{"list": {"owner": <step or null>, "part": "do" |
         "case:<N>" | "default"}, "after": <step or null>}``. A step is renamed by setting its ``title``;
-        its name never changes. To save, send the returned ``definition`` to ``workflow_update`` with
-        ``base_version`` equal to ``head_version``; when they differ, preview the operations on the head
-        first.
+        its name never changes. In an ordinary chat you may then save the returned ``definition`` with
+        ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
+        operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
+        preview and do not save: the page applies the operations and the person saves.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
