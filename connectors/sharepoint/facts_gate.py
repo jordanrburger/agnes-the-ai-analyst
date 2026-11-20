@@ -20,3 +20,10 @@ def chained_pass_skip() -> str | None:
     if facts_waiting_for_ontology():
         return "facts extraction: no ontology saved yet — skipping the pass, nothing is spent"
     return None
+
+
+def streamed_pass_ready() -> bool:
+    from connectors.sharepoint.facts_extraction import facts_extraction_readiness
+
+    usable, _error = facts_extraction_readiness()
+    return usable and not facts_waiting_for_ontology()

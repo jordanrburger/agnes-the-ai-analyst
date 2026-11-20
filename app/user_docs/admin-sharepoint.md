@@ -188,6 +188,12 @@ them, while the browser pages still show an admin everything.
    so turn it on while only a small scope is connected. To try it first, run
    `agnes admin sharepoint facts-extract <connection-id> --doc-id <id>`: that
    reads only the documents you name and works with the setting off.
+   With the setting on and no ontology saved yet, a crawl still ends as
+   succeeded: the extraction pass is skipped, nothing is spent, and the
+   source card says it is waiting for an ontology. Build one on the
+   [Ontology](/admin/ontology) page; once it is saved, the next pass reads the
+   documents. Saving it does not start a pass by itself. The explicit
+   `facts-extract` command still refuses until an ontology exists.
 
 ### What fact extraction reads, and what limits it
 

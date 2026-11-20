@@ -7195,6 +7195,7 @@ class TestFactsStreaming:
         rather than silently skipping at the readiness check."""
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def _two_page_two_file_crawl(self, monkeypatch) -> None:
         """Two delta pages, one new file each — two page boundaries for
@@ -10713,6 +10714,7 @@ class TestShardFactsStreamingCollapse:
     def _enable_facts_switches(self, monkeypatch) -> None:
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def test_k_children_streaming_collapse_onto_one_deduped_facts_job(self, crawl_env, monkeypatch):
         """Each shard child streams on its OWN counters
