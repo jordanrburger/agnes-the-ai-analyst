@@ -20,9 +20,9 @@ import { TerminalAllowNote, TerminalSetup } from './TerminalSetup'
 import { TerminalTroubleshooting, Troubleshooting } from './Troubleshooting'
 
 const PROMPTS = [
+  'Which data and documents can I ask you about?',
   'Summarise the latest documents shared with me',
-  'Which of my numbers changed this week?',
-  'What do we know about this client?',
+  'Find documents about <a client name>',
 ]
 
 const CHOICE_NOTE: Record<ToolChoice, string> = {

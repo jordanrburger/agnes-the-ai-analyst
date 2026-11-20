@@ -103,7 +103,7 @@ export const WithAside: Story = {
           </SetupPreview>
           <SetupPrompts
             title="Then try asking"
-            prompts={['What can you see for me?', 'Which of my numbers changed this week?']}
+            prompts={['What can you see for me?', 'Summarise the latest documents shared with me']}
           />
         </>
       }

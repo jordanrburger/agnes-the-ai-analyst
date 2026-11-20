@@ -125,8 +125,8 @@ export function guideSteps(
           ),
           extra: (
             <p>
-              If it answers with your data and documents, you're set. When Claude asks to use{' '}
-              {brand}, pick <strong>Always allow</strong>.
+              If it answers with your data and documents, you're set. When Claude asks to use a{' '}
+              {brand} tool that only reads, you can pick <strong>Always allow</strong>.
             </p>
           ),
         },
