@@ -392,6 +392,7 @@ POSTURE: dict[str, str] = {
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "sharepoint_acl.sync_triggered",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "sharepoint.access_walk_requested",
+    "POST /api/admin/sharepoint/connections/{connection_id}/labels/probe": "sharepoint_connection.label_probe",
     "POST /api/admin/sharepoint/connections/{connection_id}/scopes/load": "sharepoint.scope_load_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
@@ -1933,6 +1934,8 @@ READ_POSTURE: dict[str, str] = {
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/labels/summary": "sharepoint_connection.labels_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/labels/items": "sharepoint_connection.labels_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
         "sharepoint_connection.webhook_secret_status_read"
     ),
