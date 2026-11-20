@@ -33256,7 +33256,7 @@ export interface components {
             undeployed_main: components["schemas"]["CommitOut"][];
         };
         CodeCommitOut: {
-            reload: "hot" | "restart";
+            reload: "restart" | "none";
             sha: string;
         };
         CodeEntryOut: {
@@ -33347,7 +33347,7 @@ export interface components {
         };
         CodeUpdateOut: {
             merged: string[];
-            reload: "hot" | "restart";
+            reload: "restart" | "none";
             sha: string;
         };
         CollaborativeSessionInviteBody: {

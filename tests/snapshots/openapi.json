@@ -39221,8 +39221,8 @@
         "properties": {
           "reload": {
             "enum": [
-              "hot",
-              "restart"
+              "restart",
+              "none"
             ],
             "title": "Reload",
             "type": "string"
@@ -39758,8 +39758,8 @@
           },
           "reload": {
             "enum": [
-              "hot",
-              "restart"
+              "restart",
+              "none"
             ],
             "title": "Reload",
             "type": "string"
@@ -249460,7 +249460,7 @@
     },
     "/api/data-apps/{slug}/drafts/{draft_slug}/publish": {
       "post": {
-        "description": "Publish a draft: move ``main`` to the draft's head (fast-forward only),\ndeploy the app, then remove the draft. 409 ``draft_moved`` when the draft\nis not at ``expected_head``; 409 ``draft_behind`` when ``main`` has\ncommits the draft lacks. A failed deploy keeps the draft and answers with\nthe deploy error and ``draft_removed: false``.",
+        "description": "Publishes a draft: moves main to the draft, deploys it, removes the\ndraft. Owner, collaborator or admin; fast-forward only. 409\n``draft_moved`` when the draft is not at ``expected_head``; 409\n``draft_behind`` when ``main`` has commits the draft lacks. A failed\ndeploy keeps the draft and answers with the deploy error and\n``draft_removed: false``; a deploy still starting answers 202 with\n``deploying: true`` and keeps the draft.",
         "operationId": "publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post",
         "parameters": [
           {
