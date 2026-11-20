@@ -318,8 +318,8 @@ export function CreateSourcePanel({
               <FileUpload.DropZone inputId="new-tmdl-folder" />
             </FileUpload>
             <FormGroup.Help>
-              {pluralize(Object.keys(tmdlFiles).length, '.tmdl file')} read. Drop the project folder that holds
-              the .SemanticModel folders.
+              {pluralize(Object.keys(tmdlFiles).length, '.tmdl file')} read. Drop the project folder
+              that holds the .SemanticModel folders.
             </FormGroup.Help>
           </FormGroup>
         )}
