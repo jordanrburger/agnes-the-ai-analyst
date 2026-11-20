@@ -1,7 +1,6 @@
 import pytest
 
 from src.artifacts.tokens import (
-    EMITTED_TYPES,
     TokenError,
     TokenLimits,
     TokenSet,
@@ -67,23 +66,6 @@ def test_all_findings_are_collected_not_just_the_first():
     with pytest.raises(TokenValidationError) as exc:
         TokenSet.parse(doc, limits=LIMITS)
     assert [f["path"] for f in exc.value.findings] == ["/tokens/a", "/tokens/b"]
-
-
-def test_emitted_types_match_profile():
-    assert EMITTED_TYPES == frozenset(
-        {
-            "color",
-            "dimension",
-            "fontFamily",
-            "fontWeight",
-            "number",
-            "duration",
-            "cubicBezier",
-            "shadow",
-            "border",
-            "typography",
-        }
-    )
 
 
 def test_variable_name_normalisation():

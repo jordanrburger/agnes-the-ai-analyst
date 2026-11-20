@@ -165,7 +165,6 @@ function DashboardRoute() {
           askHref={askHref}
           editing={arranging}
           onLayout={change}
-          userId={bootstrap.user.id ?? ''}
           brand={brand}
           onTrack={onTrack}
           onAsk={

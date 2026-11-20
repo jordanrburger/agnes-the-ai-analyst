@@ -49,7 +49,6 @@ from connectors.internal.access import (
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
-    is_aggregate_table,
     is_internal_table,
     is_switch_gated,
 )
@@ -1123,7 +1122,7 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
 
 
 def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
-    ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
+    ids = list(dict.fromkeys(internal_refs))
     shared = list(dict.fromkeys(shared_refs or []))
     notes = []
     if ids:

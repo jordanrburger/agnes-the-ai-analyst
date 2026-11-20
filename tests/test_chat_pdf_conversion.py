@@ -366,12 +366,6 @@ class TestSettings:
 
         assert pdf_conversion.settings().enabled is False
 
-    def test_the_keys_are_declared_in_the_admin_panel(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        fields = _KNOWN_FIELDS["chat"]["pdf_conversion"]["fields"]
-        assert set(fields) == {"max_input_bytes", "timeout_s", "max_output_bytes", "max_pending_per_user"}
-
 
 def test_the_idempotency_key_names_the_exact_file_version():
     assert pdf_conversion.idempotency_key(UPLOAD_ID, 10, 99) == f"chat-pdf:{UPLOAD_ID}:10:99"

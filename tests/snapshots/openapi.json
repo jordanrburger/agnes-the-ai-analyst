@@ -4457,6 +4457,21 @@
         "title": "AdminAppRow",
         "type": "object"
       },
+      "AdminArtifactReasonBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AdminArtifactReasonBody",
+        "type": "object"
+      },
       "AdminChatSession": {
         "properties": {
           "crash_count": {
@@ -18372,6 +18387,29 @@
         "title": "ArtifactImportStatus",
         "type": "object"
       },
+      "ArtifactKinds": {
+        "properties": {
+          "document": {
+            "title": "Document",
+            "type": "integer"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "integer"
+          },
+          "space": {
+            "title": "Space",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document",
+          "sheet",
+          "space"
+        ],
+        "title": "ArtifactKinds",
+        "type": "object"
+      },
       "ArtifactKnowledgeArtifact": {
         "properties": {
           "content_system_ref": {
@@ -27571,6 +27609,56 @@
         "title": "AttentionAcknowledgeRequest",
         "type": "object"
       },
+      "AttentionCondition": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the condition could not be checked.",
+            "title": "Count"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "could_not_check"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "definition",
+          "link",
+          "count",
+          "status"
+        ],
+        "title": "AttentionCondition",
+        "type": "object"
+      },
       "AttentionItem": {
         "properties": {
           "action": {
@@ -27611,6 +27699,46 @@
           "target"
         ],
         "title": "AttentionItem",
+        "type": "object"
+      },
+      "AttentionSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionCondition"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "section": {
+            "const": "attention",
+            "title": "Section",
+            "type": "string"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "conditions"
+        ],
+        "title": "AttentionSection",
         "type": "object"
       },
       "AttentionSummaryOut": {
@@ -39015,6 +39143,33 @@
           "group"
         ],
         "title": "CodeReviewAuthor",
+        "type": "object"
+      },
+      "CodeReviewCounts": {
+        "properties": {
+          "by_state": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By State",
+            "type": "object"
+          },
+          "oldest_held": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Held"
+          }
+        },
+        "required": [
+          "by_state"
+        ],
+        "title": "CodeReviewCounts",
         "type": "object"
       },
       "CodeReviewDecisionBody": {
@@ -53750,6 +53905,84 @@
         "title": "DataGap",
         "type": "object"
       },
+      "DataIdentity": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "audience_groups": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Groups"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "failing": {
+            "title": "Failing",
+            "type": "integer"
+          },
+          "last_success_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success Age S"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "artifacts",
+          "failing"
+        ],
+        "title": "DataIdentity",
+        "type": "object"
+      },
       "DataPackageDefinition": {
         "properties": {
           "certified": {
@@ -66282,6 +66515,102 @@
           "policy"
         ],
         "title": "ExecutionProfileResponse",
+        "type": "object"
+      },
+      "ExposureSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "outside": {
+            "items": {
+              "$ref": "#/components/schemas/OutsideArtifact"
+            },
+            "title": "Outside",
+            "type": "array"
+          },
+          "outside_page": {
+            "title": "Outside Page",
+            "type": "integer"
+          },
+          "outside_page_size": {
+            "title": "Outside Page Size",
+            "type": "integer"
+          },
+          "outside_total": {
+            "title": "Outside Total",
+            "type": "integer"
+          },
+          "section": {
+            "const": "exposure",
+            "title": "Section",
+            "type": "string"
+          },
+          "tiles": {
+            "$ref": "#/components/schemas/ExposureTiles"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "tiles",
+          "outside",
+          "outside_total",
+          "outside_page",
+          "outside_page_size"
+        ],
+        "title": "ExposureSection",
+        "type": "object"
+      },
+      "ExposureTiles": {
+        "properties": {
+          "active_guests": {
+            "title": "Active Guests",
+            "type": "integer"
+          },
+          "groups_or_people": {
+            "title": "Groups Or People",
+            "type": "integer"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "integer"
+          },
+          "private": {
+            "title": "Private",
+            "type": "integer"
+          },
+          "public_link_active": {
+            "$ref": "#/components/schemas/PublicLinkTiles"
+          },
+          "with_guests": {
+            "title": "With Guests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "private",
+          "groups_or_people",
+          "instance",
+          "public_link_active",
+          "with_guests",
+          "active_guests"
+        ],
+        "title": "ExposureTiles",
         "type": "object"
       },
       "ExposureView": {
@@ -88307,6 +88636,98 @@
         "title": "LiveCursorsChoiceBody",
         "type": "object"
       },
+      "LiveDataSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "code_review": {
+            "$ref": "#/components/schemas/CodeReviewCounts"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/DataIdentity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "identities_total": {
+            "title": "Identities Total",
+            "type": "integer"
+          },
+          "section": {
+            "const": "live_data",
+            "title": "Section",
+            "type": "string"
+          },
+          "tiles": {
+            "$ref": "#/components/schemas/LiveDataTiles"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "tiles",
+          "identities",
+          "identities_total",
+          "code_review"
+        ],
+        "title": "LiveDataSection",
+        "type": "object"
+      },
+      "LiveDataTiles": {
+        "properties": {
+          "latest_attempt_failed": {
+            "title": "Latest Attempt Failed",
+            "type": "integer"
+          },
+          "none": {
+            "title": "None",
+            "type": "integer"
+          },
+          "oldest_failing_success_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Failing Success Age S"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "integer"
+          },
+          "viewer": {
+            "title": "Viewer",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "none",
+          "shared",
+          "viewer",
+          "latest_attempt_failed"
+        ],
+        "title": "LiveDataTiles",
+        "type": "object"
+      },
       "LlmCostResponse": {
         "properties": {
           "by": {
@@ -108025,6 +108446,100 @@
         "title": "OutlineSpan",
         "type": "object"
       },
+      "OutsideArtifact": {
+        "properties": {
+          "anonymous_read_events": {
+            "title": "Anonymous Read Events",
+            "type": "integer"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "guests": {
+            "title": "Guests",
+            "type": "boolean"
+          },
+          "last_requested_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequestedChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "level": {
+            "enum": [
+              "public_link",
+              "guests"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "live_data": {
+            "title": "Live Data",
+            "type": "boolean"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "password": {
+            "title": "Password",
+            "type": "boolean"
+          },
+          "read_events_in_window": {
+            "title": "Read Events In Window",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_hidden": {
+            "title": "Title Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "title_hidden",
+          "owner_user_id",
+          "level",
+          "guests",
+          "password",
+          "live_data",
+          "read_events_in_window",
+          "anonymous_read_events"
+        ],
+        "title": "OutsideArtifact",
+        "type": "object"
+      },
       "OverrideBody": {
         "properties": {
           "decision": {
@@ -113369,6 +113884,24 @@
         "title": "PersonalAgentStatus",
         "type": "object"
       },
+      "PersonalAgentUse": {
+        "properties": {
+          "enabled_people": {
+            "title": "Enabled People",
+            "type": "integer"
+          },
+          "people_with_run": {
+            "title": "People With Run",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled_people",
+          "people_with_run"
+        ],
+        "title": "PersonalAgentUse",
+        "type": "object"
+      },
       "PhoneCall": {
         "description": "One phone call placed from one of the caller's verified numbers.",
         "properties": {
@@ -115727,6 +116260,56 @@
         "title": "PreviewNewAccess",
         "type": "object"
       },
+      "PreviewQueue": {
+        "properties": {
+          "backfill_eta_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backfill Eta S"
+          },
+          "backfill_per_hour": {
+            "title": "Backfill Per Hour",
+            "type": "integer"
+          },
+          "backfill_remaining": {
+            "title": "Backfill Remaining",
+            "type": "integer"
+          },
+          "oldest_queued_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Queued Age S"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "backfill_remaining",
+          "backfill_per_hour"
+        ],
+        "title": "PreviewQueue",
+        "type": "object"
+      },
       "PreviewRecipient": {
         "properties": {
           "email": {
@@ -115795,6 +116378,29 @@
           "content"
         ],
         "title": "PreviewRequest",
+        "type": "object"
+      },
+      "PreviewRetryResponse": {
+        "properties": {
+          "cap": {
+            "title": "Cap",
+            "type": "integer"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "requeued": {
+            "title": "Requeued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requeued",
+          "remaining",
+          "cap"
+        ],
+        "title": "PreviewRetryResponse",
         "type": "object"
       },
       "PreviewSkill": {
@@ -117154,6 +117760,62 @@
           "account_status"
         ],
         "title": "ProviderState",
+        "type": "object"
+      },
+      "PublicLinkOffResponse": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "owner_notified": {
+            "title": "Owner Notified",
+            "type": "boolean"
+          },
+          "public_link_active": {
+            "title": "Public Link Active",
+            "type": "boolean"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "visibility",
+          "public_link_active",
+          "owner_notified"
+        ],
+        "title": "PublicLinkOffResponse",
+        "type": "object"
+      },
+      "PublicLinkTiles": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "with_live_data": {
+            "title": "With Live Data",
+            "type": "integer"
+          },
+          "with_password": {
+            "title": "With Password",
+            "type": "integer"
+          },
+          "without_password": {
+            "title": "Without Password",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "with_password",
+          "without_password",
+          "with_live_data"
+        ],
+        "title": "PublicLinkTiles",
         "type": "object"
       },
       "PublishFileBody": {
@@ -119540,6 +120202,184 @@
           "name"
         ],
         "title": "ReachItem",
+        "type": "object"
+      },
+      "ReadingSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "comments": {
+            "title": "Comments",
+            "type": "integer"
+          },
+          "decisions": {
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "engaged_visits": {
+            "title": "Engaged Visits",
+            "type": "integer"
+          },
+          "follows": {
+            "title": "Follows",
+            "type": "integer"
+          },
+          "median_active_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Active S"
+          },
+          "median_scroll_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Scroll Pct"
+          },
+          "published_never_read": {
+            "title": "Published Never Read",
+            "type": "integer"
+          },
+          "reads_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads From"
+          },
+          "section": {
+            "const": "reading",
+            "title": "Section",
+            "type": "string"
+          },
+          "top_read": {
+            "items": {
+              "$ref": "#/components/schemas/TopRead"
+            },
+            "title": "Top Read",
+            "type": "array"
+          },
+          "utm_sources": {
+            "items": {
+              "$ref": "#/components/schemas/UtmSource"
+            },
+            "title": "Utm Sources",
+            "type": "array"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          },
+          "visits_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visits From"
+          },
+          "visits_retention_days": {
+            "title": "Visits Retention Days",
+            "type": "integer"
+          },
+          "watches": {
+            "title": "Watches",
+            "type": "integer"
+          },
+          "webhooks": {
+            "title": "Webhooks",
+            "type": "integer"
+          },
+          "weekly": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingWeek"
+            },
+            "title": "Weekly",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "weekly",
+          "visits",
+          "engaged_visits",
+          "utm_sources",
+          "watches",
+          "follows",
+          "webhooks",
+          "comments",
+          "decisions",
+          "published_never_read",
+          "visits_retention_days",
+          "top_read"
+        ],
+        "title": "ReadingSection",
+        "type": "object"
+      },
+      "ReadingWeek": {
+        "properties": {
+          "anonymous_read_events": {
+            "title": "Anonymous Read Events",
+            "type": "integer"
+          },
+          "guest_readers": {
+            "title": "Guest Readers",
+            "type": "integer"
+          },
+          "named_readers": {
+            "title": "Named Readers",
+            "type": "integer"
+          },
+          "read_events": {
+            "title": "Read Events",
+            "type": "integer"
+          },
+          "week": {
+            "title": "Week",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week",
+          "read_events",
+          "named_readers",
+          "guest_readers",
+          "anonymous_read_events"
+        ],
+        "title": "ReadingWeek",
         "type": "object"
       },
       "ReasonBody": {
@@ -123026,6 +123866,27 @@
         "title": "RenderJobOut",
         "type": "object"
       },
+      "RenderJobs": {
+        "properties": {
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "retained_minutes": {
+            "title": "Retained Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retained_minutes",
+          "by_status"
+        ],
+        "title": "RenderJobs",
+        "type": "object"
+      },
       "RenderScreenshotOut": {
         "properties": {
           "bytes": {
@@ -124523,6 +125384,34 @@
           "peak"
         ],
         "title": "RequestRate",
+        "type": "object"
+      },
+      "RequestedChange": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          }
+        },
+        "title": "RequestedChange",
         "type": "object"
       },
       "RequiredCoverage": {
@@ -137069,6 +137958,82 @@
           "handled"
         ],
         "title": "ServiceProblemsResult",
+        "type": "object"
+      },
+      "ServicesSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "blobs_pending_delete": {
+            "title": "Blobs Pending Delete",
+            "type": "integer"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "failed_now": {
+            "title": "Failed Now",
+            "type": "integer"
+          },
+          "heads_without_preview": {
+            "title": "Heads Without Preview",
+            "type": "integer"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/PreviewQueue"
+          },
+          "render_jobs": {
+            "$ref": "#/components/schemas/RenderJobs"
+          },
+          "render_times": {
+            "const": "not_measured",
+            "title": "Render Times",
+            "type": "string"
+          },
+          "retry_cap": {
+            "title": "Retry Cap",
+            "type": "integer"
+          },
+          "section": {
+            "const": "services",
+            "title": "Section",
+            "type": "string"
+          },
+          "store_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreProbe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "queue",
+          "failed_now",
+          "heads_without_preview",
+          "render_times",
+          "render_jobs",
+          "blobs_pending_delete",
+          "retry_cap"
+        ],
+        "title": "ServicesSection",
         "type": "object"
       },
       "ServingProcess": {
@@ -150154,6 +151119,31 @@
         "title": "StoreInstallEntry",
         "type": "object"
       },
+      "StoreProbe": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "StoreProbe",
+        "type": "object"
+      },
       "StoreSubmissionActionStatusResponse": {
         "properties": {
           "ok": {
@@ -156768,6 +157758,39 @@
           }
         },
         "title": "ToolsetUnavailableTool",
+        "type": "object"
+      },
+      "TopRead": {
+        "properties": {
+          "anonymous_read_events": {
+            "title": "Anonymous Read Events",
+            "type": "integer"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "read_events": {
+            "title": "Read Events",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_hidden": {
+            "title": "Title Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "title_hidden",
+          "read_events",
+          "anonymous_read_events"
+        ],
+        "title": "TopRead",
         "type": "object"
       },
       "TopSpend": {
@@ -163409,6 +164432,114 @@
         "title": "UsageKpisResponse",
         "type": "object"
       },
+      "UsageOwner": {
+        "properties": {
+          "agent_version_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the owner has published no version.",
+            "title": "Agent Version Share"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "concentrated": {
+            "title": "Concentrated",
+            "type": "boolean"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "service_account"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_publish": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Publish"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "versions": {
+            "title": "Versions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "kind",
+          "state",
+          "agent_version_share",
+          "artifacts",
+          "versions",
+          "bytes",
+          "concentrated"
+        ],
+        "title": "UsageOwner",
+        "type": "object"
+      },
       "UsageQueryResponse": {
         "properties": {
           "group_alias": {
@@ -163472,6 +164603,92 @@
           "offset"
         ],
         "title": "UsageQueryResponse",
+        "type": "object"
+      },
+      "UsageSection": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "by_kind": {
+            "$ref": "#/components/schemas/ArtifactKinds"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/UsageOwner"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "owners_total": {
+            "title": "Owners Total",
+            "type": "integer"
+          },
+          "personal_agent": {
+            "$ref": "#/components/schemas/PersonalAgentUse"
+          },
+          "section": {
+            "const": "usage",
+            "title": "Section",
+            "type": "string"
+          },
+          "surface_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no version was published in the window.",
+            "title": "Surface Coverage Pct"
+          },
+          "surfaces": {
+            "items": {
+              "$ref": "#/components/schemas/UsageSurface"
+            },
+            "title": "Surfaces",
+            "type": "array"
+          },
+          "tiles": {
+            "$ref": "#/components/schemas/UsageTiles"
+          },
+          "weekly": {
+            "items": {
+              "$ref": "#/components/schemas/UsageWeek"
+            },
+            "title": "Weekly",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "as_of",
+          "section",
+          "tiles",
+          "weekly",
+          "owners",
+          "owners_total",
+          "surface_coverage_pct",
+          "surfaces",
+          "personal_agent",
+          "by_kind"
+        ],
+        "title": "UsageSection",
         "type": "object"
       },
       "UsageSummaryResponse": {
@@ -163550,6 +164767,128 @@
           "mcp_clients"
         ],
         "title": "UsageSummaryResponse",
+        "type": "object"
+      },
+      "UsageSurface": {
+        "properties": {
+          "author": {
+            "enum": [
+              "person",
+              "agent",
+              "personal_agent"
+            ],
+            "title": "Author",
+            "type": "string"
+          },
+          "channel": {
+            "enum": [
+              "web_session",
+              "mcp",
+              "cli_api",
+              "scheduler",
+              "unknown"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "versions": {
+            "title": "Versions",
+            "type": "integer"
+          },
+          "web_detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "editor",
+                  "chat_file",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Detail"
+          }
+        },
+        "required": [
+          "channel",
+          "author",
+          "versions",
+          "people"
+        ],
+        "title": "UsageSurface",
+        "type": "object"
+      },
+      "UsageTiles": {
+        "properties": {
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "created_in_window": {
+            "title": "Created In Window",
+            "type": "integer"
+          },
+          "owners": {
+            "title": "Owners",
+            "type": "integer"
+          },
+          "recorded_version_bytes": {
+            "title": "Recorded Version Bytes",
+            "type": "integer"
+          },
+          "trashed": {
+            "title": "Trashed",
+            "type": "integer"
+          },
+          "versions": {
+            "title": "Versions",
+            "type": "integer"
+          },
+          "versions_in_window": {
+            "title": "Versions In Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifacts",
+          "trashed",
+          "versions",
+          "recorded_version_bytes",
+          "owners",
+          "created_in_window",
+          "versions_in_window"
+        ],
+        "title": "UsageTiles",
+        "type": "object"
+      },
+      "UsageWeek": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "versions": {
+            "title": "Versions",
+            "type": "integer"
+          },
+          "week": {
+            "title": "Week",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week",
+          "created",
+          "versions"
+        ],
+        "title": "UsageWeek",
         "type": "object"
       },
       "UsageWindow": {
@@ -164976,6 +166315,24 @@
           "google_synced_group_count"
         ],
         "title": "UsersSummaryResponse",
+        "type": "object"
+      },
+      "UtmSource": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "visits"
+        ],
+        "title": "UtmSource",
         "type": "object"
       },
       "ValidateGwsBody": {
@@ -177564,6 +178921,150 @@
         ]
       }
     },
+    "/api/admin/artifacts/overview": {
+      "get": {
+        "description": "One section of the instance-wide artifacts overview (Admin > Activity >\nArtifacts): counts, sizes, owners and states, never content. Titles follow\nthe Artifact handover rule; anything else is \"Hidden artifact\". Each\nsection and window is reused for ``artifacts.admin_overview.cache_seconds``\n(default 60). The exposure list is paged with ``page``, 20 a page. A condition that\ncould not be checked has ``count: null`` and ``status: could_not_check``.",
+        "operationId": "artifacts_overview_api_admin_artifacts_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "default": "attention",
+              "enum": [
+                "attention",
+                "usage",
+                "exposure",
+                "live_data",
+                "reading",
+                "services"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Days counted as in window: 7, 30 or 90.",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Days counted as in window: 7, 30 or 90.",
+              "title": "Window",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page of the exposure list, 20 artifacts a page.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Page of the exposure list, 20 artifacts a page.",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Search the exposure list: owner name, email and artifact id, and titles when you can read every artifact. Every word must match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Search the exposure list: owner name, email and artifact id, and titles when you can read every artifact. Every word must match.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "discriminator": {
+                    "mapping": {
+                      "attention": "#/components/schemas/AttentionSection",
+                      "exposure": "#/components/schemas/ExposureSection",
+                      "live_data": "#/components/schemas/LiveDataSection",
+                      "reading": "#/components/schemas/ReadingSection",
+                      "services": "#/components/schemas/ServicesSection",
+                      "usage": "#/components/schemas/UsageSection"
+                    },
+                    "propertyName": "section"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AttentionSection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UsageSection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ExposureSection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LiveDataSection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ReadingSection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServicesSection"
+                    }
+                  ],
+                  "title": "Response Artifacts Overview Api Admin Artifacts Overview Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Overview",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/owned-by/{user_id}": {
       "get": {
         "description": "The artifacts one person owns (any account, active or not), ordered by\nid, with the warnings a handover to someone else would raise.\n``warning_counts`` covers every readable artifact the person owns, not just\nthis page. An artifact the caller cannot read is listed by id only\n(``details_hidden``) and counted in ``hidden_count``. Page with\n``next_cursor``.",
@@ -177652,6 +179153,72 @@
           }
         },
         "summary": "Owned By",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/previews/retry-failed": {
+      "post": {
+        "description": "Queue failed previews of current versions again (admin), at most\n``artifacts.admin_overview.retry_cap`` (default 500) per call; repeating is\nsafe and deletes nothing. Every preview security check still runs when the\npreview renders. Returns how many were queued and how many failed ones\nremain. The audit row ``artifact.preview.admin_retry`` stores the reason's\nlength and a reference, never its text.",
+        "operationId": "retry_failed_previews_api_admin_artifacts_previews_retry_failed_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminArtifactReasonBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Failed Previews",
         "tags": [
           "artifacts"
         ]
@@ -178463,6 +180030,81 @@
           }
         },
         "summary": "Decide Code Review",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/{artifact_id}/public-link/off": {
+      "post": {
+        "description": "Turn off one artifact's public link (admin). The link token is replaced,\nso the old link stops working; group, people and guest sharing stays as it\nwas and visibility never widens to the whole instance. The owner gets the\nreason in a notification and can turn the link back on (a new link). The\naudit row ``artifact.public_link.admin_off`` stores the reason's length and\na reference, never its text. ``409 invalid_state`` when it has no public\nlink.",
+        "operationId": "turn_off_public_link_api_admin_artifacts__artifact_id__public_link_off_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminArtifactReasonBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLinkOffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Turn Off Public Link",
         "tags": [
           "artifacts"
         ]

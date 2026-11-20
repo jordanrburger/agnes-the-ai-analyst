@@ -603,6 +603,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "when": "can_app_usage",
             },
             {
+                "label": "Artifacts",
+                "href": "/admin/artifacts",
+                "gloss": "How artifacts are used, exposed and rendered",
+                "match": ["/admin/artifacts"],
+                "when": "can_artifacts",
+            },
+            {
                 "label": "Analyst sessions",
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",
