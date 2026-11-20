@@ -386,7 +386,7 @@ New routes under `/api/data-apps/{slug}/code` (rule 7 gates, rule 8 surfaces):
 | `POST /api/data-apps/{draft}/secrets/copy-from-live` `{variables, secrets}` | copy the named variables and secrets from the parent app into the draft; names the draft has are skipped; values never returned | app editor of the draft and of its parent; refused for a non-draft | new action `data_app.secrets_copy` with the names and the parent slug |
 
 `ref`, `base` and `head` are a draft slug of this app, `live` (the deployed commit),
-`main`, `v<N>` (the commit Deployments records for that version) or a commit sha of
+`main`, `deployment:<id>` (the commit a Deployments row records) or a commit sha of
 this app's repository. `code/changes` without `base` compares three-dot against
 where the draft started; with an explicit `base` it is a plain two-way diff, which
 is what the switcher's comparisons use. The switcher's list comes from data the app
@@ -497,6 +497,9 @@ No decision is open.
   agent stay on the conversation's draft.
 - "Changed in both drafts" counts files both drafts changed since where each
   started; it is a hint, the real decision happens at Update.
+- Deployments have no version number (a row records its commit and time), so the
+  web names a live version by when it was deployed and its short commit ("Live,
+  deployed 2 days ago (a1b2c3d)"). The prototype's "v4" and "v5" are illustrations.
 
 ## Left to the builder
 
