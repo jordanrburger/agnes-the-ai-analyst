@@ -614,7 +614,12 @@ def editor_catalogue(
     step = schema["$defs"]["step_body"]
     offered = [c for c in contracts if c.via == "call"]
     held = list(unavailable)
-    actions = [{"value": c.name, "label": c.title, "group": group_label(c.name)} for c in offered]
+    groups = action_groups([c.name for c in offered] + [contract.name for contract, _ in held])
+    rank = {name: index for index, name in enumerate(n for group in groups for n in group["actions"])}
+    actions = [
+        {"value": c.name, "label": c.title, "group": group_label(c.name)}
+        for c in sorted(offered, key=lambda c: rank.get(c.name, len(rank)))
+    ]
     tools = [{"value": c.name, "label": c.title} for c in offered if c.effect == "read" and c.mcp_tool]
     steps_of = _STEP_LIST_OPERATIONS
     kinds = {
@@ -869,6 +874,6 @@ def editor_catalogue(
         "workflow": _workflow_part(schema),
         "kinds": kinds,
         "insertable": insertable,
-        "action_groups": action_groups([c.name for c in offered] + [contract.name for contract, _ in held]),
+        "action_groups": groups,
         "unavailable_actions": [_unavailable(contract, reason) for contract, reason in held],
     }

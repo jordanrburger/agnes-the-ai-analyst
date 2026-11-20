@@ -288,7 +288,9 @@ class WorkflowEditorLimits(BaseModel):
 class WorkflowEditorOption(BaseModel):
     value: str
     label: str
-    group: str | None = Field(default=None, description="The heading the option is listed under, for an action its group.")
+    group: str | None = Field(
+        default=None, description="The heading the option is listed under, for an action its group."
+    )
 
 
 class WorkflowEditorField(BaseModel):

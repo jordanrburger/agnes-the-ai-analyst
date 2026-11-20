@@ -140,5 +140,6 @@ def test_every_offered_or_held_action_sits_in_exactly_one_group_with_a_summary()
     for group in catalogue["action_groups"]:
         assert group["description"] and group["icon"] in EDITOR_ICONS
     options = next(f for f in catalogue["kinds"]["call"]["fields"] if f["key"] == "call")["options"]
-    labels = {group["label"] for group in catalogue["action_groups"]}
-    assert {option["group"] for option in options} <= labels
+    order = [group["label"] for group in catalogue["action_groups"]]
+    shown = list(dict.fromkeys(option["group"] for option in options))
+    assert shown == [label for label in order if label in shown]

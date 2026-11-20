@@ -243,14 +243,31 @@ function FindContent({
       if (term) first?.click()
     } else if (event.key === 'Tab') event.preventDefault()
   }
+  const toField = (event: KeyboardEvent<HTMLDivElement>) => {
+    const input = field()
+    if (!input || event.target === input) return
+    const typed =
+      event.key.length === 1 &&
+      event.key !== ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    const first = box.current?.parentElement?.querySelector<HTMLElement>(MENU_ITEM)
+    if (!typed && !(event.key === 'ArrowUp' && event.target === first)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (typed) setQuery((current) => current + event.key)
+    input.focus()
+  }
   return (
     <DropdownMenu.SubContent
       className={described(items, 'pattern-menu__sub')}
+      onKeyDownCapture={toField}
       onEscapeKeyDown={(event) => {
         if (!query) return
         event.preventDefault()
         setQuery('')
-        field()?.focus()
+        requestAnimationFrame(() => field()?.focus())
       }}
     >
       <div ref={box} className="tw:px-1 tw:pb-2" onKeyDown={onKeyDown}>
@@ -261,7 +278,6 @@ function FindContent({
           autoComplete="off"
           value={query}
           disableDebounce
-          allowClear
           onValueChange={setQuery}
         />
       </div>

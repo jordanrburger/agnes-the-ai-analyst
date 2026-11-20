@@ -148,6 +148,7 @@ def action_groups(names: list[str]) -> list[dict[str, Any]]:
         if key in members
     ]
 
+
 _ABOUT: dict[str, tuple[str, str]] = {
     "linear.read_issues": ("linear", "Lists the issues of a Linear project, or only those changed since a time."),
     "linear.read_comments": ("linear", "Lists the comments in a Linear project, or only those added since a time."),

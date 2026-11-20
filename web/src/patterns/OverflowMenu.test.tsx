@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { OverflowMenu } from './OverflowMenu'
@@ -117,8 +117,9 @@ describe('OverflowMenu', () => {
     await user.keyboard('{ArrowDown}{ArrowRight}')
     const field = await screen.findByRole('searchbox', { name: 'Find an action' })
     expect(screen.getByRole('menuitem', { name: 'Jira' })).toBeInTheDocument()
-    await user.click(field)
-    await user.type(field, 'jira')
+    await user.keyboard('jira')
+    expect(field).toHaveValue('jira')
+    expect(field).toHaveFocus()
     expect(screen.queryByRole('menuitem', { name: 'Jira' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Create a Jira issue' })).toBeInTheDocument()
     expect(screen.getByText('Jira')).toBeInTheDocument()
@@ -127,6 +128,7 @@ describe('OverflowMenu', () => {
     expect(screen.getByText('Nothing matches “jiraxyz”.')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(field).toHaveValue('')
+    await waitFor(() => expect(field).toHaveFocus())
     expect(screen.getByRole('menuitem', { name: 'Email' })).toBeInTheDocument()
     await user.type(field, 'jira{Enter}')
     expect(onSelect).toHaveBeenCalled()
