@@ -119,7 +119,7 @@ export type AgentAccessStatus = 'off' | 'needs_description' | 'needs_sync' | 're
 
 export interface AgentAccessProblem {
   code: string
-  detail?: Record<string, unknown>
+  detail?: string | Record<string, unknown>
 }
 
 export interface AgentAccessParameter {

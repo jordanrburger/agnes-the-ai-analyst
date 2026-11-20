@@ -39,7 +39,15 @@ function AnswerTurn({ message, working }: { message: ChatMessage; working: strin
   )
 }
 
-export function AppAskThread({ session, chatId }: { session: ChatSession; chatId: string | null }) {
+export function AppAskThread({
+  session,
+  chatId,
+  brand,
+}: {
+  session: ChatSession
+  chatId: string | null
+  brand: string
+}) {
   const { state } = session
   const follow = useStickToBottom(state, state.items.length)
   const working = state.turnInFlight ? activityLabel(state.activity) : null
@@ -84,7 +92,7 @@ export function AppAskThread({ session, chatId }: { session: ChatSession; chatId
       </div>
       {waiting && chatId && (
         <p className="tw:py-2 tw:text-sm tw:text-muted-foreground">
-          Agnes is waiting for your decision on a step. Answer it in the{' '}
+          {brand} is waiting for your decision on a step. Answer it in the{' '}
           <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>full chat</AppLink>.
         </p>
       )}

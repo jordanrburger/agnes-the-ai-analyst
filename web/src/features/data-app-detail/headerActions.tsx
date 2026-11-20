@@ -14,6 +14,7 @@ import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp } from '../artifacts-filters/appRows'
+import { isIsolatedOrigin } from '../data-app-view/model'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -140,7 +141,11 @@ export function useDataAppHeaderActions(
       : null
 
   const viewItems: OverflowMenuItem[] =
-    inAgnesView && app.kind === 'hosted' && !app.is_draft && canOpenApp(app)
+    inAgnesView &&
+    app.kind === 'hosted' &&
+    !app.is_draft &&
+    canOpenApp(app) &&
+    (isIsolatedOrigin(app.url) || app.my_role === 'owner')
       ? [{ label: 'Open in Agnes', href: `/apps/view/${encodeURIComponent(app.slug)}` }]
       : []
 

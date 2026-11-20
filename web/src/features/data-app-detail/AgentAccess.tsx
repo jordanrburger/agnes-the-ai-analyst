@@ -40,9 +40,7 @@ const GENERIC_PROBLEM =
   'The description in agnes-config/views.json has a problem. Ask the agent that builds the app to fix it, then deploy and sync again.'
 
 const PROBLEM_MESSAGES: Record<string, string> = {
-  views_file_missing: NEEDS_DESCRIPTION,
-  views_file_invalid:
-    'agnes-config/views.json could not be read. Ask the agent that builds the app to fix it, then deploy and sync again.',
+  manifest_missing: NEEDS_DESCRIPTION,
   app_not_running:
     'The app is not running, so its description could not be read. Start the app, then sync again.',
   app_unreachable: 'The app could not be reached. Check that it is running, then sync again.',
@@ -51,7 +49,8 @@ const PROBLEM_MESSAGES: Record<string, string> = {
 function problemText(problem: AgentAccessProblem): string {
   const known = PROBLEM_MESSAGES[problem.code]
   if (known) return known
-  const message = problem.detail && problem.detail.message
+  const detail = problem.detail
+  const message = typeof detail === 'string' ? detail : detail && detail.message
   return typeof message === 'string' && /\s/.test(message) ? message : GENERIC_PROBLEM
 }
 
@@ -391,10 +390,11 @@ function KnowledgeDialog({
 }
 
 function StatusLine({ access, problems }: { access: AgentAccess; problems: AgentAccessProblem[] }) {
-  if (problems.length > 0) {
+  const shown = problems.length > 0 ? problems : access.problems
+  if (shown.length > 0) {
     return (
       <Note
-        items={problems.map((problem, index) => ({
+        items={shown.map((problem, index) => ({
           id: `${problem.code}-${index}`,
           tone: 'warn' as const,
           title: problemText(problem),
@@ -421,7 +421,6 @@ function AgentAudience({
   const queryClient = useQueryClient()
   const key = AGENT_ACCESS_QUERY_KEY(slug)
   const allowed = access.allowed_agents ?? null
-  const [limit, setLimit] = useState(allowed !== null)
   const options = useQuery({
     queryKey: ['data-app-agent-options'],
     queryFn: () => client.agentOptions(),
@@ -457,21 +456,19 @@ function AgentAudience({
     [options.data, allowed],
   )
   const selected = (allowed ?? []).map((a) => a.id)
+  const limit = save.isPending ? save.variables !== null : allowed !== null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <SettingRow
         label="Only some agents"
-        description="Off: every agent that can open this app may read it. On: only the agents you pick."
+        description="Off: every agent that can open this app may read it. On: only the agents you pick, and none until you pick one."
         control={({ controlId, descriptionId }) => (
           <Switch
             id={controlId}
             aria-describedby={descriptionId}
             checked={limit}
             disabled={save.isPending}
-            onCheckedChange={(next) => {
-              setLimit(next)
-              if (!next && allowed !== null) save.mutate(null)
-            }}
+            onCheckedChange={(next) => save.mutate(next ? [] : null)}
           />
         )}
       />
@@ -542,7 +539,8 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
     },
   })
 
-  if (agentViewsSwitchedOff(query.error) || query.isPending) return null
+  if (agentViewsSwitchedOff(query.error)) return null
+  if (query.isPending) return <StateView state="loading" message="Loading agent access…" />
   if (agentAccessNeedsPostgres(query.error)) {
     return (
       <div className="tw:mt-4">

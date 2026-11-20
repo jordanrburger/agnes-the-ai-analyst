@@ -313,7 +313,8 @@ page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
-tab**.
+tab**. An app that has no address of its own opens inside {{ brand }} only for its
+owner, so **Open in Agnes** is not offered to anyone else.
 
 ## Ask {{ brand }} about an app
 
@@ -696,26 +697,26 @@ you did not declare is refused when you sync.
 ### Letting agents write through the app
 
 Reading never reaches the logic inside your app, such as an approval policy for
-postings. When an agent has to write, declare **actions** and the identity
+writes. When an agent has to write, declare **actions** and the identity
 headers your app reads, in the same file, and sync it:
 
 ```json
 {
   "actions": [
     {
-      "name": "post-journal-entry",
-      "description": "Post one journal entry; the app decides whether it needs approval.",
+      "name": "add-note",
+      "description": "Add one note; the app decides whether it needs approval.",
       "method": "POST",
-      "path": "/api/journal",
+      "path": "/api/notes",
       "parameters": [
-        {"name": "account", "type": "string", "required": true},
-        {"name": "amount", "type": "number", "required": true}
+        {"name": "title", "type": "string", "required": true},
+        {"name": "priority", "type": "number", "required": true}
       ]
     }
   ],
   "identity_headers": {
     "x-user-name": "{name}",
-    "x-user-code": "{email}",
+    "x-user-email": "{email}",
     "x-user-role": "AGENT"
   }
 }

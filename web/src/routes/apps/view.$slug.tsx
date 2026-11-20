@@ -7,7 +7,7 @@ import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import { canOpenApp } from '../../features/artifacts-filters/appRows'
-import { dataAppDetailApi } from '../../features/data-app-detail/api'
+import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { appState } from '../../features/data-app-detail/present'
 import { AppAskThread } from '../../features/data-app-view/AppAskThread'
@@ -55,7 +55,7 @@ function DataAppViewRoute() {
   const search = Route.useSearch()
   const pinsOn = on && bootstrap.switches?.app_nav_pins === true
   const brand = bootstrap.instance.brand_short || 'Agnes'
-  const canAsk = on && bootstrap.user.can_chat === true
+  const canChat = on && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
 
   const query = useQuery({
@@ -108,10 +108,13 @@ function DataAppViewRoute() {
     appName: app?.name ?? slug,
     tab: activeAskTab,
   })
+  const canAsk = canChat && !agentViewsSwitchedOff(access.error)
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
     settingsHref: detailHref,
+    brand,
+    canManage: app?.my_role === 'owner' || app?.my_role === 'admin',
   })
 
   return (
@@ -195,7 +198,7 @@ function DataAppViewRoute() {
         {
           value: ASK_PANEL,
           label: brand,
-          body: <AppAskThread session={ask.session} chatId={ask.chatId} />,
+          body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
         },
       ]}
       panel={panel}

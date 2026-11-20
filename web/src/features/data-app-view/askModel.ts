@@ -14,6 +14,8 @@ export interface AskAvailabilityInput {
   accessStatus: string | undefined
   accessFailed: boolean
   settingsHref: string
+  brand?: string
+  canManage?: boolean
 }
 
 export const askPlaceholder = (brand: string): string => `Ask ${brand} about this app…`
@@ -35,14 +37,22 @@ export function askAvailability({
   accessStatus,
   accessFailed,
   settingsHref,
+  brand = 'Agnes',
+  canManage = true,
 }: AskAvailabilityInput): AskAvailability {
   const settings = { href: settingsHref, label: 'App settings' }
   if (accessStatus === 'ready') return { enabled: true }
   if (accessFailed) {
     return {
       enabled: false,
-      reason:
-        'Agnes could not check whether agents may read this app. Reload the page to try again.',
+      reason: `${brand} could not check whether agents may read this app. Reload the page to try again.`,
+      link: null,
+    }
+  }
+  if (!canManage && accessStatus !== undefined) {
+    return {
+      enabled: false,
+      reason: `${brand} can't answer questions about this app yet. Ask its owner to set up agent access.`,
       link: null,
     }
   }
