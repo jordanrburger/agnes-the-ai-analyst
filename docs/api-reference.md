@@ -6087,7 +6087,9 @@ Uncovered tables the `semantic-drafter` identity cannot read are never
 drafted or stamped; `unreadable` counts them.
 
 Returns `{"triggered", "applied", "no_apply_call", "timed_out",
-"skipped_cap", "errored", "remaining", "unreadable"}`. No CLI/MCP surface —
+"skipped_cap", "errored", "remaining", "unreadable"}`. A process without a
+chat manager returns before selecting any table, so all counters, `remaining`
+and `unreadable` included, are 0. No CLI/MCP surface —
 scheduler/admin maintenance trigger, same class as the `/api/admin/run-*`
 jobs below.
 
@@ -8454,6 +8456,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/certified-queries/{query_id}/certification
 - /api/certified-queries/{query_id}/certification/revoke
 - /api/certified-queries/{query_id}/refresh-policy
+- /api/certified-queries/{query_id}/run
 - /api/admin/certified-query-owners/{query_id}
 - /api/admin/certified-queries/{query_id}/check
 
@@ -8540,6 +8543,30 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   means the result was truncated or over the caps.
 - `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
   a `reason` and revokes the non-revoked certifications.
+- `POST /api/certified-queries/{query_id}/run` takes `{params}` and runs the query as the
+  caller, in any certification state: the caller must be able to read the query and every
+  table it reads (404, 403), the parameters bind as for certifying (`422` with the binder's
+  code) and the statement passes the same checks. Each input is admitted for every input
+  before any tool is called, under the caller's authority built as the passthrough call
+  route builds it (an agent session runs on its owner's grants), and fetched with the
+  caller's own sign-in only, never an owner's or another person's (`403 input_forbidden`,
+  `422 input_needs_connection` with `connect_url`); the fetch limits, budget and errors are
+  those of certifying, with `run_kind` `run`. Every run fetches its inputs again; there is
+  no cache. The SQL runs with `query.timeout_s` and returns at most
+  `certified_queries.run_max_rows` rows (default 1000, never more than the `POST /api/query`
+  row ceiling); the rest is cut off with `truncated: true`. The answer is `{id, slug,
+  columns, rows, row_count, truncated, row_scope, certification, check, inputs_meta,
+  source}`, where `row_scope` is the `POST /api/query` disclosure (`{policied_tables,
+  note}` when an access policy filtered the rows of a table the query read, the caller's
+  slice rather than the certified whole; `null` otherwise), `certification` and `check`
+  are those of `GET /api/certified-queries/{query_id}`, `inputs_meta` has `{name,
+  row_count, pages, complete, fetched_at}` per input (`[]` without inputs) and `source`
+  is always `server`. The CLI prints the `row_scope` note on stderr, and `--json` prints
+  the answer unchanged. While `certified_query_mcp_inputs` is off a query with inputs answers
+  `404 feature_disabled` (with `switch`); a query without inputs runs with no tool call.
+  Audited as `certified_query.run` (query id, `definition_hash`, `certification_state`,
+  `rows`, `truncated`, `policied_tables`, input names) and each input call as `mcp.passthrough_call` with
+  `via` `certified_query:<id>` and `run_kind` `run`.
 - `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
   id>"}` (an active user); `DELETE` removes the owner. Admin only.
 
@@ -8572,10 +8599,11 @@ changes to `mismatch` or `error` and when it recovers, not on repeats.
 `POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
 immediate check of the current certification (`404 no_active_certification` when there is none).
 
-Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
+Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`, `.run`,
 `.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
-`certified_queries_list` and `certified_query_get` (the reference result is not returned).
+`certified_queries_list` and `certified_query_get` (the reference result is not returned) and
+run a query with `certified_query_run`.
 
 ### `/api/decisions` — Company decisions
 

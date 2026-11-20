@@ -1,29 +1,39 @@
 import { Button, Tooltip } from '@keboola/design'
 import { ChartColumn, Copy, Pin } from '@keboola/design/icons'
 import { ChatCaption, ChatKeyNumber } from '../../patterns/ChatBlocks'
-import { formatNumber } from '../../patterns/numberFormat'
 import { copyText } from '../../patterns/useCopy'
+import { keyNumberText } from './keyNumber'
 import { PIN_COPY } from './pinHome'
 import { usePinAnswer, type AnswerPin } from './usePinAnswer'
 
 export const KeyNumberCard = ({
   value,
+  column,
   title,
   source,
   pin,
 }: {
   value: number
+  column: string
   title: string
   source: string
   pin: AnswerPin | undefined
 }) => {
   const { pinned, pinning, pinNow } = usePinAnswer()
-  const shown = formatNumber(value, { digits: Math.abs(value) < 1 ? 6 : 2 })
+  const { shown, exact } = keyNumberText(value, column)
   const pinLabel = pinned ? PIN_COPY.pinned : PIN_COPY.label
   return (
     <ChatKeyNumber
-      label={`${title}: ${shown}`}
-      value={shown}
+      label={`${title}: ${exact}`}
+      value={
+        shown === exact ? (
+          shown
+        ) : (
+          <Tooltip tooltip={exact} placement="top" triggerAsChild>
+            <span>{shown}</span>
+          </Tooltip>
+        )
+      }
       caption={
         <ChatCaption
           icon={<ChartColumn />}

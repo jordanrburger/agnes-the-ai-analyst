@@ -1,13 +1,14 @@
 import { keepPreviousData, useQueries } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type Thumb = components['schemas']['ArtifactThumb']
-type Item = { id: string; thumb?: Thumb | null }
+type Item = { id: string; thumb?: Thumb | null; at?: string }
 
-export const BUNDLE_SIZE = 50
+export const CHUNK_SIZE = 8
+export const AHEAD_PX = 320
 export const GRID_CARD_WIDTH = 300
 export const SMALL_CARD_WIDTH = 120
 
@@ -18,39 +19,100 @@ export function pickWidth(widths: number[], cssWidth: number, density: number): 
   return sorted.find((width) => width >= need) ?? sorted[sorted.length - 1] ?? null
 }
 
-export type BundleChunk = { width: number; ids: string[]; shas: string }
+export type BundleChunk = { width: number; ids: string[]; shas: string; at: string[] }
+
+type Eligible = { id: string; sha: string; width: number; at: Set<string> }
 
 export function bundleChunks(pages: Item[][], cssWidth: number, density: number): BundleChunk[] {
   const chunks: BundleChunk[] = []
   for (const page of pages) {
-    const seen = new Set<string>()
-    const byWidth = new Map<number, { id: string; sha: string }[]>()
+    const byId = new Map<string, Eligible>()
+    const eligible: Eligible[] = []
     for (const item of page) {
-      if (!item.thumb || seen.has(item.id)) continue
+      if (!item.thumb) continue
+      const known = byId.get(item.id)
+      if (known) {
+        known.at.add(item.at ?? item.id)
+        continue
+      }
       const width = pickWidth(item.thumb.widths, cssWidth, density)
       const sha = width ? item.thumb.sha[String(width)] : undefined
       if (!width || !sha) continue
-      seen.add(item.id)
-      byWidth.set(width, [...(byWidth.get(width) ?? []), { id: item.id, sha }])
+      const entry = { id: item.id, sha, width, at: new Set([item.at ?? item.id]) }
+      byId.set(item.id, entry)
+      eligible.push(entry)
     }
-    for (const width of [...byWidth.keys()].sort((a, b) => b - a)) {
-      const members = byWidth.get(width) ?? []
-      for (let start = 0; start < members.length; start += BUNDLE_SIZE) {
-        const part = members.slice(start, start + BUNDLE_SIZE)
-        const ids = part.map((m) => m.id).sort()
-        const shaOf = new Map(part.map((m) => [m.id, m.sha]))
-        chunks.push({ width, ids, shas: ids.map((id) => shaOf.get(id)).join(',') })
+    for (let start = 0; start < eligible.length; start += CHUNK_SIZE) {
+      const part = eligible.slice(start, start + CHUNK_SIZE)
+      for (const width of [...new Set(part.map((m) => m.width))].sort((a, b) => b - a)) {
+        const members = part.filter((m) => m.width === width)
+        const ids = members.map((m) => m.id).sort()
+        const shaOf = new Map(members.map((m) => [m.id, m.sha]))
+        chunks.push({
+          width,
+          ids,
+          shas: ids.map((id) => shaOf.get(id)).join(','),
+          at: [...new Set(members.flatMap((m) => [...m.at]))],
+        })
       }
     }
   }
   return chunks
 }
 
+export function chunkWanted(chunk: BundleChunk, seen: ReadonlySet<string> | null): boolean {
+  return seen === null || chunk.at.some((id) => seen.has(id))
+}
+
+export function withSeen(prev: ReadonlySet<string>, fresh: string[]): ReadonlySet<string> {
+  return fresh.every((id) => prev.has(id)) ? prev : new Set([...prev, ...fresh])
+}
+
+function cardElements(node: Node): HTMLElement[] {
+  if (!(node instanceof HTMLElement)) return []
+  const inside = [...node.querySelectorAll<HTMLElement>('[data-card-id]')]
+  return node.dataset.cardId ? [node, ...inside] : inside
+}
+
+export function useSeenCards(active: boolean): ReadonlySet<string> | null {
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set())
+  const observable =
+    typeof IntersectionObserver !== 'undefined' && typeof MutationObserver !== 'undefined'
+  useEffect(() => {
+    if (!active || !observable) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const fresh = entries
+          .filter((entry) => entry.isIntersecting)
+          .map((entry) => (entry.target as HTMLElement).dataset.cardId)
+          .filter((id): id is string => !!id)
+        if (fresh.length > 0) setSeen((prev) => withSeen(prev, fresh))
+      },
+      { rootMargin: `0px 0px ${AHEAD_PX}px 0px` },
+    )
+    for (const element of cardElements(document.body)) observer.observe(element)
+    const mutations = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes)
+          for (const element of cardElements(node)) observer.unobserve(element)
+        for (const node of record.addedNodes)
+          for (const element of cardElements(node)) observer.observe(element)
+      }
+    })
+    mutations.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      mutations.disconnect()
+      observer.disconnect()
+    }
+  }, [active, observable])
+  return observable ? seen : null
+}
+
 export type ThumbChange = { key: string; id: string }
 
 export function bundleChanges(
   owner: string,
-  chunk: BundleChunk,
+  chunk: Pick<BundleChunk, 'width' | 'ids' | 'shas'>,
   bundle: Record<string, { sha: string }>,
 ): { changes: ThumbChange[]; omitted: string[]; present: string[] } {
   const listed = chunk.shas.split(',')
@@ -96,11 +158,13 @@ export function useThumbs(
   cssWidth: number,
   enabled: boolean,
   onChanged: () => void,
+  seen: ReadonlySet<string> | null = null,
 ): (id: string) => string | null {
   const density = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
   const chunks = enabled ? bundleChunks(pages, cssWidth, density) : []
   const results = useQueries({
     queries: chunks.map((chunk) => ({
+      enabled: chunkWanted(chunk, seen),
       queryKey: ['artifact-thumbs', chunk.width, chunk.ids.join(','), chunk.shas] as const,
       queryFn: () =>
         unwrap(

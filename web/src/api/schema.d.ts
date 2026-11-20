@@ -11487,6 +11487,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certified-queries/{query_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_certified_query_api_certified_queries__query_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/agents/{agent_ref}/conversation": {
         parameters: {
             query?: never;
@@ -30310,6 +30326,7 @@ export interface components {
             space_locked_count?: number | null;
             space_member_count?: number | null;
             space_preview?: string[] | null;
+            space_preview_items?: components["schemas"]["ArtifactSpacePreviewItem"][] | null;
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             status?: string | null;
             thumb?: components["schemas"]["ArtifactThumb"] | null;
@@ -30656,6 +30673,11 @@ export interface components {
             artifact_id: string;
             kind: "artifact";
             query_name: string;
+        };
+        ArtifactSpacePreviewItem: {
+            id: string;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
+            title: string;
         };
         ArtifactSpaceRef: {
             id: string;
@@ -32031,6 +32053,13 @@ export interface components {
             title: string;
             updated_at: string;
         };
+        CertifiedQueryInputMeta: {
+            complete: boolean;
+            fetched_at: string;
+            name: string;
+            pages: number;
+            row_count: number;
+        };
         CertifiedQueryList: {
             data: components["schemas"]["CertifiedQuerySummary"][];
             has_more: boolean;
@@ -32056,6 +32085,26 @@ export interface components {
         };
         CertifiedQueryRevokeBody: {
             reason: string;
+        };
+        CertifiedQueryRunBody: {
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        CertifiedQueryRunResult: {
+            certification: components["schemas"]["CertifiedQueryCertification"];
+            check?: components["schemas"]["CertifiedQueryCheckHealth"] | null;
+            columns: string[];
+            id: string;
+            inputs_meta?: components["schemas"]["CertifiedQueryInputMeta"][];
+            row_count: number;
+            row_scope?: {
+                [key: string]: unknown;
+            } | null;
+            rows: unknown[][];
+            slug: string;
+            source: "server";
+            truncated: boolean;
         };
         CertifiedQuerySummary: {
             capabilities: components["schemas"]["CertifiedQueryCapabilities"];
@@ -92265,6 +92314,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_certified_query_api_certified_queries__query_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryRunBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryRunResult"];
                 };
             };
             401: {

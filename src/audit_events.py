@@ -2819,6 +2819,11 @@ CATALOG: dict[str, AuditEvent] = {
     "certified_query.revoke": AuditEvent(
         "certified_query.revoke", "mutation", "The certifications of a certified query were revoked."
     ),
+    "certified_query.run": AuditEvent(
+        "certified_query.run",
+        "read",
+        "A person or an agent ran a certified query as themselves and got its rows back.",
+    ),
     "certified_query.owner_assign": AuditEvent(
         "certified_query.owner_assign", "mutation", "An admin assigned or replaced the owner of a certified query."
     ),

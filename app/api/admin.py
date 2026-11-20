@@ -2305,12 +2305,16 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("certified_queries")
-    if not isinstance(section, dict) or section.get("check_time") is None:
+    if not isinstance(section, dict):
         return
+    from app.api.certified_queries import normalize_run_max_rows
     from src.semantic.certified_query_checks import normalize_check_time
 
     try:
-        normalize_check_time(section["check_time"])
+        if section.get("check_time") is not None:
+            normalize_check_time(section["check_time"])
+        if section.get("run_max_rows") is not None:
+            normalize_run_max_rows(section["run_max_rows"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -5263,6 +5267,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "people",
     "directory",
     "computers",
+    "render",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -5661,6 +5666,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "capabilities": "live",
     "people": "live",
     "directory": "live",
+    "render": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -8234,6 +8240,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "artifact uses or that has inputs. Only a daily time is accepted. A check counts as overdue after 26 hours, "
                 "so moving the time later can leave a check overdue until the sweep next runs. Read on "
                 "every scheduler reconcile (about a minute), no restart."
+            ),
+        },
+        "run_max_rows": {
+            "kind": "int",
+            "default": 1000,
+            "hint": (
+                "The most rows a person or an agent gets back when they run a certified query; the rest is cut "
+                "off and the answer says it was truncated. At least 1, and never more than the instance's ceiling "
+                "for SQL queries. Certifying and the daily check keep their own limit of 1000 rows. Read on every "
+                "run, no restart."
             ),
         },
     },
@@ -12364,8 +12380,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "sharepoint_scope_load", False),
             "hint": (
                 "Lets an admin load one SharePoint scope on a library the connection has never walked with "
-                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
-                "Takes effect immediately."
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. ON by default; turn it off "
+                "to make the route answer 404. Takes effect immediately."
             ),
         },
         "sharepoint_site_registration": {

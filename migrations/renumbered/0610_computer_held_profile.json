@@ -8,7 +8,8 @@
     "0615_agent_question_handover",
     "0616_directory_changes",
     "0617_directory_main_source",
-    "0618_directory_person_read_error"
+    "0618_directory_person_read_error",
+    "0619_chat_message_spend_usd"
   ],
-  "stamp": "0619_computer_held_profile"
+  "stamp": "0620_computer_held_profile"
 }
