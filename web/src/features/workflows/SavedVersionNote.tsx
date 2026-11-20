@@ -5,12 +5,14 @@ import type { WorkflowShow } from './types'
 export function SavedVersionNote({
   show,
   version,
+  ownerSaves,
   onActivate,
   blockedReason,
   onDismiss,
 }: {
   show: WorkflowShow
   version: number
+  ownerSaves: boolean
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
   onDismiss: () => void
@@ -30,8 +32,12 @@ export function SavedVersionNote({
       onDismiss={onDismiss}
     >
       {show.active_version
-        ? `Version ${show.active_version} still runs. Check that version ${version} is ready, then activate it.`
-        : 'Nothing runs until you activate it. Check that it is ready first.'}
+        ? ownerSaves
+          ? `Version ${show.active_version} still runs. Check that version ${version} is ready, then activate it.`
+          : `Version ${show.active_version} still runs until the owner activates version ${version}. Check that it is ready first.`
+        : ownerSaves
+          ? 'Nothing runs until you activate it. Check that it is ready first.'
+          : 'Nothing runs until the owner activates it. Check that it is ready first.'}
     </Note>
   )
 }

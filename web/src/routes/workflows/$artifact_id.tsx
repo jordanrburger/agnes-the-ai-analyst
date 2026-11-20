@@ -467,6 +467,7 @@ function WorkflowRoute() {
                         }
                         blockedReason={controls.versionBlockedReason}
                         canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+                        isOwner={role === 'owner'}
                       />
                     ),
                   },

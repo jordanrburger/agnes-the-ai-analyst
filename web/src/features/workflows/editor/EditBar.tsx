@@ -1,8 +1,10 @@
 import { Button } from '@keboola/design'
 import { Redo2Icon, Undo2Icon } from '@keboola/design/icons'
 import { useState } from 'react'
-import { IconButton } from '../../../patterns'
+import { IconButton, OverflowMenu, type OverflowMenuItem } from '../../../patterns'
 import { YamlView, type YamlControls } from './YamlView'
+
+export type EditBarFold = 'none' | 'yaml' | 'all'
 
 export function EditBar({
   canUndo,
@@ -10,6 +12,7 @@ export function EditBar({
   saving,
   saveBlocked,
   yaml,
+  fold = 'none',
   onUndo,
   onRedo,
   onCancel,
@@ -20,46 +23,65 @@ export function EditBar({
   saving: boolean
   saveBlocked: string | null
   yaml?: YamlControls
+  fold?: EditBarFold
   onUndo: () => void
   onRedo: () => void
   onCancel: () => void
   onSave: () => void
 }) {
   const [showing, setShowing] = useState(false)
+  const showYaml = () => {
+    yaml?.flush()
+    setShowing(true)
+  }
+  const undoBlocked = canUndo ? undefined : 'Nothing to undo.'
+  const redoBlocked = canRedo ? undefined : 'Nothing to redo.'
+  const more: OverflowMenuItem[] = []
+  if (fold === 'all') {
+    more.push(
+      { label: 'Undo', onSelect: onUndo, disabled: !canUndo, disabledReason: undoBlocked },
+      { label: 'Redo', onSelect: onRedo, disabled: !canRedo, disabledReason: redoBlocked },
+    )
+  }
+  if (fold !== 'none' && yaml) more.push({ label: 'Show as YAML', onSelect: showYaml })
+  if (fold !== 'none' && yaml?.editAsYaml) {
+    more.push({
+      label: 'Edit as YAML',
+      onSelect: yaml.editAsYaml,
+      disabled: Boolean(yaml.blocked),
+      disabledReason: yaml.blocked ?? undefined,
+    })
+  }
   return (
     <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
-      <IconButton
-        label="Undo"
-        variant="invisible"
-        size="icon-sm"
-        disabledReason={canUndo ? undefined : 'Nothing to undo.'}
-        onClick={onUndo}
-      >
-        <Undo2Icon aria-hidden size={16} />
-      </IconButton>
-      <IconButton
-        label="Redo"
-        variant="invisible"
-        size="icon-sm"
-        disabledReason={canRedo ? undefined : 'Nothing to redo.'}
-        onClick={onRedo}
-      >
-        <Redo2Icon aria-hidden size={16} />
-      </IconButton>
-      {yaml && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          onClick={() => {
-            yaml.flush()
-            setShowing(true)
-          }}
-        >
+      {fold !== 'all' && (
+        <>
+          <IconButton
+            label="Undo"
+            variant="invisible"
+            size="icon-sm"
+            disabledReason={undoBlocked}
+            onClick={onUndo}
+          >
+            <Undo2Icon aria-hidden size={16} />
+          </IconButton>
+          <IconButton
+            label="Redo"
+            variant="invisible"
+            size="icon-sm"
+            disabledReason={redoBlocked}
+            onClick={onRedo}
+          >
+            <Redo2Icon aria-hidden size={16} />
+          </IconButton>
+        </>
+      )}
+      {fold === 'none' && yaml && (
+        <Button type="button" variant="invisible" size="small" onClick={showYaml}>
           Show as YAML
         </Button>
       )}
-      {yaml?.editAsYaml && (
+      {fold === 'none' && yaml?.editAsYaml && (
         <Button
           type="button"
           variant="invisible"
@@ -70,6 +92,7 @@ export function EditBar({
           Edit as YAML
         </Button>
       )}
+      <OverflowMenu label="More editing actions" variant="invisible" items={more} />
       <Button type="button" variant="invisible" size="small" onClick={onCancel}>
         Cancel
       </Button>

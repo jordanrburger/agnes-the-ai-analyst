@@ -94,6 +94,25 @@ describe('FlowDiagram', () => {
     expect(screen.getByText('ran 2 times')).toBeTruthy()
   })
 
+  it('describes no node moves or deletes, which the diagram does not offer', async () => {
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[{ ...spec('a'), openable: true }, spec('b')]}
+        edges={[{ from: 'a', to: 'b' }]}
+        onOpen={() => {}}
+      />,
+    )
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Step a' })).toBeTruthy()
+    const described = Array.from(document.querySelectorAll('[aria-describedby]'))
+      .flatMap((element) => (element.getAttribute('aria-describedby') ?? '').split(' '))
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ')
+    expect(described).not.toMatch(/arrow keys|delete|remove/i)
+    expect(document.querySelector('[aria-live="assertive"]')).toBeNull()
+  })
+
   it('draws no edit controls without the edit props', async () => {
     render(
       <FlowDiagram

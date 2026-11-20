@@ -207,7 +207,10 @@ prompt, template and YAML editor alike.
 
 **Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
 parameter, or the `#hash` for a page whose tabs are reading modes), so a link
-or a reload opens the same tab and Back returns to the previous one. On a
+or a reload opens the same tab and Back returns to the previous one. A tab
+opens when it is picked (a click, Enter or Space), never when focus lands on
+it, so arrowing through the tabs adds no history and focus given back to a tab
+the leave warning refused does not ask again. On a
 `FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
 from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
 edits survive a tab switch and the leave warning still sees them. Tabs between

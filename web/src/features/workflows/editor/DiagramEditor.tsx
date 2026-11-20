@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import {
   ConfirmAction,
@@ -15,6 +15,7 @@ import {
 import { useFormSections } from '../../../patterns/FormPage'
 import { SectionCard } from '../../../patterns/SectionCard'
 import { toast } from '../../../patterns/toast'
+import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
 import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
@@ -24,7 +25,7 @@ import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import type { Definition, WorkflowShow } from '../types'
 import { useDesignerAsk, type AskDesignerAbout } from './AskDesigner'
 import { useBindingEditor } from './BindingsSection'
-import { EditBar } from './EditBar'
+import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
 import { placeIssues, problemMarks, sentence } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
@@ -38,6 +39,14 @@ const FlowDiagram = lazy(() =>
 )
 
 const DIRTY_ID = 'workflow-diagram-editor'
+const WIDE_MIN = 900
+const FULL_ROW_MIN = 560
+const SHORT_ROW_MIN = 360
+
+function foldAt(width: number): EditBarFold {
+  if (width === 0 || width >= FULL_ROW_MIN) return 'none'
+  return width >= SHORT_ROW_MIN ? 'yaml' : 'all'
+}
 
 function headOf(show: WorkflowShow): number | null {
   return show.versions[0]?.version_number ?? show.version?.version_number ?? null
@@ -69,6 +78,17 @@ export function DiagramEditor({
   const id = show.artifact_id
   const instance = show.instance === true
   const [target, setTarget] = useState<PanelTarget | null>(null)
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+  const width = useElementWidth(frame)
+  const fold = foldAt(width)
+  const stacked = width > 0 && width < WIDE_MIN
+  const panelBox = useRef<HTMLDivElement | null>(null)
+  const opened = target ? targetKey(target) : null
+  useEffect(() => {
+    if (!stacked || opened === null) return
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    panelBox.current?.scrollIntoView?.({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' })
+  }, [stacked, opened])
   const editor = useWorkflowEditor({
     client,
     id,
@@ -177,7 +197,7 @@ export function DiagramEditor({
       client.saveVersion(id, yaml, base, note || null),
     meta: { errorShownInline: true },
     onSuccess: (saved) => {
-      toast.success(savedText(saved.version_number, show.active_version))
+      toast.success(savedText(saved.version_number, show.active_version, isOwner))
       refresh()
       onSaved(saved.version_number)
     },
@@ -300,7 +320,7 @@ export function DiagramEditor({
     )
   } else {
     body = (
-      <div className="tw:flex tw:items-start tw:gap-4">
+      <div className={stacked ? 'tw:flex tw:flex-col tw:gap-4' : 'tw:flex tw:items-start tw:gap-4'}>
         <div className="tw:min-w-0 tw:flex-1">
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
@@ -317,7 +337,7 @@ export function DiagramEditor({
           </Suspense>
         </div>
         {target ? (
-          <div className="tw:w-96 tw:shrink-0">
+          <div ref={panelBox} className={stacked ? 'tw:min-w-0' : 'tw:w-96 tw:shrink-0'}>
             <StepPanel
               key={targetKey(target)}
               target={target}
@@ -340,8 +360,26 @@ export function DiagramEditor({
     )
   }
 
+  const bar = (
+    <EditBar
+      canUndo={editor.canUndo}
+      canRedo={editor.canRedo}
+      saving={save.isPending}
+      saveBlocked={saveBlocked}
+      yaml={yaml}
+      fold={fold}
+      onUndo={editor.undo}
+      onRedo={editor.redo}
+      onCancel={cancel}
+      onSave={() => {
+        setSaveError(undefined)
+        setSaving(true)
+      }}
+    />
+  )
+
   return (
-    <>
+    <div ref={setFrame}>
       <SectionCard
         id="workflow-diagram"
         title={
@@ -356,23 +394,9 @@ export function DiagramEditor({
             ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
             : 'Select a step or the start to change it. Saving adds a new version; nothing runs until the owner activates it.'
         }
-        actions={
-          <EditBar
-            canUndo={editor.canUndo}
-            canRedo={editor.canRedo}
-            saving={save.isPending}
-            saveBlocked={saveBlocked}
-            yaml={yaml}
-            onUndo={editor.undo}
-            onRedo={editor.redo}
-            onCancel={cancel}
-            onSave={() => {
-              setSaveError(undefined)
-              setSaving(true)
-            }}
-          />
-        }
+        actions={stacked ? undefined : bar}
       >
+        {stacked ? bar : null}
         {items.length > 0 ? (
           <Note
             heading={errors > 0 ? 'Fix these before saving' : undefined}
@@ -418,6 +442,6 @@ export function DiagramEditor({
       />
       {bindingEditor.dialog}
       {forms.guard}
-    </>
+    </div>
   )
 }

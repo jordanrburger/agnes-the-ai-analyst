@@ -41,6 +41,8 @@ function reveal(anchor: string): void {
 }
 
 const RECIPIENTS = 'agnes.recipients'
+const NARROW_EDIT =
+  'Editing in the diagram needs a wider screen. Use the designer chat or the Definition tab instead.'
 
 type Editing = { mode: 'diagram'; start: EditorStart } | { mode: 'yaml'; start: EditStart }
 
@@ -155,6 +157,7 @@ export function DiagramTab({
         api={api}
         show={show}
         start={editing.start}
+        isOwner={isOwner}
         onCancel={() => setEditing(null)}
         onSaved={finish}
         onEditInDiagram={(start) => setEditing({ mode: 'diagram', start })}
@@ -273,15 +276,16 @@ export function DiagramTab({
                   <IconButton
                     variant="secondary"
                     label="Change the steps and settings in the diagram"
-                    disabledReason={
-                      narrow
-                        ? 'Editing in the diagram needs a wider screen. Use the designer chat or the Definition tab instead.'
-                        : undefined
-                    }
+                    disabledReason={narrow ? NARROW_EDIT : undefined}
                     onClick={() => startEdit(version.version_number, definition)}
                   >
                     Edit
                   </IconButton>
+                )}
+                {editable && narrow && (
+                  <span className="tw:basis-full tw:text-sm tw:text-muted-foreground">
+                    {NARROW_EDIT}
+                  </span>
                 )}
               </span>
             )
@@ -399,6 +403,7 @@ export function DiagramTab({
         <SavedVersionNote
           show={show}
           version={saved}
+          ownerSaves={isOwner}
           onActivate={onActivate}
           blockedReason={blockedReason}
           onDismiss={() => setSaved(null)}

@@ -898,6 +898,7 @@ function Canvas({
       nodesFocusable={false}
       edgesFocusable={false}
       elementsSelectable={false}
+      disableKeyboardA11y
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
