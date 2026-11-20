@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, Literal, get_args
+
+if TYPE_CHECKING:
+    from src.workflows.contracts import ActionContract
 
 DSL_VERSION = 1
 SCHEMA_ID = "urn:agnes:workflow:v1"
@@ -27,6 +31,7 @@ MIN_SCHEDULE_MINUTES = 15
 MIN_AFTER_MINUTES = 1
 MAX_SCHEDULE_MINUTES = 366 * 24 * 60
 MAX_TIME_LIMIT_MINUTES = 7 * 24 * 60
+STEP_TITLE_MAX = 80
 
 INTERPOLATION_NOTE = (
     "References: a string input may mix text and references, such as "
@@ -333,4 +338,469 @@ def workflow_json_schema() -> dict[str, Any]:
                 "then": {"not": {"required": ["checks"]}},
             }
         },
+    }
+
+
+EditorControl = Literal[
+    "text",
+    "multiline",
+    "number",
+    "select",
+    "toggle",
+    "binding",
+    "text_with_refs",
+    "condition",
+    "output_fields",
+    "approval",
+    "code",
+    "trigger",
+    "inputs",
+]
+EDITOR_CONTROLS: tuple[str, ...] = get_args(EditorControl)
+
+_STEP_LIST_OPERATIONS = ("insert", "move", "delete")
+_PICKED_CONTROLS = ("select", "binding", "approval")
+_TEXT_LIMITS = ("min_length", "max_length", "pattern")
+
+_LIMIT_KEYWORDS = (
+    ("minLength", "min_length"),
+    ("maxLength", "max_length"),
+    ("minimum", "minimum"),
+    ("maximum", "maximum"),
+    ("minItems", "min_items"),
+    ("maxItems", "max_items"),
+    ("minProperties", "min_items"),
+    ("maxProperties", "max_items"),
+    ("pattern", "pattern"),
+)
+
+
+def _schema_at(node: dict[str, Any], key: str) -> dict[str, Any]:
+    for segment in key.split("."):
+        if segment == "*":
+            child = node.get("items", node.get("additionalProperties", {}))
+        else:
+            options = (node, *node.get("oneOf", ()))
+            child = next(
+                (o["properties"][segment] for o in options if segment in o.get("properties", {})),
+                None,
+            )
+        if not isinstance(child, dict):
+            return {}
+        node = child
+    return node
+
+
+def _limits(node: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    limits = {name: node[keyword] for keyword, name in _LIMIT_KEYWORDS if keyword in node}
+    if "exclusiveMinimum" in node:
+        limits.update(minimum=node["exclusiveMinimum"], exclusive_minimum=True)
+    if node.get("type") == "integer":
+        limits["integer"] = True
+    return {**limits, **(extra or {})}
+
+
+def _field(
+    root: dict[str, Any],
+    key: str,
+    label: str,
+    help_text: str,
+    control: EditorControl,
+    *,
+    required: bool = False,
+    limits: dict[str, Any] | None = None,
+    binding_kinds: tuple[str, ...] = (),
+    options: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    field: dict[str, Any] = {
+        "key": key,
+        "label": label,
+        "help": help_text,
+        "control": control,
+        "required": required,
+    }
+    found = _limits(_schema_at(root, key), limits)
+    if control in _PICKED_CONTROLS:
+        found = {name: value for name, value in found.items() if name not in _TEXT_LIMITS}
+    if found:
+        field["limits"] = found
+    if binding_kinds:
+        field["binding_kinds"] = list(binding_kinds)
+    if options is not None:
+        field["options"] = options
+    return field
+
+
+def _structure(root: dict[str, Any], key: str, label: str, operations: tuple[str, ...]) -> dict[str, Any]:
+    part: dict[str, Any] = {"key": key, "label": label, "operations": list(operations)}
+    found = _limits(_schema_at(root, key))
+    if found:
+        part["limits"] = found
+    return part
+
+
+def _yaml_only(*entries: tuple[str, str]) -> list[dict[str, str]]:
+    return [{"key": key, "label": label} for key, label in entries]
+
+
+def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "fields": [
+            _field(
+                schema,
+                "goal",
+                "Goal",
+                "The one sentence the workflow always heads for.",
+                "text",
+                required=True,
+            ),
+            _field(
+                schema,
+                "description",
+                "Description",
+                "What the workflow does, for the people who open it.",
+                "multiline",
+            ),
+            _field(
+                schema,
+                "trigger",
+                "Starts",
+                "How a run starts: by hand, on a schedule (every N minutes or hours, a cron expression, or N minutes "
+                "after the previous run) or when another system calls its webhook.",
+                "trigger",
+                options=[
+                    {"value": "manual", "label": "By hand"},
+                    {"value": "schedule", "label": "On a schedule"},
+                    {"value": "webhook", "label": "When another system calls it"},
+                ],
+            ),
+            _field(
+                schema,
+                "budget.usd",
+                "Budget (USD)",
+                "The most one run may spend, nested runs included.",
+                "number",
+            ),
+            _field(
+                schema,
+                "budget.tokens",
+                "Token limit",
+                "The most tokens one run may use, nested runs included.",
+                "number",
+            ),
+            _field(
+                schema,
+                "budget.minutes",
+                "Time limit (minutes)",
+                "How long one run may take. A workflow that starts after the previous run needs one, at most "
+                f"{MAX_TIME_LIMIT_MINUTES} ({MAX_TIME_LIMIT_MINUTES // (24 * 60)} days).",
+                "number",
+            ),
+            _field(
+                schema,
+                "watch.max_failures",
+                "Pause after failed runs",
+                "How many live runs may fail in a row before the workflow pauses itself; 3 when left empty.",
+                "number",
+            ),
+        ],
+        "structure": [
+            _structure(schema, "do", "Steps", _STEP_LIST_OPERATIONS),
+            _structure(schema, "bindings", "Bindings", ("set_binding", "remove_binding")),
+        ],
+        "yaml_only": _yaml_only(
+            ("workflow", "Workflow name"),
+            ("trigger.form", "Start from a form"),
+            ("trigger.event", "Start on a Jira event"),
+            ("consents", "Consents"),
+            ("tests", "Tests"),
+            ("dsl", "Language version"),
+            ("version", "Version number (set by Agnes)"),
+            ("owner", "Owner (set by Agnes)"),
+        ),
+    }
+
+
+def _kind(
+    step: dict[str, Any],
+    label: str,
+    fields: list[dict[str, Any]],
+    structure: list[dict[str, Any]],
+    yaml_only: list[dict[str, str]],
+) -> dict[str, Any]:
+    title = _field(
+        step,
+        "title",
+        "Title",
+        "The name people see on the diagram and in runs. The step's name, which other steps refer to, stays as it is.",
+        "text",
+        limits={"min_length": 1, "max_length": STEP_TITLE_MAX},
+    )
+    return {
+        "label": label,
+        "fields": [title, *fields],
+        "structure": structure,
+        "yaml_only": yaml_only,
+    }
+
+
+_INSERTABLE_KINDS = ("agent", "human", "call", "switch", "fork", "for", "rework")
+
+
+def editor_catalogue(contracts: Iterable[ActionContract] = ()) -> dict[str, Any]:
+    schema = workflow_json_schema()
+    step = schema["$defs"]["step_body"]
+    offered = [c for c in contracts if c.via == "call"]
+    actions = [{"value": c.name, "label": c.title} for c in offered]
+    tools = [{"value": c.name, "label": c.title} for c in offered if c.effect == "read" and c.mcp_tool]
+    steps_of = _STEP_LIST_OPERATIONS
+    kinds = {
+        "agent": _kind(
+            step,
+            "Agent",
+            [
+                _field(
+                    step,
+                    "agent",
+                    "Agent",
+                    "The agent that does this step.",
+                    "binding",
+                    required=True,
+                    binding_kinds=("agent",),
+                ),
+                _field(
+                    step,
+                    "task",
+                    "Task",
+                    "What the agent does in this step; it may use values from earlier steps.",
+                    "text_with_refs",
+                ),
+                _field(
+                    step,
+                    "tools",
+                    "Tools",
+                    "What the agent may read while it works; anything that writes is an action step of its own.",
+                    "select",
+                    options=tools,
+                ),
+                _field(
+                    step,
+                    "output_schema",
+                    "Output fields",
+                    "What the agent answers with: flat fields of text, a number, yes or no, a list of text or one of "
+                    "a few words.",
+                    "output_fields",
+                ),
+                _field(
+                    step,
+                    "budget.usd",
+                    "Budget (USD)",
+                    "The most this step may spend. Without it the step may spend 5 USD, which has to fit the "
+                    "workflow's budget.",
+                    "number",
+                ),
+            ],
+            [],
+            _yaml_only(
+                ("input", "Input"),
+                ("checks", "Checks"),
+                ("sandbox", "Network"),
+                ("profile", "Profile"),
+                ("retry", "Retry"),
+                ("budget.tokens", "Token limit"),
+                ("budget.minutes", "Time limit"),
+            ),
+        ),
+        "call": _kind(
+            step,
+            "Action",
+            [
+                _field(
+                    step,
+                    "call",
+                    "Action",
+                    "What the step does, from the actions this Agnes offers.",
+                    "select",
+                    required=True,
+                    options=actions,
+                ),
+                _field(
+                    step,
+                    "input",
+                    "Inputs",
+                    "What the action works with; each input is edited as the action's contract describes it.",
+                    "inputs",
+                ),
+                _field(
+                    step,
+                    "approval",
+                    "Approval",
+                    "Who approves before the action runs: nobody, an agent, a person, or one agent and one person. "
+                    "An action that writes always needs one chosen.",
+                    "approval",
+                    binding_kinds=("agent", "person", "role"),
+                ),
+            ],
+            [],
+            _yaml_only(
+                ("action", "Action (written as action)"),
+                ("output_schema", "Output fields"),
+                ("dedupe_by", "Send once per key"),
+                ("as", "Run as"),
+                ("retry", "Retry"),
+            ),
+        ),
+        "human": _kind(
+            step,
+            "Person step",
+            [
+                _field(
+                    step,
+                    "human",
+                    "Person",
+                    "Who answers: a person, or a role that is resolved to a person when the step runs.",
+                    "binding",
+                    required=True,
+                    binding_kinds=("person", "role"),
+                ),
+                _field(
+                    step,
+                    "task",
+                    "Task",
+                    "What the person is asked; it may use values from earlier steps.",
+                    "text_with_refs",
+                ),
+                _field(
+                    step,
+                    "output_schema",
+                    "Answer fields",
+                    "What the person answers with, as flat fields; without them the answer is one text field.",
+                    "output_fields",
+                ),
+            ],
+            [],
+            _yaml_only(("checks", "Checks")),
+        ),
+        "workflow": _kind(
+            step,
+            "Nested workflow",
+            [],
+            [],
+            _yaml_only(
+                ("workflow", "Workflow"),
+                ("digest", "Pinned version"),
+                ("input", "Input"),
+                ("output_schema", "Output fields"),
+                ("checks", "Checks"),
+            ),
+        ),
+        "by": _kind(
+            step,
+            "Only once",
+            [],
+            [],
+            _yaml_only(("by", "Key"), ("scope", "Scope"), ("source", "Source")),
+        ),
+        "switch": _kind(
+            step,
+            "Decision",
+            [
+                _field(
+                    step,
+                    "switch.*.when",
+                    "Condition",
+                    "When this holds, the case's steps run. Cases are checked in order and the first that holds wins.",
+                    "condition",
+                    required=True,
+                ),
+            ],
+            [
+                _structure(step, "switch", "Cases", ("add_case", "remove_case")),
+                _structure(step, "switch.*.do", "Steps of a case", steps_of),
+                _structure(step, "switch.*.default", "Otherwise", steps_of),
+            ],
+            [],
+        ),
+        "fork": _kind(
+            step,
+            "At the same time",
+            [],
+            [
+                _structure(
+                    step,
+                    "fork",
+                    "Branches",
+                    ("add_branch", "remove_branch", "rename_branch"),
+                )
+            ],
+            [],
+        ),
+        "for": _kind(
+            step,
+            "Repeat",
+            [
+                _field(
+                    step,
+                    "for.in",
+                    "For each",
+                    "The list to go through, as one value from an earlier step such as $people.output.recipients.",
+                    "text_with_refs",
+                ),
+                _field(
+                    step,
+                    "for.while",
+                    "While",
+                    "Or repeat while this holds; it is checked before each round.",
+                    "condition",
+                ),
+                _field(
+                    step,
+                    "for.max_iterations",
+                    "At most",
+                    f"The most rounds it runs: 1 to {MAX_LOOP_ITERATIONS}, or as many as a list of people to contact may hold.",
+                    "number",
+                    required=True,
+                    limits={"minimum": 1},
+                ),
+                _field(
+                    step,
+                    "for.as",
+                    "Name of each item",
+                    "How the steps inside refer to the current item; item when left empty.",
+                    "text",
+                ),
+            ],
+            [_structure(step, "for.do", "Steps to repeat", steps_of)],
+            [],
+        ),
+        "rework": _kind(
+            step,
+            "Rework block",
+            [
+                _field(
+                    step,
+                    "rework.max_repeats",
+                    "Repeats at most",
+                    f"How many times the block starts again after its approval is rejected: 1 to {MAX_REWORK_REPEATS}.",
+                    "number",
+                    required=True,
+                    limits={"minimum": 1, "maximum": MAX_REWORK_REPEATS},
+                ),
+            ],
+            [_structure(step, "rework.do", "Steps of the block", steps_of)],
+            [],
+        ),
+        "do": _kind(
+            step,
+            "Group",
+            [],
+            [_structure(step, "do", "Steps of the group", steps_of)],
+            [],
+        ),
+    }
+    insertable = [{"kind": kind, "label": kinds[kind]["label"]} for kind in _INSERTABLE_KINDS]
+    return {
+        "workflow": _workflow_part(schema),
+        "kinds": kinds,
+        "insertable": insertable,
     }

@@ -38,6 +38,7 @@ from src.workflows.dsl import (
     NAME_PATTERN,
     RUN_VARIABLES,
     STEP_KIND_KEYS,
+    STEP_TITLE_MAX,
     workflow_json_schema,
 )
 from src.workflows.expressions import (
@@ -79,8 +80,6 @@ _DATA_RECIPIENT_FIELDS = {
 }
 DATA_DESTINATION_PREFIX = "data:"
 RECIPIENTS_MAX = 500
-
-STEP_TITLE_MAX = 80
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
