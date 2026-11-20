@@ -30845,6 +30845,7 @@ export interface components {
             partial?: boolean | null;
             reranked?: boolean | null;
             search_mode?: ("semantic" | "degraded") | null;
+            search_stats?: components["schemas"]["ArtifactSearchStats"] | null;
             total: number;
             view: string;
         };
@@ -31129,6 +31130,13 @@ export interface components {
             id: string;
             status: string;
             title: string;
+        };
+        ArtifactSearchStats: {
+            candidates: number;
+            compare_ms?: number | null;
+            dimensions: number;
+            reread?: number | null;
+            vectors_compared?: number | null;
         };
         ArtifactSettingsContext: {
             author_slides?: number | null;
