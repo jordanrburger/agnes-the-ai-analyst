@@ -6,35 +6,13 @@ from typing import Any
 import typer
 
 from cli.client import api_get, api_post
+from cli.commands.admin_sharepoint_access import _body_or_exit
 
 labels_app = typer.Typer(help="Inspect what the SharePoint sensitivity-label filter has read.")
-
-OUTCOMES = (
-    "labelled",
-    "no_label",
-    "unreadable_encrypted",
-    "unsupported_type",
-    "forbidden",
-    "not_found",
-    "throttled",
-    "error",
-)
 
 
 def _path(connection_id: str, suffix: str) -> str:
     return f"/api/admin/sharepoint/connections/{connection_id}/labels{suffix}"
-
-
-def _body_or_exit(resp: Any) -> dict[str, Any]:
-    if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except ValueError:
-            detail = resp.text
-        typer.echo(f"Error {resp.status_code}: {detail}", err=True)
-        raise typer.Exit(1)
-    body: dict[str, Any] = resp.json()
-    return body
 
 
 def _counts_line(title: str, counts: dict[str, int]) -> str:
@@ -86,7 +64,11 @@ def labels_summary(
 @labels_app.command("items")
 def labels_items(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
-    outcome: str = typer.Option(None, "--outcome", help=f"One of {', '.join(OUTCOMES)}"),
+    outcome: str = typer.Option(
+        None,
+        "--outcome",
+        help="labelled, no_label, unreadable_encrypted, unsupported_type, forbidden, not_found, throttled or error",
+    ),
     decision: str = typer.Option(None, "--decision", help="keep, skip_label, skip_unreadable or audit_only"),
     label_id: str = typer.Option(None, "--label-id", help="Only files carrying this label id"),
     scope_id: str = typer.Option(None, "--scope-id", help="Only this library (drive id)"),

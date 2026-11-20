@@ -183,7 +183,7 @@ def _overlay(tmp_path, monkeypatch, label_filter):
 
 @pytest.mark.parametrize("mode, cap", [("audit", 5), ("enforce", 0)])
 def test_the_read_cap_only_bounds_audit(tmp_path, monkeypatch, mode, cap):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(pl, "use_pg", lambda: True)
     reset = _overlay(tmp_path, monkeypatch, {"mode": mode, "max_reads_per_run": 5})
     try:
         assert pl.label_filter_settings().max_reads_per_run == cap
@@ -193,7 +193,7 @@ def test_the_read_cap_only_bounds_audit(tmp_path, monkeypatch, mode, cap):
 
 @pytest.mark.parametrize("postgres, mode", [(True, "enforce"), (False, "off")])
 def test_a_mode_set_by_hand_is_off_on_the_duckdb_backend(tmp_path, monkeypatch, postgres, mode):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
+    monkeypatch.setattr(pl, "use_pg", lambda: postgres)
     reset = _overlay(tmp_path, monkeypatch, {"mode": "enforce", "excluded_label_ids": [LABEL]})
     try:
         assert pl.label_filter_settings().mode == mode

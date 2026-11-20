@@ -52,6 +52,14 @@ def upgrade() -> None:
     op.execute(
         "CREATE INDEX ix_sharepoint_label_observations_scope ON sharepoint_label_observations (connection_id, scope_id)"
     )
+    op.execute(
+        "CREATE INDEX ix_sharepoint_label_observations_recent ON sharepoint_label_observations "
+        "(connection_id, last_seen_at DESC, item_id)"
+    )
+    op.execute(
+        "CREATE INDEX ix_sharepoint_label_observations_changed ON sharepoint_label_observations "
+        "(connection_id, label_changed_at DESC) WHERE label_changed_at IS NOT NULL"
+    )
 
 
 def downgrade() -> None:

@@ -58,6 +58,11 @@ _ITEM_COLUMNS = (
     "latency_ms, size_bytes, ctag, etag, prev_label_ids, prev_ctag, label_changed_at, first_seen_at, last_seen_at"
 )
 _CTAG_MOVED = "CASE WHEN label_changed_at IS NULL THEN NULL ELSE prev_ctag IS DISTINCT FROM ctag END"
+_SELECT_ITEM = f"SELECT {_ITEM_COLUMNS}, {_CTAG_MOVED} AS ctag_moved FROM sharepoint_label_observations"
+_SKIP_COUNTS = (
+    f"count(*) FILTER (WHERE decision IN {SKIPPED}) AS skipped, "
+    "count(*) FILTER (WHERE decision = 'audit_only') AS would_skip"
+)
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -75,6 +80,18 @@ def _counts(rows: Any) -> Dict[str, int]:
     return {str(key): int(count) for key, count in rows}
 
 
+def _group_counts(conn: Any, column: str, connection_id: str) -> Dict[str, int]:
+    return _counts(
+        conn.execute(
+            sa.text(
+                f"SELECT {column}, count(*) FROM sharepoint_label_observations WHERE connection_id = :cid "
+                f"GROUP BY {column}"
+            ),
+            {"cid": connection_id},
+        )
+    )
+
+
 class SharepointLabelObservationsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -87,10 +104,7 @@ class SharepointLabelObservationsPgRepository:
     def get(self, connection_id: str, item_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text(
-                    f"SELECT {_ITEM_COLUMNS}, {_CTAG_MOVED} AS ctag_moved FROM sharepoint_label_observations "
-                    "WHERE connection_id = :cid AND item_id = :iid"
-                ),
+                sa.text(f"{_SELECT_ITEM} WHERE connection_id = :cid AND item_id = :iid"),
                 {"cid": connection_id, "iid": item_id},
             ).first()
         return _item(row) if row is not None else None
@@ -101,31 +115,13 @@ class SharepointLabelObservationsPgRepository:
             totals = conn.execute(
                 sa.text(
                     "SELECT count(*) AS items, coalesce(sum(reads), 0) AS reads, min(first_seen_at) AS first_seen_at, "
-                    f"max(last_seen_at) AS last_seen_at, count(purged_at) AS purged, "
-                    f"count(*) FILTER (WHERE decision IN {SKIPPED}) AS skipped, "
-                    "count(*) FILTER (WHERE decision = 'audit_only') AS would_skip "
+                    f"max(last_seen_at) AS last_seen_at, count(purged_at) AS purged, {_SKIP_COUNTS} "
                     "FROM sharepoint_label_observations WHERE connection_id = :cid"
                 ),
                 params,
             ).one()
-            by_outcome = _counts(
-                conn.execute(
-                    sa.text(
-                        "SELECT outcome, count(*) FROM sharepoint_label_observations WHERE connection_id = :cid "
-                        "GROUP BY outcome"
-                    ),
-                    params,
-                )
-            )
-            by_decision = _counts(
-                conn.execute(
-                    sa.text(
-                        "SELECT decision, count(*) FROM sharepoint_label_observations WHERE connection_id = :cid "
-                        "GROUP BY decision"
-                    ),
-                    params,
-                )
-            )
+            by_outcome = _group_counts(conn, "outcome", connection_id)
+            by_decision = _group_counts(conn, "decision", connection_id)
             by_label = _counts(
                 conn.execute(
                     sa.text(
@@ -141,8 +137,7 @@ class SharepointLabelObservationsPgRepository:
                 for r in conn.execute(
                     sa.text(
                         "SELECT scope_id, count(*) AS items, count(*) FILTER (WHERE outcome = 'labelled') AS labelled, "
-                        f"count(*) FILTER (WHERE decision IN {SKIPPED}) AS skipped, "
-                        "count(*) FILTER (WHERE decision = 'audit_only') AS would_skip "
+                        f"{_SKIP_COUNTS} "
                         "FROM sharepoint_label_observations WHERE connection_id = :cid "
                         "GROUP BY scope_id ORDER BY scope_id"
                     ),
@@ -163,8 +158,7 @@ class SharepointLabelObservationsPgRepository:
             changes = conn.execute(
                 sa.text(
                     "SELECT count(*) AS total, "
-                    "count(*) FILTER (WHERE prev_ctag IS DISTINCT FROM ctag) AS ctag_moved, "
-                    "count(*) FILTER (WHERE prev_ctag IS NOT DISTINCT FROM ctag) AS ctag_unchanged "
+                    "count(*) FILTER (WHERE prev_ctag IS DISTINCT FROM ctag) AS ctag_moved "
                     "FROM sharepoint_label_observations WHERE connection_id = :cid AND label_changed_at IS NOT NULL"
                 ),
                 params,
@@ -173,7 +167,7 @@ class SharepointLabelObservationsPgRepository:
                 _item(r)
                 for r in conn.execute(
                     sa.text(
-                        f"SELECT {_ITEM_COLUMNS}, {_CTAG_MOVED} AS ctag_moved FROM sharepoint_label_observations "
+                        f"{_SELECT_ITEM} "
                         f"WHERE connection_id = :cid AND label_changed_at IS NOT NULL AND outcome IN {CONCLUSIVE} "
                         "ORDER BY label_changed_at DESC LIMIT :limit"
                     ),
@@ -198,7 +192,7 @@ class SharepointLabelObservationsPgRepository:
             "label_changes": {
                 "total": int(changes.total),
                 "ctag_moved": int(changes.ctag_moved),
-                "ctag_unchanged": int(changes.ctag_unchanged),
+                "ctag_unchanged": int(changes.total) - int(changes.ctag_moved),
                 "sample": sample,
             },
         }
@@ -234,8 +228,7 @@ class SharepointLabelObservationsPgRepository:
             ).scalar_one()
             rows = conn.execute(
                 sa.text(
-                    f"SELECT {_ITEM_COLUMNS}, {_CTAG_MOVED} AS ctag_moved FROM sharepoint_label_observations "
-                    f"WHERE {where} ORDER BY last_seen_at DESC, item_id LIMIT :limit OFFSET :offset"
+                    f"{_SELECT_ITEM} WHERE {where} ORDER BY last_seen_at DESC, item_id LIMIT :limit OFFSET :offset"
                 ),
                 {**params, "limit": limit, "offset": offset},
             )

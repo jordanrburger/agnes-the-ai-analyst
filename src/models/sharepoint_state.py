@@ -128,6 +128,13 @@ class SharepointLabelObservation(Base):
     __table_args__ = (
         sa.Index("ix_sharepoint_label_observations_outcome", "connection_id", "outcome"),
         sa.Index("ix_sharepoint_label_observations_scope", "connection_id", "scope_id"),
+        sa.Index("ix_sharepoint_label_observations_recent", "connection_id", sa.text("last_seen_at DESC"), "item_id"),
+        sa.Index(
+            "ix_sharepoint_label_observations_changed",
+            "connection_id",
+            sa.text("label_changed_at DESC"),
+            postgresql_where=sa.text("label_changed_at IS NOT NULL"),
+        ),
     )
 
     connection_id: Mapped[str] = mapped_column(sa.String, primary_key=True)

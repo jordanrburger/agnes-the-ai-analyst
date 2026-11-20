@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from connectors.sharepoint import graph_client
+from src.repositories import use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,6 @@ class LabelDecision(StrEnum):
 
 
 PURGES = (LabelDecision.SKIP_LABEL, LabelDecision.SKIP_UNREADABLE)
-SKIPS = (*PURGES, LabelDecision.SKIP_UNREAD)
 UNREAD_OUTCOMES = frozenset(
     {LabelOutcome.THROTTLED, LabelOutcome.ERROR, LabelOutcome.FORBIDDEN, LabelOutcome.NOT_FOUND}
 )
@@ -99,16 +99,10 @@ def configured_settings() -> LabelFilterSettings:
     )
 
 
-def _postgres() -> bool:
-    from src.repositories import use_pg
-
-    return use_pg()
-
-
 def label_filter_settings() -> LabelFilterSettings:
     from app.instance_config import get_value
 
-    if get_value("sharepoint", "label_filter", "mode", default="off") not in ("audit", "enforce") or not _postgres():
+    if get_value("sharepoint", "label_filter", "mode", default="off") not in ("audit", "enforce") or not use_pg():
         return LabelFilterSettings("off", frozenset(), frozenset(), 0, "keep")
     return configured_settings()
 
@@ -130,18 +124,17 @@ def validate_label_filter_patch(patch: Dict[str, Any]) -> List[str]:
     ):
         errors.append("max_reads_per_run applies to audit only: a capped enforce run would store files it did not read")
     for key in ("excluded_label_ids", "connection_ids"):
-        if key in patch and (
-            not isinstance(patch[key], list)
-            or not all(isinstance(entry, str) and entry.strip() for entry in patch[key])
-        ):
+        if key not in patch:
+            continue
+        entries = patch[key]
+        if not isinstance(entries, list) or not all(isinstance(entry, str) and entry.strip() for entry in entries):
             errors.append(f"{key} must be a list of non-empty strings")
-    ids = patch.get("excluded_label_ids")
-    if isinstance(ids, list):
-        bad = [entry for entry in ids if isinstance(entry, str) and entry.strip() and not GUID_RE.match(entry.strip())]
-        if bad:
-            errors.append(
-                f"excluded_label_ids holds {len(bad)} entr{'y' if len(bad) == 1 else 'ies'} that is not a GUID"
-            )
+        elif key == "excluded_label_ids":
+            bad = [entry for entry in entries if not GUID_RE.match(entry.strip())]
+            if bad:
+                errors.append(
+                    f"excluded_label_ids holds {len(bad)} entr{'y' if len(bad) == 1 else 'ies'} that is not a GUID"
+                )
     return errors
 
 
@@ -184,19 +177,16 @@ def classify(status: Optional[int], body: Any) -> LabelOutcome:
     return LabelOutcome.ERROR
 
 
-def _wanted_skip(settings: LabelFilterSettings, reading: Reading) -> LabelDecision:
-    if reading.outcome is LabelOutcome.LABELLED and settings.excluded_label_ids.intersection(reading.label_ids):
-        return LabelDecision.SKIP_LABEL
-    if reading.outcome is LabelOutcome.UNREADABLE_ENCRYPTED and settings.on_unreadable == "skip":
-        return LabelDecision.SKIP_UNREADABLE
-    if reading.outcome in UNREAD_OUTCOMES:
-        return LabelDecision.SKIP_UNREAD
-    return LabelDecision.KEEP
-
-
 def decide(settings: LabelFilterSettings, reading: Reading) -> LabelDecision:
-    wanted = _wanted_skip(settings, reading)
-    if settings.mode == "off" or wanted is LabelDecision.KEEP:
+    if settings.mode == "off":
+        return LabelDecision.KEEP
+    if reading.outcome is LabelOutcome.LABELLED and settings.excluded_label_ids.intersection(reading.label_ids):
+        wanted = LabelDecision.SKIP_LABEL
+    elif reading.outcome is LabelOutcome.UNREADABLE_ENCRYPTED and settings.on_unreadable == "skip":
+        wanted = LabelDecision.SKIP_UNREADABLE
+    elif reading.outcome in UNREAD_OUTCOMES:
+        wanted = LabelDecision.SKIP_UNREAD
+    else:
         return LabelDecision.KEEP
     if settings.mode == "enforce":
         return wanted
@@ -319,12 +309,6 @@ def observation_row(
     }
 
 
-def observations_repo() -> Any:
-    from src import repositories
-
-    return repositories.sharepoint_label_observations_repo()
-
-
 def _record_skip(stats: Any, *, item_id: str, drive_id: str, suffix: str, decision: LabelDecision) -> None:
     from connectors.sharepoint.crawler import _FAILED_ITEMS_CAP
 
@@ -346,8 +330,10 @@ def _record_skip(stats: Any, *, item_id: str, drive_id: str, suffix: str, decisi
 
 
 def _persist(row: Dict[str, Any]) -> None:
+    from src import repositories
+
     try:
-        observations_repo().record(row)
+        repositories.sharepoint_label_observations_repo().record(row)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sharepoint label observation not recorded: %s", type(exc).__name__)
 
@@ -434,7 +420,7 @@ async def screen(
         purged=purged,
     )
     await crawler._run_blocking(pool, _persist, row)
-    if decision not in SKIPS:
+    if decision in (LabelDecision.KEEP, LabelDecision.AUDIT_ONLY):
         return False
     suffix = f".{row['ext']}" if row["ext"] else ""
     _record_skip(stats, item_id=item_id, drive_id=target.drive_id, suffix=suffix, decision=decision)

@@ -11572,8 +11572,8 @@ class TestSensitivityLabelFilter:
         from connectors.sharepoint import purview_labels
 
         observations = FakeLabelObservations()
-        monkeypatch.setattr(purview_labels, "observations_repo", lambda: observations)
-        monkeypatch.setattr(purview_labels, "_postgres", lambda: True)
+        monkeypatch.setattr("src.repositories.sharepoint_label_observations_repo", lambda: observations)
+        monkeypatch.setattr(purview_labels, "use_pg", lambda: True)
 
         async def no_sleep(_seconds: float) -> None:
             return None
