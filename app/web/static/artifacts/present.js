@@ -803,7 +803,7 @@ html.agnes-presenting.agnes-present-scroll body {
     if (!viewport || viewport >= CANVAS_MIN_WIDTH || typeof window.getComputedStyle !== "function" || !zoomSupported()) { return false; }
     if (!canvasShaped(el)) { return false; }
     var width = el.getBoundingClientRect().width;
-    return width >= viewport * 0.8;
+    return width >= viewport * 0.8 && width <= viewport + 1;
   }
 
   function widenCanvas(entry, viewportWidth, stackZoom) {
@@ -955,10 +955,23 @@ html.agnes-presenting.agnes-present-scroll body {
     clearCurrent();
     clearHidden();
     applyHtmlClasses(false);
+    var previousBottom = -Infinity;
     return detection.slides.every(function (slide) {
       var slideEl = slideElement(slide);
-      return !!slideEl && slideEl.getBoundingClientRect().height > 0 && needsCanvasWidth(slideEl);
+      if (!slideEl || !needsCanvasWidth(slideEl) || scrollsInsideBox(slideEl)) { return false; }
+      var rect = slideEl.getBoundingClientRect();
+      if (rect.height <= 0 || rect.top < previousBottom - 1) { return false; }
+      previousBottom = rect.bottom;
+      return true;
     });
+  }
+
+  function scrollsInsideBox(el) {
+    for (var node = el.parentNode; node && node.nodeType === 1 && node !== document.body && node !== document.documentElement; node = node.parentNode) {
+      var overflowY = window.getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden" || overflowY === "clip") { return true; }
+    }
+    return false;
   }
 
   function layoutStacked() {
