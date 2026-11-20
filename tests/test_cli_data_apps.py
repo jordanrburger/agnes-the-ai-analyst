@@ -1646,3 +1646,31 @@ def test_code_show_prints_text_and_source():
     assert mock_get.call_args.args[0] == "/api/data-apps/wac/code/file"
     assert mock_get.call_args.kwargs["params"] == {"path": "public/app.js"}
     assert result.stdout.rstrip().endswith("source: server")
+
+
+def test_code_put_skips_node_modules_and_env(tmp_path):
+    root = tmp_path / "site"
+    (root / "node_modules" / "x").mkdir(parents=True)
+    (root / "node_modules" / "x" / "i.js").write_text("n")
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("g")
+    (root / "src").mkdir()
+    (root / "src" / "app.js").write_text("a")
+    (root / ".env").write_text("S=1")
+    (root / ".env.local").write_text("S=2")
+    (root / ".DS_Store").write_text("d")
+    (root / "index.html").write_text("<p>")
+    tree = _mock_response(200, {"sha": "a" * 40})
+    saved = _mock_response(200, {"sha": "b" * 40, "reload": "restart"})
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=tree),
+        patch("cli.commands.data_apps.api_post", return_value=saved) as mock_post,
+    ):
+        result = runner.invoke(app, ["app", "code", "put", "d--zs", str(root), "--to", "web", "-m", "Add site"])
+    assert result.exit_code == 0, result.output
+    args, kwargs = mock_post.call_args
+    assert args[0] == "/api/data-apps/d--zs/code/commit"
+    manifest = json.loads(kwargs["data"]["manifest"])
+    assert manifest["base"] == "a" * 40 and manifest["message"] == "Add site"
+    assert sorted(op["path"] for op in manifest["ops"]) == ["web/index.html", "web/src/app.js"]
+    assert set(kwargs["files"]) == {op["part"] for op in manifest["ops"]}

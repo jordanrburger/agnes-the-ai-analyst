@@ -3796,6 +3796,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The source code of a hosted data app was listed, opened or compared. Params carry the ref and the path.",
     ),
+    "data_app.code.save": AuditEvent(
+        "data_app.code.save",
+        "mutation",
+        "Files of a hosted data app's draft were saved, uploaded, renamed, deleted or restored as one commit. "
+        "Params carry the operation counts and the new commit id, never file content.",
+    ),
     "data_app.alerts_read": AuditEvent(
         "data_app.alerts_read",
         "read",

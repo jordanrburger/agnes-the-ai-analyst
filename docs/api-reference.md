@@ -10285,6 +10285,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
 - /api/data-apps/{slug}/code/changes
+- /api/data-apps/{slug}/code/commit
 - /api/data-apps/{slug}/code/file
 - /api/data-apps/{slug}/code/tree
 - /api/data-apps/{slug}/files

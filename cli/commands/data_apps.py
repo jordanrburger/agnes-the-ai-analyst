@@ -112,6 +112,7 @@ from __future__ import annotations
 
 import json as json_lib
 import mimetypes
+import os
 import sys
 import time
 from enum import Enum
@@ -153,6 +154,10 @@ _AGNES_PREFIX_RESERVED = f"Names starting with {PLATFORM_PREFIX} are reserved fo
 _ERROR_MESSAGES = {
     "app_quota_exceeded": "You've hit your data-app quota for this account. Stop or delete one before creating another.",
     "slug_exists": "That slug is already taken. Pick a different one.",
+    "stale_base": "Someone saved the same file in this draft since you read it. Run `agnes app code diff` and try again.",
+    "draft_moved": "The draft changed while you were saving. Try again.",
+    "upload_too_large": "The upload is over the instance limit for one file, one save or the number of files.",
+    "env_file_refused": "Put secrets in Variables & secrets, not in code. .env files are not saved.",
     "invalid_slug": "Invalid slug — use lowercase letters, numbers, and hyphens only.",
     "reserved_slug": "That slug is reserved for a web-UI route and can't be used for a data app. Pick a different one.",
     "invalid_repo_mode": "Invalid --repo-url/--repo-branch combination.",
@@ -3171,7 +3176,7 @@ def alerts_log(
     _print_jobs_result(body.get("jobs"))
 
 
-code_app = typer.Typer(help="Read an app's code.")
+code_app = typer.Typer(help="Read and save an app's code.")
 data_apps_app.add_typer(code_app, name="code", rich_help_panel=_SECTION_DEPLOY)
 
 _CODE_REF_HELP = (
@@ -3283,4 +3288,78 @@ def code_diff(
     behind = body.get("behind")
     if behind:
         typer.echo(f"Draft is behind live by {behind.get('count')} commit(s).")
+    typer.echo("source: server")
+
+
+_PUT_SKIP_DIRS = {"node_modules", ".git"}
+
+
+def _skipped_name(name: str) -> bool:
+    return name == ".DS_Store" or name == ".env" or name.startswith(".env.")
+
+
+def _collect_put_files(paths: list[str], to: str) -> list[tuple[str, Path]]:
+    prefix = to.strip("/")
+    found: dict[str, Path] = {}
+    for raw in paths:
+        source = Path(raw)
+        if source.is_dir():
+            for root, dirs, names in os.walk(source):
+                dirs[:] = sorted(d for d in dirs if d not in _PUT_SKIP_DIRS)
+                for name in sorted(names):
+                    if _skipped_name(name):
+                        continue
+                    full = Path(root) / name
+                    rel = full.relative_to(source).as_posix()
+                    found[f"{prefix}/{rel}" if prefix else rel] = full
+        elif source.is_file():
+            if _skipped_name(source.name):
+                continue
+            found[f"{prefix}/{source.name}" if prefix else source.name] = source
+        else:
+            typer.echo(f"Failed: {raw} is not a file or folder.", err=True)
+            raise typer.Exit(1)
+    return sorted(found.items())
+
+
+@code_app.command("put")
+def code_put(
+    draft: str = typer.Argument(..., help="Draft slug"),
+    paths: list[str] = typer.Argument(..., help="Files or folders to save"),
+    to: str = typer.Option("", "--to", help="Folder inside the app to put them in."),
+    message: str = typer.Option("", "--message", "-m", help="Commit message."),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Save local files or whole folders to a draft as one commit.
+
+    A file lands in --to under its own name; a folder keeps its layout under --to. node_modules, .git,
+    .DS_Store and .env files are skipped. The draft restarts to pick the change up.
+
+    Server-only: the commit is made on the server, nothing is pulled locally.
+    """
+    files = _collect_put_files(paths, to)
+    if not files:
+        typer.echo("Failed: nothing to save.", err=True)
+        raise typer.Exit(1)
+    tree = api_get(f"/api/data-apps/{draft}/code/tree")
+    if tree.status_code != 200:
+        _fail(tree)
+    ops = [{"op": "put", "path": dest, "part": f"f{i}"} for i, (dest, _) in enumerate(files)]
+    manifest = {"base": tree.json().get("sha"), "message": message or None, "ops": ops}
+    parts = {f"f{i}": (src.name, src.read_bytes()) for i, (_, src) in enumerate(files)}
+    resp = api_post(
+        f"/api/data-apps/{draft}/code/commit",
+        files=parts,
+        data={"manifest": json_lib.dumps(manifest)},
+        timeout=120.0,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Saved {len(files)} file(s) to {draft} as {str(body.get('sha', ''))[:10]}.")
+    if body.get("reload") == "restart":
+        typer.echo("The draft is restarting.")
     typer.echo("source: server")

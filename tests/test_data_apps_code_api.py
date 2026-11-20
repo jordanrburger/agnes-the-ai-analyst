@@ -149,3 +149,132 @@ def test_sibling_draft_ref_needs_view_access_on_that_draft(api_env, client_as_us
         assert r.status_code == 404 and r.json()["detail"] == "ref_not_found", url
     r = client_as_user.get("/api/data-apps/wac/code/tree", params={"ref": "wac--other"})
     assert r.status_code == 200
+
+
+def _draft(api_env, client_as_user, slug="wc", branch="zs", files=None):  # noqa: F811
+    _seed_app_with_commit(api_env["data_dir"], slug=slug, extra_files=files or {"README.md": "r\n"})
+    assert client_as_user.post(f"/api/data-apps/{slug}/drafts", json={"branch": branch}).status_code == 201
+    return f"{slug}--{branch}"
+
+
+def _head(client_as_user, draft):  # noqa: F811
+    return client_as_user.get(f"/api/data-apps/{draft}/code/tree").json()["sha"]
+
+
+def _commit(client_as_user, draft, base, ops, files=None, message=None):  # noqa: F811
+    import json
+
+    manifest = {"base": base, "message": message, "ops": ops}
+    parts = {"manifest": (None, json.dumps(manifest))}
+    for name, data in (files or {}).items():
+        parts[name] = (name, data)
+    return client_as_user.post(f"/api/data-apps/{draft}/code/commit", files=parts)
+
+
+@pytest.fixture
+def reloads(monkeypatch):
+    calls = []
+    import app.api.data_apps_code as mod
+
+    monkeypatch.setattr(mod, "reload_draft", lambda row, *, actor_id: calls.append(row["slug"]) or "restart")
+    return calls
+
+
+def test_commit_saves_to_draft_as_the_person(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    r = _commit(
+        client_as_user,
+        draft,
+        _head(client_as_user, draft),
+        [{"op": "put", "path": "app.js", "part": "f0"}],
+        {"f0": b"console.log(1)\n"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["reload"] == "restart" and len(r.json()["sha"]) == 40
+    assert reloads == [draft]
+    body = client_as_user.get(f"/api/data-apps/{draft}/code/changes").json()
+    assert [f["path"] for f in body["files"]] == ["app.js"]
+    assert body["files"][0]["authors"] == ["Owner"] and body["files"][0]["agent"] is False
+    assert body["commits"][0]["message"] == "Edited app.js"
+
+
+def test_commit_refuses_live_slug(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    base = _head(client_as_user, draft)
+    r = _commit(client_as_user, "wc", base, [{"op": "put", "path": "a.js", "part": "f0"}], {"f0": b"x"})
+    assert r.status_code == 409 and r.json()["detail"] == "not_a_draft"
+
+
+@pytest.mark.parametrize("path", ["../x", "/abs", "a/.git/HEAD", ".env.production"])
+def test_commit_refuses_unsafe_paths(api_env, client_as_user, reloads, path):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    r = _commit(
+        client_as_user, draft, _head(client_as_user, draft), [{"op": "put", "path": path, "part": "f0"}], {"f0": b"x"}
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] in ("invalid_path", "env_file_refused")
+    assert reloads == []
+
+
+def test_commit_on_moved_head_conflicts_only_on_touched_paths(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    base = _head(client_as_user, draft)
+    first = _commit(client_as_user, draft, base, [{"op": "put", "path": "README.md", "part": "f0"}], {"f0": b"a\n"})
+    second = _commit(client_as_user, draft, base, [{"op": "put", "path": "app.js", "part": "f0"}], {"f0": b"b\n"})
+    third = _commit(client_as_user, draft, base, [{"op": "put", "path": "app.js", "part": "f0"}], {"f0": b"c\n"})
+    assert first.status_code == 200 and second.status_code == 200, (first.text, second.text)
+    assert third.status_code == 409
+    assert third.json()["detail"] == "stale_base"
+    assert third.json()["paths"] == ["app.js"]
+
+
+def test_commit_over_file_limit_is_413(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import app.api.data_apps_code as mod
+
+    real = mod._effective_config
+    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_upload_max_file_bytes": 10})
+    draft = _draft(api_env, client_as_user)
+    r = _commit(
+        client_as_user,
+        draft,
+        _head(client_as_user, draft),
+        [{"op": "put", "path": "big.txt", "part": "f0"}],
+        {"f0": b"x" * 11},
+    )
+    assert r.status_code == 413
+    assert r.json()["detail"] == "upload_too_large"
+    assert r.json()["limit"] == 10 and r.json()["field"] == "file"
+
+
+def test_commit_rejects_bad_manifest(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    base = _head(client_as_user, draft)
+    assert _commit(client_as_user, draft, base, [{"op": "put", "path": "a", "part": "nope"}]).status_code == 400
+    assert _commit(client_as_user, draft, base, [{"op": "chmod", "path": "a"}]).status_code == 400
+    assert _commit(client_as_user, draft, "zz", [{"op": "delete", "path": "README.md"}]).status_code == 400
+
+
+def test_commit_move_delete_restore(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user, files={"README.md": "r\n", "old.txt": "o\n"})
+    base = _head(client_as_user, draft)
+    r = _commit(
+        client_as_user,
+        draft,
+        base,
+        [{"op": "move", "from": "old.txt", "to": "new.txt"}, {"op": "delete", "path": "README.md"}],
+    )
+    assert r.status_code == 200, r.text
+    head = r.json()["sha"]
+    r = _commit(client_as_user, draft, head, [{"op": "restore", "path": "README.md", "from": base}])
+    assert r.status_code == 200, r.text
+    entries = client_as_user.get(f"/api/data-apps/{draft}/code/tree").json()["entries"]
+    paths = [e["path"] for e in entries if e["status"] != "D"]
+    assert "new.txt" in paths and "README.md" in paths and "old.txt" not in paths
+
+
+def test_viewer_cannot_commit(api_env, client_as_user, client_as_other_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    _share("other1", "wc")
+    base = _head(client_as_user, draft)
+    r = _commit(client_as_other_user, draft, base, [{"op": "put", "path": "a.js", "part": "f0"}], {"f0": b"x"})
+    assert r.status_code == 403

@@ -12943,6 +12943,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/code/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["commit_code_api_data_apps__slug__code_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/code/file": {
         parameters: {
             query?: never;
@@ -33190,6 +33206,10 @@ export interface components {
             files: components["schemas"]["CodeFileChangeOut"][];
             head_sha: string;
             undeployed_main: components["schemas"]["CommitOut"][];
+        };
+        CodeCommitOut: {
+            reload: "hot" | "restart";
+            sha: string;
         };
         CodeEntryOut: {
             binary: boolean;
@@ -97703,6 +97723,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeChangesOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_code_api_data_apps__slug__code_commit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeCommitOut"];
                 };
             };
             401: {

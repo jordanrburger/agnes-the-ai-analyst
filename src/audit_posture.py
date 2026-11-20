@@ -1636,6 +1636,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/directory/me/capabilities/{capability_id}": "capability.retire",
     "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
     "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
+    "POST /api/data-apps/{slug}/code/commit": "data_app.code.save",
 }
 
 

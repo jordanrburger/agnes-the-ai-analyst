@@ -1,16 +1,29 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.datastructures import FormData, UploadFile
+from starlette.formparsers import MultiPartException
 
-from app.api.data_apps import _effective_config, _feature_gate, _get_row_or_404, _reject_linked
+from app.api.data_apps import (
+    _effective_config,
+    _feature_gate,
+    _get_row_or_404,
+    _reject_linked,
+    _require_app_editor,
+    _require_owner_can_author,
+    require_data_app_authoring,
+)
 from app.auth.data_app_viewer import can_view_data_app
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, reject_keboola_header_credential
+from app.services.data_app_code import reload_draft
 from src.audit_helpers import log_safe
 from src.data_apps import code_store
 from src.data_apps.git_repos import LIVE_REF, resolve_ref
@@ -374,3 +387,222 @@ def get_code_changes(
         undeployed_main=undeployed,
         behind=_behind(row, head_ref, repo_slug),
     )
+
+
+_MANIFEST_MAX_BYTES = 1024 * 1024
+_MAX_OPS = 5000
+_MESSAGE_MAX = 2000
+
+
+class _PutOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["put"]
+    path: str
+    part: str
+
+
+class _DeleteOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["delete"]
+    path: str
+
+
+class _MoveOp(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    op: Literal["move"]
+    from_: str = Field(alias="from")
+    to: str
+
+
+class _RestoreOp(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    op: Literal["restore"]
+    path: str
+    from_: str = Field(alias="from")
+
+
+class _Manifest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base: str
+    message: str | None = None
+    ops: list[Annotated[_PutOp | _DeleteOp | _MoveOp | _RestoreOp, Field(discriminator="op")]]
+
+
+class CodeCommitOut(BaseModel):
+    sha: str
+    reload: Literal["hot", "restart"]
+
+
+def _problem(status: int, detail: str, **extra: Any) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": detail, **extra})
+
+
+class _CommitRefused(Exception):
+    def __init__(self, response: JSONResponse):
+        self.response = response
+
+
+def _too_large(limit: int, field: str) -> _CommitRefused:
+    return _CommitRefused(_problem(413, "upload_too_large", limit=limit, field=field))
+
+
+async def _read_commit_form(
+    request: Request, user: dict = Depends(require_data_app_authoring)
+) -> FormData | JSONResponse:
+    cfg = _effective_config()
+    max_files = int(cfg["code_upload_max_files"])
+    max_total = int(cfg["code_upload_max_bytes"])
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > max_total + _MANIFEST_MAX_BYTES + 64 * 1024:
+        return _too_large(max_total, "total").response
+    try:
+        return await request.form(max_files=max_files + 1, max_fields=_MAX_OPS, max_part_size=_MANIFEST_MAX_BYTES)
+    except MultiPartException as exc:
+        if "files" in str(exc).lower():
+            return _too_large(max_files, "files").response
+        raise HTTPException(status_code=400, detail="invalid_form") from None
+
+
+def _manifest_from(form: FormData) -> _Manifest:
+    raw = form.get("manifest")
+    if isinstance(raw, UploadFile):
+        text = raw.file.read(_MANIFEST_MAX_BYTES + 1)
+        if len(text) > _MANIFEST_MAX_BYTES:
+            raise HTTPException(status_code=400, detail="invalid_manifest")
+    elif isinstance(raw, str):
+        text = raw
+    else:
+        raise HTTPException(status_code=400, detail="invalid_manifest")
+    try:
+        return _Manifest.model_validate(json.loads(text))
+    except (ValueError, ValidationError):
+        raise HTTPException(status_code=400, detail="invalid_manifest") from None
+
+
+def _clean(path: str) -> str:
+    try:
+        return code_store.safe_path(path)
+    except code_store.UnsafePath as exc:
+        raise HTTPException(status_code=400, detail=exc.code) from None
+
+
+def _default_message(ops: list[Any]) -> str:
+    if len(ops) == 1:
+        op = ops[0]
+        if isinstance(op, _PutOp):
+            return f"Edited {op.path}"
+        if isinstance(op, _DeleteOp):
+            return f"Deleted {op.path}"
+        if isinstance(op, _MoveOp):
+            return f"Renamed {op.from_} to {op.to}"
+        return f"Restored {op.path}"
+    if all(isinstance(op, _PutOp) for op in ops):
+        return f"Added {len(ops)} files"
+    return f"Changed {len(ops)} files"
+
+
+def _identity(user: dict) -> tuple[str, str]:
+    email = re.sub(r"[<>\r\n\x00]", "", str(user.get("email") or "")).strip()
+    name = re.sub(r"[<>\r\n\x00]", "", str(user.get("name") or "")).strip() or email or "Agnes user"
+    return name, email or "user@agnes.invalid"
+
+
+@router.post(
+    "/{slug}/code/commit",
+    response_model=CodeCommitOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+def commit_code(
+    slug: str,
+    form: FormData | JSONResponse = Depends(_read_commit_form),
+    user: dict = Depends(require_data_app_authoring),
+):
+    if isinstance(form, JSONResponse):
+        _gate(slug, user)
+        return form
+    try:
+        return _run_commit(slug, form, user)
+    except _CommitRefused as refused:
+        return refused.response
+
+
+def _run_commit(slug: str, form: FormData, user: dict):
+    row = _gate(slug, user)
+    if not row.get("is_draft") or not row.get("parent_app_id"):
+        raise HTTPException(status_code=409, detail="not_a_draft")
+    parent = data_apps_repo().get(row["parent_app_id"])
+    if not parent:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    _require_app_editor(user, parent)
+    _require_owner_can_author(parent)
+    cfg = _effective_config()
+    manifest = _manifest_from(form)
+    if not _SHA_RE.match(manifest.base):
+        raise HTTPException(status_code=400, detail="invalid_base")
+    if not manifest.ops or len(manifest.ops) > _MAX_OPS:
+        raise HTTPException(status_code=400, detail="invalid_manifest")
+    max_file = int(cfg["code_upload_max_file_bytes"])
+    max_total = int(cfg["code_upload_max_bytes"])
+    max_files = int(cfg["code_upload_max_files"])
+    uploads = [v for k, v in form.multi_items() if k != "manifest" and isinstance(v, UploadFile)]
+    if len(uploads) > max_files:
+        raise _too_large(max_files, "files")
+    store_ops: list[code_store.Op] = []
+    puts = deletes = moves = restores = 0
+    total = 0
+    for op in manifest.ops:
+        if isinstance(op, _PutOp):
+            op.path = _clean(op.path)
+            part = form.get(op.part) if op.part != "manifest" else None
+            if not isinstance(part, UploadFile):
+                raise HTTPException(status_code=400, detail="missing_part")
+            size = part.size if part.size is not None else 0
+            if size > max_file:
+                raise _too_large(max_file, "file")
+            total += size
+            if total > max_total:
+                raise _too_large(max_total, "total")
+            part.file.seek(0)
+            store_ops.append(code_store.Put(op.path, part.file.read()))
+            puts += 1
+        elif isinstance(op, _DeleteOp):
+            op.path = _clean(op.path)
+            store_ops.append(code_store.Delete(op.path))
+            deletes += 1
+        elif isinstance(op, _MoveOp):
+            op.from_, op.to = _clean(op.from_), _clean(op.to)
+            store_ops.append(code_store.Move(op.from_, op.to))
+            moves += 1
+        else:
+            op.path = _clean(op.path)
+            if not _SHA_RE.match(op.from_):
+                raise HTTPException(status_code=400, detail="invalid_manifest")
+            store_ops.append(code_store.Restore(op.path, op.from_))
+            restores += 1
+    message = " ".join((manifest.message or "").split())[:_MESSAGE_MAX] or _default_message(list(manifest.ops))
+    name, email = _identity(user)
+    try:
+        sha = code_store.write_commit(
+            parent["slug"],
+            row.get("draft_branch") or "",
+            base=manifest.base,
+            ops=store_ops,
+            author_name=name,
+            author_email=email,
+            message=message,
+        )
+    except code_store.StaleBase as exc:
+        return _problem(409, "stale_base", paths=exc.paths)
+    except code_store.BranchMoved:
+        return _problem(409, "draft_moved")
+    except code_store.UnsafePath as exc:
+        raise HTTPException(status_code=400, detail=exc.code) from None
+    except code_store.CodeStoreError:
+        raise HTTPException(status_code=400, detail="invalid_commit") from None
+    log_safe(
+        user_id=user["id"],
+        action="data_app.code.save",
+        resource=f"data_app:{slug}",
+        params={"puts": puts, "deletes": deletes, "moves": moves, "restores": restores, "sha": sha},
+    )
+    return CodeCommitOut(sha=sha, reload=reload_draft(row, actor_id=user["id"]))
