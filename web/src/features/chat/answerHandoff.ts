@@ -1,4 +1,4 @@
-import { BUILDER_BRIEF_KEY } from '../agents-list/builderBrief'
+import { writeBuilderPrefill } from '../agents-list/builderBrief'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import type { TranscriptItem } from './model'
 import { messageText } from './segments'
@@ -38,12 +38,7 @@ export const handAnswerToArtifact = (markdown: string, question: string) => {
 }
 
 export const handQuestionToAgentBuilder = (question: string) => {
-  const brief = agentBrief(question)
-  try {
-    if (brief) sessionStorage.setItem(BUILDER_BRIEF_KEY, brief)
-  } catch {
-    return false
-  }
+  if (!writeBuilderPrefill(agentBrief(question))) return false
   window.location.assign('/agents/build?new=1')
   return true
 }

@@ -3,6 +3,7 @@ import { mayTakeFocus } from './quickFocus'
 import { AnswerSummary, QuestionBlock, type QuestionAnswers } from '@keboola/design'
 import type { QuestionCard, QuestionDecision } from './model'
 import { QuickClarifyCard } from './QuickClarifyCard'
+import { forgetQuestionDraft } from './useQuestionDraft'
 import {
   answersFrom,
   QUESTION_RECORD,
@@ -34,6 +35,10 @@ export const QuestionDecisionView = ({
   onAnswer: (answers: Record<string, string>) => void
   onDismiss: () => void
 }) => {
+  const settled = card.decision !== null
+  useEffect(() => {
+    if (settled) forgetQuestionDraft(card.requestId)
+  }, [settled, card.requestId])
   const [first, ...rest] = questionSteps(card.questions)
   const title = questionTitle(brand, card.questions.length, card.decision !== null)
   if (card.decision || !first) {
@@ -72,6 +77,7 @@ export const QuestionDecisionView = ({
           title={title}
           steps={[first, ...rest]}
           sending={card.sending}
+          draftId={card.requestId}
           onSubmit={submit}
         />
       </section>
