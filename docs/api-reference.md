@@ -8342,13 +8342,17 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   no cache. The SQL runs with `query.timeout_s` and returns at most
   `certified_queries.run_max_rows` rows (default 1000, never more than the `POST /api/query`
   row ceiling); the rest is cut off with `truncated: true`. The answer is `{id, slug,
-  columns, rows, row_count, truncated, certification, check, inputs_meta}`, where
-  `certification` and `check` are those of `GET /api/certified-queries/{query_id}` and
-  `inputs_meta` has `{name, row_count, pages, complete, fetched_at}` per input (`[]`
-  without inputs). While `certified_query_mcp_inputs` is off a query with inputs answers
+  columns, rows, row_count, truncated, row_scope, certification, check, inputs_meta,
+  source}`, where `row_scope` is the `POST /api/query` disclosure (`{policied_tables,
+  note}` when an access policy filtered the rows of a table the query read, the caller's
+  slice rather than the certified whole; `null` otherwise), `certification` and `check`
+  are those of `GET /api/certified-queries/{query_id}`, `inputs_meta` has `{name,
+  row_count, pages, complete, fetched_at}` per input (`[]` without inputs) and `source`
+  is always `server`. The CLI prints the `row_scope` note on stderr, and `--json` prints
+  the answer unchanged. While `certified_query_mcp_inputs` is off a query with inputs answers
   `404 feature_disabled` (with `switch`); a query without inputs runs with no tool call.
   Audited as `certified_query.run` (query id, `definition_hash`, `certification_state`,
-  `rows`, `truncated`, input names) and each input call as `mcp.passthrough_call` with
+  `rows`, `truncated`, `policied_tables`, input names) and each input call as `mcp.passthrough_call` with
   `via` `certified_query:<id>` and `run_kind` `run`.
 - `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
   id>"}` (an active user); `DELETE` removes the owner. Admin only.

@@ -31562,8 +31562,12 @@ export interface components {
             id: string;
             inputs_meta?: components["schemas"]["CertifiedQueryInputMeta"][];
             row_count: number;
+            row_scope?: {
+                [key: string]: unknown;
+            } | null;
             rows: unknown[][];
             slug: string;
+            source: "server";
             truncated: boolean;
         };
         CertifiedQuerySummary: {

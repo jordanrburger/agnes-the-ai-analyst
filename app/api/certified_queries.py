@@ -190,11 +190,17 @@ class CertifiedQueryRunResult(BaseModel):
     rows: list[list[Any]]
     row_count: int
     truncated: bool = Field(description="True when the result had more rows than certified_queries.run_max_rows.")
+    row_scope: dict[str, Any] | None = Field(
+        default=None,
+        description="Present when an access policy filtered the rows of a table the query read, as on POST "
+        "/api/query: {policied_tables, note}. The result is then the caller's slice, not the certified whole.",
+    )
     certification: CertifiedQueryCertification
     check: CertifiedQueryCheckHealth | None = None
     inputs_meta: list[CertifiedQueryInputMeta] = Field(
         default_factory=list, description="One entry per input, fetched by this run; empty for a query without inputs."
     )
+    source: Literal["server"] = Field(default="server", description="Where the answer came from: always the server.")
 
 
 class CertifiedQueryList(BaseModel):
@@ -928,8 +934,9 @@ def run_certified_query(
     the caller's own table grants; each input calls its tool with the caller's tool grants and the
     caller's own sign-in to the source, never another person's. Every run fetches its inputs again.
     Any state runs: `certification` and `check` say whether the number is certified and whether its
-    last daily check passed. Rows beyond `certified_queries.run_max_rows` are cut off and
-    `truncated` is true. An input that fails, is refused, throttled, capped or incomplete answers
+    last daily check passed. `row_scope` is set, as on `POST /api/query`, when an access policy
+    filtered the rows: the result is then the caller's slice. Rows beyond
+    `certified_queries.run_max_rows` are cut off and `truncated` is true. An input that fails, is refused, throttled, capped or incomplete answers
     with its `input_*` code and no rows (`input_needs_connection` carries `connect_url`). While the
     `certified_query_mcp_inputs` switch is off a query with inputs answers `404 feature_disabled`.
     """
@@ -987,6 +994,7 @@ def run_certified_query(
             "certification_state": certification["state"],
             "rows": len(rows),
             "truncated": bool(outcome.truncated),
+            "policied_tables": (outcome.row_scope or {}).get("policied_tables") or [],
             "inputs": sorted(input_names),
         },
         result="success",
@@ -999,6 +1007,7 @@ def run_certified_query(
         "rows": rows,
         "row_count": len(rows),
         "truncated": bool(outcome.truncated),
+        "row_scope": outcome.row_scope,
         "certification": certification,
         "check": _check_health(query, cert),
         "inputs_meta": [
@@ -1013,6 +1022,7 @@ def run_certified_query(
         ]
         if fetched is not None
         else [],
+        "source": "server",
     }
 
 

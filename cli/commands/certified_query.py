@@ -16,6 +16,7 @@ from cli.client import (
     error_detail_object,
 )
 from cli.lib.user_input import decode_user_text, read_user_text
+from cli.query_hints import row_scope_note
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -330,8 +331,10 @@ def run_query(
     grants and your own sign-in to each source its inputs read. Nothing runs
     locally, because only the server holds your sign-ins to MCP sources. The
     rows go to stdout as tab-separated text; the certification state, the
-    daily check, the inputs that were fetched and a truncation warning go to
-    stderr, ending with source: server.
+    daily check, the inputs that were fetched, a note when an access policy
+    filtered the rows and a truncation warning go to stderr, ending with
+    source: server. With --json the whole answer goes to stdout, including
+    row_scope and "source": "server".
     """
     body = {"params": _run_params(query_id, params or [])}
     resp = api_post(f"/api/certified-queries/{_ref(query_id)}/run", json=body, timeout=QUERY_TIMEOUT_S)
@@ -354,6 +357,9 @@ def run_query(
             f"Input {meta['name']}: {meta['row_count']} rows in {meta['pages']} page(s), fetched {meta['fetched_at']}",
             err=True,
         )
+    scope_note = row_scope_note(data.get("row_scope"))
+    if scope_note:
+        typer.echo(scope_note, err=True)
     if data.get("truncated"):
         typer.echo(f"Truncated: only the first {data['row_count']} rows are shown.", err=True)
     typer.echo("source: server", err=True)

@@ -4249,9 +4249,12 @@ def register_foundation_tools(
         It runs on the server with your own access: your tables, your tool grants
         and your own sign-in to each source its inputs read, and every run calls
         the input tools again. The reply is `{id, slug, columns, rows, row_count,
-        truncated, certification, check, inputs_meta}`. Say the number is
-        certified only when `certification.state` is `certified` and
-        `check.health` is not `lapsed`. `truncated: true` means the rows stop at
+        truncated, row_scope, certification, check, inputs_meta, source}`; `source`
+        is always `server`. Say the number is certified only when
+        `certification.state` is `certified`, `check.health` is not `lapsed` and
+        `row_scope` is null. `row_scope` is present when an access policy
+        filtered the rows: the result is YOUR slice, not the certified
+        organization-wide figure, so state that qualification in your answer. `truncated: true` means the rows stop at
         the instance's row limit. An input that cannot be read fully fails the
         whole run with an `input_*` code and no rows; `input_needs_connection`
         carries `connect_url`, where the person connects their account.

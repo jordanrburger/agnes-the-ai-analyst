@@ -707,7 +707,7 @@ def test_a_non_owner_runs_a_query_with_their_own_login_alike_on_rest_cli_and_mcp
         mcp = _mcp_call(
             monkeypatch, client, analyst_token, "certified_query_run", query_id=query["slug"], params=REFERENCE
         )
-    answers = [rest.json(), json.loads(cli.output), mcp]
+    answers = [rest.json(), json.loads(cli.stdout), mcp]
     fetched_at = {answer["inputs_meta"][0].pop("fetched_at") for answer in answers}
     assert len(fetched_at) == 3
     for answer in answers:
@@ -715,6 +715,7 @@ def test_a_non_owner_runs_a_query_with_their_own_login_alike_on_rest_cli_and_mcp
     assert answers[0] == answers[1] == answers[2]
     assert answers[0]["rows"] == KEYED_ROWS
     assert (answers[0]["truncated"], answers[0]["certification"]["state"]) == (False, "certified")
+    assert (answers[0]["source"], answers[0]["row_scope"]) == ("server", None)
     assert answers[0]["inputs_meta"] == [{"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True}]
 
     assert upstream.await_count == 3
@@ -780,3 +781,34 @@ def test_a_run_is_cut_at_the_row_limit_and_a_query_without_inputs_ignores_the_sw
         [],
     )
     assert (off.status_code, off.json()["detail"]["code"]) == (404, "feature_disabled")
+
+
+def test_a_run_filtered_by_an_access_policy_says_so_on_rest_cli_and_mcp(env, analytics_subs, monkeypatch):
+    client, admin_token, analyst_token = env
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    plain_sql = "SELECT month, amount FROM subs WHERE amount > $n ORDER BY month"
+    assert (
+        _create(client, admin_token, slug="plain", sql=plain_sql, parameters=PARAMS[:1], inputs=[]).status_code == 201
+    )
+    from cli.main import app as cli_app
+    from cli.query_hints import row_scope_note
+    from src.repositories import table_registry_repo
+    from tests._cli import CliRunner
+    from tests.conftest import grant_table_via_package
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    table_registry_repo().set_access_policy(
+        "subs_tbl", sql="SELECT * FROM subs WHERE month <> '2026-02'", note="no February", updated_by="admin1"
+    )
+    rest = _run(client, analyst_token, "plain", {"n": 0})
+    assert rest.status_code == 200, rest.text
+    body = rest.json()
+    assert body["rows"] == [["2026-01", 100], ["2026-03", 300]]
+    assert body["row_scope"]["policied_tables"] == ["subs_tbl"]
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, analyst_token)
+    text = CliRunner().invoke(cli_app, ["certified-query", "run", "plain", "--param", "n=0"])
+    assert text.exit_code == 0, text.output
+    assert row_scope_note(body["row_scope"]) in text.stderr
+    mcp = _mcp_call(monkeypatch, client, analyst_token, "certified_query_run", query_id="plain", params={"n": 0})
+    assert mcp["row_scope"] == body["row_scope"]
