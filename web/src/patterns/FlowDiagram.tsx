@@ -9,6 +9,7 @@ import {
   ReactFlowProvider,
   getSmoothStepPath,
   getViewportForBounds,
+  useNodesInitialized,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -907,6 +908,21 @@ function Canvas({
     ],
   )
   const { fitView, setViewport, getViewport } = useReactFlow()
+  const revealRef = useRef(() => {})
+  revealRef.current = () => {
+    if (coveredRight <= 0 || !selectedId || focusCurrent) return
+    const box = absoluteBox(layout, selectedId)
+    if (!box) return
+    const view = getViewport()
+    const left = box.x * view.zoom + view.x
+    const right = left + box.width * view.zoom
+    const edge = width - coveredRight - REVEAL_GAP
+    let shift = right > edge ? edge - right : 0
+    if (left + shift < REVEAL_GAP) shift = REVEAL_GAP - left
+    if (shift === 0) return
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
+  }
   const overflowing = narrow && overflowsNarrow(width, layout.width)
   const focusCurrent =
     focusSelected === true ||
@@ -940,22 +956,12 @@ function Canvas({
         maxZoom: 1,
         minZoom: layout.lanes ? 0.6 : undefined,
         duration: 0,
-      })
+      }).then(() => revealRef.current())
   }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
+  const measured = useNodesInitialized()
   useEffect(() => {
-    if (coveredRight <= 0 || !selectedId || focusCurrent) return
-    const box = absoluteBox(layout, selectedId)
-    if (!box) return
-    const view = getViewport()
-    const left = box.x * view.zoom + view.x
-    const right = left + box.width * view.zoom
-    const edge = width - coveredRight - REVEAL_GAP
-    let shift = right > edge ? edge - right : 0
-    if (left + shift < REVEAL_GAP) shift = REVEAL_GAP - left
-    if (shift === 0) return
-    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-    void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
-  }, [coveredRight, selectedId, focusCurrent, layout, width, getViewport, setViewport])
+    if (measured) revealRef.current()
+  }, [coveredRight, selectedId, measured, layout, width])
   return (
     <ReactFlow
       nodes={flow.nodes}
