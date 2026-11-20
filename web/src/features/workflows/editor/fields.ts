@@ -21,6 +21,17 @@ import type {
   EditorField,
   EditorKey,
 } from '../types'
+import { bindingField, bindingUses, usedByText, type BindingTools } from './BindingsSection'
+import { stepTitles } from './ops'
+import { flatRows, outputFieldsField, schemaText } from './OutputFields'
+import {
+  refTextField,
+  SCOPE_LOADING,
+  SCOPE_UNKNOWN,
+  valueGroups,
+  type EditScope,
+  type ValueGroup,
+} from './ValuePicker'
 
 export interface Control {
   key: string
@@ -33,12 +44,15 @@ export interface ControlContext {
   definition: Definition
   contracts: ReadonlyMap<string, ContractView>
   problems: (key: string) => readonly string[]
+  scope?: EditScope | null
+  bindings?: BindingTools
 }
 
 export const UNCHANGED = Symbol('unchanged')
 export const YAML_ONLY_HELP = 'Changed in the YAML only.'
 const OWNER = '~owner'
 const NO_PROBLEMS: readonly string[] = []
+const BINDING_REF = /^\$bindings\.([a-z][a-z0-9_]*)$/
 
 const KIND_OF: Record<string, string> = {
   agent: 'agent',
@@ -110,9 +124,10 @@ function withCurrent(options: SelectOption[], current: string): SelectOption[] {
   return [...options, { value: current, label }]
 }
 
-function noBindingsHelp(help: string, options: SelectOption[]): string {
-  return options.length > 0
-    ? help
+function noBindingsHelp(help: string, options: SelectOption[], creatable = false): string {
+  if (options.length > 0) return help
+  return creatable
+    ? `${help} This workflow has no binding of a kind this field takes yet; add one with New binding.`
     : `${help} This workflow has no binding of a kind this field takes yet.`
 }
 
@@ -186,6 +201,47 @@ function textControl(
   return single(field, key, textOf)
 }
 
+function refGroups(ctx: ControlContext): ValueGroup[] | null {
+  return ctx.scope ? valueGroups(ctx.scope, stepTitles(ctx.definition)) : null
+}
+
+function refWaiting(ctx: ControlContext): string {
+  return ctx.scope === null ? SCOPE_UNKNOWN : SCOPE_LOADING
+}
+
+function conditionHelp(name: string, fallback: string): (values: FormValues) => string {
+  return (values) => {
+    const text = textOf(values[name])
+    return text.trim() ? describeCondition(text).text : fallback
+  }
+}
+
+function refControl(
+  key: string,
+  base: Pick<EditorField, 'label' | 'help' | 'required' | 'limits'>,
+  ctx: ControlContext,
+  long: boolean,
+  condition = false,
+): Control {
+  const name = fieldName(key)
+  return single(
+    refTextField({
+      name,
+      label: base.label,
+      help: condition ? conditionHelp(name, base.help) : base.help,
+      tooltip: condition ? base.help : undefined,
+      required: base.required,
+      maxLength: base.limits?.max_length ?? undefined,
+      long,
+      groups: refGroups(ctx),
+      waiting: refWaiting(ctx),
+      problems: ctx.problems(key),
+    }),
+    key,
+    textOf,
+  )
+}
+
 function numberControl(
   key: string,
   base: Pick<EditorField, 'label' | 'help' | 'required' | 'limits'>,
@@ -231,6 +287,24 @@ function selectControl(
   )
 }
 
+function sharedHelp(
+  name: string,
+  help: string,
+  ctx: ControlContext,
+): (values: FormValues) => string {
+  const uses = bindingUses(ctx.definition)
+  const titles = stepTitles(ctx.definition)
+  return (values) => {
+    const match = BINDING_REF.exec(textOf(values[name]))
+    const binding = match?.[1]
+    const shared =
+      binding && (uses.get(binding)?.steps.length ?? 0) > 1
+        ? usedByText(binding, uses, titles)
+        : null
+    return shared ? `${help} ${shared}` : help
+  }
+}
+
 function bindingControl(
   key: string,
   base: Pick<EditorField, 'label' | 'help' | 'required'>,
@@ -238,7 +312,22 @@ function bindingControl(
   current: unknown,
   ctx: ControlContext,
 ): Control {
-  return selectControl(key, base, bindingOptions(ctx.definition, kinds), current, ctx)
+  const name = fieldName(key)
+  const options = withCurrent(bindingOptions(ctx.definition, kinds), textOf(current))
+  return single(
+    bindingField({
+      name,
+      label: base.label,
+      help: sharedHelp(name, noBindingsHelp(base.help, options, !!ctx.bindings), ctx),
+      required: base.required,
+      options,
+      kinds,
+      tools: ctx.bindings,
+      problems: ctx.problems(key),
+    }),
+    key,
+    textOf,
+  )
 }
 
 function toolsControl(field: EditorField, current: unknown, ctx: ControlContext): Control {
@@ -289,23 +378,17 @@ function conditionControls(field: EditorField, source: Obj, ctx: ControlContext)
   return list(source[head]).flatMap((entry, index) => {
     if (!isObj(entry) || !(tail in entry)) return []
     const key = `${head}.${index}.${tail}`
-    const name = fieldName(key)
     return [
-      single(
-        {
-          kind: 'text',
-          name,
-          label: `${field.label} of case ${index + 1}`,
-          tooltip: field.help,
-          required: field.required,
-          help: (values) => {
-            const text = textOf(values[name])
-            return text.trim() ? describeCondition(text).text : field.help
-          },
-          problems: ctx.problems(key),
-        },
+      refControl(
         key,
-        textOf,
+        {
+          label: `${field.label} of case ${index + 1}`,
+          help: field.help,
+          required: field.required,
+        },
+        ctx,
+        false,
+        true,
       ),
     ]
   })
@@ -330,7 +413,7 @@ function inputControl(
     case 'number':
       return numberControl(key, base, ctx)
     case 'text_with_refs':
-      return textControl(key, base, ctx, true)
+      return refControl(key, base, ctx, true)
     case 'code':
       return single(
         {
@@ -451,6 +534,7 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
   const agent = fieldName(`${field.key}-agent`)
   const person = fieldName(`${field.key}-person`)
   const agents = withCurrent(bindingOptions(ctx.definition, ['agent']), parsed.agent)
+  const creatable = !!ctx.bindings
   const people = [
     { value: OWNER, label: 'The owner (or a deputy)' },
     ...withCurrent(bindingOptions(ctx.definition, ['person', 'role']), parsed.person).filter(
@@ -472,22 +556,31 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
         options: modes,
         problems: ctx.problems(field.key),
       },
-      {
-        kind: 'select',
+      bindingField({
         name: agent,
         label: 'Approving agent',
-        help: noBindingsHelp('The agent that checks the action before it runs.', agents),
+        help: (values) =>
+          textOf(values[agent])
+            ? 'The agent that checks the action before it runs.'
+            : noBindingsHelp(
+                'Pick the agent that checks the action before it runs; the approval stays as it was until you do.',
+                agents,
+                creatable,
+              ),
         options: agents,
+        kinds: ['agent'],
+        tools: ctx.bindings,
         visibleWhen: hasAgent,
-      },
-      {
-        kind: 'select',
+      }),
+      bindingField({
         name: person,
         label: 'Approving person',
         help: 'The person who approves the action before it runs.',
         options: people,
+        kinds: ['person', 'role'],
+        tools: ctx.bindings,
         visibleWhen: hasPerson,
-      },
+      }),
     ],
     read: (body) => {
       const read = approvalOf(body.approval) ?? parsed
@@ -497,11 +590,12 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
       const chosen = textOf(values[mode])
       const agentRef = textOf(values[agent])
       const personRef = textOf(values[person])
-      const agentStage = agentRef ? `agent(${agentRef})` : 'agent'
+      const agentStage = `agent(${agentRef})`
       const personStage = personRef && personRef !== OWNER ? `person(${personRef})` : 'person'
       if (chosen === 'none') return 'none'
-      if (chosen === 'agent') return agentStage
       if (chosen === 'person') return personStage
+      if (!agentRef) return UNCHANGED
+      if (chosen === 'agent') return agentStage
       if (chosen === 'agent_person') return [agentStage, personStage]
       return UNCHANGED
     },
@@ -572,8 +666,37 @@ function triggerControl(field: EditorField, ctx: ControlContext): Control {
   }
 }
 
-function outputControl(field: EditorField, current: unknown): Control {
-  return readonly(field.key, field.label, answerFields(current) || 'One text field', field.help)
+function outputControl(field: EditorField, current: unknown, ctx: ControlContext): Control {
+  if (flatRows(current) === null)
+    return readonly(
+      field.key,
+      field.label,
+      answerFields(current) || 'One text field',
+      `Fields inside fields, or lists of anything but text, are not edited here. ${YAML_ONLY_HELP}`,
+    )
+  const name = fieldName(field.key)
+  return {
+    key: field.key,
+    fields: [
+      outputFieldsField({
+        name,
+        label: field.label,
+        help: field.help,
+        empty: 'None yet, so the answer is one text field.',
+        problems: ctx.problems(field.key),
+      }),
+    ],
+    read: (source) => ({ [name]: schemaText(valueAt(source, field.key)) }),
+    write: (values) => {
+      const text = textOf(values[name])
+      if (!text) return null
+      try {
+        return JSON.parse(text) as unknown
+      } catch {
+        return UNCHANGED
+      }
+    },
+  }
 }
 
 export function fieldControls(field: EditorField, source: Obj, ctx: ControlContext): Control[] {
@@ -584,7 +707,7 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
     case 'multiline':
       return [textControl(field.key, field, ctx, true)]
     case 'text_with_refs':
-      return [textControl(field.key, field, ctx, field.key === 'task')]
+      return [refControl(field.key, field, ctx, field.key === 'task')]
     case 'number':
       return [numberControl(field.key, field, ctx)]
     case 'toggle':
@@ -609,9 +732,9 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
     case 'condition':
       return field.key.includes('*')
         ? conditionControls(field, source, ctx)
-        : [textControl(field.key, field, ctx, false)]
+        : [refControl(field.key, field, ctx, false, true)]
     case 'output_fields':
-      return [outputControl(field, current)]
+      return [outputControl(field, current, ctx)]
     case 'approval':
       return [approvalControl(field, source, ctx)]
     case 'trigger':
