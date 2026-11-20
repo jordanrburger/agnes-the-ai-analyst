@@ -253472,7 +253472,7 @@
     },
     "/api/directory/groups/{group_id}": {
       "get": {
-        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`: 100 members per page unless `limit` asks for up to 2,000, so one call can return a group of up to 2,000 people whole. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_people_group_api_directory_groups__group_id__get",
         "parameters": [
           {
@@ -253500,12 +253500,14 @@
             }
           },
           {
+            "description": "Members per page: 100 when left out, up to 2,000 in one call.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 100,
-              "maximum": 100,
+              "description": "Members per page: 100 when left out, up to 2,000 in one call.",
+              "maximum": 2000,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

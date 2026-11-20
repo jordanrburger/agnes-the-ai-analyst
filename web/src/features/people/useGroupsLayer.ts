@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { IDENTITY_COLORS, type IdentityColor } from '../../patterns/identityColors'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
-import { GROUP_MEMBERS_PAGE, PEOPLE_KEY, groupGone, peopleApi, personKey } from './api'
+import { PEOPLE_KEY, groupGone, peopleApi, personKey } from './api'
 import type { GroupOrigin, PeopleGroupMember } from './model'
 import { effectiveHighlight } from './peopleScope'
 import {
@@ -18,7 +18,7 @@ import {
 
 export const GROUP_PALETTE: readonly IdentityColor[] = IDENTITY_COLORS.slice(0, MAX_COLOURED_GROUPS)
 
-export const MEMBERS_BOUND = 1000
+export const MEMBERS_BOUND = 2000
 
 const KEY_SEPARATOR = '\u0000'
 
@@ -81,22 +81,14 @@ export const EMPTY_VISIT: LayerVisit = { key: '', seen: [], slots: new Map(), me
 export const layerGroupKey = (id: string) => [...PEOPLE_KEY, 'group-layer', id] as const
 
 export async function loadGroupMembers(id: string): Promise<LoadedGroup> {
-  const members: PeopleGroupMember[] = []
-  let cursor: string | null = null
-  let head: Awaited<ReturnType<typeof peopleApi.group>> | undefined
-  do {
-    const page = await peopleApi.group(id, { limit: GROUP_MEMBERS_PAGE, cursor })
-    head ??= page
-    members.push(...page.members.data)
-    cursor = page.members.has_more ? (page.members.next_cursor ?? null) : null
-  } while (cursor && members.length < MEMBERS_BOUND)
+  const group = await peopleApi.group(id, { limit: MEMBERS_BOUND })
   return {
     id,
-    label: head.label,
-    origin: head.origin,
-    memberCount: head.member_count,
-    listed: head.members.total,
-    members: members.slice(0, MEMBERS_BOUND),
+    label: group.label,
+    origin: group.origin,
+    memberCount: group.member_count,
+    listed: group.members.total,
+    members: group.members.data,
   }
 }
 
