@@ -478,6 +478,9 @@ or an administrator turns it on; an administrator can switch it off, or clear it
 token, at any time, and neither is ever undone by the operator's provisioning.
 It is independent of maintainer access: turning maintainer access off does not
 stop it. What it sends and how to stop it: [Ops export](/documentation/ops-export).
+When usage reporting is on and no receiver address is set, the export also
+carries the usage events, with a person only as a one-way hash of their e-mail
+address and the e-mail domain, unless an administrator turned that off.
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data
