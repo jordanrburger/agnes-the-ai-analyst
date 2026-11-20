@@ -1459,6 +1459,11 @@ to spare. Separate replicas let Caddy choose a process per request.
   still answering the `api` and `app` aliases with the previous image. While
   both generations run, both hold database pools, so check Postgres
   connection headroom for the overlap first.
+- **Going back to one container** is the reverse: restore the `api` service
+  and `AGNES_API_UPSTREAM=api:8000`, apply, then stop and remove the
+  `api<N>` containers by name, which `up -d` leaves running on the `api`
+  alias. That path recreates Caddy in one batch with the other changed
+  services, so expect the proxy to refuse connections for several seconds.
 - **List the replicas in the proxy's upstream** and turn on passive health
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
