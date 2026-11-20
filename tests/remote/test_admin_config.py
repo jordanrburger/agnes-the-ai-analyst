@@ -497,10 +497,14 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_measured_estimate": SweptFlag(
+        ("features", "memory_check_measured_estimate"), inert_while_off=("corporate_memory_v2",)
+    ),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),

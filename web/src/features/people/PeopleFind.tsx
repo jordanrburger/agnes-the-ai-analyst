@@ -1,6 +1,14 @@
 import { Button, Popover } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type Ref,
+} from 'react'
 import {
   DebouncedSearchInput,
   ListRow,
@@ -38,10 +46,12 @@ export function PeopleFind({
   onPerson,
   onUnit,
   onGroup,
+  inputRef,
 }: {
   q: string | undefined
   people: boolean
   units: readonly UnitNode[]
+  inputRef?: Ref<HTMLInputElement>
   onQuery: (next: string) => void
   onPerson: (email: string) => void
   onUnit: (unit: string) => void
@@ -186,6 +196,7 @@ export function PeopleFind({
             q={q}
             label={FIND_LABEL}
             placeholder={FIND_LABEL}
+            inputRef={inputRef}
             suggestions={{
               listId,
               open: listed,
