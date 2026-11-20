@@ -3001,6 +3001,9 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
+- /api/admin/sharepoint/connections/{connection_id}/labels/summary
+- /api/admin/sharepoint/connections/{connection_id}/labels/items
+- /api/admin/sharepoint/connections/{connection_id}/labels/probe
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
 - /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
@@ -14012,8 +14015,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 An agent can follow an Artifact's latest version as its instructions, in chat
 and in voice calls, instead of its stored prompt. Owner or admin, session token
 or user PAT; any other caller is refused like on the other owner routes.
-Requires `agent_profiles` and the `voice_calls` switch (off: `404
-{"kind": "voice_calls_disabled"}`); Postgres-only
+Requires `agent_profiles` and Artifacts; Postgres-only
 (`501 requires_postgres_backend` on DuckDB). Errors are
 `{"detail": {"error", "message"}}`.
 
@@ -14053,8 +14055,7 @@ default behind the `voice_calls` switch; needs `agent_profiles` and the
 Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. With the
-switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
-and `GET /api/v1/agents/{agent_id}/instruction-artifact` answer
+switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings` answer
 `404 {"kind": "voice_calls_disabled"}` and no Agent Extension is allocated. A
 call already in progress when the switch goes off keeps running, and
 `GET /api/v1/voice/calls/current` still returns it to the caller. A call and

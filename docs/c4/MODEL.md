@@ -999,7 +999,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
   - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
-  - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions [Microsoft Graph]
+  - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions; live sensitivity-label probe of one file [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Uploaded collection files [File]
   - → `appState` App state — Corpora, chunks, the fact graph and ontology drafts [SQL]
@@ -2950,7 +2950,7 @@ The vendor-neutral ObjectStore protocol with one S3-compatible implementation, a
 
 *Component · Python, Microsoft Graph*
 
-The SharePoint document pipeline: per-drive Graph delta crawl with persisted delta links, shard planning, conversion and anonymization of each file in a memory-capped child process, ingest into corpus tables, change-notification subscriptions and completeness checks. Also mirrors item permissions into source-scoped groups and collection grants. A document that cannot be anonymized is never ingested raw, and under-sharing is surfaced, never granted silently.
+The SharePoint document pipeline: per-drive Graph delta crawl with persisted delta links, shard planning, conversion and anonymization of each file in a memory-capped child process, ingest into corpus tables, change-notification subscriptions and completeness checks. Also mirrors item permissions into source-scoped groups and collection grants. A document that cannot be anonymized is never ingested raw, and under-sharing is surfaced, never granted silently. When the sharepoint.label_filter setting is on, it reads the Purview sensitivity label of each new or changed file before the download, skips a file carrying an excluded label, removes a stored copy and records every reading (item and label ids only) for an admin overview.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Delta crawl, item download, permissions and change subscriptions [Microsoft Graph]
@@ -2960,7 +2960,7 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
   - → `apiCollectionsIngest` Collections ingestion — Ingests the converted document [in-process]
   - → `wkFacts` Fact extraction — Starts the facts pass after a crawl [in-process]
   - → `apiGrants` Grant resolution — One naming rule for mirrored Entra groups [in-process]
-  - → `appState` App state — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
+  - → `appState` App state — corpus_files, extraction_runs, connection state, mirrored groups and grants, sensitivity-label observations [SQL]
   - → `stateDisk` Instance data disk — Per-connection state files on the frozen DuckDB backend [File]
   - → `apiCollectionsApi` Collections and fact graph API — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - → `apiSharepointAccess` SharePoint read scope — Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]
@@ -3785,7 +3785,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
   - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
   - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
-  - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
+  - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants, sensitivity-label observations [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - ← `wkLlmClient` LLM extraction client — Reads the AI key and each named provider's key from system_secrets [SQL]

@@ -1029,7 +1029,7 @@ sync cursors and `last_sweep_at`, and the photo cache.
 A rollback below `0618_directory_person_read_error` drops the last per-person
 read error, which the next read records again.
 
-`0622_artifact_previews_4x3` marks every finished artifact screenshot
+`0623_artifact_previews_4x3` marks every finished artifact screenshot
 `superseded`, so the preview sweep takes each one again in the 4:3 shape at the
 `render.previews.backfill_per_hour` pace; cards show the page sheet until then.
 Its downgrade does nothing: the screenshots taken after it stay valid.

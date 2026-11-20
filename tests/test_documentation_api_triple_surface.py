@@ -4568,6 +4568,19 @@ _EXEMPT: dict[str, str] = {
         "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
         "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": (
+        "sensitivity-label read overview of a SharePoint connection — CLI-reachable (agnes admin sharepoint labels "
+        "summary), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it reports which files carry which classification labels"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": (
+        "drill-down over sensitivity-label reads of a SharePoint connection — CLI-reachable (agnes admin sharepoint "
+        "labels items), never MCP-exposed under the same operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": (
+        "live sensitivity-label read of one SharePoint file — CLI-reachable (agnes admin sharepoint labels probe), "
+        "never MCP-exposed under the same operator security-posture diagnostics exemption; it stores nothing"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
         "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
         "consent-check), never MCP-exposed under the standing operator security-posture diagnostics exemption"

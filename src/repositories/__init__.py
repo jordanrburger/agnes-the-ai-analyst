@@ -271,6 +271,7 @@ __all__ = [
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
     "sharepoint_facts_docs_repo",
+    "sharepoint_label_observations_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -1181,6 +1182,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_facts_docs": {
         PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
+    },
+    "sharepoint_label_observations": {
+        PG: ("src.repositories.sharepoint_label_observations_pg", "SharepointLabelObservationsPgRepository"),
     },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
@@ -2400,6 +2404,10 @@ def sharepoint_crawl_items_repo() -> Any:
 
 def sharepoint_facts_docs_repo() -> Any:
     return _build("sharepoint_facts_docs")
+
+
+def sharepoint_label_observations_repo() -> Any:
+    return _build("sharepoint_label_observations")
 
 
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
