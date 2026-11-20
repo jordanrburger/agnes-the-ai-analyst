@@ -116,7 +116,7 @@
  "web/src/patterns/BulkBar.tsx": 1,
  "web/src/patterns/ChatCards.tsx": 2,
  "web/src/patterns/ContentsTree.tsx": 2,
- "web/src/patterns/DisplayMenu.tsx": 5,
+ "web/src/patterns/DisplayMenu.tsx": 4,
  "web/src/patterns/FactList.tsx": 1,
  "web/src/patterns/FlowDiagram.tsx": 5,
  "web/src/patterns/IndexCardLink.tsx": 1,

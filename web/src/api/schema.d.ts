@@ -7071,6 +7071,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["label_items_api_admin_sharepoint_connections__connection_id__labels_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": {
         parameters: {
             query?: never;
@@ -39936,6 +39984,101 @@ export interface components {
         };
         KnowledgeTopicsOut: {
             topics: components["schemas"]["KnowledgeTopicOut"][];
+        };
+        LabelChanges: {
+            ctag_moved: number;
+            ctag_unchanged: number;
+            sample: components["schemas"]["LabelItem"][];
+            total: number;
+        };
+        LabelDecision: "keep" | "skip_label" | "skip_unreadable" | "skip_unread" | "audit_only";
+        LabelExtensionRow: {
+            count: number;
+            ext: string;
+            outcome: string;
+        };
+        LabelFilterState: {
+            applies_to_connection: boolean;
+            connection_ids: string[];
+            excluded_label_ids: string[];
+            max_reads_per_run: number;
+            mode: string;
+            on_unreadable: string;
+        };
+        LabelItem: {
+            ctag: string | null;
+            ctag_moved: boolean | null;
+            decision: string;
+            drive_id: string;
+            error_code: string;
+            etag: string | null;
+            ext: string;
+            first_seen_at: string;
+            http_status: number | null;
+            item_id: string;
+            label_changed_at: string | null;
+            label_ids: string[];
+            last_seen_at: string;
+            latency_ms: number | null;
+            outcome: string;
+            prev_ctag: string | null;
+            prev_label_ids: string[] | null;
+            purged_at: string | null;
+            reads: number;
+            scope_id: string;
+            size_bytes: number | null;
+        };
+        LabelItems: {
+            data: components["schemas"]["LabelItem"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        LabelOutcome: "labelled" | "no_label" | "unreadable_encrypted" | "unsupported_type" | "forbidden" | "not_found" | "throttled" | "error";
+        LabelProbe: {
+            decision_if_enforced: string;
+            error_code: string;
+            excluded_label_match: boolean;
+            http_status: number | null;
+            label_ids: string[];
+            latency_ms: number;
+            outcome: string;
+        };
+        LabelProbeRequest: {
+            drive_id: string;
+            item_id: string;
+        };
+        LabelScopeRow: {
+            items: number;
+            labelled: number;
+            scope_id: string;
+            skipped: number;
+            would_skip: number;
+        };
+        LabelSummary: {
+            by_decision: {
+                [key: string]: number;
+            };
+            by_extension: components["schemas"]["LabelExtensionRow"][];
+            by_label: {
+                [key: string]: number;
+            };
+            by_outcome: {
+                [key: string]: number;
+            };
+            by_scope: components["schemas"]["LabelScopeRow"][];
+            connection_id: string;
+            label_changes: components["schemas"]["LabelChanges"];
+            settings: components["schemas"]["LabelFilterState"];
+            totals: components["schemas"]["LabelTotals"];
+        };
+        LabelTotals: {
+            first_seen_at: string | null;
+            items: number;
+            last_seen_at: string | null;
+            purged: number;
+            reads: number;
+            skipped: number;
+            would_skip: number;
         };
         LabellingReport: {
             estimated_usd?: number | null;
@@ -77055,6 +77198,148 @@ export interface operations {
             };
         };
     };
+    label_items_api_admin_sharepoint_connections__connection_id__labels_items_get: {
+        parameters: {
+            query?: {
+                outcome?: components["schemas"]["LabelOutcome"] | null;
+                decision?: components["schemas"]["LabelDecision"] | null;
+                label_id?: string | null;
+                scope_id?: string | null;
+                ext?: string | null;
+                changed?: boolean | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelItems"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelProbeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelProbe"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_manual_site_api_admin_sharepoint_connections__connection_id__manual_sites_post: {
         parameters: {
             query?: never;
@@ -100899,7 +101184,7 @@ export interface operations {
                 roots_offset?: number;
                 highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
                 unit?: string;
-                access_group?: string;
+                access_group?: string[];
                 reveal?: boolean;
                 reveal_offset?: number;
             };

@@ -11,12 +11,14 @@ export const KeyNumberCard = ({
   value,
   column,
   title,
+  labels = [],
   source,
   pin,
 }: {
   value: number
   column: string
   title: string
+  labels?: readonly string[]
   source: string
   pin: AnswerPin | undefined
 }) => {
@@ -25,7 +27,7 @@ export const KeyNumberCard = ({
   const pinLabel = pinned ? PIN_COPY.pinned : PIN_COPY.label
   return (
     <ChatKeyNumber
-      label={`${title}: ${exact}`}
+      label={[`${title}: ${exact}`, ...labels].join(', ')}
       unit={unit}
       value={
         !compacted ? (
@@ -40,7 +42,7 @@ export const KeyNumberCard = ({
         <ChatCaption
           icon={<ChartColumn />}
           title={title}
-          meta={source}
+          meta={[...labels, source].join(' · ')}
           actions={
             <>
               {pin &&

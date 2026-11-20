@@ -3719,6 +3719,7 @@ _BREAKDOWN_LIVE_FIELDS: Tuple[str, ...] = (
 _BREAKDOWN_REPORT_ONLY_FIELDS: Tuple[str, ...] = (
     "permission_skips",
     "excluded_subtree_skips",
+    "label_skips",
     "requests",
     "item_seconds",
     "duration_s",
@@ -4052,6 +4053,7 @@ def extraction_breakdown(
         + values.get("skipped_unsupported", 0)
         + values.get("permission_skips", 0)
         + values.get("excluded_subtree_skips", 0)
+        + values.get("label_skips", 0)
         + values.get("oversize_files", 0)
     )
 
@@ -4069,7 +4071,7 @@ def extraction_breakdown(
                 "counters below use each run's REPORT when it finished normally, and its live "
                 "PROGRESS checkpoint otherwise (an interrupted run whose worker died before writing "
                 "a report — see runs.progress_only). Fields report-only by construction "
-                "(permission_skips, excluded_subtree_skips, requests, item_seconds, duration_s, "
+                "(permission_skips, excluded_subtree_skips, label_skips, requests, item_seconds, duration_s, "
                 "oversize_bytes) are undercounted by exactly those runs; see scalars.contributed_runs."
             ),
         },
@@ -4090,7 +4092,7 @@ def extraction_breakdown(
             "note": (
                 "seen = new + changed + unchanged + filtered_by_age, summed across the window's runs. "
                 "accounted_for = indexed + needs_review + failed + empty_text + skipped_unsupported + "
-                "permission_skips + excluded_subtree_skips + oversize_files. indexed/needs_review read "
+                "permission_skips + excluded_subtree_skips + label_skips + oversize_files. indexed/needs_review read "
                 "the corpus's CURRENT state, not just this window, so a since/until narrower than the "
                 "connection's full history makes unexplained increasingly approximate rather than "
                 "exact — it is never hidden either way."
