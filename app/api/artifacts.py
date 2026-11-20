@@ -864,7 +864,7 @@ def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
         row["thumb"] = None
     if not rows or not thumbs.enabled():
         return
-    stored = [row for row in rows if covers.cover_source_of(row) in thumbs.STORED_SOURCES]
+    stored = [row for row in rows if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
     if not stored:
         return
     levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)

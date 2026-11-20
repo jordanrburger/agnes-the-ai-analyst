@@ -202,6 +202,10 @@ def delete(artifact_id: str) -> None:
         log.exception("artifacts: could not delete the thumbnails of %s", artifact_id)
 
 
+def stored_source(row: Mapping[str, Any]) -> str:
+    return covers.cover_source_of(_system_view(row))
+
+
 def _current(summary: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     row = _system_view(row)
     digest = source_digest(row)
