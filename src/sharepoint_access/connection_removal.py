@@ -111,6 +111,20 @@ def restore_scope(connection_id: str, scope: dict[str, Any], collection_id: str)
     file_corpora_repo().restore(collection_id)
 
 
+def release_removed_scope(connection_id: str, scope: dict[str, Any], collection: dict[str, Any], kept: bool) -> None:
+    from connectors.sharepoint.site_registration import scope_state_keys
+
+    try:
+        release_collection(
+            collection,
+            kept=kept,
+            release={"connection_id": connection_id, "state_keys": scope_state_keys(scope)},
+        )
+    except Exception:
+        restore_scope(connection_id, scope, collection["id"])
+        raise
+
+
 def release_collection(collection: dict[str, Any], *, kept: bool, release: dict[str, Any]) -> None:
     from app.api.collections import _schedule_content_purge, _schedule_derived_purge
     from src.repositories import file_corpora_repo

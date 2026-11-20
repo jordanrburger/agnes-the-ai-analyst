@@ -948,3 +948,21 @@ def test_a_failed_release_puts_the_scope_back_so_the_removal_can_be_retried(pg_r
     assert config["scopes"] == [scope]
     assert "folder-a" not in config["retired_scope_collections"]
     assert pg_repos_facts.file_corpora_repo().get(CORPUS_ID) is not None
+
+
+def test_a_document_write_is_refused_for_a_collection_that_was_released(pg_repos_facts):
+    from src.sharepoint_access.collection_fence import CollectionReleased
+
+    sources = pg_repos_facts.corpus_file_sources_repo()
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    with sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass
+
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+    with pytest.raises(CollectionReleased), sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass

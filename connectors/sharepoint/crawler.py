@@ -3534,8 +3534,6 @@ class _Ingestor:
 
         with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
             current_id = self._sources_repo.resolve(collection_id, stable_id)
-            if not _collection_accepts_writes(collection_id):
-                raise CollectionReleased(f"collection {collection_id} was released; the document was not written")
             if current_id is not None and is_older_revision(modified_at, stored_modified_at):
                 logger.info("sharepoint ingest: a revision older than the stored one was not written")
                 return current_id, False
@@ -3665,17 +3663,6 @@ def _ingest_retry_sleep(seconds: float) -> None:
     else this crawl is doing.
     """
     time.sleep(seconds)
-
-
-class CollectionReleased(RuntimeError):
-    pass
-
-
-def _collection_accepts_writes(collection_id: str) -> bool:
-    from src.repositories import file_corpora_repo
-    from src.sharepoint_access.connection_removal import collection_routed
-
-    return file_corpora_repo().get(collection_id) is not None and collection_routed(collection_id)
 
 
 def _ingest_with_retry(ingestor: "_Ingestor", **kwargs: Any) -> Tuple[str, bool]:
@@ -6179,7 +6166,7 @@ async def _retry_failed_items(
     failed_items: Dict[str, Any] = state.setdefault("failed_items", {})
     pending = [
         (stable_id, entry)
-        for stable_id, entry in failed_items.items()
+        for stable_id, entry in sorted(failed_items.items(), key=lambda pair: pair[1].get("last_failed_at") or "")
         if entry.get("state_key") == target.state_key
         and isinstance(entry.get("item"), dict)
         and (include_given_up or not entry.get("given_up"))

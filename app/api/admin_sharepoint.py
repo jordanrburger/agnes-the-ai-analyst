@@ -2127,7 +2127,7 @@ async def remove_scope(
     shared = bool(collection_id) and _collection_still_referenced(
         collection_id, exclude_connection_id=connection_id, exclude_source_scope_id=source_scope_id
     )
-    from src.sharepoint_access.connection_removal import holds_foreign_files, release_collection, restore_scope
+    from src.sharepoint_access.connection_removal import holds_foreign_files, release_removed_scope
 
     kept = collection is not None and (shared or holds_foreign_files(collection))
 
@@ -2141,17 +2141,7 @@ async def remove_scope(
     source_connections_repo().update(connection_id, config=new_config)
 
     if collection is not None and not shared:
-        from connectors.sharepoint.site_registration import scope_state_keys
-
-        try:
-            release_collection(
-                collection,
-                kept=kept,
-                release={"connection_id": connection_id, "state_keys": scope_state_keys(removed)},
-            )
-        except Exception:
-            restore_scope(connection_id, removed, collection["id"])
-            raise
+        release_removed_scope(connection_id, removed, collection, kept)
 
     if collection_id and not shared:
         grants = resource_grants_repo()
