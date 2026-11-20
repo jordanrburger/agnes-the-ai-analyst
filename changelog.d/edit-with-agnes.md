@@ -46,3 +46,14 @@
   Publish vN", warning when someone else published meanwhile. Readers get the
   same tab as Ask only. The conversation is one per artifact and continues in
   the full chat. "Edit with Agnes" opens the tab instead of leaving for chat.
+- **The page is the editor, behind the same switch.** An Editor of a Markdown
+  document the editor can keep safely edits it right in the artifact viewer: a
+  click on the text starts a private copy and puts the caret there, the bar shows
+  "Unpublished changes" with the save state, Discard and Publish vN, and the
+  editor's undo, rename, Preview and download sit in the ⋯ menu. Agnes and the
+  Comments tab work on the text being edited, and a "Classic assistant" link
+  keeps the older assistant. Links that open the editor (`?edit=1`, "Continue
+  editing", the list's Edit) land on the page; documents with draft pages, pages
+  of a document and new documents keep the editor page. On HTML pages an Editor
+  can retype a short piece of plain text in place, with Undo, and selecting text
+  offers Rewrite, Shorten and Make formal.

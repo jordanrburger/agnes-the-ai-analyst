@@ -1370,3 +1370,67 @@ describe('artifact viewer parity with the reader', () => {
     expect(screen.queryByRole('menuitem', { name: /\(latest\)/ })).not.toBeInTheDocument()
   })
 })
+
+describe('artifact viewer with in-place editing', () => {
+  const editable = { status: 'draft', viewer_edit: { state: 'edit', route: 'editor' } }
+  const on = { artifact_agnes_panel: true } as Bootstrap['switches']
+  function withDraft() {
+    handlers.set(`GET /api/artifacts/${ID}/working-copy`, () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        kind: 'markdown',
+        base_version: 2,
+        head_version: 2,
+        has_changes: true,
+        head_pinned: false,
+        revision: 3,
+        revisions: [],
+        stale: false,
+        turns: [],
+      }),
+    )
+    handlers.set('GET /api/artifacts/working-copies/wc1', () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        page_id: null,
+        parent_working_copy_id: null,
+        draft_pages: [],
+        base_version: 2,
+        title: 'Q3 revenue review',
+        markdown: 'Revenue grew in every region.\n',
+        mode: 'document',
+        revision: 3,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      }),
+    )
+  }
+  function viewerWith(level: string) {
+    return {
+      status: editable.status,
+      viewer: {
+        level,
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        ...(level === 'read' ? {} : { edit: editable.viewer_edit }),
+      },
+    }
+  }
+
+  it('edits a whole Markdown draft in the page for an editor', async () => {
+    withDraft()
+    mount('manage', viewerWith('manage'), `/artifacts/${ID}`, false, {}, on)
+    expect(await screen.findByText('Revenue grew in every region.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps the reading frame for a reader', async () => {
+    withDraft()
+    mount('read', viewerWith('read'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
+  })
+})

@@ -22,6 +22,7 @@ export interface BannerInput {
   onDecide: (id: string, decision: 'approve' | 'decline') => void
   draftSavedAt?: string | null
   onDiscardDraft?: () => void
+  onContinueDraft?: () => void
   pageDraft?: { title: string; onContinue: () => void } | null
   checks?: { tone: string; text: string }[]
   validUntil?: { date: string; ended: boolean } | null
@@ -101,10 +102,18 @@ export function bannerItems(input: BannerInput): NoteItem[] {
       id: 'draft',
       tone: 'neutral',
       title: 'You have unpublished changes',
-      detail: `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
-      action: input.onDiscardDraft
-        ? { label: 'Discard…', onClick: input.onDiscardDraft }
-        : undefined,
+      detail: input.onContinueDraft
+        ? `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them.`
+        : `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
+      action: input.onContinueDraft
+        ? { label: 'Continue editing', onClick: input.onContinueDraft }
+        : input.onDiscardDraft
+          ? { label: 'Discard…', onClick: input.onDiscardDraft }
+          : undefined,
+      secondary:
+        input.onContinueDraft && input.onDiscardDraft
+          ? { label: 'Discard…', onClick: input.onDiscardDraft }
+          : undefined,
     })
   }
   if (input.pageDraft) {

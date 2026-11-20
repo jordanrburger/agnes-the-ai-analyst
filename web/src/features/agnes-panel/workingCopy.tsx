@@ -101,6 +101,13 @@ export interface Publisher {
   when: string
 }
 
+export interface CopyEditor {
+  status: string
+  publish: () => void
+  discard: () => void
+  rebase: () => void
+}
+
 export interface WorkingCopyToolsProps {
   copy: WorkingCopy | null
   client: WorkingCopyApi
@@ -112,6 +119,7 @@ export interface WorkingCopyToolsProps {
   onSeeChanges?: (from: number, to: number) => void
   onRebase?: () => void
   changeCount?: number | null
+  editor?: CopyEditor | null
 }
 
 export function useWorkingCopyTools({
@@ -124,6 +132,7 @@ export function useWorkingCopyTools({
   onSeeChanges,
   onRebase,
   changeCount = null,
+  editor = null,
 }: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
   const publish = useMutation({
@@ -150,26 +159,40 @@ export function useWorkingCopyTools({
     },
     onError: (error) => toast.error(copyError(error)),
   })
-  if (!copy) return { node: null, compact: () => null, dialogs: null }
+  const saved = editor ? (
+    <span
+      role="status"
+      aria-live="polite"
+      className="tw:text-xs tw:text-muted-foreground tw:whitespace-nowrap"
+    >
+      {editor.status}
+    </span>
+  ) : null
+  if (!copy) return { node: saved, compact: () => null, dialogs: null }
   const head = headOf(copy)
   const publishLabel = `Publish v${nextVersion(copy)}`
+  const inEditor = editor && copy.kind === 'markdown' ? editor : null
   const startPublish = () => {
-    if (movedOn(copy)) setConfirm('stale')
+    if (inEditor) inEditor.publish()
+    else if (movedOn(copy)) setConfirm('stale')
     else publish.mutate(false)
   }
+  const startDiscard = () => (inEditor ? inEditor.discard() : setConfirm('discard'))
+  const rebase = inEditor ? inEditor.rebase : onRebase
   const publishButton = (
     <Button type="button" size="small" isLoading={publish.isPending} onClick={startPublish}>
       {publishLabel}
     </Button>
   )
   const discardButton = (
-    <Button type="button" variant="invisible" size="small" onClick={() => setConfirm('discard')}>
+    <Button type="button" variant="invisible" size="small" onClick={startDiscard}>
       Discard
     </Button>
   )
   const node = (
     <>
       <StatusMark tone="unpublished" />
+      {saved}
       {discardButton}
       {publishButton}
     </>
@@ -219,12 +242,12 @@ export function useWorkingCopyTools({
               </Button>
             )}
             {copy.kind === 'markdown' ? (
-              onRebase && (
+              rebase && (
                 <Button
                   type="button"
                   onClick={() => {
                     setConfirm(null)
-                    onRebase()
+                    rebase()
                   }}
                 >
                   Open in the editor
@@ -244,9 +267,7 @@ export function useWorkingCopyTools({
         }
       >
         <p className="tw:m-0 tw:text-sm">
-          <ButtonInline onClick={() => setConfirm('discard')}>
-            Discard unpublished changes
-          </ButtonInline>
+          <ButtonInline onClick={startDiscard}>Discard unpublished changes</ButtonInline>
           {` to start again from v${head}.`}
         </p>
       </DialogShell>

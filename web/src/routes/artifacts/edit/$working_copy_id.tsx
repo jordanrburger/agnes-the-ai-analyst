@@ -14,6 +14,11 @@ function ArtifactEditorRoute() {
     document.title = `Edit document — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
   return (
-    <EditorPage client={api} workingCopyId={working_copy_id} userId={bootstrap.user.id ?? ''} />
+    <EditorPage
+      client={api}
+      workingCopyId={working_copy_id}
+      userId={bootstrap.user.id ?? ''}
+      stay={new URLSearchParams(window.location.search).get('stay') === '1'}
+    />
   )
 }

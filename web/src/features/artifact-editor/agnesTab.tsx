@@ -7,12 +7,6 @@ import { useAgnesPanel, type AgnesPassage } from '../agnes-panel/panel'
 import { AnswerEdits, useWorkingCopy } from '../agnes-panel/workingCopy'
 import { useAgnesHold, type AgnesHoldLink } from './agnesHold'
 
-export const QUICK_PROMPTS = {
-  rewrite: 'Rewrite this passage so it reads better.',
-  shorten: 'Shorten this passage.',
-  formal: 'Make this passage more formal.',
-} as const
-
 export function passageOf(editor: Editor): AgnesPassage | null {
   const { from, to, empty } = editor.state.selection
   if (empty) return null

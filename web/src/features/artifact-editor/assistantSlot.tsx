@@ -17,7 +17,8 @@ import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
-import { QUICK_PROMPTS, passageOf, type EditorAgnes } from './agnesTab'
+import { QUICK_PROMPTS } from '../agnes-panel/quick'
+import { passageOf, type EditorAgnes } from './agnesTab'
 
 export const ASSISTANT_TAB = 'agnes'
 
@@ -90,6 +91,12 @@ export function useAssistantTab(
     fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
+}
+
+export function ClassicAssistant({ context }: { context: EditorSlotContext }): ReactNode {
+  const { enabled, configured } = useAssistantSettings()
+  if (!enabled) return null
+  return <AssistantPanel context={context} configured={configured} />
 }
 
 export function refreshAssistantChat(context: EditorSlotContext | null): void {

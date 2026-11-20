@@ -201,3 +201,83 @@ export class Budget {
     return this.stamps.length < this.limit ? now : this.stamps[0]! + this.windowMs
   }
 }
+
+export const EDIT_OLD_MAX = 300
+export const EDIT_NEW_MAX = 2000
+const EDIT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const EDIT_CONTEXT_MAX = 200
+const BEGIN_EXACT_MAX = 200
+
+export interface PubEdit {
+  id: string
+  old: string
+  new: string
+  prefix: string
+  suffix: string
+  occurrence: number
+  count: number
+}
+
+export interface PubEditBegin {
+  exact: string
+  prefix: string
+  suffix: string
+  edge: 'start' | 'end'
+}
+
+function countOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10000
+    ? value
+    : null
+}
+
+function contextOf(value: unknown, keep: 'start' | 'end'): string {
+  if (typeof value !== 'string') return ''
+  return keep === 'end' ? value.slice(-EDIT_CONTEXT_MAX) : value.slice(0, EDIT_CONTEXT_MAX)
+}
+
+const editText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' &&
+  value.length >= 1 &&
+  value.length <= max &&
+  value.trim() === value &&
+  !hasControl(value)
+
+export function parsePubEdit(msg: FrameMessage): PubEdit | null {
+  if (msg.type !== 'pub-edit' || msg.page != null) return null
+  if (typeof msg.id !== 'string' || !EDIT_ID_RE.test(msg.id)) return null
+  if (!editText(msg.old, EDIT_OLD_MAX) || !editText(msg.new, EDIT_NEW_MAX)) return null
+  if (msg.old === msg.new) return null
+  const occurrence = countOf(msg.occurrence)
+  const count = countOf(msg.count)
+  if (occurrence === null || count === null || occurrence > count) return null
+  return {
+    id: msg.id,
+    old: msg.old,
+    new: msg.new,
+    prefix: contextOf(msg.prefix, 'end'),
+    suffix: contextOf(msg.suffix, 'start'),
+    occurrence,
+    count,
+  }
+}
+
+export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
+  if (msg.type !== 'pub-edit-begin' || msg.page != null) return null
+  const exact = msg.exact
+  if (typeof exact !== 'string' || !exact.trim() || exact.length > BEGIN_EXACT_MAX) return null
+  if (hasControl(exact.replace(/[\t\n]/g, ' '))) return null
+  return {
+    exact,
+    prefix: contextOf(msg.prefix, 'end'),
+    suffix: contextOf(msg.suffix, 'start'),
+    edge: msg.edge === 'end' ? 'end' : 'start',
+  }
+}
+
+export function quickKeyOf<K extends string>(
+  value: unknown,
+  prompts: Readonly<Record<K, unknown>>,
+): K | null {
+  return typeof value === 'string' && Object.hasOwn(prompts, value) ? (value as K) : null
+}

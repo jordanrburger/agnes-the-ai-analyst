@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, TextInput } from '@keboola/design'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -8,7 +8,7 @@ import { VIEWER_KEYS, viewerApi } from '../artifact-viewer/api'
 import { ShareButton } from '../artifact-viewer/bar'
 import type { ArtifactPanel } from './ArtifactPanels'
 import type { ApiClient } from '../../api/client'
-import { Note, StateView, useNarrow } from '../../patterns'
+import { Note, StateView, useNarrow, type OverflowMenuItem } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
@@ -28,6 +28,7 @@ import type { EditOperation } from './assistant/blockEdit'
 import {
   ASSISTANT_TAB,
   AssistantBubbleAction,
+  ClassicAssistant,
   AssistantBubbleRow,
   refreshAssistantChat,
   useAssistantSettings,
@@ -41,7 +42,9 @@ import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
-import { commentMarksKey, locateQuote } from './highlight'
+import { commentMarksKey, locateQuote, type QuoteSelector } from './highlight'
+import type { EditorHandle, EditorHost } from './host'
+import { SlotView, slotStore } from './hostSlots'
 import { EditorComments, threadPage, useEditorComments } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
@@ -146,6 +149,12 @@ function viewerHref(artifactId: string, search: SpaceSearch): string {
   const rest = params.toString()
   return `/artifacts/${encodeURIComponent(artifactId)}${rest ? `?${rest}` : ''}`
 }
+function withoutStay(prev: Record<string, unknown>): Record<string, unknown> {
+  const rest = { ...prev }
+  delete rest.stay
+  return rest
+}
+
 const BUNDLE_CHECK_WINDOW_MS = 600_000
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
@@ -156,13 +165,20 @@ export function LiveEditor({
   copy,
   prepared,
   userId,
+  host,
+  caret = null,
 }: {
   api: EditorApi
   client: ApiClient
   copy: WorkingCopy
   prepared: Prepared
   userId: string
+  host?: EditorHost
+  caret?: QuoteSelector | null
 }) {
+  const embedded = host?.embedded === true
+  const hostRef = useRef(host)
+  hostRef.current = host
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const bootstrap = useRouteContext({ from: '__root__' }).bootstrap
@@ -694,7 +710,8 @@ export function LiveEditor({
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() =>
     narrow ? false : readContentsChoice(),
   )
-  const contentsOpen = contentsAvailable && (contentsChoice ?? (!narrow && place.hasContents))
+  const contentsOpen =
+    !embedded && contentsAvailable && (contentsChoice ?? (!narrow && place.hasContents))
   const setContentsOpen = (open: boolean) => {
     setContentsChoice(open)
     if (!narrow) writeContentsChoice(open)
@@ -708,6 +725,7 @@ export function LiveEditor({
   })
   const panelState = effectivePanel(preference, contentsAvailable ? false : pagesPresent)
   const panelOpen =
+    !embedded &&
     panelState.open &&
     !(contentsAvailable && (panelState.tab === 'pages' || panelState.tab === 'space'))
   const activeTab = panelState.tab
@@ -730,6 +748,7 @@ export function LiveEditor({
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const assistantSettings = useAssistantSettings()
   const agnesPanelOn =
+    !embedded &&
     bootstrap.switches?.artifact_agnes_panel === true &&
     !!artifactView.data?.viewer?.ask_url &&
     artifactId !== null &&
@@ -750,8 +769,10 @@ export function LiveEditor({
   })
   const agnesRef = useRef(agnes)
   agnesRef.current = agnes
-  const agnesBusy = agnes.busy
-  const frozen = locked || switchBusy || handingOff || agnes.held
+  const agnesBusy = embedded ? host?.agnesBusy === true : agnes.busy
+  const held = embedded ? host?.agnesHeld === true : agnes.held
+  const hostAgnes = embedded && !!host?.onAgnes
+  const frozen = locked || switchBusy || handingOff || held
   lockedRef.current = locked
   frozenRef.current = frozen
 
@@ -848,7 +869,7 @@ export function LiveEditor({
           await navigate({
             to: '/artifacts/edit/$working_copy_id',
             params: { working_copy_id: workingCopyId },
-            search: (prev: Record<string, unknown>) => prev,
+            search: withoutStay,
           } as never)
         },
       })
@@ -868,7 +889,7 @@ export function LiveEditor({
       await navigate({
         to: '/artifacts/edit/$working_copy_id',
         params: { working_copy_id: id },
-        search: (prev: Record<string, unknown>) => prev,
+        search: withoutStay,
       } as never)
       return true
     } catch {
@@ -1145,7 +1166,7 @@ export function LiveEditor({
     ? 'The editor is still loading.'
     : conflict
       ? 'Someone else changed this page. Resolve the conflict first.'
-      : agnes.held
+      : held
         ? holdWords(brand)
         : locked
           ? 'This page is read-only.'
@@ -1223,6 +1244,12 @@ export function LiveEditor({
       leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      if (embedded) {
+        if (artifactId)
+          await queryClient.invalidateQueries({ queryKey: workingCopyKey(artifactId) })
+        hostRef.current?.onLeave?.('discarded')
+        return
+      }
       if (copy.parent_working_copy_id) {
         await navigate({
           to: '/artifacts/edit/$working_copy_id',
@@ -1311,7 +1338,11 @@ export function LiveEditor({
           listenersRef.current.delete(listener)
         }
       },
-      openPanel: (tab) => writePanel(panelKey, { open: true, tab }),
+      openPanel: (tab) => {
+        if (!embedded) writePanel(panelKey, { open: true, tab })
+        else if (tab === 'comments') hostRef.current?.onComments?.()
+        else hostRef.current?.onAgnes?.(null, null)
+      },
       frontMatter,
       getFrontMatter: () => frontMatterRef.current,
       setFrontMatter: (next) => setFrontMatterRef.current(next),
@@ -1341,20 +1372,27 @@ export function LiveEditor({
             resolve: (id: string) => commentLinkRef.current?.resolve(id),
           }
         : undefined,
-      agnes: agnesPanelOn
+      agnes: hostAgnes
         ? {
             brand,
             busy: agnesBusy,
-            ask: (question, about) => {
-              writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
-              void agnesRef.current.send(question, about)
-            },
-            open: (about) => {
-              writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
-              agnesRef.current.open(about)
-            },
+            ask: (question, about) => hostRef.current?.onAgnes?.(question, about),
+            open: (about) => hostRef.current?.onAgnes?.(null, about),
           }
-        : undefined,
+        : agnesPanelOn
+          ? {
+              brand,
+              busy: agnesBusy,
+              ask: (question, about) => {
+                writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
+                void agnesRef.current.send(question, about)
+              },
+              open: (about) => {
+                writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
+                agnesRef.current.open(about)
+              },
+            }
+          : undefined,
     }
   }, [
     editor,
@@ -1368,6 +1406,8 @@ export function LiveEditor({
     agnesPanelOn,
     agnesBusy,
     brand,
+    embedded,
+    hostAgnes,
   ])
 
   const commentPages = useMemo(
@@ -1405,7 +1445,8 @@ export function LiveEditor({
     },
     show: (id) => {
       comments.state.setActive(id)
-      setPanel(true, 'comments')
+      if (embedded) hostRef.current?.onComments?.()
+      else setPanel(true, 'comments')
     },
     resolve: (id) => {
       resolveOnPublish.current.add(id)
@@ -1568,8 +1609,10 @@ export function LiveEditor({
   ].filter((tab): tab is PanelTab => tab !== null)
   const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
   const threadData = comments.state.query.data
-  const commentsShown = panelOpen && shownTab === 'comments'
-  useFocusBackToAgnes(panelOpen && shownTab === ASSISTANT_TAB, !panelOpen)
+  const commentsShown = embedded
+    ? host?.commentsOpen === true
+    : panelOpen && shownTab === 'comments'
+  useFocusBackToAgnes(!embedded && panelOpen && shownTab === ASSISTANT_TAB, !embedded && !panelOpen)
   const activeThread = comments.state.active
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
@@ -1603,8 +1646,131 @@ export function LiveEditor({
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
   const linkEmbed = editor?.getAttributes('link').embed === true
 
+  const [renaming, setRenaming] = useState(false)
+  const commentsSlot = useMemo(() => slotStore(), [])
+  const classicSlot = useMemo(() => slotStore(), [])
+  const commentsNode = commentsTab?.body ?? null
+  const classicNode =
+    embedded && assistantSettings.enabled && slotContext ? (
+      <ClassicAssistant context={slotContext} />
+    ) : null
+  useEffect(() => {
+    if (!embedded) return
+    commentsSlot.set(commentsNode)
+    classicSlot.set(classicNode)
+  })
+  const canDiscard = (revision > 1 || status.state !== 'saved') && publishedRevision !== revision
+  const shownStatus: SaveStatus = held ? { state: 'unsaved', message: holdWords(brand) } : status
+  const otherMode: EditorMode = mode === 'slides' ? 'document' : 'slides'
+  const undoReason = lockedReason ?? (history.canUndo ? undefined : 'Nothing to undo.')
+  const redoReason = lockedReason ?? (history.canRedo ? undefined : 'Nothing to redo.')
+  const readOnly = frozen ? 'This page is read-only.' : undefined
+  const actions = useRef({
+    undo: () => undefined as unknown,
+    redo: () => undefined as unknown,
+    preview: () => undefined as unknown,
+    mode: (_next: EditorMode) => undefined as unknown,
+    publish: () => undefined as unknown,
+    discard: () => undefined as unknown,
+    rebase: () => undefined as unknown,
+  })
+  actions.current = {
+    undo: () => editor?.chain().focus().undo().run(),
+    redo: () => editor?.chain().focus().redo().run(),
+    preview: () => void withSettled('preview'),
+    mode: changeMode,
+    publish: () => void openDialogFresh('publish'),
+    discard: () => void openDialogFresh('discard'),
+    rebase: () => void openRebase('open'),
+  }
+  const menu: OverflowMenuItem[] = [
+    {
+      label: 'Undo',
+      onSelect: () => actions.current.undo(),
+      disabled: !!undoReason,
+      disabledReason: undoReason,
+    },
+    {
+      label: 'Redo',
+      onSelect: () => actions.current.redo(),
+      disabled: !!redoReason,
+      disabledReason: redoReason,
+    },
+    {
+      label: 'Rename',
+      onSelect: () => setRenaming(true),
+      disabled: frozen,
+      disabledReason: readOnly,
+      separator: true,
+    },
+    {
+      label: 'Preview',
+      onSelect: () => actions.current.preview(),
+      disabled: busy || !ready,
+      disabledReason: busy ? 'Wait until saving finishes.' : 'The page is still loading.',
+    },
+    {
+      label: otherMode === 'slides' ? 'Show as slides' : 'Show as a document',
+      onSelect: () => actions.current.mode(otherMode),
+      disabled: frozen,
+      disabledReason: readOnly,
+    },
+    ...(slotContext ? [{ label: 'Page style…', onSelect: () => setPageOpen(true) }] : []),
+    {
+      label: 'Download as Markdown',
+      onSelect: () => downloadMarkdown(titleRef.current, read().markdown),
+      separator: true,
+    },
+  ]
+  const handleRef = useRef<EditorHandle | null>(null)
+  handleRef.current = {
+    status: shownStatus,
+    title,
+    canDiscard,
+    history: { canUndo: history.canUndo, canRedo: history.canRedo, lockedReason },
+    revision: () => agnesLink.current.revision(),
+    flush: () => agnesLink.current.flush(),
+    reload: () => agnesLink.current.reload(),
+    publish: () => actions.current.publish(),
+    discard: () => actions.current.discard(),
+    rebase: () => actions.current.rebase(),
+    undo: () => void actions.current.undo(),
+    redo: () => void actions.current.redo(),
+    commentsBody: <SlotView store={commentsSlot} />,
+    classicBody: classicNode ? <SlotView store={classicSlot} /> : null,
+    menu,
+  }
+  const handleKey = JSON.stringify([
+    shownStatus,
+    title,
+    canDiscard,
+    history,
+    lockedReason ?? null,
+    classicNode !== null,
+    menu.map((item) => [item.label, item.disabled ?? false, item.disabledReason ?? null]),
+  ])
+  useEffect(() => {
+    if (!embedded || refusal) return
+    hostRef.current?.onHandle(handleRef.current)
+  }, [embedded, refusal, handleKey])
+  useEffect(() => {
+    if (!embedded) return
+    return () => hostRef.current?.onHandle(null)
+  }, [embedded])
+  useEffect(() => {
+    if (embedded && refusal) hostRef.current?.onLeave?.('fallback')
+  }, [embedded, refusal])
+  const caretPlaced = useRef(false)
+  useEffect(() => {
+    if (!caret || caretPlaced.current || !editor || !ready || frozen || conflict) return
+    caretPlaced.current = true
+    const found = locateQuote(editor.state.doc, caret)
+    if (found) editor.chain().focus().setTextSelection(found.from).scrollIntoView().run()
+    else editor.commands.focus('start')
+  }, [caret, editor, ready, frozen, conflict])
+
   if (refusal) {
-    return <RefusedView copy={copy} reason={refusal} />
+    return embedded ? null : <RefusedView copy={copy} reason={refusal} />
   }
 
   return (
@@ -1616,93 +1782,97 @@ export function LiveEditor({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
-        height: height ? `${height}px` : '100dvh',
+        height: embedded ? undefined : height ? `${height}px` : '100dvh',
       }}
     >
-      <TopBar
-        title={title}
-        onTitle={onTitle}
-        status={agnes.held ? { state: 'unsaved', message: holdWords(brand) } : status}
-        mode={mode}
-        onMode={changeMode}
-        busy={busy || switchBusy || !ready || frozen}
-        locked={frozen}
-        panels={panelToggles({
-          tabs,
-          open: panelOpen,
-          active: shownTab,
-          openCount: comments.state.counts?.open,
-          pageCount: rows.length,
-          onShow: (value) => {
-            if (narrow) setContentsChoice(false)
-            setPanel(true, value)
-          },
-          onClose: () => setPanel(false, shownTab),
-        })}
-        backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
-        leading={
-          contentsAvailable
-            ? {
-                open: contentsOpen,
-                label: 'Contents',
-                onToggle: () => setContentsOpen(!contentsOpen),
-              }
-            : undefined
-        }
-        crumbs={
-          artifactId && !place.trail.pending
-            ? [
-                ...place.trail.crumbs,
-                ...(pageId && place.artifact
-                  ? [
-                      {
-                        label: place.artifact.title || 'Untitled artifact',
-                        href: viewerHref(artifactId, spaceSearch),
-                      },
-                    ]
-                  : []),
-              ]
-            : undefined
-        }
-        editingVersion={publishedRevision === revision ? null : baseVersion}
-        publishedAs={
-          publishedRevision !== null && publishedRevision === revision ? baseVersion : null
-        }
-        onBack={leave}
-        onPreview={() => void withSettled('preview')}
-        onPublish={() => void openDialogFresh('publish')}
-        onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
-        onDiscard={() => void openDialogFresh('discard')}
-        canDiscard={(revision > 1 || status.state !== 'saved') && publishedRevision !== revision}
-        localBackup={localBackup}
-        history={
-          editor
-            ? {
-                ...history,
-                lockedReason,
-                onUndo: () => editor.chain().focus().undo().run(),
-                onRedo: () => editor.chain().focus().redo().run(),
-              }
-            : undefined
-        }
-        pageSettings={slotContext && !phoneBar ? <PageButton context={slotContext} /> : undefined}
-        onPageSettings={slotContext ? () => setPageOpen(true) : undefined}
-        share={
-          artifactView.data && canShare ? (
-            <ShareButton
-              artifact={artifactView.data}
-              publicLinks={bootstrap.artifacts?.public_links !== false}
-              instanceName={bootstrap.instance.name}
-              onClick={() => setArtifactPanel({ kind: 'share' })}
-            />
-          ) : undefined
-        }
-        renameSignal={renameSignal}
-        onShare={artifactId && canShare ? () => setArtifactPanel({ kind: 'share' }) : undefined}
-        onSettings={
-          artifactId ? () => setArtifactPanel({ kind: 'settings', target: 'pd-sheet' }) : undefined
-        }
-      />
+      {!embedded && (
+        <TopBar
+          title={title}
+          onTitle={onTitle}
+          status={agnes.held ? { state: 'unsaved', message: holdWords(brand) } : status}
+          mode={mode}
+          onMode={changeMode}
+          busy={busy || switchBusy || !ready || frozen}
+          locked={frozen}
+          panels={panelToggles({
+            tabs,
+            open: panelOpen,
+            active: shownTab,
+            openCount: comments.state.counts?.open,
+            pageCount: rows.length,
+            onShow: (value) => {
+              if (narrow) setContentsChoice(false)
+              setPanel(true, value)
+            },
+            onClose: () => setPanel(false, shownTab),
+          })}
+          backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
+          leading={
+            contentsAvailable
+              ? {
+                  open: contentsOpen,
+                  label: 'Contents',
+                  onToggle: () => setContentsOpen(!contentsOpen),
+                }
+              : undefined
+          }
+          crumbs={
+            artifactId && !place.trail.pending
+              ? [
+                  ...place.trail.crumbs,
+                  ...(pageId && place.artifact
+                    ? [
+                        {
+                          label: place.artifact.title || 'Untitled artifact',
+                          href: viewerHref(artifactId, spaceSearch),
+                        },
+                      ]
+                    : []),
+                ]
+              : undefined
+          }
+          editingVersion={publishedRevision === revision ? null : baseVersion}
+          publishedAs={
+            publishedRevision !== null && publishedRevision === revision ? baseVersion : null
+          }
+          onBack={leave}
+          onPreview={() => void withSettled('preview')}
+          onPublish={() => void openDialogFresh('publish')}
+          onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
+          onDiscard={() => void openDialogFresh('discard')}
+          canDiscard={(revision > 1 || status.state !== 'saved') && publishedRevision !== revision}
+          localBackup={localBackup}
+          history={
+            editor
+              ? {
+                  ...history,
+                  lockedReason,
+                  onUndo: () => editor.chain().focus().undo().run(),
+                  onRedo: () => editor.chain().focus().redo().run(),
+                }
+              : undefined
+          }
+          pageSettings={slotContext && !phoneBar ? <PageButton context={slotContext} /> : undefined}
+          onPageSettings={slotContext ? () => setPageOpen(true) : undefined}
+          share={
+            artifactView.data && canShare ? (
+              <ShareButton
+                artifact={artifactView.data}
+                publicLinks={bootstrap.artifacts?.public_links !== false}
+                instanceName={bootstrap.instance.name}
+                onClick={() => setArtifactPanel({ kind: 'share' })}
+              />
+            ) : undefined
+          }
+          renameSignal={renameSignal}
+          onShare={artifactId && canShare ? () => setArtifactPanel({ kind: 'share' }) : undefined}
+          onSettings={
+            artifactId
+              ? () => setArtifactPanel({ kind: 'settings', target: 'pd-sheet' })
+              : undefined
+          }
+        />
+      )}
       {artifactId && artifactPanel && (
         <Suspense fallback={null}>
           <ArtifactPanels
@@ -1720,7 +1890,7 @@ export function LiveEditor({
           />
         </Suspense>
       )}
-      {slotContext && phoneBar && (
+      {slotContext && (phoneBar || embedded) && (
         <PageButton context={slotContext} anchored open={pageOpen} onOpenChange={setPageOpen} />
       )}
       {newBuild && !handingOff && (
@@ -1910,8 +2080,35 @@ export function LiveEditor({
           />
         )}
         {
-          <div style={{ overflowY: 'auto', minHeight: 0, viewTransitionName: 'artifact-page' }}>
+          <div
+            style={{
+              overflowY: 'auto',
+              minHeight: 0,
+              viewTransitionName: embedded ? undefined : 'artifact-page',
+            }}
+          >
             <div style={surfaceStyle(frontMatter)}>
+              {embedded && renaming && (
+                <div style={{ marginBottom: 'var(--space-4)' }}>
+                  <TextInput
+                    aria-label="Title"
+                    value={title}
+                    placeholder="Untitled document"
+                    autoComplete="off"
+                    autoFocus
+                    onValueChange={onTitle}
+                    onBlur={() => {
+                      if (title.trim()) setRenaming(false)
+                    }}
+                    onKeyDown={(event) => {
+                      if ((event.key === 'Enter' || event.key === 'Escape') && title.trim()) {
+                        event.preventDefault()
+                        setRenaming(false)
+                      }
+                    }}
+                  />
+                </div>
+              )}
               {mode === 'slides' && (
                 <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
                   Slides: each page break starts a new slide.
@@ -1993,12 +2190,12 @@ export function LiveEditor({
                 }
           }
           extra={
-            slotContext
+            slotContext && (!embedded || hostAgnes)
               ? (open) => <AssistantBubbleAction context={slotContext} onOpen={open} />
               : undefined
           }
           agnesRow={
-            slotContext
+            slotContext && (!embedded || hostAgnes)
               ? (back) => <AssistantBubbleRow context={slotContext} onBack={back} />
               : undefined
           }
