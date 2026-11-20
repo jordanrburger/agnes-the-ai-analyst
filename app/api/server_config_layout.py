@@ -3958,16 +3958,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
     },
-    "features.maintainer_ops": {
-        "label": "Maintainer operating numbers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Gives the Maintainer group operating numbers (spend, errors, "
-        "sessions, activity, memory loop), with no account or message columns. On a one-person "
-        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
-    },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
         "area": "integrations",

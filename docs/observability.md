@@ -394,10 +394,6 @@ model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 restores the previous behaviour exactly, since the per-row filter was and
 remains what separates one user's rows from another's.
 
-### Operating numbers for maintainers — the `agnes-ops` package
-
-The instance-wide aggregates a Maintainer reads without Admin (LLM spend and errors, sessions, actions, extraction runs, issues, active users, people counts, analysed conversations, the memory loop, and lists of recent calls and failures) are the `agnes_ops_*` tables, read-only views over the ledgers above. See [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
-
 ## Chat cost — measured, not modelled
 
 ```bash
@@ -930,9 +926,9 @@ only to the person and to a holder of the transcript right for a conversation
 they may read (one no knowledge repository was opened in; while super-admin
 mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
 leave it out for anyone else, and for an admin viewing as the person. The
-`agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
+`ops_*` recent-call and recent-error views leave it out. Every aggregate
 that splits by purpose (`llm-cost by=purpose`, the LLM routes page, the route
-cost preview and `agnes_ops_llm_daily`) counts it under chat's ordinary
+cost preview and the `ops_llm_daily` view) counts it under chat's ordinary
 `completion` label, and the cost preview refuses to price it on its own, so a
 rolling window shows chat spend moving, not an instruction being captured; the
 totals are unchanged. The latest-chat-turn model on the server overview and a
@@ -2281,20 +2277,17 @@ covered by this sweep: that table has no single "last changed" timestamp
 column to sweep on, only separate `created_at`/`activated_at`/`archived_at`
 markers for each lifecycle step.
 
-## Maintainer ops tables — operating numbers, pulled by the operator
+## Operating numbers — the `ops_*` views
 
-An instance can expose a set of `agnes_ops_*` tables of operating numbers about
-how it runs, so whoever operates the host can see whether it is healthy without
-an admin account and without reading its conversations, files or documents.
-They are the tables of the seeded `agnes-ops` data package, granted to the
-seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
-(`features.maintainer_ops`, off by default, turning it on applies after a
-restart and turning it off applies at once, Postgres only;
-[`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing can query
-them, admins included. Column lists are in the table descriptions (`agnes
-catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
+An instance computes a set of `ops_*` views of operating numbers about how it
+runs, so whoever operates the host can see whether it is healthy without an
+admin account and without reading its conversations, files or documents. The
+only reader is the ops export below, which reads them server-side with the
+application's own database rights; they are not registered tables, so
+`/api/query`, `agnes query` and data packages do not reach them. Their column
+lists are in the Alembic revisions under `migrations/versions/`.
 
-| Family | Tables | What they hold |
+| Family | Views (each prefixed `ops_`) | What they hold |
 |---|---|---|
 | Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts; `turn_outcomes_daily` counts chat turns per day by how they ended, with the turns that had a failed call and their cost, so totals do not depend on the window of `turn_outcomes_recent` |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
@@ -2302,13 +2295,9 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
 | Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_checks_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only, with the sample size and cost of each proposal's latest check and, per day, how many check evaluations ended with both arms at 0 %; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
-Not available to a Maintainer: the memory embeddings status, the memory check
-budget and queue state, and per-topic impact attribution.
-
 Every table is an aggregate or a list with no account id, e-mail address, path
 or IP and no column holding a prompt, message, title, body or query text, and
-none is scoped to the caller, so the package grant decides who reads it. That
-is not the same as unlinkable. The opaque ids in the recent lists can be matched
+none is scoped to a person. That is not the same as unlinkable. The opaque ids in the recent lists can be matched
 against logs the operator holds, small cells are real (on an instance with one
 active person, a day's totals are that person's numbers), and every text column
 passes a label filter that accepts any short identifier-like text and turns
@@ -2316,10 +2305,7 @@ anything else into `other`, with some labels (tool, origin, model) reported by
 clients, so a label is not guaranteed free of names. Calls made for a person's
 own memory fold into one `personal_memory` purpose or are left out of the
 lists; "people" are accounts of kind human, so service accounts are not counted
-as people. The tables are server-side only (`agnes pull` never carries them),
-they are not members of `agnes-usage`, and a chat or agent session is refused
-them. A person an admin adds to `Maintainer` uses `agnes query` like for any
-other table.
+as people.
 
 How this differs from the other ways numbers leave the instance:
 
@@ -2328,22 +2314,12 @@ How this differs from the other ways numbers leave the instance:
 | Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
-| Maintainer ops tables (`maintainer_ops`) | read by a person in `Maintainer` over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
-| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
-
-`maintainer_ops` sends nothing and opens no connection of its
-own, so there is no endpoint to configure and no row in the instance's
-outbound allowlist. Each pull is recorded in the audit log as an internal query
-(`query.internal`) by the reader, naming the tables read. An admin enables
-access and chooses the people who receive it:
-[`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
-Who may reach the tables:
-[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
+| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
 ## Ops export
 
-The `ops_export` switch (off by default) makes the worker push the maintainer
-tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
+The `ops_export` switch (off by default) makes the worker push the operating
+numbers of the views above. Once a day (`ops_export.interval_hours`,
 checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
 application's own database rights, takes each destination table's columns and
 primary key from the Storage API, and for every table sends one gzipped CSV of
@@ -2398,10 +2374,9 @@ millisecond resolution.
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
-points it, with the operator's credential, and is off until they do. The
-maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
-person in Maintainer queries them, and only while it is on. The ops export
-above is the separate, opt-in push of the same numbers to a Storage bucket. An
+points it, with the operator's credential, and is off until they do. The ops
+export above is the separate, opt-in push of operating numbers to a Storage
+bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

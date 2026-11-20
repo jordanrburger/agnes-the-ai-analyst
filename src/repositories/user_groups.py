@@ -105,7 +105,7 @@ class UserGroupsRepository:
     ) -> str | None:
         from src.repositories import RequiresPostgresBackend
 
-        raise RequiresPostgresBackend("maintainer_ops")
+        raise RequiresPostgresBackend("create_if_absent")
 
     def ensure(
         self,

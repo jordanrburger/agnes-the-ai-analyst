@@ -7,8 +7,7 @@ requires: ops_export
 ---
 
 The ops export is turned on for this instance. Once a day {{ brand }} computes
-the same operating numbers the operator can read through maintainer access and
-writes them to one Keboola Storage bucket that the operator chose, so the people
+operating numbers about the instance and writes them to one Keboola Storage bucket that the operator chose, so the people
 who run the instance can see how it is doing: LLM spend and errors, sessions,
 tool and action counts, extraction runs, issue counts, counts of people, and the
 health of the company-memory loop. For everything else {{ brand }} keeps about

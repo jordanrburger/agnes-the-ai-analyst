@@ -110,9 +110,8 @@ a service account or an agent acting on its own never makes anyone active.
   administrators entered, over HTTPS, and nowhere else. When no address is
   entered and the ops export is on, they go to the table `agnes_event` in its
   Storage bucket instead, unless administrators turned that off (see
-  [Ops export](/documentation/ops-export)). Maintainer access is a separate,
-  optional feature that sends no events: the operator reads operating numbers
-  from the instance. See [Privacy and your data](/documentation/privacy-and-your-data).
+  [Ops export](/documentation/ops-export)). See
+  [Privacy and your data](/documentation/privacy-and-your-data).
 
 Your administrators can go further. With `include_person` switched off, no
 person id, no e-mail domain and no person named inside an account or tool event
