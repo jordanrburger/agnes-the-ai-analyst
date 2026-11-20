@@ -1,7 +1,3 @@
-"""Revision ID: 0614_agent_responsibilities
-Revises: 0613_correction_manager_confirm
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

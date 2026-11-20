@@ -1,13 +1,3 @@
-"""A manager confirms a correction report about someone on their team.
-
-The downgrade copies every manager confirmation (`confirmed_by`, `confirmed_at`, per correction id) into
-`directory_downgrade_stash` before it drops the two columns. The upgrade writes them back onto the same
-corrections and skips one that was deleted while the database was rolled back.
-
-Revision ID: 0613_correction_manager_confirm
-Revises: 0612_artifact_previews
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
