@@ -202,6 +202,14 @@ async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_
                 "message": "The service account this app runs as is deactivated or gone.",
             },
         ) from exc
+    except jobs_service.DraftOwnerIsServiceAccount as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "draft_owner_is_service_account",
+                "message": "A draft never runs with a service account's access; its owner must be a person.",
+            },
+        ) from exc
     except jobs_service.JobIdentityInactive as exc:
         raise HTTPException(
             status_code=409,

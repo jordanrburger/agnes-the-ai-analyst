@@ -924,3 +924,20 @@ def test_draft_jobs_are_never_scheduled(env):
 def _draft_file_error(env) -> dict:
     _commit(env, {"agnes-config/jobs.json": "[{"}, branch="feat")
     return env["client"].get("/api/data-apps/sync--feat/jobs", headers=env["owner"]).json()
+
+
+def test_a_draft_owned_by_a_service_account_refuses_to_run_and_mints_nothing(env):
+    from src.repositories import access_token_repo, data_app_jobs_repo
+
+    client, admin = env["client"], env["admin"]
+    draft = _draft(env, JOBS)
+    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    assert account.status_code == 201, account.text
+    account_id = account.json()["id"]
+    _sql("UPDATE data_apps SET owner_user_id = :owner WHERE slug = :slug", owner=account_id, slug=draft["slug"])
+
+    refused = client.post(f"/api/data-apps/{draft['slug']}/jobs/sync/runs", headers=admin)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "draft_owner_is_service_account")
+    assert env["runner"].jobs == {}
+    assert access_token_repo().list_for_user(account_id, include_revoked=False) == []
+    assert data_app_jobs_repo().running_runs() == []

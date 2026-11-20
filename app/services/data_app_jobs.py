@@ -45,6 +45,10 @@ class JobIdentityInactive(Exception):
     pass
 
 
+class DraftOwnerIsServiceAccount(Exception):
+    pass
+
+
 class JobIdentityChanged(Exception):
     pass
 
@@ -242,6 +246,10 @@ def _runtime_identity(row: dict) -> dict:
     owner = users_repo().get_by_id(row["owner_user_id"])
     if not owner:
         raise api.OwnerNotFoundError(row["owner_user_id"])
+    from src.service_accounts import is_service_account
+
+    if is_service_account(owner):
+        raise DraftOwnerIsServiceAccount(row["slug"])
     return owner
 
 
