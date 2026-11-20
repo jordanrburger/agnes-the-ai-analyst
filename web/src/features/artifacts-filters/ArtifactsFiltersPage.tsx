@@ -90,8 +90,8 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview, canPreview } from './ArtifactPreview'
-import { GRID_CARD_WIDTH, SMALL_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
+import { ArtifactPreview, canPreview, isScreenshot } from './ArtifactPreview'
+import { GRID_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -1365,21 +1365,10 @@ export function ArtifactsFiltersPage({
   const thumbFor = useThumbs(
     client,
     JSON.stringify(KEYS.list(query)),
-    list.data?.pages.map((page) => page.data) ?? [],
-    GRID_CARD_WIDTH,
-    thumbsOn,
-    refreshList,
-    seenCards,
-  )
-  const memberThumb = useThumbs(
-    client,
-    JSON.stringify([...KEYS.list(query), 'space-members']),
     list.data?.pages.map((page) =>
-      page.data.flatMap((row) =>
-        (row.space_preview_items ?? []).map((item) => ({ ...item, at: row.id })),
-      ),
+      page.data.filter((row) => !(row.is_space && isScreenshot(row))),
     ) ?? [],
-    SMALL_CARD_WIDTH,
+    GRID_CARD_WIDTH,
     thumbsOn,
     refreshList,
     seenCards,
@@ -1387,7 +1376,6 @@ export function ArtifactsFiltersPage({
   const ctx: RowContext = {
     me,
     thumbFor,
-    memberThumb,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
     onTopic:
@@ -1766,7 +1754,6 @@ export function ArtifactsFiltersPage({
                   api={api}
                   staticOnly={instanceSettings?.static_previews === true}
                   thumb={thumbFor(row.id)}
-                  memberThumb={memberThumb}
                 />
               )
             }

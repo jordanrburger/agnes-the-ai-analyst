@@ -5824,7 +5824,7 @@ whose owner was deactivated in the period. A workflow binding `{role: "<address>
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
 directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `agnes directory group GROUP [QUERY]`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID]... [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
 job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
 `highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
@@ -5832,9 +5832,9 @@ days and puts the count on the node (`operations_count`); `coverage` marks agent
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
 what the caller may see. `access_group` (with `access_group=<group id>`, found through `GET
-/api/directory/groups`) marks the people of one group; it answers `422 reporting_lines_access_group_required`
-without the id, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
-group page's `404 people_group_not_found` for a group the caller may not see.
+/api/directory/groups`; repeat the parameter for up to 8 groups, whose members are marked together and counted once) marks the people of the group or groups; it answers `422 reporting_lines_access_group_required`
+without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
+group page's `404 people_group_not_found` when any of the groups is one the caller may not see.
 
 - /api/directory/people
 - /api/directory/units
