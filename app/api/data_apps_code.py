@@ -478,10 +478,9 @@ async def _read_commit_form(
     async def capped_receive():
         nonlocal received
         message = await request._receive()
-        if message["type"] == "http.request":
-            received += len(message.get("body", b""))
-            if received > budget:
-                raise _BodyTooLarge
+        received += len(message.get("body", b""))
+        if received > budget:
+            raise _BodyTooLarge
         return message
 
     limited = Request(request.scope, capped_receive)
