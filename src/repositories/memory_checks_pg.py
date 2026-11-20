@@ -842,6 +842,7 @@ class MemoryChecksPgRepository:
             evaluations.c.status != EVALUATION_RUNNING,
             evaluations.c.finished_at >= since,
             evaluations.c.reason.is_distinct_from(exclude_reason),
+            evaluations.c.cost_usd > 0,
             sa.exists().where(attempts.c.evaluation_id == evaluations.c.id),
         )
         with self._engine.connect() as conn:

@@ -256,6 +256,7 @@ def test_recovery_counts_an_evaluation_at_the_mean_cost_of_recent_ones_when_meas
     _finished_evaluation(stores, name="alpha", cost=1.0, reason="lift")
     _finished_evaluation(stores, name="beta", cost=2.0, reason="no_lift")
     _finished_evaluation(stores, name="gamma", cost=0.3, reason=BUDGET_REASON)
+    _finished_evaluation(stores, name="delta", cost=0.0, reason="lift")
     assert check_recovery.evaluation_estimate(config, now) == pytest.approx(1.5)
     measured["on"] = False
     assert check_recovery.evaluation_estimate(config, now) == pytest.approx(4.8)
