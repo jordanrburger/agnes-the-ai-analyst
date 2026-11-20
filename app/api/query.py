@@ -2525,22 +2525,29 @@ def _within_request_read_scopes(fn):
     return scoped
 
 
+def _schema_is_read_locally(row: dict) -> bool:
+    query_mode = row.get("query_mode") or ""
+    if query_mode == "remote":
+        return False
+    return row.get("source_type") != "bigquery" or query_mode == "materialized"
+
+
 def _visible_columns_for(user: dict, conn: duckdb.DuckDBPyConnection | None) -> Callable[[str], list[str] | None]:
     def columns_of(name: str) -> list[str] | None:
         from app.api.v2_schema import build_schema
 
         wanted = name.lower()
-        table_id = next(
+        row = next(
             (
-                row["id"]
+                row
                 for row in table_registry_repo().list_all()
                 if view_name_for_registry_row(row).lower() == wanted or str(row.get("id", "")).lower() == wanted
             ),
             None,
         )
-        if table_id is None:
+        if row is None or not _schema_is_read_locally(row):
             return None
-        payload = build_schema(cast(duckdb.DuckDBPyConnection, conn), user, table_id, bq=get_bq_access())
+        payload = build_schema(cast(duckdb.DuckDBPyConnection, conn), user, row["id"], bq=get_bq_access())
         return [str(column["name"]) for column in payload.get("columns") or [] if column.get("name")]
 
     return columns_of
