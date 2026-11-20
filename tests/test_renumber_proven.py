@@ -41,7 +41,7 @@ def fake_api(files: dict[str, list[str]], *, main_parent_status: str = "ahead", 
 
 
 def test_a_chain_of_bot_merges_proves_every_head_back_to_the_approved_one(capsys: Any) -> None:
-    files = {"b..c": ["migrations/HEAD", "src/a.py"], "b..e": ["src/a.py"], "a..b": ["migrations/HEAD"]}
+    files = {"e..c": ["migrations/HEAD", "src/a.py"], "e..b": ["src/a.py"], "d..b": ["migrations/HEAD"]}
     args = ["--repo", REPO, "--branch", "feature", "--head", R2, "--bot-id", str(BOT)]
 
     assert renumber_proven.main([*args, "--approved", H0, "--passed-check", "test"], api=fake_api(files)) == 0
@@ -51,7 +51,7 @@ def test_a_chain_of_bot_merges_proves_every_head_back_to_the_approved_one(capsys
 
 def test_anything_beyond_a_bot_merge_of_main_is_not_proven(capsys: Any) -> None:
     args = ["--repo", REPO, "--branch", "feature", "--head", R2, "--bot-id", str(BOT), "--approved", H0]
-    stray = {"b..c": ["migrations/HEAD", ".github/workflows/ci.yml"], "b..e": [], "c..b": []}
+    stray = {"e..c": ["migrations/HEAD", ".github/workflows/ci.yml"], "e..b": [".github/workflows/x.yml"]}
 
     assert renumber_proven.main(args, api=fake_api(stray)) == 1
     assert renumber_proven.main(args, api=fake_api({}, main_parent_status="diverged")) == 1

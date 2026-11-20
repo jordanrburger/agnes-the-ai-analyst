@@ -41,9 +41,9 @@ def bot_push_chain(pushes: Iterable[dict[str, Any]], head: str, bot_id: int) -> 
     return chain if len(chain) > 1 else []
 
 
-def outside_both_sides(renumber: Iterable[str], main_side: Iterable[str], branch_side: Iterable[str]) -> list[str]:
-    allowed = set(main_side) | set(branch_side)
-    return sorted(path for path in renumber if not path.startswith(MIGRATIONS_TREE) and path not in allowed)
+def outside_branch(differs_from_main: Iterable[str], branch_side: Iterable[str]) -> list[str]:
+    allowed = set(branch_side)
+    return sorted(path for path in differs_from_main if not path.startswith(MIGRATIONS_TREE) and path not in allowed)
 
 
 def _compare_files(api: Api, repo: str, base: str, head: str) -> list[str]:
@@ -61,13 +61,12 @@ def check_step(api: Api, repo: str, main_branch: str, before: str, after: str) -
     status = api(f"repos/{repo}/compare/{main_parent}...{quote(main_branch, safe='')}").get("status")
     if status not in ANCESTOR_STATES:
         raise NotProven(f"{main_parent[:9]} is not on {main_branch} ({status})")
-    stray = outside_both_sides(
-        _compare_files(api, repo, before, after),
-        _compare_files(api, repo, before, main_parent),
+    stray = outside_branch(
+        _compare_files(api, repo, main_parent, after),
         _compare_files(api, repo, main_parent, before),
     )
     if stray:
-        raise NotProven(f"{after[:9]} changes {', '.join(stray[:5])}, which neither main nor the branch changed")
+        raise NotProven(f"{after[:9]} differs from main in {', '.join(stray[:5])}, which the branch did not change")
 
 
 def proven_chain(api: Api, repo: str, branch: str, head: str, bot_id: int, main_branch: str) -> list[str]:

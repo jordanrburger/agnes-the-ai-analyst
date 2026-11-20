@@ -388,8 +388,10 @@ head of a branch and cannot be written from a pull request.
 `scripts/ci/renumber_proven.py` follows it back from the head through every
 push by the `migration-renumber` bot to the last head someone else pushed, and
 checks each bot push: it is a merge whose first parent is the previous head
-and whose second parent is on `main`, and it changes no file outside
-`migrations/` that neither `main` nor the branch changed. Two places use it:
+and whose second parent is on `main`, and outside `migrations/` it differs
+from that `main` commit only in files the branch itself changed. Both file
+lists are as small as the pull request, so a branch far behind `main` stays
+under the compare API's 300-file cap. Two places use it:
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
