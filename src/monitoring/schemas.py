@@ -74,6 +74,6 @@ def validated_assessment(answer: str, observations: list[dict[str, Any]], eviden
             raise MonitoringRefused("assessment_unavailable_source", status=422)
         if row.status != "unknown" and not row.evidence:
             raise MonitoringRefused("assessment_evidence_missing", status=422)
-        if row.status == "unknown":
+        if row.status != "attention":
             row.next_step = ""
     return parsed.model_dump()

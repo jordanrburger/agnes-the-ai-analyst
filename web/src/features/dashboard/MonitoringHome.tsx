@@ -562,7 +562,8 @@ export function MonitoringHome({
         <ButtonInline
           variant="link-reverse"
           color="muted"
-          className="tw:relative tw:z-10 tw:inline tw:text-left tw:focus-visible:ring-inset"
+          className="tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
+          style={{ display: 'inline' }}
           title={text}
           onClick={() => openEntry(entry, alias ? entry.indicator.name : displayName)}
         >
@@ -741,6 +742,7 @@ export function MonitoringHome({
               <MetricTile
                 label={entry.indicator.name}
                 href={sourceHref(entry.indicator.source)}
+                onOpen={() => openEntry(entry)}
                 source={`Monitoring snapshot · ${verification(observation)}`}
                 updated={observation?.refreshed_at}
                 stale={observation?.status === 'stale' || entry.set.evaluation?.outdated}
@@ -935,6 +937,12 @@ export function MonitoringHome({
                 : undefined,
             onSelect: () => mutation.mutate({ kind: 'evaluate', id: opened.set.id }),
           },
+          opened.indicator && sourceHref(opened.indicator.source)
+            ? {
+                label: opened.indicator.source.kind === 'metric' ? 'Open metric' : 'Open artifact',
+                href: sourceHref(opened.indicator.source)!,
+              }
+            : null,
           opened.indicator?.source.home_pin_id
             ? {
                 label: 'Unpin and stop checking',
@@ -1105,7 +1113,7 @@ export function MonitoringHome({
               >
                 {panelHeadline && <p className="tw:m-0 tw:font-semibold">{panelHeadline}</p>}
                 {panelExplanation && <ProseBlock source={panelExplanation} />}
-                {assessment?.next_step?.trim() && (
+                {assessment?.status === 'attention' && assessment.next_step?.trim() && (
                   <p className="tw:m-0">
                     <span className="tw:font-semibold">Suggested next step: </span>
                     {assessment.next_step}
