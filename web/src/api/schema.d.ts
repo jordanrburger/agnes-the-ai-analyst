@@ -52301,6 +52301,7 @@ export interface components {
             kinds: {
                 [key: string]: components["schemas"]["WorkflowEditorKind"];
             };
+            unavailable_actions?: components["schemas"]["WorkflowEditorUnavailableAction"][];
             workflow: components["schemas"]["WorkflowEditorPart"];
         };
         WorkflowEditorField: {
@@ -52314,6 +52315,9 @@ export interface components {
             required: boolean;
         };
         WorkflowEditorInsertable: {
+            category: string;
+            description: string;
+            icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
             kind: string;
             label: string;
         };
@@ -52352,6 +52356,14 @@ export interface components {
             label: string;
             limits?: components["schemas"]["WorkflowEditorLimits"] | null;
             operations: string[];
+        };
+        WorkflowEditorUnavailableAction: {
+            description: string;
+            label: string;
+            name: string;
+            reason: string;
+            service: string;
+            service_icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
         };
         WorkflowHandoverBody: {
             new_owner_user_id: string;

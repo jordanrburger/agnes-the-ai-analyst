@@ -241,15 +241,49 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     )
 
 
-def dsl_description() -> dict[str, Any]:
+def dsl_description(*, instance: bool = False) -> dict[str, Any]:
     schema = workflow_json_schema()
     contracts = contract_registry.list_contracts()
     return {
         "dsl_version": DSL_VERSION,
         "json_schema": schema,
         "contracts": [c.public() for c in contracts],
-        "editor": editor_catalogue(contracts),
+        "editor": editor_catalogue(contracts, _unavailable_actions(instance=instance)),
     }
+
+
+def _unavailable_actions(*, instance: bool) -> list[tuple[contract_registry.ActionContract, str]]:
+    job = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
+    reason = _app_job_unavailable(job, instance=instance)
+    return [] if reason is None else [(job, reason)]
+
+
+def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: bool) -> str | None:
+    if not contract_registry.switch_on(job):
+        return "App jobs are turned off on this Agnes. An admin turns them on in the server settings first."
+    if not instance:
+        return (
+            "Only an instance workflow runs a job of an app. An admin creates one with New workflow, "
+            "Run a service app job."
+        )
+    if not _service_app_ready():
+        return (
+            "No app here runs as a service account yet, so there is no job to run. Bind an app to a service "
+            "account in the app's settings first."
+        )
+    return None
+
+
+def _service_app_ready() -> bool:
+    from src.data_apps.identity import service_account_of
+    from src.repositories import data_apps_repo
+    from src.service_accounts import active_service_account
+
+    for app in data_apps_repo().list(include_drafts=False):
+        ref = service_account_of(app)
+        if ref and active_service_account(ref) is not None:
+            return True
+    return False
 
 
 def _in_txn_creating(owner_user_id: str, result: ValidationResult, created_by: str | None):

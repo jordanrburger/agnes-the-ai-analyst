@@ -169192,6 +169192,14 @@
             "title": "Kinds",
             "type": "object"
           },
+          "unavailable_actions": {
+            "description": "Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorUnavailableAction"
+            },
+            "title": "Unavailable Actions",
+            "type": "array"
+          },
           "workflow": {
             "$ref": "#/components/schemas/WorkflowEditorPart"
           }
@@ -169293,6 +169301,39 @@
       },
       "WorkflowEditorInsertable": {
         "properties": {
+          "category": {
+            "description": "The heading the kind is listed under in the add-a-step menu.",
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "description": "One line on what a step of this kind does.",
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -169304,7 +169345,10 @@
         },
         "required": [
           "kind",
-          "label"
+          "label",
+          "category",
+          "icon",
+          "description"
         ],
         "title": "WorkflowEditorInsertable",
         "type": "object"
@@ -169558,6 +169602,65 @@
           "operations"
         ],
         "title": "WorkflowEditorStructure",
+        "type": "object"
+      },
+      "WorkflowEditorUnavailableAction": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "The action contract's name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the action cannot be added here, and what makes it available.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "service_icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Service Icon",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "service",
+          "service_icon",
+          "description",
+          "reason"
+        ],
+        "title": "WorkflowEditorUnavailableAction",
         "type": "object"
       },
       "WorkflowHandoverBody": {
