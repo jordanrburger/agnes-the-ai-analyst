@@ -738,6 +738,14 @@ _Avoid_: Beta, experiment, feature switch (a UI preview is one page, and the rat
 The page in Agnes where an Artifact is read and managed: the document on the whole screen with a slim bar of actions, one notice area and a side panel of Comments, Versions, Decisions and Details. It frames the Artifact's own reading session, so live data works and the open counts as a read. Not the reader host, which serves the document at its own link.
 _Avoid_: Details page (the classic page it replaces), reading page, preview
 
+**Artifact cover**:
+The picture of an Artifact on its card in the list and in a Space and in a public link's preview. It comes, in order, from the image the author uploaded, the image taken from the version (its own preview image or the web editor's snapshot), the picture Agnes photographed with the Preview service, or the generated card with the title and summary.
+_Avoid_: Thumbnail (a smaller size of the cover), og image
+
+**Preview service**:
+The system service that photographs an Artifact version without a cover of its own and stores the screenshot with the version as its `rendered` cover. Nobody can call it, and it never photographs reader-identity data, live tool data or a password-protected Artifact.
+_Avoid_: Render service (the one people and agents call for screenshots), screenshot job
+
 **Quick look**:
 A look at an Artifact from the Artifacts list without leaving it, opened with Space or a row's expand button, stepping through the list with the arrow keys. It shows the current version as a preview, without live data, and does not count as a read.
 _Avoid_: Peek, preview pane, popup

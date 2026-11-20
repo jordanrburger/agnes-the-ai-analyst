@@ -137,3 +137,133 @@ def binding_holds(job_id: str, subject: str) -> bool:
         return artifact is not None and job_level(job, artifact) is not None
     except Exception:  # noqa: BLE001
         return False
+
+
+PREVIEW_TOKEN_PREFIX = "pv."
+
+
+@dataclass(frozen=True)
+class RedeemedPreview:
+    artifact: dict
+    number: int
+    lease_token: str
+    authority: dict
+
+
+def preview_grant_key(token: str) -> str:
+    return "preview-grant:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def is_preview_token(token: str) -> bool:
+    return bool(token) and token.startswith(PREVIEW_TOKEN_PREFIX)
+
+
+def mint_preview(
+    *,
+    artifact_id: str,
+    share_id: str,
+    number: int,
+    html_sha256: str,
+    lease_token: str,
+    authority: dict[str, Any],
+    host: str,
+    ttl_s: int,
+) -> str:
+    from app.coordination.factory import coordination
+
+    token = PREVIEW_TOKEN_PREFIX + secrets.token_urlsafe(32)
+    payload = {
+        "artifact_id": str(artifact_id),
+        "share_id": share_id,
+        "number": int(number),
+        "html_sha256": str(html_sha256),
+        "lease": str(lease_token),
+        "authority": dict(authority),
+        "host": host,
+    }
+    coordination().kv_set(preview_grant_key(token), json.dumps(payload), ttl_s=int(ttl_s))
+    return token
+
+
+def preview_artifact_allowed(artifact: dict) -> bool:
+    from src.artifacts.secrets import password_active
+
+    return (
+        artifact.get("status") != "trashed"
+        and (artifact.get("data_mode") or "none") in ("none", "shared")
+        and not password_active(artifact)
+    )
+
+
+def redeem_preview(token: str, *, share_id: str, number: int, host: str) -> RedeemedPreview | str:
+    from app.coordination.factory import coordination
+    from src.artifacts.previews import authority_matches
+    from src.repositories import artifact_previews_repo, artifacts_repo
+
+    refused = "sign_in"
+    if not is_preview_token(token):
+        return refused
+    raw = coordination().kv_delete(preview_grant_key(token))
+    if not raw:
+        return refused
+    try:
+        ticket = json.loads(raw)
+        bound_number = int(ticket.get("number"))
+    except (AttributeError, TypeError, ValueError):
+        return refused
+    if (
+        str(ticket.get("host") or "") != host
+        or str(ticket.get("share_id") or "") != share_id
+        or bound_number != int(number)
+        or not ticket.get("lease")
+        or not ticket.get("html_sha256")
+    ):
+        return refused
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or str(artifact.get("id")) != str(ticket.get("artifact_id") or ""):
+        return refused
+    if not preview_artifact_allowed(artifact) or artifact.get("head_version") != bound_number:
+        return refused
+    bound_authority = ticket.get("authority")
+    if not isinstance(bound_authority, dict) or not authority_matches(bound_authority, artifact):
+        return refused
+    version = artifacts_repo().get_version(str(artifact["id"]), bound_number)
+    if version is None or version.get("state") != "live":
+        return refused
+    if str(version.get("html_sha256") or "") != str(ticket["html_sha256"]):
+        return refused
+    if not artifact_previews_repo().lease_holds(str(artifact["id"]), bound_number, str(ticket["lease"])):
+        return refused
+    return RedeemedPreview(
+        artifact=artifact, number=bound_number, lease_token=str(ticket["lease"]), authority=bound_authority
+    )
+
+
+def preview_binding(redeemed: RedeemedPreview) -> dict[str, Any]:
+    return {
+        "sb": "preview",
+        "art": str(redeemed.artifact["id"]),
+        "ver": int(redeemed.number),
+        "lease": redeemed.lease_token,
+        "auth": dict(redeemed.authority),
+    }
+
+
+def preview_binding_holds(binding: Any, artifact: dict) -> bool:
+    from src.artifacts.previews import authority_matches
+    from src.repositories import artifact_previews_repo
+
+    if not isinstance(binding, dict) or binding.get("sb") != "preview":
+        return False
+    try:
+        number = int(binding.get("ver") or 0)
+    except (TypeError, ValueError):
+        return False
+    if str(binding.get("art") or "") != str(artifact.get("id")) or not preview_artifact_allowed(artifact):
+        return False
+    if not isinstance(binding.get("auth"), dict) or not authority_matches(binding["auth"], artifact):
+        return False
+    try:
+        return bool(artifact_previews_repo().lease_holds(str(artifact["id"]), number, str(binding.get("lease") or "")))
+    except Exception:  # noqa: BLE001
+        return False
