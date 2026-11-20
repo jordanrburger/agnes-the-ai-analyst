@@ -1126,7 +1126,7 @@ proxy_up_and_serving() {
 
 PROXY_READY_TIMEOUT="${AGNES_AUTO_UPGRADE_PROXY_TIMEOUT:-20}"
 case "$PROXY_READY_TIMEOUT" in
-    ''|*[!0-9]*) PROXY_READY_TIMEOUT=20 ;;
+    ''|*[!0-9]*|?????*) PROXY_READY_TIMEOUT=20 ;;
 esac
 converge_proxy_alone() {
     local proxy
