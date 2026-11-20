@@ -6068,7 +6068,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="graph_word_order_key",
         purpose="rollout",
-        issue=999999,
+        issue=7949,
         introduced="2026-11-20",
         config_keys=("features", "graph_word_order_key"),
         env_var="",
