@@ -66447,6 +66447,14 @@
             "title": "Outside",
             "type": "array"
           },
+          "outside_page": {
+            "title": "Outside Page",
+            "type": "integer"
+          },
+          "outside_page_size": {
+            "title": "Outside Page Size",
+            "type": "integer"
+          },
           "outside_total": {
             "title": "Outside Total",
             "type": "integer"
@@ -66470,7 +66478,9 @@
           "section",
           "tiles",
           "outside",
-          "outside_total"
+          "outside_total",
+          "outside_page",
+          "outside_page_size"
         ],
         "title": "ExposureSection",
         "type": "object"
@@ -137785,6 +137795,10 @@
             "title": "Render Times",
             "type": "string"
           },
+          "retry_cap": {
+            "title": "Retry Cap",
+            "type": "integer"
+          },
           "section": {
             "const": "services",
             "title": "Section",
@@ -137814,7 +137828,8 @@
           "heads_without_preview",
           "render_times",
           "render_jobs",
-          "blobs_pending_delete"
+          "blobs_pending_delete",
+          "retry_cap"
         ],
         "title": "ServicesSection",
         "type": "object"
@@ -178334,7 +178349,7 @@
     },
     "/api/admin/artifacts/overview": {
       "get": {
-        "description": "One section of the instance-wide artifacts overview (Admin > Activity >\nArtifacts): counts, sizes, owners and states, never content. Titles follow\nthe Artifact handover rule; anything else is \"Hidden artifact\". Each\nsection and window is computed at most once a minute. A condition that\ncould not be checked has ``count: null`` and ``status: could_not_check``.",
+        "description": "One section of the instance-wide artifacts overview (Admin > Activity >\nArtifacts): counts, sizes, owners and states, never content. Titles follow\nthe Artifact handover rule; anything else is \"Hidden artifact\". Each\nsection and window is reused for ``artifacts.admin_overview.cache_seconds``\n(default 60). The exposure list is paged with ``page``, 20 a page. A condition that\ncould not be checked has ``count: null`` and ``status: could_not_check``.",
         "operationId": "artifacts_overview_api_admin_artifacts_overview_get",
         "parameters": [
           {
@@ -178364,6 +178379,20 @@
               "default": 30,
               "description": "Days counted as in window: 7, 30 or 90.",
               "title": "Window",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page of the exposure list, 20 artifacts a page.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Page of the exposure list, 20 artifacts a page.",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
               "type": "integer"
             }
           },
@@ -178544,7 +178573,7 @@
     },
     "/api/admin/artifacts/previews/retry-failed": {
       "post": {
-        "description": "Queue failed previews of current versions again (admin), at most 500 per\ncall; repeating is safe and deletes nothing. Every preview security check\nstill runs when the preview renders. Returns how many were queued and how\nmany failed ones remain. The audit row ``artifact.preview.admin_retry``\nstores the reason's length and a reference, never its text.",
+        "description": "Queue failed previews of current versions again (admin), at most\n``artifacts.admin_overview.retry_cap`` (default 500) per call; repeating is\nsafe and deletes nothing. Every preview security check still runs when the\npreview renders. Returns how many were queued and how many failed ones\nremain. The audit row ``artifact.preview.admin_retry`` stores the reason's\nlength and a reference, never its text.",
         "operationId": "retry_failed_previews_api_admin_artifacts_previews_retry_failed_post",
         "parameters": [
           {

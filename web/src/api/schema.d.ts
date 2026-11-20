@@ -37015,6 +37015,8 @@ export interface components {
                 [key: string]: string;
             };
             outside: components["schemas"]["OutsideArtifact"][];
+            outside_page: number;
+            outside_page_size: number;
             outside_total: number;
             section: "exposure";
             tiles: components["schemas"]["ExposureTiles"];
@@ -47827,6 +47829,7 @@ export interface components {
             queue: components["schemas"]["PreviewQueue"];
             render_jobs: components["schemas"]["RenderJobs"];
             render_times: "not_measured";
+            retry_cap: number;
             section: "services";
             store_probe?: components["schemas"]["StoreProbe"] | null;
             window_days: number;
@@ -55682,6 +55685,7 @@ export interface operations {
             query?: {
                 section?: "attention" | "usage" | "exposure" | "live_data" | "reading" | "services";
                 window?: number;
+                page?: number;
             };
             header?: {
                 authorization?: string | null;

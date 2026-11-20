@@ -57,8 +57,8 @@ class ArtifactsOverviewPgRepository:
     def usage(self, since: datetime, weeks_since: datetime) -> dict[str, Any]:
         return self._run(self._usage, since, weeks_since)
 
-    def exposure(self, since: datetime) -> dict[str, Any]:
-        return self._run(self._exposure, since)
+    def exposure(self, since: datetime, offset: int = 0, limit: int = LIST_LIMIT) -> dict[str, Any]:
+        return self._run(self._exposure, since, offset, limit)
 
     def live_data(self) -> dict[str, Any]:
         return self._run(self._live_data)
@@ -242,7 +242,7 @@ class ArtifactsOverviewPgRepository:
         }
 
     @staticmethod
-    def _exposure(conn: Connection, since: datetime) -> dict[str, Any]:
+    def _exposure(conn: Connection, since: datetime, offset: int, limit: int) -> dict[str, Any]:
         tiles = (
             conn.execute(
                 sa.text(
@@ -289,7 +289,7 @@ class ArtifactsOverviewPgRepository:
                     " top AS (SELECT p.*, COALESCE(rd.read_events, 0) AS read_events,"
                     " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events, count(*) OVER () AS total"
                     " FROM picked p LEFT JOIN reads rd ON rd.artifact_id = p.id"
-                    " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit)"
+                    " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit OFFSET :offset)"
                     " SELECT top.*, u.name AS owner_name, u.email AS owner_email,"
                     " ch.user_id AS changed_by, ch.timestamp AS changed_at, cu.name AS changed_by_name"
                     " FROM top LEFT JOIN users u ON u.id = top.owner_user_id"
@@ -299,7 +299,7 @@ class ArtifactsOverviewPgRepository:
                     " LEFT JOIN users cu ON cu.id = ch.user_id"
                     " ORDER BY top.read_events DESC, top.id"
                 ),
-                {"since": since, "limit": LIST_LIMIT},
+                {"since": since, "limit": int(limit), "offset": max(0, int(offset))},
             )
             .mappings()
             .all()

@@ -3213,10 +3213,14 @@ class ArtifactsService:
         self.repo.rotate_share_id(artifact_id)
         return self._decorated(self._require(artifact_id))
 
-    def admin_end_public_link(self, *, actor: Any, artifact_id: str) -> dict:
+    def admin_end_public_link(
+        self, *, actor: Any, artifact_id: str, notice: dict[str, Any] | None = None
+    ) -> tuple[dict, bool]:
         from app.auth.access import is_user_admin
+        from src.repositories import notifications_inbox_repo
 
         self._require(artifact_id)
+        notified: list[bool] = []
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
             self._refuse_if_trashed(artifact)
@@ -3225,10 +3229,13 @@ class ArtifactsService:
                 raise InsufficientLevel("this change needs an admin")
             if artifact.get("visibility") != "public":
                 raise InvalidState("this artifact has no public link")
+            owner_id = str(artifact.get("owner_user_id") or "")
 
             def end_link(conn: Connection) -> None:
                 access_ends.apply_ends(conn, artifact_id, {}, access_ends.Presence(public=False), actor_id=user_id)
                 self.repo.rotate_share_id_in(conn, artifact_id)
+                if notice is not None and owner_id:
+                    notified.append(notifications_inbox_repo().add_on(conn, user_id=owner_id, **notice))
 
             written = self._write_settings(
                 artifact_id,
@@ -3237,7 +3244,7 @@ class ArtifactsService:
                 actor=actor,
                 in_txn=end_link,
             )
-        return self._decorated(written)
+        return self._decorated(written), bool(notified and notified[0])
 
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""

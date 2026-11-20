@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
 
-RETRY_CAP = 500
 NOTIFY_KIND = "artifact_public_link_admin_off"
 
 Section = Literal["attention", "usage", "exposure", "live_data", "reading", "services"]
@@ -150,6 +149,8 @@ class ExposureSection(_SectionBase):
     tiles: ExposureTiles
     outside: list[OutsideArtifact]
     outside_total: int
+    outside_page: int
+    outside_page_size: int
 
 
 class LiveDataTiles(_Out):
@@ -255,6 +256,7 @@ class ServicesSection(_SectionBase):
     render_jobs: RenderJobs
     store_probe: StoreProbe | None = None
     blobs_pending_delete: int
+    retry_cap: int
 
 
 OverviewResponse = Annotated[
@@ -297,53 +299,65 @@ def _reason(text: str) -> str:
 def artifacts_overview(
     section: Section = Query("attention"),
     window: int = Query(30, description="Days counted as in window: 7, 30 or 90."),
+    page: int = Query(1, ge=1, le=10000, description="Page of the exposure list, 20 artifacts a page."),
     user: Any = Depends(require_admin),
     _pg: None = Depends(_require_pg),
 ) -> dict:
     """One section of the instance-wide artifacts overview (Admin > Activity >
     Artifacts): counts, sizes, owners and states, never content. Titles follow
     the Artifact handover rule; anything else is "Hidden artifact". Each
-    section and window is computed at most once a minute. A condition that
+    section and window is reused for ``artifacts.admin_overview.cache_seconds``
+    (default 60). The exposure list is paged with ``page``, 20 a page. A condition that
     could not be checked has ``count: null`` and ``status: could_not_check``."""
+    from app.artifacts.access import ensure_artifacts_enabled
     from app.services.artifacts_overview import WINDOWS, overview
 
+    ensure_artifacts_enabled()
     if window not in WINDOWS:
         raise HTTPException(
             status_code=422, detail={"error": "invalid_window", "message": "window must be 7, 30 or 90 days"}
         )
-    return overview(section, window, user)
+    return overview(section, window, user, page)
 
 
-def _notify_owner(artifact_id: str, owner_id: str, reason: str, ref: str) -> bool:
-    from app.notifications import INBOX_BODY_MAX, publish_notification
+def _owner_notice(artifact_id: str, reason: str, ref: str) -> dict[str, Any]:
+    from app.notifications import INBOX_BODY_MAX, inbox_envelope
     from src.notification_wording import row_body
 
+    envelope = inbox_envelope(
+        {
+            "kind": NOTIFY_KIND,
+            "url": f"/artifacts/{artifact_id}",
+            "title": "An admin turned off your artifact's public link",
+            "body": row_body(
+                "The old link and its link words stop working; you can turn a new public link on",
+                f"Reason: {reason}",
+            )[:INBOX_BODY_MAX],
+            "event_key": f"{NOTIFY_KIND}:{ref}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        }
+    )
+    if envelope is None:
+        raise HTTPException(status_code=500, detail={"error": "notice_invalid", "message": "owner notice is invalid"})
+    return envelope
+
+
+def _toast_owner(owner_id: str, artifact_id: str, notice: dict[str, Any]) -> None:
+    from app.notifications import publish_notification
+
     try:
-        publish_notification(
-            owner_id,
-            {
-                "kind": NOTIFY_KIND,
-                "artifact_id": artifact_id,
-                "url": f"/artifacts/{artifact_id}",
-                "title": "An admin turned off your artifact's public link",
-                "body": row_body(
-                    "The old link and its link words stop working; you can turn a new public link on",
-                    f"Reason: {reason}",
-                )[:INBOX_BODY_MAX],
-                "event_key": f"{NOTIFY_KIND}:{ref}",
-                "target_type": "artifact",
-                "target_id": artifact_id,
-            },
-        )
-        return True
+        publish_notification(owner_id, {**notice, "artifact_id": artifact_id}, inbox=False)
     except Exception:
-        logger.warning("artifacts: public link off notification failed for %s", artifact_id, exc_info=True)
-        return False
+        logger.warning("artifacts: live public link off notice failed for %s", artifact_id, exc_info=True)
 
 
 @router.post("/{artifact_id}/public-link/off", response_model=PublicLinkOffResponse)
 def turn_off_public_link(
-    artifact_id: str, body: AdminArtifactReasonBody, user: Any = Depends(require_admin_not_agent_token)
+    artifact_id: str,
+    body: AdminArtifactReasonBody,
+    user: Any = Depends(require_admin_not_agent_token),
+    _pg: None = Depends(_require_pg),
 ) -> dict:
     """Turn off one artifact's public link (admin). The link token is replaced,
     so the old link stops working; group, people and guest sharing stays as it
@@ -356,17 +370,22 @@ def turn_off_public_link(
     from src.artifacts.service import service
     from src.repositories import artifacts_repo
 
+    from app.artifacts.access import ensure_artifacts_enabled
+
+    ensure_artifacts_enabled()
     reason = _reason(body.reason)
     repo = artifacts_repo()
     pub = repo.get(artifact_id)
     if pub is None:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    ref = uuid.uuid4().hex
+    notice = _owner_notice(artifact_id, reason, ref)
     try:
-        updated = service().admin_end_public_link(actor=user, artifact_id=artifact_id)
+        updated, notified = service().admin_end_public_link(actor=user, artifact_id=artifact_id, notice=notice)
     except ArtifactError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
-    ref = uuid.uuid4().hex
-    notified = _notify_owner(artifact_id, str(pub.get("owner_user_id") or ""), reason, ref)
+    if notified:
+        _toast_owner(str(pub.get("owner_user_id") or ""), artifact_id, notice)
     log_safe(
         user_id=human_id(user),
         action="artifact.public_link.admin_off",
@@ -393,16 +412,23 @@ def turn_off_public_link(
 
 
 @router.post("/previews/retry-failed", response_model=PreviewRetryResponse)
-def retry_failed_previews(body: AdminArtifactReasonBody, user: Any = Depends(require_admin)) -> dict:
-    """Queue failed previews of current versions again (admin), at most 500 per
-    call; repeating is safe and deletes nothing. Every preview security check
-    still runs when the preview renders. Returns how many were queued and how
-    many failed ones remain. The audit row ``artifact.preview.admin_retry``
-    stores the reason's length and a reference, never its text."""
+def retry_failed_previews(
+    body: AdminArtifactReasonBody, user: Any = Depends(require_admin), _pg: None = Depends(_require_pg)
+) -> dict:
+    """Queue failed previews of current versions again (admin), at most
+    ``artifacts.admin_overview.retry_cap`` (default 500) per call; repeating is
+    safe and deletes nothing. Every preview security check still runs when the
+    preview renders. Returns how many were queued and how many failed ones
+    remain. The audit row ``artifact.preview.admin_retry`` stores the reason's
+    length and a reference, never its text."""
+    from app.artifacts.access import ensure_artifacts_enabled
+    from app.services.artifacts_overview import reset_cache, retry_cap
     from src.repositories import artifact_previews_repo
 
+    ensure_artifacts_enabled()
     reason = _reason(body.reason)
-    result = artifact_previews_repo().retry_failed(limit=RETRY_CAP)
+    cap = retry_cap()
+    result = artifact_previews_repo().retry_failed(limit=cap)
     log_safe(
         user_id=human_id(user),
         action="artifact.preview.admin_retry",
@@ -412,15 +438,13 @@ def retry_failed_previews(body: AdminArtifactReasonBody, user: Any = Depends(req
             "reason_ref": hashlib.sha256(reason.encode()).hexdigest()[:16],
             "requeued": result["requeued"],
             "remaining": result["remaining"],
-            "cap": RETRY_CAP,
+            "cap": cap,
         },
     )
     if result["requeued"]:
         _wake_previews()
-    from app.services.artifacts_overview import reset_cache
-
     reset_cache()
-    return {**result, "cap": RETRY_CAP}
+    return {**result, "cap": cap}
 
 
 def _wake_previews() -> None:

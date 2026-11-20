@@ -10,15 +10,19 @@ logger = logging.getLogger(__name__)
 
 SECTIONS: tuple[str, ...] = ("attention", "usage", "exposure", "live_data", "reading", "services")
 WINDOWS: tuple[int, ...] = (7, 30, 90)
-CACHE_TTL_S = 60.0
+DEFAULT_CACHE_SECONDS = 60
+DEFAULT_RETRY_CAP = 500
+FAILURE_TTL_S = 5.0
+OUTSIDE_PAGE_SIZE = 20
 STALLED_AFTER_S = 15 * 60
 CONCENTRATION_SHARE = 0.5
 HIDDEN_TITLE = "Hidden artifact"
 WEEKS_SHOWN = 12
 
 _lock = threading.Lock()
-_cache: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
-_inflight: dict[tuple[str, int], threading.Event] = {}
+_cache: dict[tuple[str, int, int], tuple[float, dict[str, Any]]] = {}
+_failed: dict[tuple[str, int, int], tuple[float, BaseException]] = {}
+_inflight: dict[tuple[str, int, int], threading.Event] = {}
 
 CONDITIONS: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -130,6 +134,23 @@ DEFINITIONS: dict[str, dict[str, str]] = {
 }
 
 
+def _setting(key: str, default: int, low: int, high: int) -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("artifacts", "admin_overview", key, default=None)
+    if isinstance(raw, bool) or not isinstance(raw, int) or not low <= raw <= high:
+        return default
+    return raw
+
+
+def cache_seconds() -> int:
+    return _setting("cache_seconds", DEFAULT_CACHE_SECONDS, 0, 3600)
+
+
+def retry_cap() -> int:
+    return _setting("retry_cap", DEFAULT_RETRY_CAP, 1, 5000)
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -140,7 +161,7 @@ def _repo() -> Any:
     return artifacts_overview_repo()
 
 
-def _attention(window: int) -> dict[str, Any]:
+def _attention(window: int, page: int) -> dict[str, Any]:
     counts: dict[str, int | None] = {}
     try:
         counts.update(_repo().attention(STALLED_AFTER_S))
@@ -173,7 +194,7 @@ def _attention(window: int) -> dict[str, Any]:
     }
 
 
-def _usage(window: int) -> dict[str, Any]:
+def _usage(window: int, page: int) -> dict[str, Any]:
     now = _now()
     since = now - timedelta(days=window)
     raw = _repo().usage(since, now - timedelta(weeks=WEEKS_SHOWN - 1))
@@ -220,8 +241,8 @@ def _usage(window: int) -> dict[str, Any]:
     }
 
 
-def _exposure(window: int) -> dict[str, Any]:
-    raw = _repo().exposure(_now() - timedelta(days=window))
+def _exposure(window: int, page: int) -> dict[str, Any]:
+    raw = _repo().exposure(_now() - timedelta(days=window), (page - 1) * OUTSIDE_PAGE_SIZE, OUTSIDE_PAGE_SIZE)
     tiles = raw["tiles"]
     return {
         "tiles": {
@@ -239,21 +260,23 @@ def _exposure(window: int) -> dict[str, Any]:
         },
         "outside": raw["outside"],
         "outside_total": raw["outside_total"],
+        "outside_page": page,
+        "outside_page_size": OUTSIDE_PAGE_SIZE,
     }
 
 
-def _live_data(window: int) -> dict[str, Any]:
+def _live_data(window: int, page: int) -> dict[str, Any]:
     return _repo().live_data()
 
 
-def _reading(window: int) -> dict[str, Any]:
+def _reading(window: int, page: int) -> dict[str, Any]:
     from app.instance_config import get_artifact_visits_retention_days
 
     raw = _repo().reading(_now() - timedelta(days=window))
     return {**raw, "visits_retention_days": get_artifact_visits_retention_days()}
 
 
-def _services(window: int) -> dict[str, Any]:
+def _services(window: int, page: int) -> dict[str, Any]:
     from app.render.settings import preview_settings, settings
 
     retention = settings().retention_minutes
@@ -277,6 +300,7 @@ def _services(window: int) -> dict[str, Any]:
             "backfill_eta_s": (remaining * 3600.0 / per_hour) if per_hour else None,
         },
         "failed_now": raw["failed_now"],
+        "retry_cap": retry_cap(),
         "heads_without_preview": remaining,
         "render_times": "not_measured",
         "render_jobs": {"retained_minutes": retention, "by_status": raw["render_jobs"]},
@@ -295,8 +319,8 @@ _BUILDERS = {
 }
 
 
-def _compute(section: str, window: int) -> dict[str, Any]:
-    body = _BUILDERS[section](window)
+def _compute(section: str, window: int, page: int) -> dict[str, Any]:
+    body = _BUILDERS[section](window, page)
     return {
         "section": section,
         "window_days": window,
@@ -306,13 +330,24 @@ def _compute(section: str, window: int) -> dict[str, Any]:
     }
 
 
-def cached_section(section: str, window: int) -> dict[str, Any]:
-    key = (section, window)
+def _settled(key: tuple[str, int, int], ttl: float) -> dict[str, Any] | None:
+    hit = _cache.get(key)
+    if hit is not None and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    failure = _failed.get(key)
+    if failure is not None and time.monotonic() - failure[0] < FAILURE_TTL_S:
+        raise failure[1]
+    return None
+
+
+def cached_section(section: str, window: int, page: int = 1) -> dict[str, Any]:
+    key = (section, window, page if section == "exposure" else 1)
+    ttl = float(cache_seconds())
     while True:
         with _lock:
-            hit = _cache.get(key)
-            if hit is not None and time.monotonic() - hit[0] < CACHE_TTL_S:
-                return hit[1]
+            hit = _settled(key, ttl)
+            if hit is not None:
+                return hit
             pending = _inflight.get(key)
             if pending is None:
                 done = threading.Event()
@@ -320,12 +355,18 @@ def cached_section(section: str, window: int) -> dict[str, Any]:
                 break
         pending.wait(30)
         with _lock:
-            hit = _cache.get(key)
-            if hit is not None and time.monotonic() - hit[0] < CACHE_TTL_S:
-                return hit[1]
+            hit = _settled(key, max(ttl, FAILURE_TTL_S))
+            if hit is not None:
+                return hit
     try:
-        value = _compute(section, window)
+        value = _compute(section, window, key[2])
+    except Exception as exc:
         with _lock:
+            _failed[key] = (time.monotonic(), exc)
+        raise
+    else:
+        with _lock:
+            _failed.pop(key, None)
             _cache[key] = (time.monotonic(), value)
         return value
     finally:
@@ -337,6 +378,7 @@ def cached_section(section: str, window: int) -> dict[str, Any]:
 def reset_cache() -> None:
     with _lock:
         _cache.clear()
+        _failed.clear()
 
 
 def _with_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -353,8 +395,8 @@ def _with_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     return out
 
 
-def overview(section: str, window: int, actor: Any) -> dict[str, Any]:
-    body = dict(cached_section(section, window))
+def overview(section: str, window: int, actor: Any, page: int = 1) -> dict[str, Any]:
+    body = dict(cached_section(section, window, page))
     if section == "exposure":
         body["outside"] = _with_titles(actor, body["outside"])
     elif section == "reading":
