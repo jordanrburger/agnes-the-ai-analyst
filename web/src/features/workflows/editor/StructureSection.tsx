@@ -329,6 +329,7 @@ function ForkStructure({
         rowKey={(row) => row.name}
         rowLabel={branchLabel}
         describe={{ header: 'Name', cell: (row) => row.name }}
+        empty={`No branches yet. Add at least ${pluralize(min, 'branch', 'branches')} to run at the same time.`}
         columns={[
           {
             id: 'title',
