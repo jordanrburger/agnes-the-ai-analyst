@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
@@ -46,19 +46,7 @@ class OktaUser:
     id: str
     login: str
     status: str
-
-
-@dataclass(frozen=True)
-class OktaProfile:
-    id: str
-    status: str
-    login: str
-    email: str
-    title: str
-    department: str
-    manager_id: str
-    manager: str
-    display_name: str = ""
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -67,6 +55,7 @@ class OktaMember:
     login: str
     email: str
     status: str
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -278,7 +267,9 @@ class OktaClient:
 
     @staticmethod
     def _user(raw: dict) -> OktaUser:
-        return OktaUser(id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""))
+        return OktaUser(
+            id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""), raw=raw
+        )
 
     def find_by_login(self, login: str) -> list[OktaUser]:
         if not login or '"' in login or "\\" in login:
@@ -316,31 +307,6 @@ class OktaClient:
         if not isinstance(raw, dict):
             raise OktaUnavailable("bad_response")
         return raw
-
-    def get_profile(self, user_id: str) -> OktaProfile:
-        response = self._get(f"/api/v1/users/{quote(user_id, safe='')}")
-        try:
-            raw = response.json()
-            profile = raw.get("profile")
-            profile = profile if isinstance(profile, dict) else {}
-
-            def text(key: str) -> str:
-                value = profile.get(key)
-                return value if isinstance(value, str) else ""
-
-            return OktaProfile(
-                id=str(raw["id"]),
-                status=str(raw.get("status") or ""),
-                login=text("login"),
-                email=text("email"),
-                title=text("title"),
-                department=text("department"),
-                manager_id=text("managerId"),
-                manager=text("manager"),
-                display_name=text("displayName") or " ".join(p for p in (text("firstName"), text("lastName")) if p),
-            )
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise OktaUnavailable("bad_response") from exc
 
     def _paged(self, path: str, parse, overflow: str, extra: dict | None = None) -> list:
         base = {"limit": "200", **(extra or {})}
@@ -402,6 +368,7 @@ class OktaClient:
                 login=str(raw["profile"]["login"]).lower(),
                 email=str(raw["profile"].get("email") or "").lower(),
                 status=str(raw.get("status") or ""),
+                raw=raw,
             ),
             "too_many_members",
         )

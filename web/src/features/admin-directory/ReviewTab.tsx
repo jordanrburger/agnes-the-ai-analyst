@@ -33,7 +33,14 @@ import {
   departedKey,
   differences,
   differencesKey,
+  ignorePerson,
+  includePerson,
   linkRecord,
+  markLeft,
+  onlyInProvider,
+  onlyInProviderKey,
+  providerNotices,
+  providerNoticesKey,
   releaseEdit,
   unlinkRecord,
   unmatched,
@@ -41,6 +48,8 @@ import {
   valueText,
   type DepartedPerson,
   type DirectoryDifference,
+  type OnlyInProviderPerson,
+  type ProviderNotice,
   type UnmatchedCandidate,
   type UnmatchedRecord,
 } from './reviewApi'
@@ -352,7 +361,11 @@ function departedColumns(): Column<DepartedPerson>[] {
       id: 'person',
       header: 'Person',
       cell: (row, shown) => {
-        const facts = [row.email, ...row.providers.map((p) => `${p.source}: ${p.account_status}`)]
+        const facts = [
+          row.email,
+          ...row.providers.map((p) => `${p.source}: ${p.account_status}`),
+          ...(row.sources ?? []).map((s) => `${s.source}: ${s.state}`),
+        ]
         if (shown.has('grace'))
           return <ResourceName title={row.name || row.email} meta={facts.join(' · ')} />
         return (
@@ -394,7 +407,7 @@ export function DepartedSection({ api, shown = true }: { api: ApiClient; shown?:
       <IndexSection
         anchorId="departed"
         title="Left"
-        meta="People an identity provider reports as having left. They stay in the chart, counts and search until their grace period ends; their records are kept."
+        meta="People no source lists any more, and people an identity provider reports as having left. They stay in the chart, counts and search until their grace period ends; their records are kept."
         query={found}
         toolbarLabel="Search people who left"
         search={{
@@ -432,6 +445,241 @@ export function DepartedSection({ api, shown = true }: { api: ApiClient; shown?:
         />
       )}
     </>
+  )
+}
+
+const PROVIDER_WORDS: Record<string, string> = {
+  okta: 'Okta',
+  google: 'Google',
+  entra: 'Microsoft',
+  microsoft: 'Microsoft',
+}
+
+export function providerLabel(source: string): string {
+  const key = source.replace(/^sync:/, '')
+  return PROVIDER_WORDS[key] ?? key
+}
+
+function joinedWithOr(words: string[]): string {
+  if (words.length < 2) return words.join('')
+  return `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`
+}
+
+function useDirectoryDecision<T>(
+  decide: (person: string) => Promise<unknown>,
+  success: (person: T) => string,
+  email: (person: T) => string,
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (person: T) => decide(email(person)),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: (_result, person) => {
+      toast.success(success(person))
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
+      void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
+    },
+    onError: (error) => toast.error(directoryFailure(error)),
+  })
+}
+
+function OnlyInProviderActions({ row }: { row: OnlyInProviderPerson }) {
+  const include = useDirectoryDecision<OnlyInProviderPerson>(
+    includePerson,
+    (person) => `Added ${person.email} to the directory.`,
+    (person) => person.email,
+  )
+  const ignore = useDirectoryDecision<OnlyInProviderPerson>(
+    ignorePerson,
+    (person) => `Ignoring ${person.email} until the provider says something different.`,
+    (person) => person.email,
+  )
+  const busy = include.isPending || ignore.isPending
+  return (
+    <div className="tw:flex tw:flex-wrap tw:gap-2">
+      <Button
+        type="button"
+        size="small"
+        variant="secondary"
+        disabled={busy}
+        isLoading={include.isPending}
+        onClick={() => include.mutate(row)}
+      >
+        Add to the directory
+      </Button>
+      <Button
+        type="button"
+        size="small"
+        variant="invisible"
+        disabled={busy}
+        isLoading={ignore.isPending}
+        onClick={() => ignore.mutate(row)}
+      >
+        Ignore
+      </Button>
+    </div>
+  )
+}
+
+const ONLY_IN_PROVIDER_COLUMNS: Column<OnlyInProviderPerson>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row, shown) => {
+      const facts = [row.email, row.title, ...row.providers.map((p) => providerLabel(p.source))]
+      return shown.has('actions') ? (
+        <ResourceName title={row.name || row.email} meta={facts.filter(Boolean).join(' · ')} />
+      ) : (
+        <>
+          <StackedName title={row.name || row.email}>
+            {facts.filter(Boolean).join(' · ')}
+          </StackedName>
+          <OnlyInProviderActions row={row} />
+        </>
+      )
+    },
+  },
+  {
+    id: 'actions',
+    header: '',
+    cell: (row) => <OnlyInProviderActions row={row} />,
+    col: { width: '280px' },
+    compact: 'hide',
+  },
+]
+
+export function OnlyInProviderSection({ shown = true }: { shown?: boolean }) {
+  const { term, setTerm } = useUrlSearchTerm('only-in-provider')
+  const found = useQuery({
+    queryKey: onlyInProviderKey,
+    queryFn: onlyInProvider,
+    retry: false,
+    enabled: shown,
+  })
+  if (!shown || (found.isSuccess && found.data.mainSource === null)) return null
+  const rows = found.data?.rows
+  const labels = [
+    ...new Set((rows ?? []).flatMap((row) => row.providers.map((p) => providerLabel(p.source)))),
+  ]
+  const query = { ...found, data: rows }
+  return (
+    <IndexSection
+      anchorId="only-in-provider"
+      title={`Only in ${labels.length > 0 ? joinedWithOr(labels) : 'Okta, Google or Microsoft'}`}
+      meta={`Listed by an identity provider, not by ${found.data?.mainSource ?? 'the main source'}. They are not in the directory until you add them.`}
+      query={query}
+      toolbarLabel="Search people only in a provider"
+      search={{
+        label: 'Search people only in a provider',
+        placeholder: 'Search by name or email…',
+        value: term,
+        onChange: setTerm,
+        searchText: (row) => [row.name ?? '', row.email],
+      }}
+      count={{ noun: 'person', plural: 'people' }}
+      empty={<NothingToReview text="Every person a provider lists is in the main source." />}
+      nothingFound="Nobody matches this search."
+      body={{
+        columns: ONLY_IN_PROVIDER_COLUMNS,
+        rowKey: (row) => row.person_id,
+        messages: {
+          loading: 'Loading people only in a provider…',
+          empty: '',
+          failed: 'The people only in a provider did not load. Reload the page to try again.',
+        },
+      }}
+    />
+  )
+}
+
+function ProviderNoticeActions({ row }: { row: ProviderNotice }) {
+  const left = useDirectoryDecision<ProviderNotice>(
+    markLeft,
+    (person) => `Marked ${person.email} as left.`,
+    (person) => person.email,
+  )
+  if (!row.admin_held) return null
+  return (
+    <Button
+      type="button"
+      size="small"
+      variant="secondary"
+      isLoading={left.isPending}
+      onClick={() => left.mutate(row)}
+    >
+      Mark as left
+    </Button>
+  )
+}
+
+export function noticeFacts(row: ProviderNotice): string {
+  return [
+    row.email,
+    ...row.providers
+      .filter((p) => p.departure)
+      .map((p) => `${p.account_status} in ${providerLabel(p.source)}, active in ${row.held_by}`),
+  ].join(' · ')
+}
+
+const PROVIDER_NOTICE_COLUMNS: Column<ProviderNotice>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row, shown) =>
+      shown.has('actions') ? (
+        <ResourceName title={row.name || row.email} meta={noticeFacts(row)} />
+      ) : (
+        <>
+          <StackedName title={row.name || row.email}>{noticeFacts(row)}</StackedName>
+          <ProviderNoticeActions row={row} />
+        </>
+      ),
+  },
+  {
+    id: 'actions',
+    header: '',
+    cell: (row) => <ProviderNoticeActions row={row} />,
+    col: { width: '200px' },
+    compact: 'hide',
+  },
+]
+
+export function ProviderNoticesSection({ shown = true }: { shown?: boolean }) {
+  const { term, setTerm } = useUrlSearchTerm('provider-notices')
+  const found = useQuery({
+    queryKey: providerNoticesKey,
+    queryFn: providerNotices,
+    retry: false,
+    enabled: shown,
+  })
+  if (!shown) return null
+  return (
+    <IndexSection
+      anchorId="provider-notices"
+      title="Disabled in the provider, active in the source"
+      meta="An identity provider reports these people as ended while a source still keeps them in the directory. Only an admin-held person can be marked as left here."
+      query={found}
+      toolbarLabel="Search provider notices"
+      search={{
+        label: 'Search provider notices',
+        placeholder: 'Search by name or email…',
+        value: term,
+        onChange: setTerm,
+        searchText: (row) => [row.name ?? '', row.email, row.held_by],
+      }}
+      count={{ noun: 'person', plural: 'people' }}
+      empty={<NothingToReview text="No provider reports someone the sources still keep." />}
+      nothingFound="Nobody matches this search."
+      body={{
+        columns: PROVIDER_NOTICE_COLUMNS,
+        rowKey: (row) => row.person_id,
+        messages: {
+          loading: 'Loading provider notices…',
+          empty: '',
+          failed: 'The provider notices did not load. Reload the page to try again.',
+        },
+      }}
+    />
   )
 }
 

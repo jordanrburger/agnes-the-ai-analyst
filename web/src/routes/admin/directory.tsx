@@ -39,7 +39,9 @@ import {
   CorrectionReports,
   DepartedSection,
   DifferencesSection,
+  OnlyInProviderSection,
   PersonLookupSection,
+  ProviderNoticesSection,
   UnmatchedSection,
 } from '../../features/admin-directory/ReviewTab'
 import { useSettingValues } from '../../features/admin-directory/DirectorySettings'
@@ -276,8 +278,10 @@ function AdminDirectoryRoute() {
                   )}
                   {peopleOn && <PersonLookupSection api={api} />}
                   <DifferencesSection api={api} peopleOn={peopleOn} />
+                  {peopleOn && <OnlyInProviderSection />}
+                  {peopleOn && <ProviderNoticesSection />}
                   <UnmatchedSection shown={peopleOn && identityLists} />
-                  <DepartedSection api={api} shown={peopleOn && identityLists} />
+                  <DepartedSection api={api} shown={peopleOn} />
                 </div>
               ),
             },
@@ -328,6 +332,7 @@ function AdminDirectoryRoute() {
           source={removing.key}
           people={removing.people ?? 0}
           scim={removing.scim}
+          main={removing.main}
           onClose={() => setRemoving(null)}
         />
       )}
@@ -349,6 +354,8 @@ function AdminDirectoryRoute() {
             setRemoving(
               row ?? {
                 key: name,
+                kind: 'scim',
+                group: 'sources',
                 name,
                 people,
                 scim: true,

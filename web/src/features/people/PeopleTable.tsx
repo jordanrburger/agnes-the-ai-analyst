@@ -1,21 +1,29 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Badge, HoverCard } from '@keboola/design'
+import { Badge, Button, HoverCard } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
 import {
   AppLink,
   FactList,
   ResourceName,
+  SkeletonBlock,
+  StateView,
   StatusMark,
   TagChip,
   type Column,
   type Fact,
 } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { peopleApi, personKey } from './api'
+import { GroupChips } from './GroupChips'
+import { NOT_IN_DIRECTORY } from './peopleView'
 import {
   lensNote,
   needsWord,
+  personHref,
   matchedCapability,
   personName,
   personStatusLabel,
@@ -82,18 +90,43 @@ function AnswersFor({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+  const email = row.kind === 'person' && row.email ? row.email : null
+  const card = useQuery({
+    queryKey: personKey(email ?? ''),
+    queryFn: () => peopleApi.person(email ?? ''),
+    enabled: email !== null,
+  })
   const facts: Fact[] = []
   if (row.title) facts.push({ label: 'Title', value: row.title })
   const unit = unitLabel(row.unit_path) || row.unit
-  facts.push({ label: 'Unit', value: unit || 'Not in the directory' })
+  if (unit) facts.push({ label: 'Unit', value: unit })
+  else if (!row.in_directory) facts.push({ label: 'Unit', value: NOT_IN_DIRECTORY })
   if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
   const chips = rowChips(row, 3)
   if (chips.length > 0)
     facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
   if (row.agent_count > 0)
     facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
-  return <FactList facts={facts} label={`About ${rowName(row)}`} />
+  const groups = card.data?.groups ?? []
+  if (email && groups.length > 0)
+    facts.push({
+      label: 'Groups',
+      value: <GroupChips groups={groups} max={3} moreHref={personHref(email)} />,
+    })
+  return (
+    <>
+      <FactList facts={facts} label={`About ${rowName(row)}`} />
+      {email && card.isPending && <SkeletonBlock label="Loading groups" lines={1} />}
+      {email && card.isError && (
+        <StateView
+          state="failed"
+          message={`Groups could not be loaded. ${humanError(card.error)}`}
+          action={<Button onClick={() => void card.refetch()}>Try again</Button>}
+        />
+      )}
+    </>
+  )
 }
 
 function PersonPreview({ row }: { row: PeopleSearchRow }) {

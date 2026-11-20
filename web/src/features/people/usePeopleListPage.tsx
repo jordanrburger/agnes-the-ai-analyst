@@ -23,7 +23,7 @@ import {
 import { peopleColumns } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
 import { listHelp, viewHint } from './viewHelp'
-import { personHref, unitParam, type PeopleSearchRow } from './model'
+import { GROUPS_PATH, personHref, unitParam, type PeopleSearchRow } from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_GROUPS,
@@ -54,7 +54,8 @@ export function usePeopleListPage({
   const outside = search.unit === NOT_IN_DIRECTORY_PARAM
   const query = {
     q: search.q,
-    view: search.group === 'needs_fixing' ? undefined : search.group,
+    view:
+      search.group === 'needs_fixing' || search.group === 'access_group' ? undefined : search.group,
     unit: outside ? undefined : search.unit,
     includeAgents: agentsShown(search) || search.group === 'agents' || search.group === 'coverage',
   }
@@ -117,6 +118,7 @@ export function usePeopleListPage({
   return {
     header: {
       title: 'People',
+      menu: [{ label: 'Groups', href: GROUPS_PATH }],
       subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
       count: nobody ? undefined : 'auto',
     },

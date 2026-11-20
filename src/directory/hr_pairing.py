@@ -216,7 +216,7 @@ def write_source_row(conn: sa.Connection, source: str, person_id: str, row: HrRo
                  email = EXCLUDED.email, fields = EXCLUDED.fields, present_fields = EXCLUDED.present_fields,
                  generated_at = EXCLUDED.generated_at, imported_at = EXCLUDED.imported_at,
                  external_ids = EXCLUDED.external_ids, employment_status = EXCLUDED.employment_status,
-                 end_date = EXCLUDED.end_date"""
+                 end_date = EXCLUDED.end_date, removed_at = NULL"""
         ),
         {
             "source": source,

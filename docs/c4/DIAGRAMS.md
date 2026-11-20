@@ -904,7 +904,7 @@ flowchart LR
   e_apiWalletApi -->|"Wallet signing key and RPC URL [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_gwChatManager -->|"Chat start-latency histograms [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
@@ -1004,10 +1004,10 @@ flowchart LR
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
-  e_apiGroupSync -->|"Runs the directory read on the same staleness check [in-process]"| e_apiDirectorySync
-  e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
-  e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
-  e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
+  e_apiGroupSync -->|"Hands each refreshed person's profile to the one-person write [in-process]"| e_apiDirectorySync
+  e_apiDirectorySync -->|"Users delta and the user with its manager [Microsoft Graph]"| e_entra
+  e_apiDirectorySync -->|"Okta users and mirrored group members [HTTPS]"| e_oidcIdp
+  e_apiDirectorySync -->|"Directory users.list and users.get [HTTPS]"| e_googleWorkspace
   e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
@@ -1103,7 +1103,7 @@ flowchart LR
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
   e_apiPeople -->|"job_descriptions, help_records, directory_corrections, agent_units…"| e_appState
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_apiPeople -->|"Which agents, metric tables and decision domains the caller can reach…"| e_apiGrants
   e_apiPeople -->|"A help_record Needs-you item for the helped person and a…"| e_apiNotify
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime
@@ -1111,7 +1111,7 @@ flowchart LR
   e_apiOnboarding -->|"Groups the Activity center leaderboard by Unit when the directory is the…"| e_apiDirectory
   e_apiWeb -->|"The people route guard and whether a /people/{id} page exists [in-process]"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_cliKnowledge -->|"agnes directory person and unit [HTTPS]"| e_apiDirectory
   e_cliKnowledge -->|"agnes directory search, units, reporting-lines, job-description and…"| e_apiPeople
   e_cliAdminData -->|"agnes admin directory import and sources [HTTPS]"| e_apiDirectory
@@ -1791,7 +1791,7 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority

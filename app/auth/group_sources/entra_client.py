@@ -16,13 +16,11 @@ _MAX_PAGES = 50
 _PAGE_SIZE = 999
 _USER_FIELDS = "id,userPrincipalName,mail,accountEnabled"
 _GROUP_FIELDS = "id,mail,displayName"
-_ORG_PROFILE_FIELDS = "id,accountEnabled,displayName,jobTitle,department"
 LIST_FIELDS = (
     "id,displayName,mail,userPrincipalName,employeeId,jobTitle,department,accountEnabled,"
     "proxyAddresses,otherMails,employeeHireDate,manager"
 )
 _MAX_DELTA_PAGES = 5000
-_MANAGER_EXPAND = "manager($select=mail,userPrincipalName)"
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9._%+'#-]+@[A-Za-z0-9.-]+$")
 _TOKEN_CODES = {
     "7000222": "secret_expired",
@@ -61,17 +59,6 @@ class EntraUser:
     user_principal_name: str
     mail: str
     account_enabled: bool
-
-
-@dataclass(frozen=True)
-class EntraOrgProfile:
-    id: str
-    account_enabled: bool
-    job_title: str
-    department: str
-    manager_mail: str
-    manager_upn: str
-    display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -259,7 +246,7 @@ class GraphClient:
         return response
 
     @staticmethod
-    def _user(raw: dict) -> EntraUser:
+    def user_from(raw: dict) -> EntraUser:
         return EntraUser(
             id=str(raw["id"]),
             user_principal_name=str(raw.get("userPrincipalName") or ""),
@@ -270,28 +257,7 @@ class GraphClient:
     def get_user(self, object_id: str) -> EntraUser:
         response = self._get(f"{self._graph}/users/{quote(object_id, safe='')}", {"$select": _USER_FIELDS})
         try:
-            return self._user(_record(response.json()))
-        except (ValueError, KeyError, TypeError) as exc:
-            raise GraphUnavailable("bad_response") from exc
-
-    def get_org_profile(self, object_id: str) -> EntraOrgProfile:
-        response = self._get(
-            f"{self._graph}/users/{quote(object_id, safe='')}",
-            {"$select": _ORG_PROFILE_FIELDS, "$expand": _MANAGER_EXPAND},
-        )
-        try:
-            raw = _record(response.json())
-            manager = raw.get("manager")
-            manager = manager if isinstance(manager, dict) else {}
-            return EntraOrgProfile(
-                id=str(raw["id"]),
-                account_enabled=raw.get("accountEnabled") is not False,
-                job_title=str(raw.get("jobTitle") or ""),
-                department=str(raw.get("department") or ""),
-                manager_mail=str(manager.get("mail") or ""),
-                manager_upn=str(manager.get("userPrincipalName") or ""),
-                display_name=str(raw.get("displayName") or ""),
-            )
+            return self.user_from(_record(response.json()))
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
 
@@ -351,7 +317,7 @@ class GraphClient:
             },
         )
         try:
-            users = [self._user(raw) for raw in _records(response.json())]
+            users = [self.user_from(raw) for raw in _records(response.json())]
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
         wanted = address.lower()

@@ -3,19 +3,24 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth.access import require_admin
 from app.auth.directory_sync import source_admin
 from src.audit_helpers import log_safe
+from src.directory.main_source import MainSourceError
 from src.directory.sources.hr import SCIM_KIND
-from src.repositories import directory_hr_repo
+from src.repositories import directory_hr_repo, directory_repo
 
 router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
 
 RESOURCE = "directory"
 SourceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+def main_source_http(exc: MainSourceError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message})
 
 
 def _gate() -> None:
@@ -38,6 +43,10 @@ class DirectorySourceConfig(BaseModel):
     name: str
     kind: str
     rank: int | None = None
+    main: bool = Field(default=False, description="Whether this is the main source.")
+    held_empty: list[str] = Field(
+        default_factory=list, description="Fields this source holds even when it sends them empty."
+    )
     row_count: int = 0
     unmatched: int = 0
     last_event_at: datetime | None = Field(
@@ -77,6 +86,8 @@ def config_out(name: str) -> DirectorySourceConfig:
         name=name,
         kind=header.get("kind", SCIM_KIND),
         rank=header.get("rank"),
+        main=bool(header.get("main")),
+        held_empty=list(header.get("held_empty") or []),
         row_count=header.get("row_count") or 0,
         unmatched=repo.unmatched_count(name),
         last_event_at=header.get("last_event_at"),
@@ -139,3 +150,121 @@ def issue_scim_token(
         scim_endpoint=source_admin.scim_endpoint(),
         note="Shown once. Give it to the identity provider as the secret token of the SCIM connector.",
     )
+
+
+class MainSourceCandidate(BaseModel):
+    source: str
+    kind: str
+    people: int = Field(description="How many people the source holds now.")
+
+
+class MainSourceOut(BaseModel):
+    source: str | None = Field(description="The main source, or `null` when the directory has none.")
+    kind: Literal["import", "scim"] | None = None
+    eligible: list[MainSourceCandidate] = Field(description="The sources that can be the main source.")
+
+
+class MainSourcePreviewIn(BaseModel):
+    source: str | None = Field(
+        default=None, max_length=64, description="The source to preview as the main source; `null` previews none."
+    )
+
+
+class MainSourcePerson(BaseModel):
+    person_id: str
+    email: str
+    name: str | None = None
+    before: str | None = Field(default=None, description="The person's status before the change, for departures.")
+    after: str | None = Field(default=None, description="The person's status after the change, for departures.")
+    new_email: str | None = Field(default=None, description="The primary email the person gets, for renames.")
+
+
+class MainSourceGroup(BaseModel):
+    count: int
+    sample: list[MainSourcePerson] = Field(description="The first people of the group by email, at most 20.")
+
+
+class MainSourcePlanOut(BaseModel):
+    source: str | None
+    current: str | None
+    plan_id: str = Field(description="Pass it to `PUT /main-source` to apply exactly this preview.")
+    leaving: MainSourceGroup = Field(description="People only an identity provider lists, who leave the directory.")
+    edited_leaving: MainSourceGroup = Field(
+        description="The same, but with admin edits that stay on the person's record."
+    )
+    returning: MainSourceGroup = Field(description="People who join the directory again.")
+    departures: MainSourceGroup = Field(description="People whose status changes between active and departed.")
+    primary_emails: MainSourceGroup = Field(
+        description="People whose primary email changes to the main source's: not on confirm, but the next time the main source sends them."
+    )
+
+
+class MainSourceSetIn(BaseModel):
+    source: str | None = Field(default=None, max_length=64, description="The new main source; `null` drops it.")
+    plan_id: str = Field(pattern="^[0-9a-f]{64}$", description="The `plan_id` of the preview being applied.")
+
+
+class MainSourceSetOut(BaseModel):
+    source: str | None
+    previous: str | None
+    leaving: int
+    edited_leaving: int
+    returning: int
+    departures: int
+    primary_emails: int
+
+
+@router.get("/main-source", response_model=MainSourceOut)
+def get_main_source(user: dict = Depends(require_admin), _g: None = Depends(_gate)) -> MainSourceOut:
+    """The main source of the directory and the sources that can become it. The main source decides who is listed: a person it does not list leaves the directory unless an admin keeps them, and its primary email wins. Only an import, an API or job source, or a SCIM source can be the main source (`eligible`, with `people` held now). `source` is `null` while the directory has none, which is how it behaves before an admin chooses one. Change it with `POST /main-source/preview` and `PUT /main-source`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    repo = directory_repo()
+    main = repo.main_source()
+    eligible = [
+        MainSourceCandidate(source=r["source"], kind=r["kind"], people=r.get("row_count") or 0)
+        for r in repo.list_sources()
+        if r["kind"] in ("import", "scim")
+    ]
+    log_safe(user_id=user.get("id"), action="directory.main_source_read", resource=RESOURCE)
+    return MainSourceOut(
+        source=main["source"] if main else None, kind=main["kind"] if main else None, eligible=eligible
+    )
+
+
+@router.post("/main-source/preview", response_model=MainSourcePlanOut)
+def preview_main_source(
+    body: MainSourcePreviewIn, user: dict = Depends(require_admin), _g: None = Depends(_gate)
+) -> MainSourcePlanOut:
+    """Show what making `source` the main source (`null`: no main source) would change, and write nothing: who leaves the directory (`leaving`, and `edited_leaving` for people with admin edits that stay), who joins it again (`returning`), who becomes departed or active (`departures`) and whose primary email changes the next time the main source sends them (`primary_emails`), each as a `count` and a `sample` of at most 20. `plan_id` identifies this exact preview; `PUT /main-source` applies it only while nothing changed. `404 directory_source_not_found`, `422 main_source_not_eligible` for a source that is not an import, API, job or SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    try:
+        plan = directory_repo().main_source_plan(body.source)
+    except MainSourceError as exc:
+        raise main_source_http(exc) from exc
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.main_source_preview",
+        resource=RESOURCE,
+        params={"source": body.source},
+    )
+    return MainSourcePlanOut(**plan)
+
+
+@router.put("/main-source", response_model=MainSourceSetOut)
+def set_main_source(
+    body: MainSourceSetIn, user: dict = Depends(require_admin), _g: None = Depends(_gate)
+) -> MainSourceSetOut:
+    """Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses change, and the main source goes first in the source order. Primary emails do not change on confirm: each person in `primary_emails` gets the main source's address the next time the main source sends them (an import or a SCIM push), and the old address becomes an alias. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    try:
+        done = directory_repo().set_main_source(body.source, plan_id=body.plan_id)
+    except MainSourceError as exc:
+        raise main_source_http(exc) from exc
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.main_source_set",
+        resource=RESOURCE,
+        params={
+            "from": done["previous"],
+            "to": done["source"],
+            **{k: done[k] for k in ("leaving", "edited_leaving", "returning", "departures", "primary_emails")},
+        },
+    )
+    return MainSourceSetOut(**done)

@@ -6,12 +6,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.api.admin_directory_sources import main_source_http
 from app.api.directory import require_directory
 from app.api.people_gate import require_people
 from app.auth.access import require_admin
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.audit_helpers import log_safe
-from src.directory.derive import HIDDEN_FIELD
+from src.directory.derive import HELD_FIELD, HIDDEN_FIELD, IGNORED_FIELD
+from src.directory.main_source import MainSourceError
 from src.directory.import_parse import ImportParseError, validate_columns
 from src.directory.unmatched import Kind as UnmatchedKind
 from src.directory.unmatched import Provider as UnmatchedProvider
@@ -115,6 +117,10 @@ class DirectorySource(BaseModel):
         default=None,
         description="Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.",
     )
+    main: bool = Field(default=False, description="Whether this is the main source.")
+    held_empty: list[str] = Field(
+        default_factory=list, description="Fields the source holds even when it sends them empty."
+    )
 
 
 class ImportGuard(BaseModel):
@@ -173,7 +179,7 @@ class DirectorySourceRemoved(BaseModel):
     source: str
     plan_id: str | None = Field(
         default=None,
-        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for a SCIM source, which is removed for good.",
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for a SCIM source, whose removal cannot be reverted.",
     )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")
@@ -218,7 +224,7 @@ class DirectoryRecord(BaseModel):
 
 
 class DirectoryEdit(BaseModel):
-    field: Literal["unit", "manager_email", "title", "name", "hidden"]
+    field: Literal["unit", "manager_email", "title", "name", "hidden", "included", "ignored"]
     value: Any = Field(
         description="For `unit` an object with `unit` and `unit_path`; `null` means the admin says the field is empty; `true` for `hidden`."
     )
@@ -241,6 +247,10 @@ class DirectoryPersonOut(BaseModel):
     user_id: str | None = None
     status: str
     hidden: bool
+    included: bool = Field(
+        default=False, description="Whether an admin added this person to the directory from Only in Okta."
+    )
+    ignored: bool = Field(default=False, description="Whether an admin ignored this person in Only in Okta.")
     record: DirectoryRecord | None = Field(
         description="What the directory shows for the person now; `null` while the person is hidden or no source knows them."
     )
@@ -265,6 +275,18 @@ class DirectoryPersonPatch(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     hidden: bool | None = Field(
         default=None, description="`true` removes the person from the directory; `false` releases that edit."
+    )
+    included: bool | None = Field(
+        default=None,
+        description="`true` adds a person only an identity provider lists to the directory; `false` releases that.",
+    )
+    ignored: bool | None = Field(
+        default=None,
+        description="`true` ignores a person only an identity provider lists, until the provider changes what it says; `false` releases that.",
+    )
+    left: bool | None = Field(
+        default=None,
+        description="`true` marks a person an admin keeps in the directory as having left; `false` takes the mark back.",
     )
     reason: str | None = Field(default=None, max_length=500)
 
@@ -300,6 +322,11 @@ class DirectorySourcePatch(BaseModel):
         ge=1,
         le=100,
         description="Percent of the source's people an import may remove before it is refused.",
+    )
+    held_empty: list[Literal["unit", "manager_email", "title", "name"]] | None = Field(
+        default=None,
+        max_length=4,
+        description="Fields the source holds even when it sends them empty, so an empty value does not fall through to the next source.",
     )
 
 
@@ -356,7 +383,8 @@ def _find_person(ref: str, *, create: bool) -> dict[str, Any]:
 
 def _person_out(person: dict[str, Any]) -> DirectoryPersonOut:
     repo = directory_repo()
-    edits = repo.admin_edits([person["id"]])
+    all_edits = repo.admin_edits([person["id"]])
+    edits = [e for e in all_edits if e["field"] not in (HELD_FIELD, IGNORED_FIELD)]
     record = repo.derived_for_person(person["id"])
     return DirectoryPersonOut(
         person_id=person["id"],
@@ -364,6 +392,8 @@ def _person_out(person: dict[str, Any]) -> DirectoryPersonOut:
         user_id=person.get("user_id"),
         status=person["status"],
         hidden=any(e["field"] == HIDDEN_FIELD for e in edits),
+        included=any(e["field"] == HELD_FIELD for e in all_edits),
+        ignored=any(e["field"] == IGNORED_FIELD for e in all_edits),
         record=DirectoryRecord(**record) if record else None,
         edits=[DirectoryEdit(**{k: e[k] for k in DirectoryEdit.model_fields}) for e in edits],
         aliases=repo.aliases(person["id"]),
@@ -394,11 +424,6 @@ def _edit_values(body: DirectoryPersonPatch) -> dict[str, Any]:
             values[name] = _clean(getattr(body, name))
     if body.hidden is not None:
         values[HIDDEN_FIELD] = body.hidden
-    if not values:
-        raise _invalid(
-            "directory_person_nothing_to_set",
-            "Send at least one of unit, unit_path, manager_email, title, name or hidden.",
-        )
     return values
 
 
@@ -431,29 +456,103 @@ def set_directory_person(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryPersonOut:
-    """Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    found = _find_person(person, create=True)
+    """Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Three more fields act on the Review lists instead of setting a value and need the People section on (`409 people_disabled` otherwise): `included: true` adds a person only an identity provider lists to the directory (`false` releases that; `409 directory_person_not_only_in_provider` unless a main source is set and only identity providers list the person, at least one of them as active; a person ignored earlier can still be added), `ignored: true` hides such a person from Only in the identity provider until the provider says something different about them (`false` releases that; `409 directory_person_not_only_in_provider` for a person the list does not hold), and `left: true` marks a person an admin keeps in the directory as having left (`false` takes the mark back; `409 directory_person_not_admin_held` for a person nobody added, `409 directory_person_held_by_main_source` while a source above the admin decides). When the main source or another import or SCIM source starts listing a person an admin added, that source decides from then on: the admin's hold is released and audited as `directory.review_include` with `included: false` and the `source`. Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that has a value for the field wins (an empty value means unknown and the next source fills it, unless the source holds that field even when empty); otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. A request is audited as `directory.review_include`, `directory.review_ignore` and `directory.review_left` for the Review fields and `directory.person_set` when it sets values. Answers the person's `record` as the directory shows it now plus their `edits`, with `included` and `ignored` saying what Review decided. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     values = _edit_values(body)
-    directory_repo().set_admin_edits(found["id"], values, set_by=user.get("id"), reason=_clean(body.reason))
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.person_set",
-        resource=RESOURCE,
-        params={"person_id": found["id"], "fields": sorted(values)},
-    )
-    return _person_out(found)
+    review = {name: getattr(body, name) for name in ("included", "ignored", "left") if getattr(body, name) is not None}
+    if not values and not review:
+        raise _invalid(
+            "directory_person_nothing_to_set",
+            "Send at least one of unit, unit_path, manager_email, title, name, hidden, included, ignored or left.",
+        )
+    if review:
+        require_people()
+    found = _find_person(person, create=True)
+    repo = directory_repo()
+    set_by = user.get("id")
+    person_id = found["id"]
+    if "included" in review:
+        if review["included"]:
+            if repo.include_person(person_id, set_by=set_by) == "not_only_in_provider":
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "directory_person_not_only_in_provider",
+                        "message": "Only a person listed under Only in the identity provider can be added to the directory.",
+                    },
+                )
+        else:
+            repo.release_admin_edit(person_id, HELD_FIELD)
+        log_safe(
+            user_id=set_by,
+            action="directory.review_include",
+            resource=RESOURCE,
+            params={"person_id": person_id, "included": review["included"]},
+        )
+    if "ignored" in review:
+        if review["ignored"]:
+            if not repo.ignore_person(person_id, set_by=set_by):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "directory_person_not_only_in_provider",
+                        "message": "Only a person that is listed under Only in the identity provider can be ignored.",
+                    },
+                )
+        else:
+            repo.release_admin_edit(person_id, IGNORED_FIELD)
+        log_safe(
+            user_id=set_by,
+            action="directory.review_ignore",
+            resource=RESOURCE,
+            params={"person_id": person_id, "ignored": review["ignored"]},
+        )
+    if "left" in review:
+        outcome = repo.mark_left(person_id, left=review["left"], set_by=set_by)
+        if outcome == "held_by_main_source":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "directory_person_held_by_main_source",
+                    "message": "The main source lists this person, so it decides whether they have left.",
+                },
+            )
+        if outcome == "not_admin_held":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "directory_person_not_admin_held",
+                    "message": "Only a person an admin added to the directory can be marked as left.",
+                },
+            )
+        log_safe(
+            user_id=set_by,
+            action="directory.review_left",
+            resource=RESOURCE,
+            params={"person_id": person_id, "left": review["left"]},
+        )
+    if values:
+        repo.set_admin_edits(person_id, values, set_by=set_by, reason=_clean(body.reason))
+        log_safe(
+            user_id=set_by,
+            action="directory.person_set",
+            resource=RESOURCE,
+            params={"person_id": person_id, "fields": sorted(values)},
+        )
+    return _person_out(repo.resolve_person(person_id) or found)
 
 
 @router.delete("/people/{person}/edits/{field}", response_model=DirectoryPersonOut)
 def release_directory_edit(
-    field: Literal["unit", "manager_email", "title", "name", "hidden"],
+    field: Literal["unit", "manager_email", "title", "name", "hidden", "included", "ignored"],
     person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
         description="The person's email or directory person id."
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryPersonOut:
-    """Release one admin edit of a person, so the field follows the sources again: the first source in source order that speaks for it, then directory sync. `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Release one admin edit of a person, so the field follows the sources again: the first source in source order that has a value for it, then directory sync. `included` and `ignored` release a Review decision and need the People section on (`409 people_disabled` otherwise). `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    if field in (HELD_FIELD, IGNORED_FIELD):
+        require_people()
     found = _find_person(person, create=False)
     if not directory_repo().release_admin_edit(found["id"], field):
         raise HTTPException(
@@ -526,6 +625,13 @@ class DepartedProvider(BaseModel):
     account_status: Literal["active", "suspended", "disabled", "deleted"]
 
 
+class DepartedSource(BaseModel):
+    source: str
+    state: Literal["removed", "terminated", "left"] = Field(
+        description="`removed`: the source dropped the person; `terminated`: the source's own row says the person's employment ended (a SCIM user the pusher deactivated); `left`: an admin marked the person as having left."
+    )
+
+
 class DepartedPerson(BaseModel):
     person_id: str
     email: str
@@ -535,6 +641,9 @@ class DepartedPerson(BaseModel):
     grace_ends_at: datetime = Field(description="When the person drops out of the chart, counts and search.")
     past_grace: bool = Field(description="True once the grace period is over and the person is out of the chart.")
     providers: list[DepartedProvider]
+    sources: list[DepartedSource] = Field(
+        default_factory=list, description="The sources that no longer list the person, and how."
+    )
 
 
 class DirectoryDeparted(BaseModel):
@@ -743,7 +852,7 @@ def list_departed_people(
     _gate: None = Depends(require_directory),
     _people: None = Depends(require_people),
 ) -> DirectoryDeparted:
-    """The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """The people who left the directory, newest first: those their sources dropped after the grace period or a provider reports as having left, and those an admin marked as having left, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person and `sources` says which sources dropped them and how (`removed`, `terminated`, `left`). Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
@@ -786,39 +895,34 @@ def list_directory_differences(
 def rank_directory_source(
     body: DirectorySourcePatch,
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = Path(
-        description="Name of the imported source to change."
+        description="Name of the source to change."
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the rank of a SCIM source also needs the People section on (`409 people_disabled` otherwise)."""
+    """Change one source. `rank` moves it to a position in the one source order (1 is first) that covers imports, SCIM sources and the identity providers (`sync:entra`, `sync:okta`, `sync:google`): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. The main source stays first and answers `409 directory_source_main_pinned`. `held_empty` lists the fields (`unit`, `manager_email`, `title`, `name`; at most four, an empty list clears it) the source holds even when it sends them empty, so an empty value does not fall through to the next source. Per field, an admin edit wins; otherwise the first source in source order that has a value for the field, or holds it even when empty, wins (an empty value from any other source means unknown, so the next source fills it); otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `columns`, `stale_after_hours` and `mass_removal_threshold` apply to imported sources only. `404 directory_source_not_found` for a source that does not exist; the name `admin` and other names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`, a change of `held_empty` as `directory.source_held_empty`; a request that does several writes each row. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the settings of a SCIM source or an identity provider also need the People section on (`409 people_disabled` otherwise)."""
+    from app.api.people_gate import require_people
     from app.auth.directory_sync import source_admin
+    from src.directory.sync import SYNC_SOURCES
 
-    if source_admin.kind_of(source) is not None:
-        from app.api.people_gate import require_people
-
+    repo = directory_repo()
+    scim = source_admin.kind_of(source) is not None
+    provider = source in SYNC_SOURCES
+    if scim or provider:
         require_people()
-        if body.rank is None:
-            raise _invalid("directory_source_nothing_to_set", "Send a rank; a SCIM source has no other setting.")
-        source_admin.update_source(source, body.rank)
-        log_safe(
-            user_id=user.get("id"),
-            action="directory.source_rank",
-            resource=RESOURCE,
-            params={"source": source, "rank": body.rank},
-        )
-        return DirectorySources(sources=current_sources())
-    reserved = reserved_source_error(source)
+    reserved = None if scim or provider else reserved_source_error(source)
     if reserved:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "directory_source_reserved", "message": reserved},
-        )
-    spoken = body.model_fields_set & {"rank", "columns", "stale_after_hours", "mass_removal_threshold"}
-    if not spoken or (spoken == {"rank"} and body.rank is None):
+        raise HTTPException(status_code=422, detail={"error": "directory_source_reserved", "message": reserved})
+    spoken = body.model_fields_set & {"rank", "columns", "stale_after_hours", "mass_removal_threshold", "held_empty"}
+    if (scim or provider) and spoken & {"columns", "stale_after_hours", "mass_removal_threshold"}:
         raise _invalid(
             "directory_source_nothing_to_set",
-            "Send at least one of rank, columns, stale_after_hours or mass_removal_threshold.",
+            "Only rank and held_empty can be set on a SCIM source or an identity provider.",
+        )
+    if not spoken or (spoken <= {"rank", "held_empty"} and body.rank is None and body.held_empty is None):
+        raise _invalid(
+            "directory_source_nothing_to_set",
+            "Send at least one of rank, held_empty, columns, stale_after_hours or mass_removal_threshold.",
         )
     settings: dict[str, Any] = {}
     if "columns" in spoken:
@@ -829,17 +933,37 @@ def rank_directory_source(
     for name in ("stale_after_hours", "mass_removal_threshold"):
         if name in spoken:
             settings[name] = getattr(body, name)
-    repo = directory_repo()
-    if settings and not repo.set_source_settings(source, settings):
-        raise _source_not_found(source)
-    if body.rank is not None and not repo.set_source_rank(source, body.rank):
-        raise _source_not_found(source)
+    main = repo.main_source()
+    if body.rank is not None and main is not None and main["source"] == source:
+        raise main_source_http(
+            MainSourceError(
+                "directory_source_main_pinned",
+                f"{source!r} is the main source; it stays first in the source order.",
+                409,
+            )
+        )
+    try:
+        if settings and not repo.set_source_settings(source, settings):
+            raise _source_not_found(source)
+        if body.held_empty is not None and not repo.set_source_held_empty(source, body.held_empty):
+            raise _source_not_found(source)
+        if body.rank is not None and not repo.set_source_rank(source, body.rank):
+            raise _source_not_found(source)
+    except MainSourceError as exc:
+        raise main_source_http(exc) from exc
     if settings:
         log_safe(
             user_id=user.get("id"),
             action="directory.source_settings",
             resource=RESOURCE,
             params={"source": source, "fields": sorted(settings)},
+        )
+    if body.held_empty is not None:
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_held_empty",
+            resource=RESOURCE,
+            params={"source": source, "fields": list(body.held_empty)},
         )
     if body.rank is not None:
         log_safe(
@@ -854,5 +978,5 @@ def rank_directory_source(
 def _source_not_found(source: str) -> HTTPException:
     return HTTPException(
         status_code=404,
-        detail={"error": "directory_source_not_found", "message": f"No imported source named {source!r}."},
+        detail={"error": "directory_source_not_found", "message": f"No source named {source!r}."},
     )

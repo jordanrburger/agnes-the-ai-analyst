@@ -32,7 +32,9 @@
     "0613_correction_manager_confirm",
     "0614_agent_responsibilities",
     "0615_agent_question_handover",
-    "0616_directory_changes"
+    "0616_directory_changes",
+    "0617_directory_main_source",
+    "0618_directory_person_read_error"
   ],
-  "stamp": "0617_computer_held_profile"
+  "stamp": "0619_computer_held_profile"
 }

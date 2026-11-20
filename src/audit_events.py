@@ -5490,6 +5490,45 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin changed an imported source's column map, stale limit or mass-removal limit.",
     ),
+    "directory.main_source_read": AuditEvent(
+        "directory.main_source_read",
+        "read",
+        "An admin read the directory's main source and the sources that can be it.",
+    ),
+    "directory.main_source_preview": AuditEvent(
+        "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
+    ),
+    "directory.main_source_set": AuditEvent(
+        "directory.main_source_set", "mutation", "An admin changed the directory's main source."
+    ),
+    "directory.source_held_empty": AuditEvent(
+        "directory.source_held_empty",
+        "mutation",
+        "An admin changed the fields a source holds even when it sends them empty.",
+    ),
+    "directory.review_include": AuditEvent(
+        "directory.review_include",
+        "mutation",
+        "An admin added a person only an identity provider lists, or took it back; or a source started listing such a person and released the admin's hold.",
+    ),
+    "directory.review_ignore": AuditEvent(
+        "directory.review_ignore",
+        "mutation",
+        "An admin ignored a person only an identity provider lists, or took it back.",
+    ),
+    "directory.review_left": AuditEvent(
+        "directory.review_left",
+        "mutation",
+        "An admin marked a person they keep in the directory as having left, or took it back.",
+    ),
+    "directory.only_in_provider_read": AuditEvent(
+        "directory.only_in_provider_read", "read", "An admin read the people only an identity provider lists."
+    ),
+    "directory.provider_notices_read": AuditEvent(
+        "directory.provider_notices_read",
+        "read",
+        "An admin read the people an identity provider reports as having left.",
+    ),
     "directory.differences_read": AuditEvent(
         "directory.differences_read", "read", "An admin read the admin edits that differ from the sources."
     ),
@@ -5506,6 +5545,18 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.sweep",
         "mutation",
         "A scheduled or manual directory sweep read one identity provider and updated the directory.",
+    ),
+    "directory.permission_missing": AuditEvent(
+        "directory.permission_missing",
+        "system",
+        "An identity provider refused the permission directory sync reads people with; recorded once until a good "
+        "read. `replaces` names an earlier missing permission it took the place of without proof that one was granted.",
+    ),
+    "directory.permission_granted": AuditEvent(
+        "directory.permission_granted",
+        "system",
+        "A read of people from an identity provider succeeded again after a missing permission, or a later "
+        "refusal proved the permission granted.",
     ),
     "directory.link": AuditEvent(
         "directory.link",
@@ -5555,6 +5606,12 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
+    ),
+    "directory.groups_read": AuditEvent(
+        "directory.groups_read", "read", "Someone listed the groups the People section shows."
+    ),
+    "directory.group_read": AuditEvent(
+        "directory.group_read", "read", "Someone read a group and its members in the People section."
     ),
     "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
     "directory.resolve_read": AuditEvent("directory.resolve_read", "read", "Someone asked who holds a role."),

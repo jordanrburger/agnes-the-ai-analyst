@@ -1280,6 +1280,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
+    "directory_groups",
+    "directory_group",
     "directory_route",
     "directory_resolve",
     "directory_changes",
@@ -1300,6 +1302,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_alias_add",
     "admin_directory_alias_remove",
     "admin_directory_departed",
+    "admin_directory_main_source",
+    "admin_directory_main_source_preview",
+    "admin_directory_only_in_provider",
+    "admin_directory_provider_notices",
     "admin_directory_source_rank",
     "admin_directory_source_update",
     "admin_directory_import_plan",
@@ -2365,6 +2371,8 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
         "directory_route",
         "directory_resolve",
         "directory_changes",
@@ -2384,6 +2392,10 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_alias_add",
         "admin_directory_alias_remove",
         "admin_directory_departed",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_provider_notices",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset(
@@ -9796,7 +9808,7 @@ def register_foundation_tools(
     async def admin_directory_sync_status() -> dict:
         """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
+        Each provider lists ``configured``, then ``groups`` and ``people``, each with ``state`` (``ok``, ``partial``, ``missing_permission``, ``error``, ``off``, ``not_configured``), ``summary``, ``missing_permission``, ``where_to_grant``, ``without_it`` and ``provider_message``, then ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
         Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """
@@ -9921,6 +9933,9 @@ def register_foundation_tools(
         title: str | None = None,
         name: str | None = None,
         hidden: bool | None = None,
+        included: bool | None = None,
+        ignored: bool | None = None,
+        left: bool | None = None,
         reason: str | None = None,
     ) -> dict:
         """Set fields of one person in the directory as admin edits (admin only). An admin edit wins over every source and every sync, survives each import and stays until released with ``admin_directory_person_release``. This is a write to the directory, gated and audited like ``PATCH /api/admin/directory/people/{person}``, so set it only when the admin you work for says so.
@@ -9933,9 +9948,12 @@ def register_foundation_tools(
             title: The job title; an empty string says there is none.
             name: The person's name; an empty string says there is none.
             hidden: ``true`` removes the person from the directory, ``false`` releases that edit.
+            included: ``true`` adds a person only an identity provider lists to the directory, ``false`` releases that.
+            ignored: ``true`` hides a person only an identity provider lists until the provider says something different, ``false`` releases that.
+            left: ``true`` marks a person an admin keeps in the directory as having left, ``false`` takes the mark back.
             reason: Why, up to 500 characters; stored with each edit.
 
-        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
+        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 409 ``directory_person_held_by_main_source``, ``directory_person_not_admin_held``, ``directory_person_not_only_in_provider``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
         """
         body: dict[str, Any] = {}
         for key, value in (("unit", unit), ("manager_email", manager_email), ("title", title), ("name", name)):
@@ -9943,8 +9961,9 @@ def register_foundation_tools(
                 body[key] = value.strip() or None
         if unit_path is not None:
             body["unit_path"] = [part.strip() for part in unit_path if part.strip()] or None
-        if hidden is not None:
-            body["hidden"] = hidden
+        for key, flag in (("hidden", hidden), ("included", included), ("ignored", ignored), ("left", left)):
+            if flag is not None:
+                body[key] = flag
         if reason is not None:
             body["reason"] = reason.strip() or None
         async with _self_call_client() as c:
@@ -9963,7 +9982,7 @@ def register_foundation_tools(
 
         Args:
             email: The person's email, or their directory person id.
-            field: ``unit``, ``manager``, ``title``, ``name`` or ``hidden``.
+            field: ``unit``, ``manager``, ``title``, ``name``, ``hidden``, ``included`` or ``ignored``.
 
         Answers the person's ``record`` as the directory shows it now plus the ``edits`` that remain. Mirrors ``DELETE /api/admin/directory/people/{person}/edits/{field}`` and ``agnes admin directory person release``. 404 ``directory_person_not_found`` and ``directory_edit_not_found``.
         """
@@ -10134,15 +10153,82 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
-    async def admin_directory_source_rank(source: str, rank: int) -> dict:
-        """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+    @tool(read_only=True)
+    async def admin_directory_main_source() -> dict:
+        """The directory's main source and the sources that can become it (admin only). The main source decides who is listed: a person it does not list leaves the directory unless an admin keeps them, and its primary email wins. ``source`` is ``null`` while the directory has none; ``eligible`` lists the sources that can be it with the ``people`` each holds now. Mirrors ``GET /api/admin/directory/main-source`` and ``agnes admin directory main-source show``."""
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/main-source", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_main_source_preview(source: str = "") -> dict:
+        """What making a source the main source would change, written nowhere (admin only): who leaves the directory (``leaving``, and ``edited_leaving`` for people with admin edits that stay), who joins it again (``returning``), whose status changes between active and departed (``departures``) and whose primary email changes (``primary_emails``), each with a ``count`` and a ``sample`` of at most 20, plus the ``plan_id``.
 
         Args:
-            source: The imported source's name, as ``GET /api/admin/directory/sources`` lists it.
-            rank: The new position, 1 for first; the other sources close up around it.
+            source: The source to preview as the main source; an empty string previews having no main source.
 
-        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        Mirrors ``POST /api/admin/directory/main-source/preview`` and ``agnes admin directory main-source preview``. 404 ``directory_source_not_found``; 422 ``main_source_not_eligible``. Setting the main source is not a tool: it changes who is in the directory, so the admin confirms it in Directory → Sources or with ``agnes admin directory main-source set``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/main-source/preview",
+                headers=headers_fn(),
+                json={"source": source.strip() or None},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_only_in_provider(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider lists whom the main source does not (admin only), by email; empty while the directory has no main source. Each item has the person, what each provider says in ``providers``, whether an admin edit is stored (``edited``) and the account. Decide with ``admin_directory_person_set``: ``included`` adds the person to the directory, ``ignored`` hides them until the provider says something different.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/only-in-provider`` and ``agnes admin directory only-in-provider``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/only-in-provider", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_provider_notices(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider reports as having left whom a source still keeps in the directory (admin only), by email. ``held_by`` names the source that keeps the person; ``admin_held`` is true when an admin does, and only then can ``admin_directory_person_set`` with ``left`` mark them as having left.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/provider-notices`` and ``agnes admin directory provider-notices``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/provider-notices", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_rank(source: str, rank: int) -> dict:
+        """Move a directory source to a position in the source order (admin only): an import, a job or SCIM source among those, or an identity provider (``sync:entra``, ``sync:okta``, ``sync:google``) among the providers, which always fill in after them. Per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The source's name, as ``GET /api/admin/directory/sources`` lists it.
+            rank: The new position, 1 for first; the other sources close up around it. A provider's position counts every provider row, as its ``rank`` there shows.
+
+        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 409 ``directory_source_main_pinned`` for the main source, which stays first; 422 ``directory_source_reserved``.
         """
         async with _self_call_client() as c:
             r = await c.patch(
@@ -10160,16 +10246,18 @@ def register_foundation_tools(
         columns: dict[str, str | None] | None = None,
         stale_after_hours: int | None = None,
         mass_removal_threshold: int | None = None,
+        held_empty: list[str] | None = None,
     ) -> dict:
-        """Change the settings of an imported directory source (admin only): the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+        """Change the settings of a directory source (admin only): the fields it holds when it sends them empty, the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
 
         Args:
             source: The imported source's name, as ``admin_directory_sources`` lists it.
             columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
             stale_after_hours: 1 to 2160, or ``0`` to clear.
             mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+            held_empty: Fields the source holds even when it sends them empty, from ``unit``, ``manager_email``, ``title`` and ``name`` (any source, also ``sync:okta``); an empty list clears it. ``columns``, ``stale_after_hours`` and ``mass_removal_threshold`` apply to imported sources only.
 
-        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory source update``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
         """
         body: dict[str, Any] = {}
         if columns is not None:
@@ -10178,6 +10266,8 @@ def register_foundation_tools(
             body["stale_after_hours"] = stale_after_hours or None
         if mass_removal_threshold is not None:
             body["mass_removal_threshold"] = mass_removal_threshold or None
+        if held_empty is not None:
+            body["held_empty"] = held_empty
         async with _self_call_client() as c:
             r = await c.patch(
                 f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
@@ -10336,7 +10426,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True)
     async def admin_directory_source_remove(source: str) -> dict:
-        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People leave the directory unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People depart with the grace period and show in the departed list unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
 
         Args:
             source: The imported source's name, as ``admin_directory_sources`` lists it.
@@ -10465,6 +10555,7 @@ def register_foundation_tools(
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
+        access_group: str = "",
     ) -> dict:
         """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
@@ -10474,12 +10565,13 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
+            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group`` and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
         params: dict[str, str | int] = {"depth": depth}
         if focus.strip():
@@ -10498,9 +10590,59 @@ def register_foundation_tools(
             params["reveal"] = "true"
         if reveal_offset:
             params["reveal_offset"] = reveal_offset
+        if access_group.strip():
+            params["access_group"] = access_group.strip()
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_groups(query: str = "", limit: int = 50, cursor: str = "") -> dict:
+        """The groups People shows, by label, each with its ``id``, ``label``, ``name`` (the Group Key), ``origin`` (``google``, ``okta``, ``microsoft``, ``keboola`` or ``agnes``), ``description``, ``member_count`` and ``unlisted``. Use it to find a group's id for ``directory_group`` or for ``directory_reporting_lines`` with ``highlight="access_group"``; it describes the organization and grants nothing. Never listed: Everyone, service-account groups, and the Super Admin and other protected groups unless the person you work for is a super admin; a group named in ``people.unlisted_groups`` is listed only when they are an admin with admin rights active, with ``unlisted`` true. Members of ``people.hidden_groups`` and deactivated accounts are not counted.
+
+        Args:
+            query: Words that must all appear in the label, Group Key or description; empty for every group.
+            limit: Groups per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups`` and ``agnes directory groups``; read one group and its people with ``directory_group``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/groups", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_group(group_id: str, query: str = "", limit: int = 100, cursor: str = "") -> dict:
+        """One group People shows and a page of its people: the group's ``id``, ``label``, ``origin``, ``description``, ``member_count`` and ``unlisted``, and ``members`` with each person's ``email``, ``name``, ``in_directory``, ``title``, ``unit``, ``unit_path`` and ``status``, sorted by name. It describes the organization and grants nothing. Members of ``people.hidden_groups`` and deactivated accounts are left out.
+
+        Args:
+            group_id: The group's id, from ``directory_groups``.
+            query: Words that must all appear in a member's name, email, title or unit path; empty for everyone.
+            limit: Members per page, 1 to 100.
+            cursor: ``members.next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups/{group_id}`` and ``agnes directory group``; list the groups with ``directory_groups``. 404 ``people_group_not_found`` for an unknown group, one excluded from People, and one named in ``people.unlisted_groups`` when the person you work for is not an admin with admin rights active. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/groups/{_path_segment(group_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

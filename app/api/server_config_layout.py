@@ -4597,8 +4597,9 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one, "
-        "minutes between sweeps (60, or 360 for Google) and its rank. Leave empty to use the defaults.",
+        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one "
+        "and minutes between sweeps (60, or 360 for Google). Leave empty to use the defaults. "
+        "Their order is set in Directory → Sources.",
     },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",
@@ -4634,6 +4635,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Members of these groups, external guests for example, are not listed or found by others. "
         "Their own card tells them.",
+        "control": "chips",
+    },
+    "people.unlisted_groups": {
+        "label": "Groups not shown in People",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "These groups do not appear in People, for their members either; admins see them marked Unlisted. "
+        "To leave a group's members out of People, use Groups left out of the People section.",
         "control": "chips",
     },
     "people.handover_after_hours": {
@@ -8674,7 +8684,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
-    (("people.hidden_groups", "people.handover_after_hours"), {"key": "features.people", "values": [True]}),
+    (
+        ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
+        {"key": "features.people", "values": [True]},
+    ),
     (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
 ]
 

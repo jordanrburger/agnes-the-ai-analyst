@@ -48,19 +48,19 @@ def test_removing_a_source_keeps_the_person_and_reordering_flips_only_the_fields
     assert repo.source_emails("hr") == ["alice@x.com"]
 
 
-def test_an_empty_value_in_a_present_column_clears_the_field_for_later_sources(repo):
+def test_an_empty_value_in_a_present_column_moves_on_to_later_sources(repo):
     _import(repo, "lms", [{"email": "alice@x.com", "title": None}])
     _import(repo, "hr", [{"email": "alice@x.com", "title": "Hr Title", "unit": "Sales"}, {"email": "dana@x.com"}])
     held = repo.get("alice@x.com")
-    assert (held["title"], held["unit"]) == (None, "Sales")
+    assert (held["title"], held["unit"]) == ("Hr Title", "Sales")
 
     _import(repo, "crm", [{"email": "dana@x.com", "title": None}])
     held = repo.get("dana@x.com")
-    assert (held["source"], held["title"], held["filled_from"]) == ("hr", None, {"title": "crm"})
+    assert (held["source"], held["title"], held["filled_from"]) == ("hr", None, None)
     repo.set_admin_edits(_person(repo, "dana@x.com"), {"title": "Lead"}, set_by="adm1", reason="promoted")
     items, _ = repo.differences(10)
     assert [(i["email"], i["field"], i["source_value"], i["source"]) for i in items] == [
-        ("dana@x.com", "title", None, "crm")
+        ("dana@x.com", "title", None, None)
     ]
 
 
@@ -86,7 +86,7 @@ def test_an_admin_edit_survives_snapshots_shows_as_a_difference_and_release_retu
 
     _import(repo, "hr", [{"email": "carol@x.com", "unit": "Ops"}])
     held = repo.get("bob@x.com")
-    assert (held["source"], held["unit"], held["filled_from"]) == ("admin", "Finance", {"unit": "admin"})
+    assert (held["source"], held["unit"], held["filled_from"]) == ("hr", "Finance", {"unit": "admin"})
 
     _import(repo, "hr", [{"email": "bob@x.com", "unit": "Ops"}, {"email": "carol@x.com", "unit": "Ops"}])
     held = repo.get("bob@x.com")

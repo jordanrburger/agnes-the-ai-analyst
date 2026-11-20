@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -45,6 +45,33 @@ beforeEach(() => {
     const url = new URL(raw, 'http://localhost')
     if (url.pathname === '/api/directory/units') return json(UNITS)
     if (url.pathname === '/api/directory/people') return json(search.body)
+    if (url.pathname === '/api/directory/reporting-lines')
+      return json({
+        nodes: [
+          {
+            id: 'person:ada@example.com',
+            kind: 'person',
+            name: 'Ada',
+            email: 'ada@example.com',
+            parent_id: null,
+            root_reason: 'no_manager',
+            level: 0,
+            children_count: 0,
+            descendants_count: 0,
+            children_included: true,
+            status: 'active',
+          },
+        ],
+        root_ids: ['person:ada@example.com'],
+        roots_total: 1,
+        focus_id: null,
+        total: 1,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+        highlight_total: 0,
+        highlight_revealed: 0,
+      })
     return json({ detail: `unhandled ${url.pathname}` }, 500)
   })
 })
@@ -82,6 +109,18 @@ describe('the People route', () => {
     expect(screen.getByText('Org chart')).toBeInTheDocument()
     expect(screen.queryByText('Reporting lines')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
+  })
+})
+
+describe('the chart views', () => {
+  it('offers the Group view after Agents', async () => {
+    mount('/people?view=chart')
+    await screen.findByRole('link', { name: 'Group' })
+    const tabs = within(document.querySelector('.view-tabs') as HTMLElement)
+    const names = tabs
+      .getAllByRole('link')
+      .map((tab) => tab.getAttribute('aria-label') ?? tab.textContent)
+    expect(names.indexOf('Group')).toBe(names.indexOf('Agents') + 1)
   })
 })
 

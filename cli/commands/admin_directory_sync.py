@@ -9,9 +9,38 @@ from cli.client import api_get, api_post
 BASE = "/api/admin/directory/sync"
 PROVIDERS = ("entra", "okta", "google")
 
-admin_directory_sync_app = typer.Typer(
-    help="Admin: sweep the identity providers for people, renames and departures."
-)
+admin_directory_sync_app = typer.Typer(help="Admin: sweep the identity providers for people, renames and departures.")
+
+
+NEEDS_YOU = ("missing_permission", "partial")
+
+
+def needed_permissions(provider: dict) -> list[str]:
+    names: list[str] = []
+    for part in (provider.get("groups"), provider.get("people")):
+        if part and part.get("state") in NEEDS_YOU:
+            name = part.get("missing_permission") or "a read permission"
+            if name not in names:
+                names.append(name)
+    return [name for name in names if not any(name != other and name in other for other in names)]
+
+
+def _part_lines(provider: dict) -> list[str]:
+    parts = (provider["groups"], provider["people"])
+    grants = [(p["missing_permission"], p["where_to_grant"]) for p in parts if p["missing_permission"]]
+    lines: list[str] = []
+    for name, where in dict.fromkeys(grants):
+        both = " (groups and people)" if grants.count((name, where)) > 1 else ""
+        lines.append(f"  Grant {name}{both}: {where}")
+    said = [part["provider_message"] for part in parts]
+    words = f"  In {provider['label']}'s words"
+    if said[0] and said[1] and said[0] != said[1]:
+        lines += [f"{words} (groups): {said[0]}", f"{words} (people): {said[1]}"]
+    elif said[0] and said[1]:
+        lines.append(f"{words} (groups and people): {said[0]}")
+    elif said[0] or said[1]:
+        lines.append(f"{words}: {said[0] or said[1]}")
+    return lines
 
 
 def _fail(resp) -> None:
@@ -45,6 +74,10 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             typer.echo("")
         state = "configured" if provider["configured"] else "not configured"
         typer.echo(f"{provider['label']} ({provider['source']}): {state}")
+        typer.echo(f"  Groups: {provider['groups']['summary']}")
+        typer.echo(f"  People: {provider['people']['summary']}")
+        for line in _part_lines(provider):
+            typer.echo(line)
         typer.echo(f"  Last read: {provider['last_run_at'] or 'never'}")
         typer.echo(f"  Last sweep: {provider['last_sweep_at'] or 'never'} (every {provider['interval_minutes']} min)")
         counts = provider["counts"]
@@ -53,12 +86,8 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             f"shadowed {counts['shadowed']}, stale {counts['stale']}, "
             f"leaving {counts['departures_pending']}, unmatched {counts['unmatched']}"
         )
-        if provider["missing_scope"]:
-            typer.echo(f"  Missing permission: {provider['missing_scope']}")
-        elif provider["last_error"]:
+        if provider["last_error"]:
             typer.echo(f"  Last error: {provider['last_error_message'] or provider['last_error']}")
-        if provider["hint"] and (provider["missing_scope"] or provider["last_error"]):
-            typer.echo(f"  {provider['hint']}")
     typer.echo("source: server")
 
 

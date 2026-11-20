@@ -5354,7 +5354,7 @@ DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` 
 ### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
 
 Reads each user's groups from the Okta API with a service app. Admin only (with super admin mode on, `PUT /config`, `POST /key` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
-(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
+(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off).
 
 - /api/admin/group-sources/okta
 - /api/admin/group-sources/okta/config
@@ -5371,7 +5371,7 @@ Reads each user's transitive Entra group memberships from Microsoft Graph with a
 rows and `entra:<object id>` groups the Microsoft sign-in sync writes, so a removal in Entra lands
 within 15 minutes whichever door the person used. Admin only (with super admin mode on, `PUT /config`, `PUT`/`DELETE /client-secret` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). The client secret is a write-only vault row
-(`PUT`/`DELETE /client-secret`) and is never returned. Reference: `docs/auth-group-sources.md`.
+(`PUT`/`DELETE /client-secret`) and is never returned. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off). Reference: `docs/auth-group-sources.md`.
 
 - /api/admin/group-sources/entra
 - /api/admin/group-sources/entra/config
@@ -5395,7 +5395,7 @@ falls back to the keyless path on GCP; `POST /test` lists one address's groups w
 source keeps writing `google_sync` rows and a person Workspace no longer knows is cleared. Admin only (`PUT`
 and `DELETE` routes need a super admin when super admin mode is on); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `google_group_source`: off, every route
-answers `404` and group sync keeps running from the environment variables. Reference: `docs/auth-group-sources.md`.
+answers `404` and group sync keeps running from the environment variables. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off). Reference: `docs/auth-group-sources.md`.
 
 - /api/admin/group-sources/google
 - /api/admin/group-sources/google/config
@@ -5431,12 +5431,14 @@ is the job route: only a service account token with the scope `directory-import:
 with the shorthand's body and guards, channel `job`, and a counts-only answer.
 `DELETE /sources/{source}` removes an imported source and the people it holds as a removal plan applied at once (`plan_id`, `removed_count`,
 `removed_emails`; revertable; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
-`directory.source_remove`. Every row is kept, keyed by the normalized email,
+`directory.source_remove` with `was_main`. Its rows are marked removed, so a person nobody else holds departs with the grace
+period and shows in the Departed list; the source itself is hidden at once and its rows are swept after the grace period. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once, with each field
-decided on its own: an admin edit wins, then the first source in source order that speaks for the field,
-then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry (a
-key sent as `null` is a column with an empty cell and clears the field; a key left out says nothing). A
+decided on its own: an admin edit wins, then the first source in source order that has a value for the field,
+then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry; a key
+sent as `null` or empty means the value is unknown, so the next source fills it unless the source holds that field even
+when empty (`held_empty`), and a key left out says nothing. A
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
@@ -5550,12 +5552,24 @@ empty. A person the provider reports as having left (`accountEnabled` false or r
 deprovisioned or deleted in Okta, suspended, archived or deleted in Google; an Okta suspension is leave and
 stays) is marked at once and drops out of the chart, counts and search after `directory.sync.departure_grace_days`
 (default 30); the records stay.
-`GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
-(`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
-`okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
-`hint`, `last_run_at`, `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`, `last_error`,
-`last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
-`filled`, `shadowed`, `departures_pending`, `unmatched`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+`GET /sync` answers `providers`, always all three in that order, each with `configured`, `groups` and `people`
+(each a part: `state` of `ok`, `partial`, `missing_permission`, `error`, `off` or `not_configured`, a `summary` in words,
+and, when a permission is missing, `missing_permission`, `where_to_grant` and `without_it`, plus `provider_message`, the
+provider's own words), `last_run_at` (the last company-wide pass, `null` before the first), `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`,
+`last_error`, `last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
+`filled`, `shadowed`, `departures_pending`, `unmatched`). `scope`, `missing_scope` and `hint` are gone from the answer.
+The `people` part is the company-wide pass and the profile written with each group refresh (a failed one is "The last
+profile read with a group refresh failed", never the pass's last error); it says when group sync stops too (Okta in
+user mode, Entra when its group refresh was refused as well). The `groups` part is the Group Source's own refresh, which records why a failed
+refresh failed for Okta, Entra and Google; per-person outcomes never make it a failure. A refusal that comes after a
+token was issued (Okta `role_missing`, Google `forbidden`) never reports the token's scope as missing; Okta's people part
+names the Read-only Administrator role instead. Google without a stored key also needs Service Account Token Creator on
+the service account itself (`signing_not_granted`, a missing permission on both parts, recorded and audited like the
+others); keyless with a custom address fails with `keyless_custom_address`.
+The three group-source `GET`s (`/api/admin/group-sources/okta`, `/entra` and `/google`) carry the same two parts as
+`sync_report`. The first time a permission is found missing it is audited as `directory.permission_missing`, and as
+`directory.permission_granted` when the next good read clears it (a permission that takes another's place without proof
+names it in the audit params as `replaces`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
 "limit": 1..500}` sweeps that provider (or every configured one) now and answers per
 provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
 permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such
@@ -5576,12 +5590,49 @@ service of an HR system, pushes people to it over SCIM 2.0. Its settings live un
 instance configuration. `GET /sources/{source}` answers its place in the source order, the endpoint to give the pusher,
 how many users were pushed (`scim_users`), `last_event_at` (the last push) and how many records wait under Review > Unmatched.
 `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
-`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it for good. While the directory is
+`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it: its token and SCIM users go at once, and its people depart with the grace period and show in the Departed list. While the directory is
 switched off on the instance every admin route answers `409 directory_disabled`, and while the People section is off
 `409 people_disabled`. Admin only. Audited as `directory.source_add` and `directory.scim_token_issue`; the pushes are
 audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|update|token`.
 
 - /api/admin/directory/sources/{source}/scim-token
+
+### `/api/admin/directory/main-source` — Main source and Review
+
+One source can be the main source of the directory: it decides who is listed, its departures and its primary email. Only an
+import, an API or job source, or a SCIM source can be it. `GET /main-source` answers `source`, `kind` and the `eligible`
+sources with their `people`. `POST /main-source/preview` (body `source`, `null` for none) writes nothing and answers the
+`plan_id` and the groups `leaving`, `edited_leaving`, `returning`, `departures` and `primary_emails`, each with a `count` and
+a `sample` of at most 20. `PUT /main-source` (body `source` and the preview's `plan_id`) applies exactly that preview and
+answers the counts, `edited_leaving` included; the primary emails do not change on confirm but the next time the main source
+sends each person (an import row or a SCIM push), the old address becoming an alias; `409 main_source_plan_stale` when the directory changed since the preview,
+`404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP; it is `agnes admin directory main-source set`, which previews first and asks. Audited as
+`directory.main_source_read`, `directory.main_source_preview` and `directory.main_source_set`.
+
+`PATCH /sources/{source}` takes `rank` for every kind of source in the one source order, including `sync:entra`,
+`sync:okta` and `sync:google`, and `held_empty` (a list of `unit`, `manager_email`, `title`, `name`): the fields the source
+holds even when it sends them empty. The main source cannot be moved (`409 directory_source_main_pinned`); `admin` and other
+`sync:` names stay `422 directory_source_reserved`. A change of `held_empty` is audited as `directory.source_held_empty`.
+`GET /sources` rows carry `main` and `held_empty`.
+
+`GET /only-in-provider` lists the people an identity provider lists whom the main source does not, and
+`GET /provider-notices` the people a provider reports as having left whom a source still keeps (`held_by`, `admin_held`),
+with or without a main source, both paged with `limit` and `cursor`; each item's `providers` carry `departure`, true for the
+statuses that count as having left. Audited as `directory.only_in_provider_read` and `directory.provider_notices_read`.
+They are decided with `PATCH /people/{person}`: `included` adds a person the list holds to the directory (`false` releases
+it; `409 directory_person_not_only_in_provider` for anyone else), `ignored` ignores one until the provider changes what it
+says (`409 directory_person_not_only_in_provider`), and `left` marks a person an admin keeps as having left
+(`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`). These fields, and releasing `included`
+or `ignored` with `DELETE /people/{person}/edits/{field}`, need the People section on (`409 people_disabled`). When the
+main source or another import or SCIM source starts listing a person an admin added, the hold is released and audited as
+`directory.review_include` with `included: false` and the `source`; that source decides from then on.
+The answer carries `included` and `ignored`. Audited as `directory.review_include`, `directory.review_ignore` and
+`directory.review_left`. CLI: `agnes admin directory only-in-provider|provider-notices` and `person include|ignore|left`; MCP: `admin_directory_only_in_provider`, `admin_directory_provider_notices`, `admin_directory_person_set`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` (the source's own row ended the person's employment) or `left`).
+
+- /api/admin/directory/main-source
+- /api/admin/directory/main-source/preview
+- /api/admin/directory/only-in-provider
+- /api/admin/directory/provider-notices
 
 ### `/api/directory` — Where people sit
 
@@ -5638,7 +5689,7 @@ counts the artifacts and data apps you may not). With the switch off these field
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
-tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
+tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_groups`, `directory_group`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
 its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
@@ -5755,21 +5806,28 @@ Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unres
 lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
 defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
 whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
+`GET /api/directory/groups?q=&limit=&cursor=` lists the groups the People section shows, each with `id`, `name` (the Group Key), `label`, `origin` (`google`, `okta`, `microsoft`, `keboola`, `agnes`), `description`, `member_count` and `unlisted`, sorted by label; every word of `q` must appear in the label, name or description. `GET /api/directory/groups/{group_id}?q=&limit=&cursor=` answers one group with the same fields and `members`, a page of at most 100 people (`email`, `user_id`, `name`, `in_directory`, `title`, `unit`, `unit_path`, `status`, `not_reported_by`, `not_reported_since`, `has_photo`) sorted by name, with `q` matching name, email local part, title and unit path. Any signed-in person may read both. Never shown: Everyone, service-account groups, and the Super Admin and other protected groups to anyone but a super admin; groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of members and counts. An unlisted group for anyone else, an excluded group and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. The routes describe the organization and grant nothing; while the People section is switched off they answer `409 people_disabled`. Audited as `directory.groups_read` and `directory.group_read`.
+
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
-directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
-job-description show|set`; MCP adds `directory_reporting_lines`, `directory_route`, `directory_resolve` and `directory_changes`.
-`highlight=my_unit|leads|agents|needs_fixing|operations|coverage` marks one view on the tree (`highlight_match`,
+directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `agnes directory group GROUP [QUERY]`, `agnes directory reporting-lines [--focus EMAIL] [--root
+ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
+`highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
 days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
-what the caller may see.
+what the caller may see. `access_group` (with `access_group=<group id>`, found through `GET
+/api/directory/groups`) marks the people of one group; it answers `422 reporting_lines_access_group_required`
+without the id, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
+group page's `404 people_group_not_found` for a group the caller may not see.
 
 - /api/directory/people
 - /api/directory/units
 - /api/directory/reporting-lines
+- /api/directory/groups
+- /api/directory/groups/{group_id}
 - /api/directory/route
 - /api/directory/resolve
 - /api/directory/changes

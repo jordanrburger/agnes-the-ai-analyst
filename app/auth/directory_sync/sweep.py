@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
 
-from app.auth.directory_sync import retry
+from app.auth.directory_sync import permission, retry
 from src.directory.sync import (
     PROVIDERS,
     ListedUser,
@@ -28,11 +28,11 @@ SLEEP: Callable[[float], None] = time.sleep
 
 def _module(provider: str) -> ModuleType:
     if provider == "entra":
-        from app.auth.directory_sync import entra as module
+        from app.auth.group_sources import entra_people as module
     elif provider == "okta":
-        from app.auth.directory_sync import okta as module
+        from app.auth.group_sources import okta_people as module
     else:
-        from app.auth.directory_sync import google as module
+        from app.auth.group_sources import google_people as module
     return module
 
 
@@ -59,10 +59,11 @@ def _tally(provider: str, *, skipped: bool) -> dict[str, Any]:
     return _empty_tally(provider, skipped=skipped)
 
 
-def _record_error(source: str, error: ListingError) -> None:
+def _record_error(provider: str, error: ListingError) -> None:
     from src.repositories import directory_repo
 
-    directory_repo().record_sync_error(source, code=error.code, missing_scope=error.missing_scope, detail=error.detail)
+    directory_repo().record_sync_error(source_for(provider), code=error.code, detail=error.detail)
+    permission.note_refusal(provider, error)
 
 
 def _announce_departures(source: str, people: list[str]) -> None:
@@ -90,7 +91,7 @@ def _sweep_locked(provider: str, source: str, repo: Any, *, force_full: bool, bu
     tally = _tally(provider, skipped=False)
     if settings.base_url_invalid:
         error = ListingError("bad_base_url", None, "base_url must be an https:// address without credentials.")
-        _record_error(source, error)
+        _record_error(provider, error)
         tally.update(failed=1, message=error.detail)
         return tally
     header = (repo.sync_state().get(source)) or {}
@@ -111,19 +112,26 @@ def _sweep_locked(provider: str, source: str, repo: Any, *, force_full: bool, bu
         tally.update(failed=1, message="Ran out of time waiting for the provider; the next run continues.")
         tally["timed_out"] = True
         _record_error(
-            source, ListingError(getattr(exc.cause, "code", "rate_limited"), None, getattr(exc.cause, "detail", None))
+            provider, ListingError(getattr(exc.cause, "code", "rate_limited"), None, getattr(exc.cause, "detail", None))
         )
         return tally
     except ListingError as error:
-        _record_error(source, error)
-        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
+        _record_error(provider, error)
+        tally.update(
+            failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope, error=error.code
+        )
         tally["message"] = error.detail or error.code
         return tally
     except Exception:
         logger.warning("%s directory sweep failed", provider, exc_info=True)
-        _record_error(source, ListingError("error"))
+        _record_error(provider, ListingError("error"))
         tally.update(failed=1, message="The sweep failed; see the server log.")
         return tally
+    if listing.refusal is not None:
+        permission.note_refusal(provider, listing.refusal)
+    else:
+        permission.note_missing_permission(provider, None)
+    permission.note_person_error(provider, None)
     departed = [*applied["departed"], *finished["departed"]]
     tally.update(
         read=applied["read"],
@@ -177,34 +185,44 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
     return {"providers": results}
 
 
-def read_one(provider: str, email: str) -> dict[str, Any]:
+def write_one(provider: str, listed: ListedUser, *, read_at: datetime | None = None) -> dict[str, Any]:
     from src.repositories import directory_repo
 
     source = source_for(provider)
-    repo = directory_repo()
+    written = directory_repo().write_person(source, listed, read_at=read_at)
+    tally = _tally(provider, skipped=False)
+    tally["read"] = 1
+    tally["updated"] = written["updated"]
+    tally["unchanged"] = 0 if written["updated"] or written["unmatched"] else 1
+    tally["unmatched"] = written["unmatched"]
+    tally["superseded"] = written["superseded"]
+    _announce_departures(source, written["departed"])
+    return tally
+
+
+def read_one(provider: str, email: str) -> dict[str, Any]:
+    from src.repositories import directory_repo
+
     tally = _tally(provider, skipped=False)
     tally["read"] = 1
     try:
-        found = _module(provider).read_person(email, repo.sync_external_id(source, email))
-        if isinstance(found, ProfileGone):
-            marked = repo.mark_account_gone(source, email)
-            tally["gone"] = 1
-            tally["message"] = (
-                "The provider no longer has this person; they are marked as having left."
-                if marked
-                else "The provider no longer has this person, and there was nothing stored from it."
-            )
-            return tally
-        listed: ListedUser = found
-        applied = repo.apply_listed(source, [listed])
-        finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
+        found = _module(provider).read_person(email, directory_repo().sync_external_id(source_for(provider), email))
     except ListingError as error:
-        _record_error(source, error)
-        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
+        permission.note_person_read_error(provider, error)
+        tally.update(
+            failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope, error=error.code
+        )
         tally["message"] = error.detail or error.code
         return tally
-    tally["updated"] = applied["updated"]
-    tally["unchanged"] = 0 if applied["updated"] or applied["unmatched"] else 1
-    tally["unmatched"] = applied["unmatched"]
-    _announce_departures(source, [*applied["departed"], *finished["departed"]])
+    if isinstance(found, ProfileGone):
+        marked = directory_repo().mark_account_gone(source_for(provider), email)
+        tally["gone"] = 1
+        tally["message"] = (
+            "The provider no longer has this person; they are marked as having left."
+            if marked
+            else "The provider no longer has this person, and there was nothing stored from it."
+        )
+        return tally
+    tally = write_one(provider, found)
+    permission.note_person_read_ok(provider)
     return tally

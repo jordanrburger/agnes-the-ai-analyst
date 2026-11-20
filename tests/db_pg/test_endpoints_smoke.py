@@ -794,6 +794,8 @@ class TestPeopleAndCapabilitiesSmoke:
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
             "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "groups": c.get("/api/directory/groups", headers=analyst),
+            "group": c.get("/api/directory/groups/nope", headers=analyst),
             "route": c.get("/api/directory/route", params={"topic": "analyst"}, headers=analyst),
             "resolve": c.get("/api/directory/resolve", params={"address": "manager:analyst@test.com"}, headers=analyst),
             "changes": c.get("/api/directory/changes", headers=analyst),
@@ -807,8 +809,14 @@ class TestPeopleAndCapabilitiesSmoke:
             "differences": c.get("/api/admin/directory/differences", headers=admin),
             "unmatched": c.get("/api/admin/directory/unmatched", headers=admin),
             "departed": c.get("/api/admin/directory/departed", headers=admin),
+            "main_source": c.get("/api/admin/directory/main-source", headers=admin),
+            "main_preview": c.post("/api/admin/directory/main-source/preview", json={"source": None}, headers=admin),
+            "only": c.get("/api/admin/directory/only-in-provider", headers=admin),
+            "notices": c.get("/api/admin/directory/provider-notices", headers=admin),
             "alias": c.post(
-                "/api/admin/directory/people/analyst@test.com/aliases", json={"email": "ana.old@test.com"}, headers=admin
+                "/api/admin/directory/people/analyst@test.com/aliases",
+                json={"email": "ana.old@test.com"},
+                headers=admin,
             ),
             "unalias": c.delete("/api/admin/directory/people/analyst@test.com/aliases/ana.old@test.com", headers=admin),
             "link": c.post("/api/admin/directory/people/analyst@test.com/link", json={}, headers=admin),
@@ -832,6 +840,7 @@ class TestPeopleAndCapabilitiesSmoke:
             "people",
             "units",
             "lines",
+            "groups",
             "route",
             "changes",
             "job",
@@ -843,9 +852,15 @@ class TestPeopleAndCapabilitiesSmoke:
             "differences",
             "unmatched",
             "departed",
+            "main_source",
+            "main_preview",
+            "only",
+            "notices",
         ):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
+        assert reads["group"].status_code == 404
+        assert reads["group"].json()["detail"]["error"] == "people_group_not_found"
         assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
         assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
         assert reads["photo"].status_code == 404
@@ -853,7 +868,10 @@ class TestPeopleAndCapabilitiesSmoke:
         assert reads["edit"].json()["record"]["title"] == "Lead"
         assert reads["release"].status_code == 200, reads["release"].text
         assert reads["release"].json()["edits"] == []
-        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (404, "directory_source_not_found")
+        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (
+            404,
+            "directory_source_not_found",
+        )
         assert (reads["plan"].status_code, reads["history"].status_code) == (201, 200)
         plan_id = reads["plan"].json()["plan_id"]
         imports = f"/api/admin/directory/sources/hr/imports/{plan_id}"
