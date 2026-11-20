@@ -473,34 +473,41 @@ class ChatMessagePgRepository:
             ).scalar()
         return int(row or 0)
 
-    def daily_anthropic_tokens(self, user_email: str) -> tuple[int, int]:
-        """``(tokens_in, tokens_out)`` for today, the durable source the
-        daily-spend counters re-seed from after a restart.
-
-        ``tokens_in`` folds in ``cache_creation_tokens`` for the reason
-        ``session_total_tokens`` documents — and, critically, so this
-        aggregate agrees with what ``ChatManager._record_daily_tokens``
-        increments the live counter by. The two must define the in-total
-        identically or a counter re-seed would silently move a user's
-        remaining budget.
-        """
+    def daily_usage_by_model(self, user_email: str) -> list[dict]:
+        """Today's (UTC) token sums per model for the messages the daily
+        spend cap charges to ``user_email``, the durable source its counter
+        re-seeds from after a restart. Each kind is kept apart so the caller
+        prices it the way ``ChatManager._record_daily_spend`` priced the
+        live turn."""
         with self._engine.connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 sa.text(
-                    "SELECT COALESCE(SUM(COALESCE(m.tokens_in, 0) + "
-                    "COALESCE(m.cache_creation_tokens, 0)), 0), "
-                    "COALESCE(SUM(m.tokens_out), 0) "
+                    "SELECT m.model, "
+                    "COALESCE(SUM(m.tokens_in), 0), "
+                    "COALESCE(SUM(m.tokens_out), 0), "
+                    "COALESCE(SUM(m.cache_read_tokens), 0), "
+                    "COALESCE(SUM(m.cache_creation_tokens), 0) "
                     "FROM chat_messages m "
                     "JOIN chat_sessions s ON m.session_id = s.id "
                     "WHERE (s.user_email = :ue OR (s.channel_thread_id IS NOT NULL AND EXISTS ("
                     "SELECT 1 FROM chat_channel_turns t JOIN users u ON u.id = t.actor_user_id "
                     "WHERE t.id = m.turn_id AND lower(u.email) = lower(:ue)))) "
                     "AND DATE_TRUNC('day', m.created_at) = "
-                    "DATE_TRUNC('day', CURRENT_TIMESTAMP)"
+                    "DATE_TRUNC('day', CURRENT_TIMESTAMP) "
+                    "GROUP BY m.model"
                 ),
                 {"ue": user_email},
-            ).first()
-        return int(row[0] or 0), int(row[1] or 0)
+            ).all()
+        return [
+            {
+                "model": row[0],
+                "tokens_in": int(row[1] or 0),
+                "tokens_out": int(row[2] or 0),
+                "cache_read_tokens": int(row[3] or 0),
+                "cache_creation_tokens": int(row[4] or 0),
+            }
+            for row in rows
+        ]
 
     def cost_breakdown(
         self,

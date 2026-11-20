@@ -545,12 +545,16 @@ The prompt-cache and completion-timing columns are Postgres-only
 DuckDB app-state backend this route answers a typed
 `501 requires_postgres_backend` rather than serving zeros.
 
-Note the separate, deliberately coarser surface: the daily spend cap
-(`chat.daily_anthropic_spend_usd`) prices the day's tokens at the most
-expensive general-purpose tier because it reads a two-bucket counter with no
-model attached — a guardrail that must guess should guess in the direction
-that stops sooner. It is a soft guardrail, not a billing ledger; this
-endpoint is the ledger.
+Note the separate surface: the daily spend cap
+(`chat.daily_anthropic_spend_usd`) keeps the day's spend as a dollar counter.
+Each completed turn adds its price at the turn's own model and all four token
+kinds, from the same table at the rates the `llm_calls` ledger uses (a
+complete routed turn adds the ledger's own `cost_usd`). After a restart the
+counter re-seeds from today's `chat_messages` per model on Postgres; the
+frozen DuckDB backend has no model or cache columns and re-seeds at the most
+expensive general-purpose tier. A turn with no recorded model is priced at
+that tier too. It is a soft guardrail, not a billing ledger; this endpoint is
+the ledger.
 
 This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`

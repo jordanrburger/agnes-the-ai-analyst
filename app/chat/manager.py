@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -252,14 +253,9 @@ def reclaim_paused_sandbox_from_thread(timeout: float = 60.0) -> bool:
 # (a new hour/day), not when the TTL expires — the TTL only protects
 # against the old bucket's key lingering in the backend forever.
 _MSG_WINDOW_TTL_SEC = 2 * 3600  # hour bucket + 1h headroom
-_DAILY_TOKENS_TTL_SEC = 25 * 3600  # day bucket + 1h headroom
+_DAILY_SPEND_TTL_SEC = 25 * 3600
 
-# Lease guarding the once-per-(user, date) DB seed in
-# _seed_daily_tokens_from_db_if_needed (see its docstring). Only needs to
-# outlive one DB read + two coordination incr() calls, not the whole day
-# bucket — a holder that crashes mid-seed self-heals on the very next
-# message (lease expires, another request tries again).
-_DAILY_TOKENS_SEED_LEASE_TTL_SEC = 15
+_DAILY_SPEND_SEED_LEASE_TTL_SEC = 15
 
 # Leader-lease name + TTL for the paused-sandbox TTL sweep inside
 # _reap_once (wave-2C task 3). ~90s: comfortably longer than a single
@@ -1984,94 +1980,55 @@ class ChatManager:
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
-    def _daily_token_keys(user_email: str) -> tuple[str, str]:
-        """Coordination-backend counter keys for `user_email`'s running
-        daily Anthropic token spend, bucketed by UTC calendar date.
-
-        TTL (``_DAILY_TOKENS_TTL_SEC``, 25h) deliberately outlives the
-        24h day it buckets — same "TTL only matters at first-write, and
-        just needs to comfortably outlive the window" reasoning as
-        ``_msg_window_key``'s 2h TTL on an hour bucket.
-        """
+    def _daily_spend_key(user_email: str) -> str:
+        """Coordination-backend counter of `user_email`'s chat spend today
+        (UTC), in micro-dollars. The 25h TTL outlives the day it buckets; the
+        bucket string rolls over at midnight."""
         date_bucket = datetime.now(UTC).strftime("%Y%m%d")
-        return (
-            f"chat-tokens:{user_email}:{date_bucket}:in",
-            f"chat-tokens:{user_email}:{date_bucket}:out",
-        )
-
-    def _daily_token_totals(self, user_email: str) -> tuple[int, int]:
-        """Return (tokens_in, tokens_out) accumulated today for `user_email`.
-
-        Reads the coordination-backend running counters that
-        ``_record_daily_tokens`` adds to as turns complete — a
-        ``amount=0`` increment is a deliberate no-op "peek" (see
-        ``CoordinationBackend.incr``), not a real event.
-
-        Replaces a DB aggregate query (``ChatRepository.daily_anthropic_tokens``)
-        fronted by a 60-second process-local TTL cache: in a multi-process
-        deployment that cache was N independently-stale copies of the same
-        query result, whereas every process now reads and writes the same
-        shared counter.
-
-        FLUSHALL / restart story: a lost counter (Redis FLUSHALL, or — the
-        common case under the default ``memory`` backend — ANY process
-        restart, including a routine mid-day deploy) reads back from the
-        bare peek as "0 spent today" even though ``chat_messages`` may hold
-        real spend for the day. Left unhandled, that would silently
-        re-open the full daily budget until the day's usage re-accumulates
-        from scratch — exactly the bug this method closes: a ``(0, 0)``
-        peek is not trusted at face value, it triggers a one-time-per-day
-        fallback seed from the DB aggregate
-        (``ChatRepository.daily_anthropic_tokens``, still the durable
-        source of truth used for dashboards/reporting — see
-        ``_seed_daily_tokens_from_db_if_needed`` for the full mechanism and
-        its double-seed race guard) before the caller ever sees the
-        totals, so a restart-lost counter re-inherits today's true spend
-        instead of starting over at zero.
-
-        Implementation lives module-level (``daily_token_totals``) so the
-        api-role thin producer — a process with NO ChatManager — enforces
-        the exact same budget (wave-2F final review F1).
-        """
-        return daily_token_totals(self._repo, user_email)
+        return f"chat-spend:{user_email}:{date_bucket}:musd"
 
     @staticmethod
-    def _record_daily_tokens(
+    def _record_daily_spend(
         user_email: str,
+        *,
+        model: str | None,
         tokens_in: int | None,
         tokens_out: int | None,
+        cache_read_tokens: int | None = None,
         cache_creation_tokens: int | None = None,
+        cost_usd: float | None = None,
     ) -> None:
-        """Add one completed turn's token delta to `user_email`'s running
-        daily counters (see ``_daily_token_totals``).
+        """Add one completed turn's price to `user_email`'s running daily
+        spend (see ``daily_spend_usd``).
 
-        Attributed to the SESSION OWNER (`live.user_email`), matching
-        ``ChatRepository.daily_anthropic_tokens``'s existing JOIN semantics
-        — it sums every message in every session owned by `user_email`,
-        not just messages a particular sender typed (an assistant reply
-        has no ``sender_email`` of its own to attribute by in the first
-        place; co-session per-sender attribution for the ASSISTANT's own
-        token spend was never implemented pre-this-task either).
+        The turn is priced with its own model and all four token kinds
+        (``turn_spend_usd``), the definition the restart re-seed applies to
+        the persisted messages, so a re-seed does not move the remaining
+        budget. ``cost_usd`` is a price the ledger already settled (a
+        complete routed turn) and wins over the table.
+
+        Attributed to the session owner, matching
+        ``ChatRepository.daily_usage_by_model``.
         """
-        # A cache WRITE is real input the model was billed ~1.25x for, so it
-        # belongs in the in-total; a cache READ does not (heavily discounted,
-        # excluded from every budget surface — see llm_pricing.budget_tokens).
-        # `daily_anthropic_tokens`, which re-seeds this counter after a
-        # restart, folds the same term in: the two definitions must match or
-        # a re-seed would move the user's remaining budget.
-        tin = (tokens_in or 0) + (cache_creation_tokens or 0)
-        tout = tokens_out or 0
-        if not tin and not tout:
+        usd = (
+            cost_usd
+            if cost_usd is not None
+            else turn_spend_usd(
+                model,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+            )
+        )
+        micro = _to_micro_usd(usd)
+        if micro <= 0:
             return
-        key_in, key_out = ChatManager._daily_token_keys(user_email)
         try:
-            if tin:
-                coordination().incr(key_in, amount=tin, ttl_s=_DAILY_TOKENS_TTL_SEC)
-            if tout:
-                coordination().incr(key_out, amount=tout, ttl_s=_DAILY_TOKENS_TTL_SEC)
+            coordination().incr(ChatManager._daily_spend_key(user_email), amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC)
         except CoordinationUnavailable:
             logger.warning(
-                "daily token budget: coordination backend unavailable; turn's tokens not recorded for %s",
+                "daily spend cap: coordination backend unavailable; turn's spend not recorded for %s",
                 user_email,
             )
 
@@ -3320,7 +3277,7 @@ class ChatManager:
         hour's count restarts at zero — a sender gets a fresh full quota
         for the rest of the hour rather than losing the entire hour. Same
         "soft guardrail, briefly looser after a backend hiccup" story as
-        ``_daily_token_totals``.
+        ``daily_spend_usd``.
         """
         hour_bucket = datetime.now(UTC).strftime("%Y%m%d%H")
         return f"chat-msgs:{sender}:{hour_bucket}"
@@ -9094,17 +9051,15 @@ class ChatManager:
                         # last delivered one when a message waits behind it.
                         turn_id=_executing_turn_id(live),
                     )
-                # Feed the turn's token delta into the shared daily-spend
-                # counters _daily_token_totals checks in send_user_message.
-                self._record_daily_tokens(
+                self._record_daily_spend(
                     live.user_email,
-                    frame.get("tokens_in"),
-                    frame.get("tokens_out"),
-                    frame.get("cache_creation_tokens"),
+                    model=frame.get("model"),
+                    tokens_in=frame.get("tokens_in"),
+                    tokens_out=frame.get("tokens_out"),
+                    cache_read_tokens=frame.get("cache_read_tokens"),
+                    cache_creation_tokens=frame.get("cache_creation_tokens"),
+                    cost_usd=frame.get("cost_usd") if frame.get("cost_complete") else None,
                 )
-                # ...and into the per-turn usage table, AFTER the budget
-                # counter above: that counter gates the user's next turn, so
-                # it must never queue behind a telemetry write.
                 self._record_turn_usage(live, frame)
                 self._flush_pending_tool_audits(live)
                 # ...and close the turn's span with the same figures, so the
@@ -15404,96 +15359,108 @@ class ChatManager:
 # webhooks that land on an api replica anyway, not the primary route.
 
 
-record_daily_tokens = ChatManager._record_daily_tokens
+record_daily_spend = ChatManager._record_daily_spend
 
 
-def daily_token_totals(repo: ChatRepository, user_email: str) -> tuple[int, int]:
-    """Module-level implementation behind ``ChatManager._daily_token_totals``
-    — see that method's docstring for the counter/TTL/FLUSHALL story."""
-    key_in, key_out = ChatManager._daily_token_keys(user_email)
+def _to_micro_usd(usd: float) -> int:
+    return max(0, math.ceil(round(usd * 1_000_000, 6)))
+
+
+def turn_spend_usd(
+    model: str | None,
+    *,
+    tokens_in: int | None,
+    tokens_out: int | None,
+    cache_read_tokens: int | None = None,
+    cache_creation_tokens: int | None = None,
+) -> float:
+    """What one turn (or one day's sum for one model) costs in the daily
+    cap's terms: the price table for ``model`` at the rates the
+    ``llm_calls`` ledger records, so a non-Claude model is priced at its own
+    rate and an unknown or missing model at the most expensive
+    general-purpose tier."""
+    return aggregate_cost_usd(
+        model=model,
+        input_tokens=int(tokens_in or 0),
+        output_tokens=int(tokens_out or 0),
+        cache_read_tokens=int(cache_read_tokens or 0),
+        cache_creation_tokens=int(cache_creation_tokens or 0),
+        external_rates=True,
+    )
+
+
+def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+    """What ``sender`` has spent on chat today (UTC), the figure the daily
+    cap compares against ``chat.daily_anthropic_spend_usd``. One function so
+    the send gate, the ``/agents`` Boundaries readout and the sandbox's
+    budget can never disagree.
+
+    A zero reading is not trusted at face value: a restart (the ``memory``
+    backend) or a FLUSHALL loses the counter, so the first zero of the day
+    re-seeds it from the persisted messages
+    (``_seed_daily_spend_from_db_if_needed``).
+    """
+    key = ChatManager._daily_spend_key(sender)
     try:
-        tokens_in = coordination().incr(key_in, amount=0, ttl_s=_DAILY_TOKENS_TTL_SEC)
-        tokens_out = coordination().incr(key_out, amount=0, ttl_s=_DAILY_TOKENS_TTL_SEC)
+        micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
         logger.warning(
-            "daily token budget check: coordination backend unavailable; treating %s as 0 spent today",
-            user_email,
+            "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
+            sender,
         )
-        return (0, 0)
-    if tokens_in == 0 and tokens_out == 0:
-        tokens_in, tokens_out = _seed_daily_tokens_from_db_if_needed(repo, user_email, key_in, key_out)
-    return tokens_in, tokens_out
+        return 0.0
+    if micro == 0:
+        micro = _seed_daily_spend_from_db_if_needed(repo, sender, key)
+    return micro / 1_000_000
 
 
-def _seed_daily_tokens_from_db_if_needed(
-    repo: ChatRepository, user_email: str, key_in: str, key_out: str
-) -> tuple[int, int]:
-    """Seed `key_in`/`key_out` from the DB aggregate the first time
-    ``daily_token_totals`` sees a ``(0, 0)`` counter reading for a given
-    (user, UTC date) — see that function's FLUSHALL / restart story.
+def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
+    """Seed the daily spend counter from the persisted messages the first
+    time ``daily_spend_usd`` reads zero for a (user, UTC date).
 
-    A ``(0, 0)`` reading is ambiguous: it could be a fresh coordination
-    backend that has genuinely never recorded any spend for this user
-    today (nothing to seed), or a real restart that just lost non-zero
-    history. The counter value alone can't distinguish the two, so
-    every ``(0, 0)`` reading is treated as a potential miss — but the
-    DB is consulted at most ONCE per (user, date): a separate TTL-KV
-    marker (``chat-tokens-seeded:{user}:{date}``, not the counter
-    itself — an aggregate of exactly 0 is a legitimate steady state
-    for an idle user and must not force a re-query on every one of
-    their messages for the rest of the day) is set right after the DB
-    read regardless of what the aggregate was, and checked before any
-    further attempt.
-
-    Race: two requests can both observe the marker absent for the same
-    first-ever miss and both try to seed, which would double-count the
-    DB aggregate onto the counter. A short-lived seed lease
-    (``chat-tokens-seed:{user}:{date}``,
-    ``_DAILY_TOKENS_SEED_LEASE_TTL_SEC``) makes exactly one of them
-    perform the DB read + counter seed + marker write; the loser does
-    not wait on the winner — it returns the ``(0, 0)`` it already
-    peeked. That's a one-message, self-correcting blip (the very next
-    message from this user reads the now-seeded counter), not a lost
-    enforcement window, and matches this whole mechanism's existing
-    "soft cost guardrail, not a billing ledger" posture.
-
-    Coordination-backend outage during the seed attempt (lease
-    acquire, the DB read, or either ``incr``) is treated the same as
-    an ordinary miss: return ``(0, 0)`` and let the caller's own
-    ``CoordinationUnavailable`` handling (already in
-    ``daily_token_totals``) or the next call retry.
+    The database is read at most once per (user, date): a marker key
+    (``chat-spend-seeded:{user}:{date}``) is set after the read whatever it
+    returned, because zero is the steady state of an idle user. A short
+    seed lease (``chat-spend-seed:{user}:{date}``) lets exactly one of two
+    racing requests seed; the loser returns the zero it read, and the next
+    message reads the seeded counter. A coordination outage returns zero.
     """
     date_bucket = datetime.now(UTC).strftime("%Y%m%d")
-    seeded_marker_key = f"chat-tokens-seeded:{user_email}:{date_bucket}"
-    seed_lease_name = f"chat-tokens-seed:{user_email}:{date_bucket}"
+    seeded_marker_key = f"chat-spend-seeded:{user_email}:{date_bucket}"
+    seed_lease_name = f"chat-spend-seed:{user_email}:{date_bucket}"
     try:
         if coordination().kv_get(seeded_marker_key) is not None:
-            return (0, 0)  # already checked the DB for this day-bucket
+            return 0
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
 
     holder = default_holder_id()
     try:
-        acquired = coordination().lease_acquire(seed_lease_name, holder, ttl_s=_DAILY_TOKENS_SEED_LEASE_TTL_SEC)
+        acquired = coordination().lease_acquire(seed_lease_name, holder, ttl_s=_DAILY_SPEND_SEED_LEASE_TTL_SEC)
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
     if not acquired:
-        # Another request is (or just finished) seeding this bucket —
-        # don't block on it; the next check will see the result.
-        return (0, 0)
+        return 0
     try:
-        # Re-check under the lease: another request may have finished
-        # seeding and set the marker between our first kv_get and
-        # acquiring the lease.
         if coordination().kv_get(seeded_marker_key) is not None:
-            return (0, 0)
-        agg_in, agg_out = repo.daily_anthropic_tokens(user_email)
-        tokens_in = coordination().incr(key_in, amount=agg_in, ttl_s=_DAILY_TOKENS_TTL_SEC) if agg_in else 0
-        tokens_out = coordination().incr(key_out, amount=agg_out, ttl_s=_DAILY_TOKENS_TTL_SEC) if agg_out else 0
-        coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_TOKENS_TTL_SEC)
-        return tokens_in, tokens_out
+            return 0
+        micro = sum(
+            _to_micro_usd(
+                turn_spend_usd(
+                    row["model"],
+                    tokens_in=row["tokens_in"],
+                    tokens_out=row["tokens_out"],
+                    cache_read_tokens=row["cache_read_tokens"],
+                    cache_creation_tokens=row["cache_creation_tokens"],
+                )
+            )
+            for row in repo.daily_usage_by_model(user_email)
+        )
+        seeded = coordination().incr(key, amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC) if micro else 0
+        coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_SPEND_TTL_SEC)
+        return seeded
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
     finally:
         try:
             coordination().lease_release(seed_lease_name, holder)
@@ -15687,36 +15654,6 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
-    """What ``sender`` has spent today (UTC) in the terms the daily cap
-    compares against ``chat.daily_anthropic_spend_usd`` — see
-    ``daily_token_totals`` for the counter. One function so the send gate and
-    the ``/agents`` Boundaries readout can never disagree on the number: a
-    page that promised headroom the gate then refused would be worse than
-    no readout.
-    """
-    tokens_in, tokens_out = daily_token_totals(repo, sender)
-    # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
-    # expensive general-purpose tier. Deliberate: the day's spend arrives here
-    # as a two-bucket token counter with no model attached (a session's model
-    # is whatever the sandbox's CLI resolved, recorded per message, and one
-    # day can mix several), so a cap that must guess guesses in the direction
-    # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
-    # Opus-running instance spend ~3x its configured cap. Exact, per-model
-    # cost is the measured readout's job (`cost_breakdown` + this module),
-    # not this guardrail's.
-    #
-    # `tokens_in` already carries the day's cache-write tokens (see
-    # ChatManager._record_daily_tokens), priced here at the plain input rate
-    # rather than 1.25x: the counter keeps one in-bucket, so the small
-    # under-price is stated rather than hidden.
-    return aggregate_cost_usd(
-        model=None,
-        input_tokens=tokens_in,
-        output_tokens=tokens_out,
-    )
-
-
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -15741,9 +15678,6 @@ async def enforce_sender_limits(
         if on_limit is not None:
             await on_limit(refusal)
         raise RuntimeError(refusal["kind"])
-    # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
-    # disables it, and then the day's counters are not even read (no
-    # coordination round trip, no DB re-seed).
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)

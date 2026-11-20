@@ -15,7 +15,14 @@ from app import instance_config
 from app.api import broker
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_runtime import CopilotBridge, _model_request_handler
-from app.chat.manager import ChatManager, LiveSession, get_current_chat_manager, set_current_chat_manager
+from app.chat.manager import (
+    ChatManager,
+    LiveSession,
+    daily_spend_usd,
+    get_current_chat_manager,
+    set_current_chat_manager,
+    turn_spend_usd,
+)
 from app.chat.runner import TurnStopSignal
 from app.chat.session_status import publish_executing_turn
 from app.chat.turn_context import TurnRecord, publish_turn
@@ -2291,10 +2298,27 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
             )
         },
     )
-    manager._record_daily_tokens(session.user_email, saved.tokens_in, saved.tokens_out, saved.cache_creation_tokens)
+    manager._record_daily_spend(
+        session.user_email,
+        model=saved.model,
+        tokens_in=saved.tokens_in,
+        tokens_out=saved.tokens_out,
+        cache_read_tokens=saved.cache_read_tokens,
+        cache_creation_tokens=saved.cache_creation_tokens,
+        cost_usd=frame["cost_usd"] if frame["cost_complete"] else None,
+    )
     manager._record_turn_usage(live, frame)
     assert manager._repo.session_total_tokens(session.id) == 60040
-    assert manager._daily_token_totals(session.user_email) == (60020, 20)
+    assert daily_spend_usd(manager._repo, session.user_email) == pytest.approx(
+        turn_spend_usd(
+            "routed",
+            tokens_in=saved.tokens_in,
+            tokens_out=saved.tokens_out,
+            cache_read_tokens=saved.cache_read_tokens,
+            cache_creation_tokens=saved.cache_creation_tokens,
+        ),
+        abs=1e-6,
+    )
     with engine.connect() as conn:
         usage_row = conn.execute(
             sa.text(

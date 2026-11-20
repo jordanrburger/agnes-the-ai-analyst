@@ -26,8 +26,10 @@ measurement rather than a model — see
 message row carries the turn's LLM latency as the secret broker measured
 it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
 migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
-spend cap remains deliberately coarser (a two-bucket counter with no model
-attached) and says so. Since the 2026-09-08 LLM observability design every
+spend cap (`app/chat/manager.py` `daily_spend_usd`) is a dollar counter: each
+turn adds its price at its own model and four token kinds (`turn_spend_usd`,
+ledger rates), and the restart re-seed prices today's messages per model the
+same way. Since the 2026-09-08 LLM observability design every
 call — brokered or server-side — also lands as one priced row in the
 Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
 it with the same table at write time; `GET /api/admin/telemetry/llm-cost`

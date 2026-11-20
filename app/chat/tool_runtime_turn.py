@@ -523,11 +523,25 @@ class RunGuard(AbstractCapability[None]):
 
     def _record_usage(self, model: str, usage: dict[str, int]) -> None:
         from app.api.broker_agent_policy import usage_accumulator
-        from app.chat.manager import record_daily_tokens
+        from app.chat.manager import record_daily_spend
+        from src.llm_pricing import call_cost_usd
 
         turn = self.state.turn
-        record_daily_tokens(
-            turn.caller_email, usage["input_tokens"], usage["output_tokens"], usage["cache_creation_tokens"]
+        record_daily_spend(
+            turn.caller_email,
+            model=model,
+            tokens_in=usage["input_tokens"],
+            tokens_out=usage["output_tokens"],
+            cache_read_tokens=usage["cache_read_tokens"],
+            cache_creation_tokens=usage["cache_creation_tokens"],
+            cost_usd=call_cost_usd(
+                model=model,
+                input_tokens=usage["input_tokens"],
+                output_tokens=usage["output_tokens"],
+                cache_read_tokens=usage["cache_read_tokens"],
+                cache_creation_tokens=usage["cache_creation_tokens"],
+                external_rates=True,
+            ),
         )
         usage_accumulator.add(
             {
