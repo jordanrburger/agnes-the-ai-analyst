@@ -865,6 +865,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
     "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
     "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
+    "POST /api/data-apps/{slug}/secrets/copy-from-live": "data_app.secrets_copy",
     # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
     # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
     # triggered) compaction sweep over EVERY declared app-owned table across

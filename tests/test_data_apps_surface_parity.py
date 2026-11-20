@@ -111,6 +111,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
     ),
     "secrets_unset": ("DELETE /api/data-apps/{slug}/secrets/{name}", "app secrets unset", "data_app_secret_unset"),
+    "secrets_copy_from_live": (
+        "POST /api/data-apps/{slug}/secrets/copy-from-live",
+        "app secrets copy-from-live",
+        "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
+    ),
     "secrets_replace_all": (
         "PUT /api/data-apps/{slug}/secrets",
         "exempt: superseded by the per-key set, kept for API compatibility only",
@@ -207,6 +212,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "secrets_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
     "secrets_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-secret-save"),
     "secrets_unset": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
+    "secrets_copy_from_live": ("web/src/features/data-app-code/CopyFromLiveDialog.tsx", "Copy from live"),
     "secrets_replace_all": ("", "exempt: superseded by the per-key set, kept for API compatibility only"),
     "deployments_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-body"),
     "deployments_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployment-detail"),

@@ -1666,6 +1666,72 @@ def secrets_unset(
         typer.echo(f"The app still runs with it - run `agnes app deploy {slug}` to drop it.")
 
 
+def _classify_copy_names(slug: str, names: list[str]) -> dict:
+    draft = api_get(f"/api/data-apps/{slug}")
+    if draft.status_code == 404:
+        _not_found(slug)
+    if draft.status_code != 200:
+        _fail(draft)
+    parent_slug = draft.json().get("parent_slug")
+    if not parent_slug:
+        typer.echo(f"{slug} is not a draft.", err=True)
+        raise typer.Exit(1)
+    live = api_get(f"/api/data-apps/{parent_slug}")
+    live_secrets = api_get(f"/api/data-apps/{parent_slug}/secrets")
+    for resp in (live, live_secrets):
+        if resp.status_code != 200:
+            _fail(resp)
+    raw_env = live.json().get("env") or {}
+    if isinstance(raw_env, str):
+        try:
+            raw_env = json_lib.loads(raw_env)
+        except ValueError:
+            raw_env = {}
+    variables = set(raw_env) if isinstance(raw_env, dict) else set()
+    secrets = {row["name"] for row in live_secrets.json().get("secrets", [])}
+    unknown = [n for n in names if n not in variables and n not in secrets]
+    if unknown:
+        typer.echo(f"The live app has no variable or secret named: {', '.join(unknown)}", err=True)
+        raise typer.Exit(1)
+    return {
+        "variables": [n for n in names if n in variables],
+        "secrets": [n for n in names if n in secrets],
+    }
+
+
+@secrets_app.command("copy-from-live")
+def secrets_copy_from_live(
+    slug: str = typer.Argument(..., help="Draft slug"),
+    name: list[str] = typer.Option(
+        None, "--name", help="Copy only this name (repeatable); default: every name the draft lacks"
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Copy variables and secrets the live app has and this draft lacks.
+
+    Values are copied inside the server vault and never shown. A name the
+    draft already has keeps its own value.
+    """
+    body: dict = {"variables": None, "secrets": None}
+    if name:
+        body = _classify_copy_names(slug, list(name))
+    resp = api_post(f"/api/data-apps/{slug}/secrets/copy-from-live", json=body)
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp, names=tuple(name or ()))
+    out = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        return
+    typer.echo(
+        f"Copied {len(out['copied_variables'])} variables and {len(out['copied_secrets'])} secrets "
+        f"into {slug}; {len(out['skipped'])} skipped."
+    )
+    if out.get("redeploy_required"):
+        typer.echo(f"The draft is running with its old settings - run `agnes app deploy {slug}` to apply them.")
+
+
 # ---------------------------------------------------------------------------
 # share
 # ---------------------------------------------------------------------------

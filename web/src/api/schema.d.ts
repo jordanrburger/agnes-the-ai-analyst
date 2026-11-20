@@ -13375,6 +13375,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/secrets/copy-from-live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/secrets/{name}": {
         parameters: {
             query?: never;
@@ -34441,6 +34457,16 @@ export interface components {
             consent: boolean;
             contribution_ids?: string[] | null;
             from_channel_id: string;
+        };
+        CopyFromLiveBody: {
+            secrets?: string[] | null;
+            variables?: string[] | null;
+        };
+        CopyFromLiveOut: {
+            copied_secrets: string[];
+            copied_variables: string[];
+            redeploy_required: boolean;
+            skipped: string[];
         };
         CorpusImpactOut: {
             attributable: boolean;
@@ -99235,6 +99261,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyFromLiveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyFromLiveOut"];
                 };
             };
             401: {

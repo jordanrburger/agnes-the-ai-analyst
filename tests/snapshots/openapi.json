@@ -46361,6 +46361,77 @@
         "title": "CopyContributionsBody",
         "type": "object"
       },
+      "CopyFromLiveBody": {
+        "properties": {
+          "secrets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variables"
+          }
+        },
+        "title": "CopyFromLiveBody",
+        "type": "object"
+      },
+      "CopyFromLiveOut": {
+        "properties": {
+          "copied_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copied Secrets",
+            "type": "array"
+          },
+          "copied_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copied Variables",
+            "type": "array"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "copied_variables",
+          "copied_secrets",
+          "skipped",
+          "redeploy_required"
+        ],
+        "title": "CopyFromLiveOut",
+        "type": "object"
+      },
       "CorpusImpactOut": {
         "properties": {
           "attributable": {
@@ -249715,6 +249786,81 @@
           }
         },
         "summary": "Set Data App Secrets",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/secrets/copy-from-live": {
+      "post": {
+        "description": "Copy variables and secrets the live app has and this draft lacks, inside the vault.\n\nEditor of the draft and of its live app. ``null`` for a list means every\nname the draft does not have; a name the draft already has is skipped and\nkeeps its own value. The values never leave the server; the response\ncarries names only. A running draft keeps its old environment until it is\nredeployed (``redeploy_required``).",
+        "operationId": "copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyFromLiveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyFromLiveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Copy Data App Secrets From Live",
         "tags": [
           "data-apps"
         ]

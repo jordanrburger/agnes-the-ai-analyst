@@ -1526,7 +1526,8 @@ _AGENT_MEMORY_ADMIN_REASON = (
 
 _DATA_APPS_SECRETS_REASON = (
     "setting a hosted app's secret value is a vault write: CLI-reachable via "
-    "`agnes app secrets set` (hidden prompt or --from-stdin, never argv) and "
+    "`agnes app secrets set` (hidden prompt or --from-stdin, never argv), "
+    "`agnes app secrets copy-from-live` (live app to its draft, inside the vault) and "
     "deliberately never MCP-exposed per the 'admin credential-provisioning "
     "writes' standing exemption in CONTRIBUTING.md - an agent-invokable tool "
     "that stores a credential is a privilege-escalation seam. The same paths' "
@@ -1740,6 +1741,7 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable via `agnes app code update`, deliberately never MCP-exposed: agents write an app's code "
         "through git, never through a tool"
     ),
+    "/api/data-apps/{slug}/secrets/copy-from-live": _DATA_APPS_SECRETS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
@@ -6154,6 +6156,7 @@ def test_new_endpoints_are_classified():
 _VAULT_WRITE_PUT_ROUTES = {
     "PUT /api/data-apps/{slug}/secrets": _DATA_APPS_SECRETS_REASON,
     "PUT /api/data-apps/{slug}/secrets/{name}": _DATA_APPS_SECRETS_REASON,
+    "POST /api/data-apps/{slug}/secrets/copy-from-live": _DATA_APPS_SECRETS_REASON,
 }
 
 

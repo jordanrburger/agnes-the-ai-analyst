@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,14 +12,16 @@ from app.api.data_apps import (
     _get_row_or_404,
     _reject_linked,
     _require_app_editor,
+    _require_owner_can_author,
     release_op_lease,
+    require_data_app_authoring,
     require_op_lease,
 )
 from app.auth.dependencies import get_current_user
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.data_apps import secret_blob
-from src.data_apps.runtime_settings import SettingsError, check_var_name
+from src.data_apps.runtime_settings import SettingsError, check_var_name, merge_env, stored_env
 from src.repositories import data_apps_repo
 
 router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
@@ -48,6 +51,18 @@ class DataAppSecretSetOut(BaseModel):
 class DataAppSecretUnsetOut(BaseModel):
     name: str
     removed: bool
+    redeploy_required: bool
+
+
+class CopyFromLiveBody(BaseModel):
+    variables: list[str] | None = None
+    secrets: list[str] | None = None
+
+
+class CopyFromLiveOut(BaseModel):
+    copied_variables: list[str]
+    copied_secrets: list[str]
+    skipped: list[str]
     redeploy_required: bool
 
 
@@ -145,3 +160,76 @@ def unset_data_app_secret(slug: str, name: str, user: dict = Depends(get_current
         release_op_lease(slug, holder)
     log_safe(user_id=user["id"], action="data_app.secret_unset", resource=f"data_app:{slug}", params={"name": name})
     return {"name": name, "removed": True, "redeploy_required": row.get("state") in REACHABLE_STATES}
+
+
+def _picked(requested: list[str] | None, live: set[str], mine: set[str]) -> tuple[list[str], list[str]]:
+    if requested is None:
+        return sorted(live - mine), sorted(live & mine)
+    unknown = [name for name in requested if name not in live]
+    if unknown:
+        raise HTTPException(status_code=422, detail="unknown_name")
+    wanted = sorted(set(requested))
+    return [name for name in wanted if name not in mine], [name for name in wanted if name in mine]
+
+
+@router.post("/{slug}/secrets/copy-from-live", response_model=CopyFromLiveOut)
+def copy_data_app_secrets_from_live(
+    slug: str,
+    payload: CopyFromLiveBody,
+    user: dict = Depends(require_data_app_authoring),
+):
+    """Copy variables and secrets the live app has and this draft lacks, inside the vault.
+
+    Editor of the draft and of its live app. ``null`` for a list means every
+    name the draft does not have; a name the draft already has is skipped and
+    keeps its own value. The values never leave the server; the response
+    carries names only. A running draft keeps its old environment until it is
+    redeployed (``redeploy_required``).
+    """
+    row = _authorised_row(slug, user)
+    if not row.get("is_draft") or not row.get("parent_app_id"):
+        raise HTTPException(status_code=409, detail="not_a_draft")
+    parent = data_apps_repo().get(row["parent_app_id"])
+    if not parent:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    _require_app_editor(user, parent)
+    _require_owner_can_author(parent)
+    for name in (payload.variables or []) + (payload.secrets or []):
+        _validated_name(name)
+    holder = require_op_lease(slug)
+    try:
+        row = data_apps_repo().get_by_slug(slug) or row
+        parent = data_apps_repo().get(parent["id"]) or parent
+        live_env = stored_env(parent.get("env"))
+        my_env = stored_env(row.get("env"))
+        live_values, live_updated = _load(parent)
+        my_values, my_updated = _load(row)
+        var_names, var_skipped = _picked(payload.variables, set(live_env), set(my_env))
+        secret_names, secret_skipped = _picked(payload.secrets, set(live_values), set(my_values))
+        try:
+            if var_names:
+                merged = merge_env(row.get("env"), {name: live_env[name] for name in var_names}, [])
+                data_apps_repo().update(row["id"], env=json.dumps(merged))
+            if secret_names:
+                stamp = datetime.now(UTC).isoformat()
+                for name in secret_names:
+                    secret_blob.check_capacity(my_values, name)
+                    my_values[name] = live_values[name]
+                    my_updated[name] = live_updated.get(name) or stamp
+                _store(row, my_values, my_updated)
+        except SettingsError as exc:
+            raise HTTPException(status_code=422, detail=exc.code) from exc
+    finally:
+        release_op_lease(slug, holder)
+    log_safe(
+        user_id=user["id"],
+        action="data_app.secrets_copy",
+        resource=f"data_app:{slug}",
+        params={"variables": var_names, "secrets": secret_names, "parent": parent["slug"]},
+    )
+    return {
+        "copied_variables": var_names,
+        "copied_secrets": secret_names,
+        "skipped": sorted(set(var_skipped) | set(secret_skipped)),
+        "redeploy_required": row.get("state") in REACHABLE_STATES,
+    }

@@ -26,6 +26,7 @@ import {
   Timer,
   Users,
 } from '@keboola/design/icons'
+import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -869,6 +870,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
+      <CopyFromLiveNote api={api} app={app} />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Both reach the app as environment variables after its next deploy. A variable is stored in
         clear and visible to the owner and admins; a secret is encrypted and never shown again.

@@ -3920,6 +3920,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "One secret of a hosted data app was removed; params carry the name.",
     ),
+    "data_app.secrets_copy": AuditEvent(
+        "data_app.secrets_copy",
+        "mutation",
+        "Variables and secrets were copied from a live data app into its draft; params carry the names and the live app's slug, never the values.",
+    ),
     "data_app.secrets_list": AuditEvent(
         "data_app.secrets_list",
         "read",

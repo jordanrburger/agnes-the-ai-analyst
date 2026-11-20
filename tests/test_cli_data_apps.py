@@ -1709,3 +1709,34 @@ def test_code_update_sends_takes_and_prints_conflicts():
     args, kwargs = mock_post.call_args
     assert args[0] == "/api/data-apps/d--zs/code/update"
     assert kwargs["json"] == {"base": "a" * 40, "main": "a" * 40, "resolutions": {"b.txt": {"take": "live"}}}
+
+
+def test_secrets_copy_from_live_sends_null_lists_by_default():
+    fake = _mock_response(
+        200, {"copied_variables": ["A"], "copied_secrets": ["B"], "skipped": [], "redeploy_required": False}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(app, ["app", "secrets", "copy-from-live", "wac--zs"])
+    assert result.exit_code == 0
+    assert mock_post.call_args.args[0] == "/api/data-apps/wac--zs/secrets/copy-from-live"
+    assert mock_post.call_args.kwargs["json"] == {"variables": None, "secrets": None}
+    assert "Copied 1 variables and 1 secrets" in result.stdout
+
+
+def test_secrets_copy_from_live_sorts_named_values_into_variables_and_secrets():
+    draft = _mock_response(200, {"slug": "wac--zs", "parent_slug": "wac"})
+    live = _mock_response(200, {"slug": "wac", "env": json.dumps({"REGION": "eu"})})
+    live_secrets = _mock_response(200, {"secrets": [{"name": "API_KEY", "updated_at": None}]})
+    posted = _mock_response(
+        200, {"copied_variables": ["REGION"], "copied_secrets": ["API_KEY"], "skipped": [], "redeploy_required": False}
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", side_effect=[draft, live, live_secrets]),
+        patch("cli.commands.data_apps.api_post", return_value=posted) as mock_post,
+    ):
+        result = runner.invoke(
+            app, ["app", "secrets", "copy-from-live", "wac--zs", "--name", "REGION", "--name", "API_KEY", "--json"]
+        )
+    assert result.exit_code == 0
+    assert mock_post.call_args.kwargs["json"] == {"variables": ["REGION"], "secrets": ["API_KEY"]}
+    assert json.loads(result.stdout)["copied_secrets"] == ["API_KEY"]

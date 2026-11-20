@@ -6,6 +6,7 @@ import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, StateView, StatusMark, Timestamp, pluralize } from '../../patterns'
 import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
+import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
 import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
@@ -248,6 +249,7 @@ function CodePane({
         <div
           className={tab === 'preview' ? 'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col' : 'tw:hidden'}
         >
+          {onDraft ? <CopyFromLiveNote api={api} app={app} /> : null}
           <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
         </div>
         {tab !== 'preview' ? (

@@ -51,6 +51,13 @@ export interface UpdateConflicts {
   merged: string[]
 }
 
+export type CopyFromLiveResult = components['schemas']['CopyFromLiveOut']
+
+export interface CopyFromLiveNames {
+  variables: string[] | null
+  secrets: string[] | null
+}
+
 export interface CreatedDraft {
   slug: string
   branch: string
@@ -152,6 +159,13 @@ export function dataAppCodeApi(api: ApiClient) {
         api.POST('/api/data-apps/{slug}/drafts/{draft_slug}/publish', {
           params: { path: { slug: parentSlug, draft_slug: draftSlug } },
           body: { expected_head: expectedHead },
+        }),
+      ),
+    copyFromLive: (draftSlug: string, names: CopyFromLiveNames): Promise<CopyFromLiveResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/secrets/copy-from-live', {
+          params: { path: { slug: draftSlug } },
+          body: names,
         }),
       ),
     createDraft: async (parentSlug: string, branch: string): Promise<CreatedDraft> => {
