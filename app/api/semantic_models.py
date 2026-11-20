@@ -31,6 +31,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -915,6 +916,10 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             )
         )
 
+    async def _clear_pending(table_id: str) -> None:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table_id)
+
     def _stamp_and_count(table_id: str) -> int:
         registry.mark_semantic_draft_pending(table_id)
         return _pending_count()
@@ -947,7 +952,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             # without an admin clearing the flag by hand. Clear it here so
             # the table simply falls back into the pool for a later tick
             # once the cap has room.
-            await run_in_threadpool(registry.clear_semantic_draft_pending, table["id"])
+            await _clear_pending(table["id"])
             skipped_cap += 1
             continue
         except Exception:
@@ -966,7 +971,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
                 "clearing its pending flag so a later tick can retry it",
                 table["id"],
             )
-            await run_in_threadpool(registry.clear_semantic_draft_pending, table["id"])
+            await _clear_pending(table["id"])
             errored += 1
             continue
         triggered += 1
