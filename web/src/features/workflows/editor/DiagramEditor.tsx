@@ -11,7 +11,6 @@ import {
   pluralize,
   pluralWord,
   type NoteItem,
-  type OverflowMenuItem,
 } from '../../../patterns'
 import { useFormSections } from '../../../patterns/FormPage'
 import { SectionCard } from '../../../patterns/SectionCard'
@@ -29,6 +28,7 @@ import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
 import { placeIssues, problemMarks, sentence } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
+import { useStructure } from './StructureSection'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
 
@@ -101,7 +101,6 @@ export function DiagramEditor({
   const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
 
   const [target, setTarget] = useState<PanelTarget | null>(null)
-  const [pendingInsert, setPendingInsert] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | undefined>(undefined)
   const [discarding, setDiscarding] = useState(false)
@@ -116,18 +115,6 @@ export function DiagramEditor({
   useEffect(() => {
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
-  useEffect(() => {
-    if (pendingInsert === null) return
-    const op = editor.ops[pendingInsert]
-    if (!op || op.op !== 'insert') {
-      setPendingInsert(null)
-      return
-    }
-    if (op.name && steps.has(op.name)) {
-      setPendingInsert(null)
-      setTarget({ kind: 'step', name: op.name })
-    }
-  }, [pendingInsert, editor.ops, steps])
 
   const selectedNode = useMemo(() => {
     if (!model || !target) return null
@@ -154,25 +141,17 @@ export function DiagramEditor({
     },
     [model, select],
   )
-  const { apply } = editor
-  const insertMenu = useCallback(
-    (slotId: string): readonly OverflowMenuItem[] => {
-      const slot = model?.slots.find((entry) => entry.id === slotId)
-      if (!slot || !catalogue) return []
-      return catalogue.insertable.map((entry) => ({
-        label: entry.label,
-        onSelect: () => {
-          setPendingInsert(editor.ops.length)
-          apply({
-            op: 'insert',
-            slot: { list: slot.list, after: slot.after },
-            kind: entry.kind as Extract<EditOp, { op: 'insert' }>['kind'],
-          })
-        },
-      }))
-    },
-    [model, catalogue, apply, editor.ops.length],
-  )
+  const structure = useStructure({
+    editor,
+    model,
+    definition,
+    catalogue,
+    loading: dsl.isPending,
+    contracts,
+    instance,
+    forms,
+    select,
+  })
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
@@ -318,7 +297,8 @@ export function DiagramEditor({
               lanes={WORKFLOW_LANES}
               selectedId={selectedNode}
               onOpen={open}
-              insertMenu={insertMenu}
+              insertMenu={structure.insertMenu}
+              cardMenu={structure.cardMenu}
               problems={marks}
             />
           </Suspense>
@@ -333,6 +313,7 @@ export function DiagramEditor({
               contracts={contracts}
               placed={placed}
               forms={forms}
+              structure={structure.panel(target)}
               catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
               onRetryCatalogue={() => void dsl.refetch()}
               onClose={() => setTarget(null)}
@@ -405,6 +386,7 @@ export function DiagramEditor({
           }}
         />
       ) : null}
+      {structure.dialog}
       <ConfirmAction
         open={discarding}
         title="Discard your unsaved changes?"

@@ -144,6 +144,7 @@ export interface ContractDestination {
 export interface ContractView {
   name: string
   title: string
+  provider?: string
   effect: string
   via?: string
   inputs: ContractInput[]

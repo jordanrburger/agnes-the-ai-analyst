@@ -17,6 +17,7 @@ import { AskDesigner, type DesignerAsk } from './AskDesigner'
 import { stepsOf } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
 import { withYamlEdit } from './YamlView'
+import { shownControls, type StructurePanel } from './structure'
 
 export type PanelTarget = { kind: 'workflow' } | { kind: 'step'; name: string; focus?: 'approval' }
 
@@ -96,6 +97,7 @@ export function StepPanel({
   onClose,
   onEditAsYaml,
   designer,
+  structure,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -108,6 +110,7 @@ export function StepPanel({
   onClose: () => void
   onEditAsYaml?: () => void
   designer?: DesignerAsk
+  structure?: StructurePanel
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -125,7 +128,7 @@ export function StepPanel({
     }
     return kind === null
       ? workflowControls(catalogue, ctx)
-      : stepControls(catalogue, kind, body, ctx)
+      : shownControls(body, stepControls(catalogue, kind, body, ctx))
   }, [catalogue, body, kind, definition, contracts, placed, stepName])
   const shown = useMemo(() => withYamlEdit(controls, onEditAsYaml), [controls, onEditAsYaml])
   const { apply } = editor
@@ -172,7 +175,7 @@ export function StepPanel({
         />
       ) : (
         <PanelForm
-          key={`${targetKey(target)}:${editor.revision}`}
+          key={`${targetKey(target)}:${editor.revision}:${structure?.key ?? ''}`}
           sectionId={sectionId}
           title={title}
           controls={shown}
@@ -184,6 +187,7 @@ export function StepPanel({
           onChange={onChange}
         />
       )}
+      {catalogueState === 'ready' ? structure?.node : null}
     </SidePanel>
   )
 }
