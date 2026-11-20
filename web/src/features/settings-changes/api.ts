@@ -39,6 +39,24 @@ export function settingsChangesApi(api: ApiClient) {
           }),
         ),
       ),
+    appSecrets: (card: AppSecretCard): Promise<AppSecretNames> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/secrets', { params: { path: { slug: card.app_slug } } }),
+      ),
+    setAppSecret: (card: AppSecretCard, entry: AppSecretEntry): Promise<AppSecretSaved> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/secrets/{name}', {
+          params: { path: { slug: card.app_slug, name: card.name } },
+          body: { value: entry.value, token_kind: entry.tokenKind, token_owner: entry.tokenOwner },
+        }),
+      ),
+    deployApp: (card: AppSecretCard): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deploy', {
+          params: { path: { slug: card.app_slug } },
+          body: card.draft ? { mode: 'dev' } : {},
+        }),
+      ),
     rotateTriggerSecret: async (card: SecretCard): Promise<string> =>
       (
         await unwrap(
@@ -62,6 +80,26 @@ export type SecretCard = {
   trigger_id: string | null
   stored: boolean
 }
+
+export type AppSecretCard = {
+  kind: 'data_app_secret'
+  app_slug: string
+  app_name: string
+  name: string
+  label: string
+  stored: boolean
+  draft: boolean
+}
+
+export type OfferedSecret = SecretCard | AppSecretCard
+
+export type TokenKind = 'service' | 'personal'
+
+export type AppSecretEntry = { value: string; tokenKind: TokenKind; tokenOwner: string }
+
+export type AppSecretSaved = components['schemas']['DataAppSecretSetOut']
+
+export type AppSecretNames = components['schemas']['DataAppSecretsListOut']
 
 const tokenOf = (issued: unknown): string => {
   const token =

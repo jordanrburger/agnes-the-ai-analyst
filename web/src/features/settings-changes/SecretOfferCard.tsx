@@ -2,10 +2,30 @@ import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { CopyValue } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { changeErrorText, type SecretCard, type SettingsChangesClient } from './api'
+import {
+  changeErrorText,
+  type OfferedSecret,
+  type SecretCard,
+  type SettingsChangesClient,
+} from './api'
+import { AppSecretOfferCard } from './AppSecretOfferCard'
 import { SecretForm } from './SecretForm'
 
 export function SecretOfferCard({
+  card,
+  client,
+}: {
+  card: OfferedSecret
+  client: SettingsChangesClient
+}) {
+  return card.kind === 'data_app_secret' ? (
+    <AppSecretOfferCard card={card} client={client} />
+  ) : (
+    <AgentSecretOfferCard card={card} client={client} />
+  )
+}
+
+function AgentSecretOfferCard({
   card,
   client,
 }: {

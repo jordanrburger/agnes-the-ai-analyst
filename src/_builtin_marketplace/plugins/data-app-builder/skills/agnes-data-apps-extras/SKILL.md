@@ -357,10 +357,17 @@ a `503 data_app_files_unavailable` is a message for the user, not a retry. See
 Credentials the app needs for another system arrive in the container as
 **environment variables**, never in the repo: read `process.env.NAME` (or
 `os.environ["NAME"]`) at request time, and never log or return it (section 8).
-You cannot set a secret's value yourself, by design. Tell the user to run
-`agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
-input), and use `data_app_secrets_list(slug)` to see which names exist. A new or
-changed secret reaches the running app only after a redeploy. Plain,
+You cannot set a secret's value yourself, by design, and you never ask the user
+to paste one into the chat. In the web chat, call
+`agent_secret_offer(kind="data_app_secret", ref="<slug>/NAME")` once per secret
+the app needs: its card opens a secure form in the user's browser that stores the
+value with the app, asks whether it is a service token (recommended) or a
+personal access token and who owns it, and then offers the redeploy. Say in one
+sentence what the card does. Only in a terminal session, where that tool is
+missing, tell the user to run `agnes app secrets set <slug> NAME` (the CLI asks
+for the value with hidden input). Use `data_app_secrets_list(slug)` to see which
+names exist. A new or changed secret reaches the running app only after a
+redeploy. Plain,
 non-sensitive configuration can be changed with `data_app_set_settings(slug,
 env={...})` (visible to the owner and admins, so never a credential); names
 starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,

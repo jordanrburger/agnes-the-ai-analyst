@@ -149,6 +149,30 @@ class TestSet:
         assert SECRET_VALUE not in json.dumps(rows, default=str)
         assert "K" in json.dumps(rows, default=str)
 
+    def test_audit_records_rotation_and_token_owner_not_value(self, client_as_user, owned):
+        from src.repositories import audit_repo
+
+        client_as_user.put("/api/data-apps/sapp/secrets/K", json={"value": "first-value"})
+        r = client_as_user.put(
+            "/api/data-apps/sapp/secrets/K",
+            json={"value": SECRET_VALUE, "token_kind": "service", "token_owner": "HR sync account"},
+        )
+        assert r.status_code == 200
+        rows, _cursor = audit_repo().query(action="data_app.secret_set", limit=5)
+        params = [row["params"] if isinstance(row["params"], dict) else json.loads(row["params"]) for row in rows]
+        assert {"name": "K", "rotated": False} in params
+        assert {"name": "K", "rotated": True, "token_kind": "service", "token_owner": "HR sync account"} in params
+        assert SECRET_VALUE not in json.dumps(rows, default=str)
+
+    def test_token_owner_holding_the_value_is_refused_before_storing(self, client_as_user, owned):
+        r = client_as_user.put(
+            "/api/data-apps/sapp/secrets/K",
+            json={"value": SECRET_VALUE, "token_kind": "personal", "token_owner": f"Ann {SECRET_VALUE}"},
+        )
+        assert r.status_code == 422
+        assert r.json()["detail"] == "token_owner_contains_secret"
+        assert client_as_user.get("/api/data-apps/sapp/secrets").json() == {"secrets": []}
+
 
 class TestUnset:
     def test_removes_one(self, client_as_user, owned):

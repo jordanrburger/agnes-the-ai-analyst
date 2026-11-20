@@ -2931,11 +2931,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "agent_settings_get",
                 "agent_responsibilities_propose",
                 "capability_propose",
-                "agent_secret_offer",
                 "connections_list",
                 "connection_offer",
             )
         )
+        if not feature_enabled_with_legacy("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+            hidden.add("agent_secret_offer")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -5967,10 +5968,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_secret_offer(kind: str, ref: str = "", agent_id: str = "") -> dict:
-        """Show the person a card in this chat that opens a secure form for one of the agent's secrets, so the secret never goes through the chat or through you. `kind`: `connection` (the agent's own token for a connection, `ref` = its source id from `connections_list`), `git` (a Git access token, `ref` = the host, default `github.com`), `agent_token` (a new token the person uses to call the agent from a desktop app or the API, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). Call it whenever the person wants to give the agent a token, password or key, or asks for a new one; never ask them to paste it in the chat. The card appears below your reply, never above it. In your reply say in one short sentence what the card does. Free and read-only.
+        """Show the person a card in this chat that opens a secure form for a secret, so the secret never goes through the chat or through you. `kind`: `connection` (the agent's own token for a connection, `ref` = its source id from `connections_list`), `git` (a Git access token, `ref` = the host, default `github.com`), `agent_token` (a new token the person uses to call the agent from a desktop app or the API, shown once), `trigger_secret` (a new secret for the trigger named `ref`, shown once) or `data_app_secret` (a secret a hosted app reads as an environment variable, `ref` = `<app slug>/<VARIABLE_NAME>`, for example `hr-sync/KBC_TOKEN`; the form stores it encrypted with the app, asks whose token it is and offers the redeploy the running app needs). Call it whenever the person wants to give the agent or an app a token, password or key, or asks for a new one; never ask them to paste it in the chat or to run a command for it. The card appears below your reply, never above it. In your reply say in one short sentence what the card does. Free and read-only.
 
-        Mirrors ``GET /api/v1/agent-settings-changes/secret-card``.
+        Mirrors ``GET /api/v1/agent-settings-changes/secret-card``; `data_app_secret` mirrors ``GET /api/data-apps/{slug}/secrets``.
         """
+        if kind.strip() == "data_app_secret":
+            return await _data_app_secret_card(ref.strip())
         params = {"kind": kind.strip(), "ref": ref.strip(), "agent_id": agent_id.strip()}
         status, data = await _wallet_call("GET", "/api/v1/agent-settings-changes/secret-card", params=params)
         if status == 200:
@@ -5978,6 +5981,36 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    async def _data_app_secret_card(ref: str) -> dict:
+        from src.data_apps.runtime_settings import check_var_name
+
+        slug, _sep, name = (part.strip() for part in ref.partition("/"))
+        if not slug or not name:
+            return {"status": "denied", "reason": "data_app_secret_ref_invalid", "detail": "ref is <app slug>/<NAME>"}
+        code = check_var_name(name, "secret")
+        if code:
+            return {"status": "denied", "reason": code}
+        status, listing = await _wallet_call("GET", f"/api/data-apps/{_path_segment(slug)}/secrets")
+        if status != 200:
+            detail = listing.get("detail")
+            reason = detail.split(":")[0] if isinstance(detail, str) else listing.get("error")
+            return {"status": "denied", "reason": reason or f"http_{status}"}
+        status, app = await _wallet_call("GET", f"/api/data-apps/{_path_segment(slug)}")
+        app = app if status == 200 else {}
+        held = {row.get("name") for row in listing.get("secrets") or [] if isinstance(row, dict)}
+        return {
+            "secret_card": {
+                "kind": "data_app_secret",
+                "app_slug": slug,
+                "app_name": app.get("name") or slug,
+                "ref": f"{slug}/{name}",
+                "name": name,
+                "label": name,
+                "stored": name in held,
+                "draft": bool(app.get("is_draft")),
+            }
+        }
 
     @tool(read_only=False, idempotent=True)
     async def agent_settings_undo(change_id: str) -> dict:
