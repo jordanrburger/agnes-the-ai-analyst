@@ -1445,7 +1445,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   the compose files. Retire it in this order: every replica answers
   `/readyz`, the `caddy` service was recreated with the new
   `AGNES_API_UPSTREAM` and the running proxy lists each replica as an upstream (`docker compose
-  exec caddy wget -qO- http://localhost:2019/config/ | grep -o
+  exec caddy wget -qO- http://127.0.0.1:2019/config/ | grep -o
   'api[0-9]*:8000' | sort -u`), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
