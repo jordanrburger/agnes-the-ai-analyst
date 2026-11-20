@@ -240,6 +240,7 @@ export function DiagramFigure({
               variant="secondary"
               size="small"
               disabled={!ready}
+              disabledReason={ready ? undefined : 'The diagram is still being drawn'}
               onClick={() => {
                 const svg = canvasRef.current && diagramSvg(canvasRef.current)
                 if (svg) setViewing(svg.outerHTML)
@@ -257,7 +258,12 @@ export function DiagramFigure({
         ) : (
           <Modal>
             <Modal.Trigger asChild>
-              <Button variant="secondary" size="small" disabled={!ready}>
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={!ready}
+                disabledReason={ready ? undefined : 'The diagram is still being drawn'}
+              >
                 Open full size
               </Button>
             </Modal.Trigger>
@@ -425,6 +431,9 @@ function DiagramViewerContent({ name, svg }: { name: string; svg: string }) {
               size="icon-sm"
               label="Zoom out"
               disabled={view.scale <= MIN_DIAGRAM_SCALE}
+              disabledReason={
+                view.scale <= MIN_DIAGRAM_SCALE ? 'Already at the smallest zoom' : undefined
+              }
               onClick={() => zoomBy(1 / DIAGRAM_ZOOM_STEP)}
             >
               <Minus />
@@ -437,6 +446,9 @@ function DiagramViewerContent({ name, svg }: { name: string; svg: string }) {
               size="icon-sm"
               label="Zoom in"
               disabled={view.scale >= MAX_DIAGRAM_SCALE}
+              disabledReason={
+                view.scale >= MAX_DIAGRAM_SCALE ? 'Already at the largest zoom' : undefined
+              }
               onClick={() => zoomBy(DIAGRAM_ZOOM_STEP)}
             >
               <Plus />
@@ -496,7 +508,7 @@ function OpenDiagramViewer({ svg }: { svg: string }) {
   return (
     <>
       <IconButton
-        variant="outline"
+        variant="invisible"
         size="icon-sm"
         label="Open full screen"
         onClick={() => setOpen(true)}

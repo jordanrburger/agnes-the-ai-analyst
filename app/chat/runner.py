@@ -679,7 +679,8 @@ def _blocked_origin(tool_input: Any, text: str) -> str:
         except ValueError:
             continue
         if parts.scheme in ("http", "https") and parts.hostname:
-            return f"{parts.scheme}://{parts.hostname}{f':{port}' if port else ''}"
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            return f"{parts.scheme}://{host}{f':{port}' if port else ''}"
     return ""
 
 

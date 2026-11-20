@@ -460,6 +460,10 @@ def test_a_site_outside_the_allowed_sites_gives_the_person_a_link_to_add_it(monk
     assert note.endswith(f"Link: {link}&add_site=https%3A%2F%2Fcrm.example.com")
     assert runner.blocked_site_note(*navigate, "Navigated to https://crm.example.com/deals") == ""
     assert runner.blocked_site_note("Bash", {}, refused) == ""
+    refused_v6 = "Error: page.goto: net::ERR_BLOCKED_BY_CLIENT at http://[2001:db8::1]:8443/x"
+    assert runner.blocked_site_note("mcp__browser__browser_navigate", {}, refused_v6).endswith(
+        f"Link: {link}&add_site=http%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A8443"
+    )
 
 
 def test_the_browser_waits_while_the_owner_holds_the_screen(monkeypatch):

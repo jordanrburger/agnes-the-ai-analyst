@@ -32,9 +32,11 @@ describe('DiagramViewer', () => {
   it('opens a guide page diagram in the same viewer', async () => {
     const user = userEvent.setup()
     render(<DiagramFigure title="Request flow" source={'flowchart LR\n  A[Client] --> B[API]'} />)
-    const open = screen.getByRole('button', { name: 'Open full screen' })
-    await waitFor(() => expect(open).toBeEnabled(), { timeout: 10000 })
-    await user.click(open)
+    const ready = () => screen.getByRole('button', { name: 'Open full screen' })
+    await waitFor(() => expect(ready()).not.toHaveAttribute('aria-disabled', 'true'), {
+      timeout: 10000,
+    })
+    await user.click(ready())
     const dialog = screen.getByRole('dialog', { name: 'Request flow' })
     expect(within(dialog).getByRole('button', { name: 'Fit to view' })).toBeInTheDocument()
     expect(within(dialog).getByText('API')).toBeInTheDocument()
