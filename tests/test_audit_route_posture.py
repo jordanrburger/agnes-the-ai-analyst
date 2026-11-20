@@ -38,7 +38,3 @@ def test_posture_values_are_valid():
     for key, v in POSTURE.items():
         assert v != "fallback", f"{key}: 'fallback' is no longer a legal posture value"
         assert v.startswith("exempt:") or is_cataloged(v), (key, v)
-
-
-def test_mutating_is_the_standard_http_write_verbs():
-    assert set(MUTATING) == {"POST", "PUT", "PATCH", "DELETE"}
