@@ -43,10 +43,11 @@ export function adminArtifactsApi(api: ApiClient) {
     section: async <S extends SectionId>(
       section: S,
       window: WindowDays,
+      page = 1,
     ): Promise<SectionMap[S]> => {
       const body = await unwrap(
         api.GET('/api/admin/artifacts/overview', {
-          params: { query: { section, window } },
+          params: { query: { section, window, page } },
         }),
       )
       if (body.section !== section) throw new Error(`expected the ${section} section`)

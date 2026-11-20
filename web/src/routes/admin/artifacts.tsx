@@ -12,18 +12,19 @@ import {
 import { TryAgain, overviewSections } from '../../features/admin-artifacts/sections'
 import { DetailPage, StateView } from '../../patterns'
 
-type ArtifactsSearch = { section?: SectionId; window?: WindowDays }
+type ArtifactsSearch = { section?: SectionId; window?: WindowDays; page?: number }
 
 export const Route = createFileRoute('/admin/artifacts')({
   validateSearch: (raw: Record<string, unknown>): ArtifactsSearch => ({
     section: SECTIONS.find((value) => value === raw.section),
     window: WINDOWS.find((value) => value === Number(raw.window)),
+    page: Number.isInteger(Number(raw.page)) && Number(raw.page) > 1 ? Number(raw.page) : undefined,
   }),
   component: AdminArtifactsRoute,
 })
 
 function AdminArtifactsRoute() {
-  const { window = 30 } = Route.useSearch()
+  const { window = 30, page = 1 } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const query = useQuery({
@@ -42,12 +43,13 @@ function AdminArtifactsRoute() {
         eyebrow: 'Activity center',
         title: 'Artifacts',
         subtitle:
-          'How artifacts are used, exposed and rendered on this instance. Owners, sizes, states and counts only, never content; a title shows only where Artifact handover would show it.',
+          'How artifacts are used, exposed and rendered on this instance: owners, sizes, states and counts, never content. Titles are shown only for artifacts an admin may already see.',
       })}
       sections={() =>
         overviewSections({
           api,
           window,
+          page,
           onWindowChange: (value) =>
             void navigate({
               search: (prev) => ({ ...prev, window: value }),

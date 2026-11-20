@@ -24,6 +24,10 @@ import {
   type DetailSection,
   type KpiTile,
   type StripFact,
+  Pager,
+  PersonAvatar,
+  SHARING_LABEL,
+  pluralize,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -48,7 +52,7 @@ import {
 } from './api'
 import { PublicLinkOff, RetryPreviews } from './actions'
 
-export const NOT_MEASURED = 'not measured'
+export const NOT_MEASURED = 'Not measured'
 
 const TAB_TITLES: Record<SectionId, string> = {
   attention: 'Attention',
@@ -82,6 +86,7 @@ const AUTHOR_WORDS: Record<UsageSurface['author'], string> = {
 export interface OverviewContext {
   api: ApiClient
   window: WindowDays
+  page: number
   onWindowChange: (value: WindowDays) => void
 }
 
@@ -215,10 +220,10 @@ export function TryAgain({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function useSection<S extends SectionId>(api: ApiClient, section: S, window: WindowDays) {
+function useSection<S extends SectionId>(api: ApiClient, section: S, window: WindowDays, page = 1) {
   return useQuery({
-    queryKey: ['admin-artifacts', section, window],
-    queryFn: () => adminArtifactsApi(api).section(section, window),
+    queryKey: ['admin-artifacts', section, window, page],
+    queryFn: () => adminArtifactsApi(api).section(section, window, page),
   })
 }
 
@@ -285,22 +290,17 @@ const OWNER_COLUMNS: Column<UsageOwner>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (row) => (
-      <span className="tw:flex tw:flex-col">
-        <strong>{row.name || row.email || row.user_id}</strong>
-        {row.email && row.name && <small className="tw:text-muted-foreground">{row.email}</small>}
-      </span>
-    ),
+    cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
     id: 'kind',
     header: 'Kind',
-    cell: (row) => (row.kind === 'service_account' ? 'Service account' : 'Person'),
+    cell: (row) => (row.kind === 'service_account' ? 'Service account' : null),
   },
   {
     id: 'state',
     header: 'State',
-    cell: (row) => (row.state === 'deactivated' ? 'Deactivated' : 'Active'),
+    cell: (row) => (row.state === 'deactivated' ? 'Deactivated' : null),
   },
   { id: 'agent', header: 'Through an agent', cell: (row) => share(row.agent_version_share) },
   { id: 'artifacts', header: 'Artifacts', cell: (row) => formatNumber(row.artifacts) },
@@ -326,7 +326,7 @@ const OWNER_COLUMNS: Column<UsageOwner>[] = [
 const SURFACE_COLUMNS: Column<UsageSurface>[] = [
   {
     id: 'channel',
-    header: 'Channel',
+    header: 'Publish surface',
     cell: (row) =>
       row.web_detail
         ? `${CHANNEL_WORDS[row.channel]} · ${WEB_DETAIL_WORDS[row.web_detail]}`
@@ -428,7 +428,9 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
               meta={defined(
                 d,
                 'surface_coverage_pct',
-                `Coverage ${data.surface_coverage_pct == null ? NOT_MEASURED : `${formatNumber(data.surface_coverage_pct)}%`} · ${days}`,
+                data.surface_coverage_pct == null
+                  ? `${NOT_MEASURED} · ${days}`
+                  : `Coverage ${formatNumber(data.surface_coverage_pct)}% · ${days}`,
               )}
               description={d.surfaces}
             >
@@ -469,9 +471,12 @@ function OwnerName({
   id: string
 }) {
   return (
-    <span className="tw:flex tw:flex-col">
-      <span>{name || email || id}</span>
-      {name && email && <small className="tw:text-muted-foreground">{email}</small>}
+    <span className="tw:flex tw:items-center tw:gap-2">
+      <PersonAvatar aria-hidden user={{ name: name ?? undefined, email: email ?? '' }} size={24} />
+      <span className="tw:flex tw:flex-col">
+        <span>{name || email || id}</span>
+        {name && email && <span className="tw:text-xs tw:text-muted-foreground">{email}</span>}
+      </span>
     </span>
   )
 }
@@ -527,7 +532,7 @@ function outsideColumns(): Column<OutsideArtifact>[] {
 }
 
 function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
-  const query = useSection(ctx.api, 'exposure', ctx.window)
+  const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page)
   const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
   return (
     <Loaded query={query} name="exposure">
@@ -536,19 +541,25 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
         const t = data.tiles
         const link = t.public_link_active
         const tiles: KpiTile[] = [
-          tile(d, 'private', 'Private', formatNumber(t.private), 'only the owner'),
+          tile(d, 'private', SHARING_LABEL.private, formatNumber(t.private), 'only the owner'),
           tile(
             d,
             'groups_or_people',
-            'Groups or people',
+            SHARING_LABEL.groups,
             formatNumber(t.groups_or_people),
             'shared by name',
           ),
-          tile(d, 'instance', 'Everyone', formatNumber(t.instance), 'the whole instance'),
+          tile(
+            d,
+            'instance',
+            SHARING_LABEL.everyone,
+            formatNumber(t.instance),
+            'the whole instance',
+          ),
           tile(
             d,
             'public_link',
-            'Public link',
+            SHARING_LABEL.public,
             formatNumber(link.total),
             `${formatNumber(link.without_password)} without a password`,
           ),
@@ -567,7 +578,7 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
               id="artifacts-outside"
               title="Open outside the company"
               titleAs="h3"
-              meta={`Top ${data.outside.length} of ${formatNumber(data.outside_total)} by reads in the last ${data.window_days} days`}
+              meta={`Most read first, last ${data.window_days} days`}
               description={d.last_requested_change}
             >
               <FactStrip label="Outside access" facts={facts} />
@@ -615,6 +626,17 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                   ],
                 }}
               />
+              {data.outside_total > data.outside_page_size && (
+                <Pager
+                  label="Exposed artifact pages"
+                  page={data.outside_page}
+                  range={{
+                    total: data.outside_total,
+                    pageSize: data.outside_page_size,
+                    noun: 'artifacts',
+                  }}
+                />
+              )}
               <PublicLinkOff api={ctx.api} row={turningOff} onClose={() => setTurningOff(null)} />
             </SectionCard>
           </>
@@ -633,7 +655,7 @@ const IDENTITY_COLUMNS: Column<DataIdentity>[] = [
   {
     id: 'active',
     header: 'Account',
-    cell: (row) => (row.active === false ? 'Deactivated' : 'Active'),
+    cell: (row) => (row.active === false ? 'Deactivated' : null),
   },
   { id: 'artifacts', header: 'Artifacts served', cell: (row) => formatNumber(row.artifacts) },
   { id: 'groups', header: 'Groups in audience', cell: (row) => count(row.audience_groups) },
@@ -670,7 +692,7 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
               id="artifacts-identities"
               title="Data identities"
               titleAs="h3"
-              meta={`${formatNumber(data.identities_total)} service accounts and people`}
+              meta={pluralize(data.identities_total, 'data identity', 'data identities')}
               description={d.identities}
             >
               <IndexBody<DataIdentity>
@@ -938,8 +960,10 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
               id="artifacts-previews"
               title="Failed previews"
               titleAs="h3"
-              description="Queue failed previews of current versions again, at most 500 at a time."
-              actions={<RetryPreviews api={ctx.api} failed={data.failed_now} />}
+              description={`Queue failed previews of current versions again, at most ${formatNumber(data.retry_cap)} at a time.`}
+              actions={
+                <RetryPreviews api={ctx.api} failed={data.failed_now} cap={data.retry_cap} />
+              }
             >
               <FactStrip label="Storage" facts={facts} />
             </SectionCard>
@@ -999,6 +1023,7 @@ export function overviewSections(ctx: OverviewContext): DetailSection[] {
           label="Artifacts overview"
           source={{ param: 'section' }}
           defaultTab="attention"
+          resetParams={['page']}
           tabs={SECTIONS.map((id) => {
             const Panel = PANELS[id]
             return { id, title: TAB_TITLES[id], content: <Panel ctx={ctx} /> }

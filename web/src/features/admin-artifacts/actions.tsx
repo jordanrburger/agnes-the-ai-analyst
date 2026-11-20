@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
-import { ConfirmAction, formatNumber } from '../../patterns'
+import { ConfirmAction, formatNumber, pluralWord, pluralize } from '../../patterns'
 import { adminArtifactsApi, type OutsideArtifact } from './api'
 
 const REASON_MAX = 1000
@@ -68,7 +68,7 @@ export function PublicLinkOff({
       title="Turn off this public link?"
       body={
         row
-          ? `${row.title}, owned by ${owner}, was read ${formatNumber(row.read_events_in_window)} times in this window. The link and its link words stop working for everyone who has them. Sharing with groups, people and guests stays as it is, and the owner can turn a new public link on. Whoever already saw the data has seen it.`
+          ? `${row.title}, owned by ${owner}, was read ${pluralize(row.read_events_in_window, 'time')} in this window. The link and its link words stop working for everyone who has them. Sharing with groups, people and guests stays as it is, and the owner can turn a new public link on. Whoever already saw the data has seen it.`
           : undefined
       }
       confirmLabel="Turn off public link"
@@ -92,7 +92,15 @@ export function PublicLinkOff({
   )
 }
 
-export function RetryPreviews({ api, failed }: { api: ApiClient; failed: number }) {
+export function RetryPreviews({
+  api,
+  failed,
+  cap,
+}: {
+  api: ApiClient
+  failed: number
+  cap: number
+}) {
   const client = useQueryClient()
   const fieldId = useId()
   const [open, setOpen] = useState(false)
@@ -110,7 +118,7 @@ export function RetryPreviews({ api, failed }: { api: ApiClient; failed: number 
     retry.reset()
     setOpen(false)
   }
-  const shown = Math.min(failed, 500)
+  const shown = Math.min(failed, cap)
   return (
     <>
       <Button
@@ -125,7 +133,7 @@ export function RetryPreviews({ api, failed }: { api: ApiClient; failed: number 
       <ConfirmAction
         open={open}
         title="Retry failed previews?"
-        body={`${formatNumber(shown)} failed previews go back in the queue${failed > 500 ? ` (of ${formatNumber(failed)}; run it again for the rest)` : ''}. Nothing is deleted and every preview check runs again.`}
+        body={`${pluralize(shown, 'failed preview')} ${pluralWord(shown, 'goes', 'go')} back in the queue${failed > cap ? ` (of ${formatNumber(failed)}; run it again for the rest)` : ''}. Nothing is deleted and every preview check runs again.`}
         confirmLabel="Retry previews"
         busyLabel="Queuing…"
         busy={retry.isPending}
