@@ -397,11 +397,9 @@ fails, that failure needs you as usual.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
-## What your agents did today
+## Fixing a run that failed or waits on you
 
-The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
-
-The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+A failed run or one that waits on you offers a one-click fix (Retry, Allow tool, Sign in again) on its card inside the conversation, and the same fix in your [Inbox](/inbox), so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
 ## How an agent looks
 
