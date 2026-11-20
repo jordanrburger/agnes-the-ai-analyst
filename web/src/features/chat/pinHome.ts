@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { ToolPart } from './model'
+import { readableName } from './stepLabels'
 import { parsedResult, queryStatement } from './trailSteps'
 
 export interface PinCandidate {
@@ -46,8 +47,7 @@ export const singleNumber = (result: JsonRecord | null): number | null => {
 export const tileTitle = (column: JsonValue | undefined, question: string): string => {
   const alias = typeof column === 'string' ? column.trim() : ''
   if (/^[A-Za-z][A-Za-z0-9_ ]{1,60}$/.test(alias) && !GENERIC_ALIAS.test(alias)) {
-    const words = alias.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
-    return words.charAt(0).toUpperCase() + words.slice(1)
+    return readableName(alias)
   }
   const asked = question.replace(/\s+/g, ' ').trim()
   return asked.length > TITLE_MAX ? `${asked.slice(0, TITLE_MAX - 1).trimEnd()}…` : asked

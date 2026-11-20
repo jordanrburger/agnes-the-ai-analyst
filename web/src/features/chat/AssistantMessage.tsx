@@ -327,6 +327,7 @@ export const AssistantMessage = ({
                 key={extra.key}
                 value={extra.value}
                 column={extra.column}
+                labels={extra.labels}
                 title={tileTitle(withoutCurrency(extra.column), question)}
                 source={extra.source}
                 pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
