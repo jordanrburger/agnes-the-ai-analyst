@@ -193,8 +193,8 @@ class ArtifactHeadSummary(_Out):
 
 
 class ArtifactCover(_Out):
-    cover_source: Literal["author", "extracted", "generated"] = Field(
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    cover_source: Literal["author", "extracted", "rendered", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated."
     )
     cover_url: str = Field(
         description="Main-host path of the cover image; the h query parameter changes whenever the image does."
@@ -406,9 +406,9 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
     )
 
-    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = Field(
         default=None,
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
     )
     cover_url: str | None = Field(
         default=None,

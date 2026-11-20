@@ -14107,10 +14107,11 @@
       "ArtifactCover": {
         "properties": {
           "cover_source": {
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "enum": [
               "author",
               "extracted",
+              "rendered",
               "generated"
             ],
             "title": "Cover Source",
@@ -16400,6 +16401,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -16408,7 +16410,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "title": "Cover Source"
           },
           "cover_url": {
@@ -19880,6 +19882,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -19888,7 +19891,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "title": "Cover Source"
           },
           "cover_url": {
@@ -146231,6 +146234,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -225815,7 +225819,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {

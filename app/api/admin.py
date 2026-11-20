@@ -7448,7 +7448,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "previews": {
             "kind": "object",
-            "hint": "Artifact card pictures.",
+            "hint": (
+                "Artifact card pictures. The preview service: Agnes photographs an artifact version that has no "
+                "picture of its own and uses the screenshot on cards and link previews. It runs only with the "
+                "artifact_static_previews switch on and apps-runner on the instance."
+            ),
             "fields": {
                 "sizes": {
                     "kind": "array",
@@ -7459,6 +7463,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "
                         "it and to older ones as the background fill reaches them. Read on every call."
                     ),
+                },
+                "enabled": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": "Off stops new screenshots at once and cancels waiting ones. Read on every call.",
+                },
+                "timeout_seconds": {
+                    "kind": "int",
+                    "default": 45,
+                    "hint": "Hard limit for one preview screenshot (10-110 s); past it the try counts as a problem. Read on every call.",
+                },
+                "recycle_after_renders": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "The preview container is thrown away and started again after this many screenshots (1-10000). Read on every call.",
+                },
+                "recycle_after_minutes": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": "The preview container is thrown away and started again after this many minutes (1-1440). Read on every call.",
+                },
+                "backfill_per_hour": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Older artifacts without a picture queued for a screenshot per hour (0-3600, 0 stops it); new versions are not limited. Read on every call.",
                 },
             },
         },

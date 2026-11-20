@@ -1867,6 +1867,99 @@ network. Without them a render fails with a clear `error` and nothing else is
 affected. Not available for the external (kai) chat engine's sandboxes. Logs
 never contain the target URL, grant tokens or page content.
 
+### Preview service
+
+A system service that photographs artifact versions with no picture of their
+own, so cards in the list and in Spaces and a public link's `og:image` show the
+page instead of the generated text card (cover source `rendered`, see
+[`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews)).
+It is not the render service above: nobody can call it, it returns nothing to
+anyone, it takes no artifact id from outside, and its renders do not count in
+`render.max_*`. It runs while the switch `artifact_static_previews` and the
+setting `render.previews.enabled` are on, independent of
+`artifact_content_and_design_separation`.
+
+**Queue.** Postgres only (`artifact_previews`, one row per artifact version,
+repository `artifact_previews_repo()`): statuses `queued`, `running`, `done`,
+`skipped`, `failed`, `superseded`, `cancelled`, `deleted`; `reason` is
+`new_version` or `backfill`, `outcome` why a row closed. A live publish (and a
+head pin) adds a row right after the publish commits, never inside it, so a
+failed write never fails the publish; a newer version supersedes a pending row
+of an older one. The `render-sweep` job (every 5 minutes) adds head versions
+that have no author or version picture and no row: versions finalised within
+the last hour as `new_version`, older ones as `backfill`, at most
+`render.previews.backfill_per_hour` an hour; new versions are always claimed
+first. It also fails rows whose lease ran out three times.
+
+**Worker.** One thread per Agnes process (`app/render/previews.py`) claims one
+row at a time under an advisory lock and an expiring lease, and only while no
+other row is running anywhere. Before rendering it re-checks the row: still the
+head, no author or version picture, data mode `none` or `shared`, no MCP
+fetches in the manifest, no active password, not trashed; otherwise the row
+closes `skipped_*`. A result is used only when the page loaded (status below
+400, ready, not timed out, no `401`/`403` sub-request) and the screenshot is not
+near-uniform; any other result recycles the container and retries up to twice
+more (30 s, then 2 min), then `failed`. A usable picture is made a 1200x630
+JPEG and stored at `artifacts/{id}/v{n}/rendered-{lease}.jpg`, then one
+transaction locks the artifact row and the lease, re-checks every condition and
+records it; on any change the file is deleted and the row closes
+`discarded_changed`. The row, the grant and the stored picture are bound to the
+data authority read before the render (`data_generation`, `data_mode`,
+`data_identity_user_id`, `public_snapshot_allowed`), and the row stores the
+version's `queries_hash` and the tables its manifest reads, each with a hash of
+its access rule (`access_policy_sql`, its update time, `enforcement_mode` and
+`where_filters`); completion discards the picture when any of them moved. A `shared` artifact whose manifest reads a
+table with a time-dependent access rule (one that compares with
+`current_timestamp`), or a table that cannot be resolved, is never photographed
+(`skipped_time_bound_data`), checked again in the completion transaction; such a
+row is not queued again until a new version is published. Pictures of rows that
+are `done` count as referenced for the object-store reconcile and the deletion
+outbox. A completed picture retires the artifact's older rendered
+pictures. When apps-runner is unreachable, rows go back to the queue without
+spending a try and the worker waits a minute.
+
+**Preview grant.** The page opens at `/p/{share_id}/v/{n}/embed?g=pv....` with
+an identity-less grant (`app/render/grants.py`): single use, bound to the
+artifact, share id, version number, the version's `html_sha256` and the row's
+lease, alive for `render.previews.timeout_seconds` plus 30 s, and carrying no
+user. For `shared` data the page gets a read-only data token with a `preview`
+binding that reads the stored snapshot only (no refresh, no write, no other
+artifact) and holds only while the lease does; `viewer` data is never opened.
+Page assets carry the same binding.
+
+**Container.** `services/apps_runner/preview_api.py` keeps one long-lived
+preview container per apps-runner (`POST /previews/shot`, `POST
+/previews/recycle`, `GET /previews/status`, all behind the runner token): its
+own `internal: true` network, a long-lived egress proxy allowing only the reader
+host and port, and a browser container with the render containers' limits
+(`render.browser_*`, read-only root, capabilities dropped, `no-new-privileges`,
+tmpfs, `init` so killed browsers are reaped) whose main process only sleeps.
+Each shot runs the render driver as a new process (`docker exec`, under
+`timeout -s KILL`), so every render gets a new browser at 1280x800, light
+scheme. The runner throws the container, proxy and network away after any
+problem (error, timeout, crash, a status of 400 or more, no screenshot), after
+`render.previews.recycle_after_renders` shots or
+`render.previews.recycle_after_minutes`, or when the reader host or limits
+change; Agnes asks for a recycle after a problem only it sees (blank, auth
+error). A new one starts on the next shot. A reconcile pass at start and every
+minute removes preview containers and networks that are not the current one.
+
+**Deletion.** Setting a password (or making a link with a stored password
+public), any change of the data mode, backing account, `remote_allowed` or
+public snapshot, deleting the version, or purging the artifact cancels its pending
+rows and marks every rendered picture `deleted` in the transaction that saves
+the change; the files go through the deletion outbox and are deleted right
+after the commit. Trash and narrowed sharing only hide the picture through the
+per-view check.
+
+**Observability.** One `artifact_preview` log line per row (artifact, version,
+reason, try, queue wait, render time, outcome or skip reason, bytes, container
+generation), and the metrics `agnes_artifact_preview_queue_depth`,
+`agnes_artifact_preview_oldest_queued_age_seconds`,
+`agnes_artifact_preview_render_seconds`,
+`agnes_artifact_preview_outcomes_total` and
+`agnes_artifact_preview_recycles_total` (no artifact ids as labels).
+
 ---
 
 ## Background Jobs

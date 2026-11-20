@@ -6,6 +6,18 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.artifact_previews_pg import rendered_lateral
+
+_RENDERED_SHOWN = (
+    "(rendered.preview_cover_key IS NOT NULL AND a.status <> 'trashed' "
+    "AND COALESCE(a.data_mode, 'none') IN ('none', 'shared') "
+    "AND NOT (a.password_hash IS NOT NULL AND a.visibility = 'public') "
+    "AND rendered.preview_data_generation = a.data_generation "
+    "AND rendered.preview_data_mode = COALESCE(a.data_mode, 'none') "
+    "AND rendered.preview_data_identity_user_id IS NOT DISTINCT FROM a.data_identity_user_id "
+    "AND rendered.preview_public_snapshot_allowed = COALESCE(a.public_snapshot_allowed, FALSE))"
+)
+
 
 class ArtifactThumbsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -126,11 +138,14 @@ class ArtifactThumbsPgRepository:
                         "WITH cur AS ("
                         "SELECT a.id, a.updated_at, a.head_version, "
                         "CASE WHEN a.cover_key IS NOT NULL THEN 'author' "
-                        "WHEN v.cover_key IS NOT NULL THEN 'extracted' END AS source, "
+                        "WHEN v.cover_key IS NOT NULL THEN 'extracted' "
+                        f"WHEN {_RENDERED_SHOWN} THEN 'rendered' END AS source, "
                         "CASE WHEN a.cover_key IS NOT NULL THEN a.cover_sha256 "
-                        "WHEN v.cover_key IS NOT NULL THEN v.cover_sha256 END AS digest "
+                        "WHEN v.cover_key IS NOT NULL THEN v.cover_sha256 "
+                        f"WHEN {_RENDERED_SHOWN} THEN rendered.preview_cover_sha256 END AS digest "
                         "FROM artifacts a "
                         "LEFT JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
+                        f"{rendered_lateral('a')} "
                         "WHERE a.import_state IS NULL AND NOT (a.id = ANY(:ex))) "
                         "SELECT c.id FROM cur c WHERE "
                         "(c.source IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(CAST(:w AS integer[])) AS w(width) "

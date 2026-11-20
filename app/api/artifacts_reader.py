@@ -118,7 +118,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, engagement, original_dates, recent_opens, usage_telemetry, verified_metrics
+from src.artifacts import covers, engagement, original_dates, previews, recent_opens, usage_telemetry, verified_metrics
 from src.artifacts.code_review import (
     as_seen_at,
     reader_version,
@@ -923,7 +923,7 @@ def preview_tags(artifact: dict, *, og_url: str | None = None) -> list[tuple[str
     origin = _host_origin()
     if not origin or not _anonymous_may_read(artifact):
         return []
-    row = _service().cover_row(artifact)
+    row = _service().cover_row(artifact, audience=previews.PUBLIC)
     ext = covers.cover_extension(row)
     base = f"{origin}/p/{artifact['share_id']}"
     image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
@@ -3612,7 +3612,8 @@ def cover(request: Request, share_id: str, ext: str) -> Response:
         ctx = resolve_reader_context(request, share_id, need="read")
     except ReaderChallenge as denied:
         raise NotFound("no such cover") from denied
-    data, content_type = _service().cover_bytes(ctx.artifact)
+    audience = previews.MEMBER if ctx.guest is None and (ctx.actor or {}).get("id") else previews.PUBLIC
+    data, content_type = _service().cover_bytes(ctx.artifact, audience=audience)
     if space_reader_enabled():
         from src.images.variants import coerce_width, variant_bytes
 
@@ -3813,6 +3814,8 @@ def version_embed(
         if isinstance(granted, str):
             return _embed_gate_response(request, share_id, granted)
         ctx = granted
+        if (ctx.asset_binding or {}).get("sb") == "preview":
+            mode = "preview"
     elif c:
         redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
         if isinstance(redeemed, str):
@@ -3852,6 +3855,9 @@ def version_embed(
             tail += _measured_tail(ctx, request, number) + presence_tag
             _record_read(ctx, number, source="page")
         body = _chain(body, tail)
+    preview_tail = _preview_data_tail(ctx, number) if mode == "preview" else None
+    if preview_tail:
+        body = _chain(body, preview_tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
         response,
@@ -3864,7 +3870,7 @@ def version_embed(
         csp=embed_csp(
             asset_origin_for(request),
             parent,
-            ask=mode != "embed",
+            ask=mode in ("ask", "view") or bool(preview_tail),
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
             presence=bool(presence_tag),
@@ -4236,10 +4242,49 @@ def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) 
     return _diff_island(_read_page_for_diff(ctx, row), _read_page_for_diff(ctx, other_row), number > other)
 
 
+def _preview_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
+    from app.render.grants import preview_binding, redeem_preview
+
+    granted = redeem_preview(token, share_id=share_id, number=number, host=_host())
+    if isinstance(granted, str):
+        return granted
+    return ReaderContext(
+        artifact=granted.artifact,
+        current_version=granted.artifact.get("head_version"),
+        read_only=True,
+        asset_binding=preview_binding(granted),
+    )
+
+
+def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
+    from app.render.settings import GRANT_SLACK_S, preview_settings
+    from src.repositories import artifacts_repo
+
+    pub = ctx.artifact
+    binding = ctx.asset_binding or {}
+    if (pub.get("data_mode") or "none") != "shared" or binding.get("sb") != "preview":
+        return None
+    version = artifacts_repo().get_version(str(pub["id"]), int(number)) or {}
+    ttl = preview_settings().timeout_seconds + GRANT_SLACK_S
+    token = mint_data_token(
+        pub,
+        user_id=None,
+        version_number=int(number),
+        queries_hash=version.get("queries_hash"),
+        ttl_s=ttl,
+        read_only=True,
+        binding=dict(binding),
+    )
+    tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, version=int(number))
+    return ("\n" + tag).encode("utf-8")
+
+
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
     from app.artifacts.access import human_id
-    from app.render.grants import redeem
+    from app.render.grants import is_preview_token, redeem
 
+    if is_preview_token(token):
+        return _preview_grant_context(share_id, number, token)
     granted = redeem(token, share_id=share_id, number=number, host=_host())
     if isinstance(granted, str):
         return granted

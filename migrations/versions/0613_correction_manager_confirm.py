@@ -1,21 +1,11 @@
-"""A manager confirms a correction report about someone on their team.
-
-The downgrade copies every manager confirmation (`confirmed_by`, `confirmed_at`, per correction id) into
-`directory_downgrade_stash` before it drops the two columns. The upgrade writes them back onto the same
-corrections and skips one that was deleted while the database was rolled back.
-
-Revision ID: 0612_correction_manager_confirm
-Revises: 0611_workflow_live_rerun
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0612_correction_manager_confirm"
-down_revision: str | None = "0611_workflow_live_rerun"
+revision: str = "0613_correction_manager_confirm"
+down_revision: str | None = "0612_artifact_previews"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
