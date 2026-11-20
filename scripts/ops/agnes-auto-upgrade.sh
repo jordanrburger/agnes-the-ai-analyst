@@ -1053,6 +1053,7 @@ fi
 list_api_replicas() {
     local services
     services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
+    printf '%s\n' "$services" > "$RESOLVED_SERVICES_FILE"
     grep -qx worker <<<"$services" || return 0
     grep -qx gateway <<<"$services" || return 0
     grep -E '^api[0-9]+$' <<<"$services" | sort || true
@@ -1116,11 +1117,11 @@ recreate_role_split() {
 }
 
 converge_proxy_alone() {
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
-    grep -qx caddy <<<"$services" || return 0
-    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps caddy \
-        || logger -t agnes-auto-upgrade "WARN: converging caddy on its own failed; the full converge below retries it"
+    local proxy
+    while IFS= read -r proxy; do
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" \
+            || logger -t agnes-auto-upgrade "WARN: converging $proxy on its own failed; the full converge below retries it"
+    done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
 }
 
 # sync_or_refresh_busy: populates the DEFER_REASON array (global) and
@@ -1191,9 +1192,12 @@ sync_or_refresh_busy() {
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
 API_REPLICAS=()
+RESOLVED_SERVICES_FILE=$(mktemp)
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")
 done < <(list_api_replicas || true)
+RESOLVED_SERVICES=$(cat "$RESOLVED_SERVICES_FILE")
+rm -f "$RESOLVED_SERVICES_FILE"
 
 if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     ROLE_SPLIT=1

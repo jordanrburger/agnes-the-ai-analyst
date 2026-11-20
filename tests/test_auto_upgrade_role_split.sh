@@ -565,9 +565,11 @@ l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript
 l_api2_ready=$(grep -n -F -- "docker compose exec -T api2 curl" "$transcript" | tail -1 | cut -d: -f1)
 [ -n "$l_converge" ] || fail "B: the remaining services must be converged with a plain 'docker compose up -d' after the api replicas"
 [ "$l_api2_ready" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica reported ready"
-l_caddy=$(line_num "docker compose up -d --no-deps caddy")
-[ -n "$l_caddy" ] || fail "B: caddy must be converged on its own after the replicas, so a changed upstream list does not keep it down for the whole converge"
-[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_caddy" -lt "$l_converge" ] || fail "B: caddy's own converge must run after the last replica is ready and before the full converge"
+l_caddy=$(grep -n -x -- "docker compose up -d --no-deps caddy" "$transcript" | head -1 | cut -d: -f1)
+l_caddy_mtier=$(grep -n -x -- "docker compose up -d --no-deps caddy-mtier" "$transcript" | head -1 | cut -d: -f1)
+l_first_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | head -1 | cut -d: -f1)
+[ -n "$l_caddy" ] && [ -n "$l_caddy_mtier" ] || fail "B: every active proxy must be converged on its own after the replicas, so a changed upstream list does not keep it down for the whole converge"
+[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_caddy" -lt "$l_first_converge" ] && [ "$l_caddy_mtier" -lt "$l_first_converge" ] || fail "B: the proxies' own converge must run after the last replica is ready and before the first full converge"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
 [ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
