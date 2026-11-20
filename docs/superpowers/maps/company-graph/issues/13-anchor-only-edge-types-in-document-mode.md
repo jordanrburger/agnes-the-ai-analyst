@@ -161,6 +161,17 @@ types. On synthetic data its answers matched main on all 2,955 reads, and that r
 open almost everything pay 2.3 to 4.7 s on some reads main answers in under 0.5 s, and one read that matches nothing stays at
 about 29 s. Choosing the plan by how selective the filter is would fix both, and that follow-up is recorded on #6500.
 
+**Update (19 Nov, [TEAG-2225](https://linear.app/keboola/issue/TEAG-2225)).** The read that matches nothing is fixed. When
+an endpoint type is given and no edge of the type has it, one check over `edges` finds that out first. The read then returns
+an empty page and skips the gate. When an edge matches, the check stops at the first one: at most 5 ms, or 155 ms on a cold
+first call. When none does, it reads the whole table: 0.2 to 1.3 s on 3.18M edges. `covers` and `worked_on` to a client
+went from 3 s to a timeout, to about 1 s, for every reader including admin. `uses` from a table went from 0.4 to 14 s to under
+0.6 s. Readers who see nothing pay for the check: those two reads went from 0.02 s to about 1 s for them.
+
+Choosing the plan by selectivity was tried as a 2 s probe of main's walk, and dropped. It won on `worked_on` (3.5 to 6.4 s
+down to about 1 s), but readers of half the collections or more paid the 2 s wherever the walk lost: `covers` contract to
+engagement went from 8.2 to 20.7 s. So near-wide readers keep the 2.3 to 4.7 s cost, and main's plan choice stands.
+
 ### How many permission sets a real reader holds
 
 A permission set is one list of principals, shared by every document that list covers. The synthetic shape is

@@ -2216,7 +2216,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
-        any_evidence = scope.any_evidence_sql(vis_ec, unbounded=bool(filters) and not (q or "").strip())
+        any_evidence, narrowed = scope.search_evidence(vis_ec, type, bool(filters) and not (q or "").strip())
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2292,7 +2292,7 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql)
+            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, narrowed=narrowed)
             params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""

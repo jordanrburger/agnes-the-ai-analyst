@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 MAX_FILE_ID_ARRAY = 100_000
 SUPERSET_MAX_CLAIMS = 50_000
+FILTER_NARROWING_MIN_NODES = 10_000
+FILTER_NARROWING_MIN_CLAIMS = 1_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
@@ -51,6 +53,7 @@ _LACKS_EDGE_COLLECTION = sa.text(
     f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
 )
 
+_TYPE_NODES_UP_TO = sa.text("SELECT COUNT(*) FROM (SELECT 1 FROM nodes WHERE type = :type LIMIT :cap) capped")
 _READABLE_CLAIMS = sa.text(
     "SELECT CASE WHEN EXISTS (SELECT 1 FROM graph_collection_stats) THEN"
     " COALESCE(SUM(claims_count) FILTER (WHERE corpus_id = ANY(:rs_readable)), 0) END FROM graph_collection_stats"
@@ -1129,9 +1132,24 @@ class ReadScope:
             files += self._execute(sa.text(bound), {**params, **bound_params})[0][0]
         return float(files) * float(per_file)
 
-    def search_candidates(self, filter_count: int, withheld_sql: str) -> tuple[Sql, Sql]:
+    def search_evidence(self, vis_ec: Sql, node_type: str | None, filtered: bool) -> tuple[AnyEvidenceSql, bool]:
+        narrowed = filtered and self.narrows_filtered_search(node_type)
+        return self.any_evidence_sql(vis_ec, unbounded=narrowed), narrowed
+
+    def narrows_filtered_search(self, node_type: str | None) -> bool:
+        if self.all_evidence:
+            return False
+        if node_type is None:
+            return True
+        readable_claims = self.readable_claims_estimate()
+        if readable_claims is None or readable_claims >= FILTER_NARROWING_MIN_CLAIMS:
+            return True
+        nodes = self._execute(_TYPE_NODES_UP_TO, {"type": node_type, "cap": FILTER_NARROWING_MIN_NODES})[0][0]
+        return nodes >= FILTER_NARROWING_MIN_NODES
+
+    def search_candidates(self, filter_count: int, withheld_sql: str, *, narrowed: bool) -> tuple[Sql, Sql]:
         if filter_count:
-            if self.all_evidence:
+            if not narrowed:
                 return Sql("nodes"), Sql(withheld_sql)
             return Sql("nodes"), self._filter_value_narrowing(withheld_sql, filter_count)
         return self._search_node_source(), self.node_visible("f.id")
@@ -1162,7 +1180,7 @@ class ReadScope:
             return Sql("nodes")
         return Sql(
             "(SELECT n.id, n.type FROM nodes n WHERE n.id IN"
-            f" ({superset}) AND (CAST(:type AS TEXT) IS NULL OR n.type = :type) OFFSET 0)",
+            f" ({superset}) AND (CAST(:type AS TEXT) IS NULL OR n.type = :type) ORDER BY n.id OFFSET 0)",
             superset.params,
         )
 

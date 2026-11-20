@@ -433,7 +433,7 @@ def test_endpoint_only_fact_visible_in_search_via_readable_edge_claim(pg_env, re
     assert subjects[dst]["claim_count"] == 0  # own-claims-only, matching claims()
 
 
-def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env, repo, monkeypatch):
+def test_search_reads_the_same_through_the_narrowed_candidates(pg_env, repo, monkeypatch):
     import src.sharepoint_access.scope as scope_module
     from src.repositories import users_repo
 
@@ -443,9 +443,23 @@ def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env,
     _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
     _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1")
     own_a = repo.create_node(type="engagement")
-    repo.add_claim(fact_id=own_a, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="In A.")
+    repo.add_claim(
+        fact_id=own_a,
+        corpus_file_id="cf_a1",
+        corpus_id=CORPUS_A,
+        file_sha256="sha1",
+        quote="In A.",
+        attrs={"status": "open"},
+    )
     own_b = repo.create_node(type="engagement")
-    repo.add_claim(fact_id=own_b, corpus_file_id="cf_b1", corpus_id=CORPUS_B, file_sha256="sha1", quote="In B.")
+    repo.add_claim(
+        fact_id=own_b,
+        corpus_file_id="cf_b1",
+        corpus_id=CORPUS_B,
+        file_sha256="sha1",
+        quote="In B.",
+        attrs={"status": "open"},
+    )
     via_a = repo.create_node(type="engagement")
     via_b = repo.create_node(type="engagement")
     for end, file_id, corpus in ((via_a, "cf_a1", CORPUS_A), (via_b, "cf_b1", CORPUS_B)):
@@ -457,6 +471,7 @@ def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env,
             _make_group_with_grant(pg_env, group_name=f"g-{user}-{corpus}", collection_id=corpus, member_user_id=user)
 
     expected = {"rex": {own_a, own_b, via_a}, "wanda": {own_a, own_b, via_a, via_b}}
+    filtered_ids = {"rex": {own_a}, "wanda": {own_a, own_b}}
     for user, ids in expected.items():
         narrowed = [repo.search(_scope(_dict_user(user)), type="engagement", limit=k) for k in (1, 100)]
         with monkeypatch.context() as patched:
@@ -465,6 +480,15 @@ def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env,
         assert narrowed == walked, user
         assert {s["id"] for s in walked[1]["subjects"]} == ids, user
         assert walked[0]["limit_applied"] is True, user
+        filtered = {}
+        for narrows in (True, False):
+            with monkeypatch.context() as patched:
+                patched.setattr(
+                    scope_module.ReadScope, "narrows_filtered_search", lambda self, node_type, narrows=narrows: narrows
+                )
+                filtered[narrows] = repo.search(_scope(_dict_user(user)), type="engagement", filters={"status": "open"})
+        assert filtered[True] == filtered[False], user
+        assert {s["id"] for s in filtered[True]["subjects"]} == filtered_ids[user], user
 
 
 def test_endpoint_only_fact_visible_in_neighbors_via_readable_edge_claim(pg_env, repo):
