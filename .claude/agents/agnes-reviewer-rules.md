@@ -264,7 +264,10 @@ Also Missing: a `get_value(...)` or vault read hoisted to import time, a
 module-level constant, `create_app()` or an `lru_cache`. A new non-secret key
 must be declared in `app/api/admin.py` `_KNOWN_FIELDS`; a new secret needs a
 `system_secrets` row name `<feature>/<name>` and a write-only admin endpoint.
-Find those candidates too, then confirm each against the rule:
+Find those candidates too, then confirm each against the rule: A first-boot seed input of the instance module that meets
+the predicate in `REVIEW.md` §3 (an existing setting, written into the
+`instance.yaml` overlay only while that file is absent, no `.env` line, its key
+listed as `first-boot-seed` in the config ownership map) is not Missing either.
 
     git diff -U0 <base>...HEAD -- app src services connectors \
         | grep '^+' | grep -v '^+++' \
