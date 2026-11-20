@@ -82,13 +82,14 @@ def _string_list(raw: Any) -> List[str]:
 
 def configured_settings() -> LabelFilterSettings:
     from app.instance_config import get_value
+    from app.switches import switch_value
 
-    mode = get_value("sharepoint", "label_filter", "mode", default="off")
+    mode = switch_value("sharepoint_label_filter_mode")
     on_unreadable = get_value("sharepoint", "label_filter", "on_unreadable", default="keep")
     max_reads = get_value("sharepoint", "label_filter", "max_reads_per_run", default=0)
     bounded = isinstance(max_reads, int) and not isinstance(max_reads, bool) and mode == "audit"
     return LabelFilterSettings(
-        mode=mode if mode in MODES else "off",
+        mode=mode,
         excluded_label_ids=frozenset(
             entry.lower()
             for entry in _string_list(get_value("sharepoint", "label_filter", "excluded_label_ids", default=[]))
@@ -100,14 +101,15 @@ def configured_settings() -> LabelFilterSettings:
 
 
 def label_filter_settings() -> LabelFilterSettings:
-    from app.instance_config import get_value
+    from app.switches import switch_value
 
-    if get_value("sharepoint", "label_filter", "mode", default="off") not in ("audit", "enforce") or not use_pg():
+    if switch_value("sharepoint_label_filter_mode") == "off" or not use_pg():
         return LabelFilterSettings("off", frozenset(), frozenset(), 0, "keep")
     return configured_settings()
 
 
-def validate_label_filter_patch(patch: Dict[str, Any]) -> List[str]:
+def validate_label_filter_patch(config: Dict[str, Any]) -> List[str]:
+    patch = {key: value for key, value in config.items() if value is not None}
     errors: List[str] = []
     if "mode" in patch and patch["mode"] not in MODES:
         errors.append(f"mode must be one of {', '.join(MODES)}")
@@ -338,16 +340,19 @@ def _persist(row: Dict[str, Any]) -> None:
         logger.warning("sharepoint label observation not recorded: %s", type(exc).__name__)
 
 
-async def _purge(item_id: str, drive_id: str, ctx: Any, ingestor: Any, pool: Any, state: Dict[str, Any]) -> bool:
+async def _purge(
+    item_id: str, drive_id: str, ctx: Any, ingestor: Any, pool: Any, state: Dict[str, Any]
+) -> Tuple[bool, bool]:
     from connectors.sharepoint import crawler
 
     stable_id = f"graph:{item_id}"
-    purged = False
+    purged = failed = False
     for candidate in ctx.candidate_collection_ids(drive_id):
         try:
             purged = bool(await crawler._run_blocking(pool, ingestor.delete, candidate, stable_id))
         except Exception as exc:  # noqa: BLE001
             logger.warning("sharepoint label purge failed: %s", type(exc).__name__)
+            failed = True
             continue
         if purged:
             break
@@ -355,10 +360,12 @@ async def _purge(item_id: str, drive_id: str, ctx: Any, ingestor: Any, pool: Any
         state["ctags"].pop(stable_id, None)
     crawler._clear_retry(state, stable_id)
     crawler._clear_empty(state, stable_id)
-    return purged
+    return purged, failed and not purged
 
 
-def _queue_retry(item: Dict[str, Any], target: Any, stats: Any, state: Dict[str, Any], reading: Reading) -> None:
+def _queue_retry(
+    item: Dict[str, Any], target: Any, stats: Any, state: Dict[str, Any], reading: Reading, purge_failed: bool
+) -> None:
     from connectors.sharepoint import crawler
     from connectors.sharepoint.drive_paths import drive_relative_path
     from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR
@@ -372,7 +379,11 @@ def _queue_retry(item: Dict[str, Any], target: Any, stats: Any, state: Dict[str,
         item=item,
         path=path,
         error_class=ERROR_CLASS_DOWNLOAD_ERROR,
-        detail=f"sensitivity label not read: {reading.outcome.value} {reading.status or ''} {reading.code}".strip(),
+        detail=(
+            "stored copy not removed"
+            if purge_failed
+            else f"sensitivity label not read: {reading.outcome.value} {reading.status or ''} {reading.code}".strip()
+        ),
     )
 
 
@@ -407,9 +418,11 @@ async def screen(
     item_id = str(item["id"])
     reading = await _read(transport, target, item_id, stats)
     decision = decide(settings, reading)
-    purged = decision in PURGES and await _purge(item_id, target.drive_id, ctx, ingestor, pool, state)
-    if decision is LabelDecision.SKIP_UNREAD:
-        _queue_retry(item, target, stats, state, reading)
+    purged, purge_failed = (
+        await _purge(item_id, target.drive_id, ctx, ingestor, pool, state) if decision in PURGES else (False, False)
+    )
+    if decision is LabelDecision.SKIP_UNREAD or purge_failed:
+        _queue_retry(item, target, stats, state, reading, purge_failed)
     row = observation_row(
         item,
         connection_id=ctx.connection_id,

@@ -11687,8 +11687,13 @@ class TestSensitivityLabelFilter:
         configure("enforce")
         graph.next_page([_file_item("a", ctag="ctag-2"), _file_item("b", ctag="ctag-2")])
 
+        working_delete = FakeIngestor.delete
+        broken = {"on": True}
+
         def failing_delete(self, collection_id, stable_id):
-            raise RuntimeError("database unavailable")
+            if broken["on"]:
+                raise RuntimeError("database unavailable")
+            return working_delete(self, collection_id, stable_id)
 
         monkeypatch.setattr(FakeIngestor, "delete", failing_delete)
         report = _run(connection, monkeypatch)
@@ -11696,6 +11701,16 @@ class TestSensitivityLabelFilter:
         assert report["label_skips"] == 2
         assert [row["purged"] for row in observations.rows] == [False, False]
         assert not {"graph:a", "graph:b"} & set(_state(crawl_env)["ctags"])
+        assert set(_state(crawl_env)["failed_items"]) == {"graph:a", "graph:b"}
+        assert graph.calls("/content") == 2
+
+        broken["on"] = False
+        graph.next_page([])
+        _run(connection, monkeypatch)
+
+        assert not {"graph:a", "graph:b"} & set(FakeIngestor._collection_of)
+        assert not _state(crawl_env).get("failed_items")
+        assert [row["purged"] for row in observations.rows[2:]] == [True, True]
         assert graph.calls("/content") == 2
 
     def test_an_unreadable_encrypted_file_is_skipped_and_purged_when_asked(self, label_env, crawl_env, monkeypatch):

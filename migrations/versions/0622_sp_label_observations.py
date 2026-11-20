@@ -42,6 +42,7 @@ def upgrade() -> None:
             prev_ctag varchar,
             label_changed_at timestamptz,
             last_conclusive_at timestamptz,
+            label_change_ctag_moved boolean,
             PRIMARY KEY (connection_id, item_id)
         )
         """

@@ -106,6 +106,8 @@ def test_an_empty_excluded_list_excludes_nothing_even_under_enforce():
         ({"connection_ids": [""]}, False),
         ({"mode": "enforce", "max_reads_per_run": 10}, False),
         ({"mode": "audit", "max_reads_per_run": 10}, True),
+        ({"mode": None, "max_reads_per_run": None, "on_unreadable": None, "excluded_label_ids": None}, True),
+        ({"mode": "enforce", "max_reads_per_run": None}, True),
     ],
 )
 def test_validate_label_filter_patch(patch, valid):

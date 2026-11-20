@@ -163,3 +163,4 @@ class SharepointLabelObservation(Base):
     prev_ctag: Mapped[Optional[str]] = mapped_column(sa.String, nullable=True)
     label_changed_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     last_conclusive_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    label_change_ctag_moved: Mapped[Optional[bool]] = mapped_column(sa.Boolean, nullable=True)

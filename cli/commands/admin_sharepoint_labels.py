@@ -26,10 +26,13 @@ def labels_summary(
 ):
     """Show what the sensitivity-label reads of one SharePoint connection found.
 
-    Counts by outcome, label, library and extension, plus files whose label changed and whether their cTag moved."""
+    Counts by outcome, label, library and extension, plus files whose label changed and whether their cTag moved.
+
+    Server-only: the readings live in the server's database, so there is no local copy and no --scope. Output ends
+    with `source: server`."""
     body = _body_or_exit(api_get(_path(connection_id, "/summary")))
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
         return
     settings = body["settings"]
     totals = body["totals"]
@@ -59,6 +62,7 @@ def labels_summary(
         f"label changed on {changes['total']} file(s): cTag moved on {changes['ctag_moved']}, "
         f"unchanged on {changes['ctag_unchanged']}"
     )
+    typer.echo("source: server")
 
 
 @labels_app.command("items")
@@ -75,13 +79,16 @@ def labels_items(
     ext: str = typer.Option(None, "--ext", help="Only this extension, without the dot"),
     changed: bool = typer.Option(None, "--changed/--unchanged", help="Only files whose label changed (or did not)"),
     limit: int = typer.Option(100, "--limit", min=1, max=500),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the files behind the label summary.
 
-    Item id, library, extension, outcome, label ids and decision, newest first."""
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    Item id, library, extension, outcome, label ids and decision, most recently read first.
+
+    Server-only: the readings live in the server's database, so there is no local copy and no --scope. Output ends
+    with `source: server`; --json adds `origin: server`."""
+    params: dict[str, Any] = {"limit": limit}
     for key, value in (
         ("outcome", outcome),
         ("decision", decision),
@@ -89,19 +96,22 @@ def labels_items(
         ("scope_id", scope_id),
         ("ext", ext),
         ("changed", changed),
+        ("cursor", cursor),
     ):
         if value is not None:
             params[key] = str(value).lower() if isinstance(value, bool) else value
     body = _body_or_exit(api_get(_path(connection_id, "/items"), params=params))
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
         return
-    typer.echo(f"{body['total']} file(s), showing {len(body['items'])} from {body['offset']}")
-    for item in body["items"]:
+    for item in body["data"]:
         typer.echo(
             f"{item['item_id']}\t{item['ext'] or '-'}\t{item['outcome']}\t{item['decision']}\t"
             f"{','.join(item['label_ids']) or '-'}\t{'purged' if item['purged_at'] else ''}"
         )
+    if body["has_more"]:
+        typer.echo(f"more: --cursor {body['next_cursor']}")
+    typer.echo("source: server")
 
 
 @labels_app.command("probe")
@@ -113,10 +123,11 @@ def labels_probe(
 ):
     """Read one file's sensitivity labels now.
 
-    Nothing is stored, skipped or removed."""
+    Nothing is stored, skipped or removed. Server-only: the read runs on the server with the connection's
+    credentials, so there is no local run and no --scope. Output ends with `source: server`."""
     body = _body_or_exit(api_post(_path(connection_id, "/probe"), json={"drive_id": drive_id, "item_id": item_id}))
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
         return
     typer.echo(
         f"{body['outcome']} (HTTP {body['http_status']}{', ' + body['error_code'] if body['error_code'] else ''}) in "
@@ -124,3 +135,4 @@ def labels_probe(
         f"matches the excluded list: {'yes' if body['excluded_label_match'] else 'no'} · "
         f"if enforced: {body['decision_if_enforced']}"
     )
+    typer.echo("source: server")

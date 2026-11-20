@@ -32,8 +32,9 @@ file. A failed read never fails the crawl. Every reading (not only skipped
 ones) is recorded in `sharepoint_label_observations`, one row per file,
 holding item id, library (drive) id, outcome, label ids, HTTP status, error
 code, latency, extension, size, cTag, eTag and decision. File names and paths
-are never stored. A read that fails does not overwrite the label ids, cTag or
-size of the last read that worked.
+are never stored. A read that fails, and an encrypted file's answer, do not overwrite the label ids, cTag or
+size of the last read that worked, and neither counts as a label removal. Whether a label change moved the
+cTag is decided and stored at the moment the change is recorded.
 
 Outcomes: `labelled`, `no_label`, `unreadable_encrypted` (415 `notSupported`,
 423 codes), `unsupported_type` (415 `unsupportedMediaType`), `forbidden`,
@@ -42,8 +43,8 @@ Outcomes: `labelled`, `no_label`, `unreadable_encrypted` (415 `notSupported`,
 A skipped file is removed the way a file deleted at the source is: `delete`
 across the scope's collection and every permission-zone collection, its cTag
 and retry-queue entries dropped. A purge that fails is logged by exception
-name only, counted as not purged, and the cleanup still runs, so the next run
-reads the file again. The crawl report counts every skip in `label_skips`
+name only and counted as not purged. The cleanup still runs and the file is put on the retry queue, so the next
+run reads it again and retries the purge; it is never downloaded in the meantime. The crawl report counts every skip in `label_skips`
 (excluded label, unreadable file and unread file alike; the split is the
 `decision` column of the observations and `skipped_items[].reason_type`, which is
 `sensitivity_label` or `label_unread`; item id and drive id, no path).
@@ -219,7 +220,7 @@ Pass: the `labels:` line of the summary equals this query.
 
 ```bash
 agnes admin sharepoint labels summary <cid>
-agnes admin sharepoint labels items <cid> --outcome unreadable_encrypted --limit 500
+agnes admin sharepoint labels items <cid> --outcome unreadable_encrypted --limit 500   # --cursor <next_cursor> for the next page
 ```
 
 ```sql

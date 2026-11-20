@@ -40049,11 +40049,9 @@ export interface components {
             size_bytes: number | null;
         };
         LabelItems: {
-            connection_id: string;
-            items: components["schemas"]["LabelItem"][];
-            limit: number;
-            offset: number;
-            total: number;
+            data: components["schemas"]["LabelItem"][];
+            has_more: boolean;
+            next_cursor: string | null;
         };
         LabelOutcome: "labelled" | "no_label" | "unreadable_encrypted" | "unsupported_type" | "forbidden" | "not_found" | "throttled" | "error";
         LabelProbe: {
@@ -77230,7 +77228,7 @@ export interface operations {
                 ext?: string | null;
                 changed?: boolean | null;
                 limit?: number;
-                offset?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

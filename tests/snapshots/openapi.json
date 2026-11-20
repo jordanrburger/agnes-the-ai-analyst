@@ -86192,36 +86192,33 @@
       },
       "LabelItems": {
         "properties": {
-          "connection_id": {
-            "title": "Connection Id",
-            "type": "string"
-          },
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/LabelItem"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
           },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "connection_id",
-          "total",
-          "limit",
-          "offset",
-          "items"
+          "data",
+          "has_more",
+          "next_cursor"
         ],
         "title": "LabelItems",
         "type": "object"
@@ -213583,7 +213580,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/labels/items": {
       "get": {
-        "description": "Drill-down over the recorded label reads: item id, library, extension, outcome, label ids and decision.\nFile names and paths are never stored.",
+        "description": "Drill-down over the recorded label reads, most recently read first: item id, library, extension, outcome,\nlabel ids and decision. File names and paths are never stored. `next_cursor` names the next page.",
         "operationId": "label_items_api_admin_sharepoint_connections__connection_id__labels_items_get",
         "parameters": [
           {
@@ -213707,15 +213704,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {

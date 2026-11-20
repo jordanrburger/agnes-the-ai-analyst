@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 pytestmark = pytest.mark.pg_only
@@ -130,6 +132,52 @@ def test_the_row_the_crawler_builds_is_what_the_repository_stores(pg_engine, mon
     assert "Quarterly" not in repr(stored)
 
 
+def test_the_ctag_verdict_is_recorded_when_the_label_changes_and_not_recomputed_later(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.record(_row(label_ids=(), outcome="no_label", ctag="ctag-A"))
+
+    repo.record(_row(label_ids=(OLD_LABEL,), ctag="ctag-A"))
+    assert repo.get("conn1", "item1")["ctag_moved"] is False
+
+    repo.record(_row(label_ids=(OLD_LABEL,), ctag="ctag-B"))
+    later = repo.get("conn1", "item1")
+    assert (later["ctag"], later["ctag_moved"]) == ("ctag-B", False)
+    changes = repo.summary("conn1")["label_changes"]
+    assert (changes["total"], changes["ctag_moved"], changes["ctag_unchanged"]) == (1, 0, 1)
+
+
+def test_an_encrypted_response_is_not_a_label_removal(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.record(_row(label_ids=(OLD_LABEL,), ctag="ctag-A"))
+
+    repo.record(_row(outcome="unreadable_encrypted", label_ids=(), ctag="ctag-B"))
+
+    kept = repo.get("conn1", "item1")
+    assert (kept["outcome"], kept["label_ids"], kept["ctag"], kept["label_changed_at"]) == (
+        "unreadable_encrypted",
+        [OLD_LABEL],
+        "ctag-A",
+        None,
+    )
+
+
+def test_the_drill_down_pages_by_cursor_without_skipping_or_repeating(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    for item_id in ("a", "b", "c", "d", "e"):
+        repo.record(_row(item_id=item_id))
+
+    seen, after = [], None
+    for _ in range(5):
+        rows, has_more = repo.items("conn1", limit=2, after=after)
+        seen.extend(r["item_id"] for r in rows)
+        if not has_more:
+            break
+        after = (datetime.fromisoformat(rows[-1]["last_seen_at"]), rows[-1]["item_id"])
+
+    assert sorted(seen) == ["a", "b", "c", "d", "e"]
+    assert len(seen) == len(set(seen))
+
+
 def test_summary_and_drill_down_agree_and_hold_no_names(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.record(_row(item_id="a", decision="skip_label", purged=True))
@@ -144,8 +192,8 @@ def test_summary_and_drill_down_agree_and_hold_no_names(pg_engine, monkeypatch):
     assert summary["by_outcome"] == {"labelled": 2, "no_label": 1, "unreadable_encrypted": 1}
     assert summary["by_label"] == {OLD_LABEL: 2}
     assert summary["by_extension"] == [{"ext": "docx", "outcome": "unreadable_encrypted", "count": 1}]
-    items, total = repo.items("conn1", label_id=OLD_LABEL.upper(), decision="audit_only")
-    assert (total, [i["item_id"] for i in items]) == (1, ["d"])
+    items, has_more = repo.items("conn1", label_id=OLD_LABEL.upper(), decision="audit_only")
+    assert (has_more, [i["item_id"] for i in items]) == (False, ["d"])
     assert not {"name", "path", "filename"} & set(items[0])
 
 
@@ -219,8 +267,15 @@ def test_admin_surface_validates_settings_summarizes_and_probes(tmp_path, monkey
     assert summary["settings"]["applies_to_connection"] is True
     assert (summary["totals"]["skipped"], summary["by_label"]) == (1, {OLD_LABEL: 1})
     items = client.get(f"{url}/items", params={"label_id": OLD_LABEL, "outcome": "labelled"}, headers=_auth(token))
-    assert [i["item_id"] for i in items.json()["items"]] == ["a"]
+    assert [i["item_id"] for i in items.json()["data"]] == ["a"]
     assert client.get(f"{url}/items", params={"outcome": "bogus"}, headers=_auth(token)).status_code == 422
+    assert client.get(f"{url}/items", params={"cursor": "garbage"}, headers=_auth(token)).status_code == 400
+    repo.record({**_row(item_id="b"), "connection_id": connection_id})
+    first = client.get(f"{url}/items", params={"limit": 1}, headers=_auth(token)).json()
+    assert first["has_more"] is True
+    second = client.get(f"{url}/items", params={"limit": 1, "cursor": first["next_cursor"]}, headers=_auth(token))
+    assert [i["item_id"] for i in first["data"] + second.json()["data"]] == ["b", "a"]
+    assert second.json()["has_more"] is False
     missing = client.get("/api/admin/sharepoint/connections/missing/labels/summary", headers=_auth(token))
     assert missing.status_code == 404
 
@@ -256,7 +311,7 @@ def test_cli_summary_items_and_probe_reach_the_routes(seeded_app_both, cli_clien
     assert invoke(["admin", "sharepoint", "labels", "summary", connection_id]).exit_code == 0
     items = invoke(["admin", "sharepoint", "labels", "items", connection_id, "--outcome", "labelled", "--json"])
     assert items.exit_code == 0, items.output
-    assert json.loads(items.stdout)["total"] == 1
+    assert [i["item_id"] for i in json.loads(items.stdout)["data"]] == ["a"]
     assert invoke(["admin", "sharepoint", "labels", "items", connection_id, "--changed"]).exit_code == 0
 
     graph_stub(415, {"error": {"code": "notSupported"}})

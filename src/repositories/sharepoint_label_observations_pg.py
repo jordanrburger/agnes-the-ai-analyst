@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-CONCLUSIVE = "('labelled', 'no_label', 'unreadable_encrypted', 'unsupported_type')"
+CONCLUSIVE = "('labelled', 'no_label', 'unsupported_type')"
 PURGED = "('skip_label', 'skip_unreadable')"
 SKIPPED = "('skip_label', 'skip_unreadable', 'skip_unread')"
 SAMPLE_LIMIT = 50
@@ -22,17 +23,20 @@ _UPSERT = sa.text(
     f"""
     INSERT INTO sharepoint_label_observations AS t (
         connection_id, item_id, scope_id, drive_id, outcome, label_ids, http_status, error_code, latency_ms,
-        ext, size_bytes, ctag, etag, decision, purged_at, reads, first_seen_at, last_seen_at, last_conclusive_at
+        ext, size_bytes, ctag, etag, decision, purged_at, reads, first_seen_at, last_seen_at, last_conclusive_at,
+        label_change_ctag_moved
     ) VALUES (
         :connection_id, :item_id, :scope_id, :drive_id, CAST(:outcome AS varchar), CAST(:label_ids AS jsonb), :http_status,
         :error_code, :latency_ms, :ext, :size_bytes, :ctag, :etag, :decision,
         CASE WHEN :purged THEN now() END, 1, now(), now(),
-        CASE WHEN CAST(:outcome AS varchar) IN {CONCLUSIVE} THEN now() END
+        CASE WHEN CAST(:outcome AS varchar) IN {CONCLUSIVE} THEN now() END, NULL
     )
     ON CONFLICT (connection_id, item_id) DO UPDATE SET
         prev_label_ids = CASE WHEN {_CHANGED} THEN t.label_ids ELSE t.prev_label_ids END,
         prev_ctag = CASE WHEN {_CHANGED} THEN t.ctag ELSE t.prev_ctag END,
         label_changed_at = CASE WHEN {_CHANGED} THEN now() ELSE t.label_changed_at END,
+        label_change_ctag_moved = CASE WHEN {_CHANGED} THEN t.ctag IS DISTINCT FROM EXCLUDED.ctag
+                                       ELSE t.label_change_ctag_moved END,
         {_keep_unless_read("label_ids")},
         {_keep_unless_read("ext")},
         {_keep_unless_read("size_bytes")},
@@ -57,8 +61,7 @@ _ITEM_COLUMNS = (
     "item_id, drive_id, scope_id, ext, outcome, label_ids, decision, purged_at, reads, http_status, error_code, "
     "latency_ms, size_bytes, ctag, etag, prev_label_ids, prev_ctag, label_changed_at, first_seen_at, last_seen_at"
 )
-_CTAG_MOVED = "CASE WHEN label_changed_at IS NULL THEN NULL ELSE prev_ctag IS DISTINCT FROM ctag END"
-_SELECT_ITEM = f"SELECT {_ITEM_COLUMNS}, {_CTAG_MOVED} AS ctag_moved FROM sharepoint_label_observations"
+_SELECT_ITEM = f"SELECT {_ITEM_COLUMNS}, label_change_ctag_moved AS ctag_moved FROM sharepoint_label_observations"
 _SKIP_COUNTS = (
     f"count(*) FILTER (WHERE decision IN {SKIPPED}) AS skipped, "
     "count(*) FILTER (WHERE decision = 'audit_only') AS would_skip"
@@ -158,7 +161,7 @@ class SharepointLabelObservationsPgRepository:
             changes = conn.execute(
                 sa.text(
                     "SELECT count(*) AS total, "
-                    "count(*) FILTER (WHERE prev_ctag IS DISTINCT FROM ctag) AS ctag_moved "
+                    "count(*) FILTER (WHERE label_change_ctag_moved) AS ctag_moved "
                     "FROM sharepoint_label_observations WHERE connection_id = :cid AND label_changed_at IS NOT NULL"
                 ),
                 params,
@@ -208,8 +211,8 @@ class SharepointLabelObservationsPgRepository:
         ext: Optional[str] = None,
         changed: Optional[bool] = None,
         limit: int = 100,
-        offset: int = 0,
-    ) -> Tuple[List[Dict[str, Any]], int]:
+        after: Optional[Tuple[datetime, str]] = None,
+    ) -> Tuple[List[Dict[str, Any]], bool]:
         clauses = ["connection_id = :cid"]
         params: Dict[str, Any] = {"cid": connection_id}
         for column, value in (("outcome", outcome), ("decision", decision), ("scope_id", scope_id), ("ext", ext)):
@@ -221,16 +224,14 @@ class SharepointLabelObservationsPgRepository:
             params["label_id"] = label_id.lower()
         if changed is not None:
             clauses.append("label_changed_at IS NOT NULL" if changed else "label_changed_at IS NULL")
+        if after is not None:
+            clauses.append("(last_seen_at < :after_seen OR (last_seen_at = :after_seen AND item_id > :after_item))")
+            params["after_seen"], params["after_item"] = after
         where = " AND ".join(clauses)
         with self._engine.connect() as conn:
-            total = conn.execute(
-                sa.text(f"SELECT count(*) FROM sharepoint_label_observations WHERE {where}"), params
-            ).scalar_one()
             rows = conn.execute(
-                sa.text(
-                    f"{_SELECT_ITEM} WHERE {where} ORDER BY last_seen_at DESC, item_id LIMIT :limit OFFSET :offset"
-                ),
-                {**params, "limit": limit, "offset": offset},
+                sa.text(f"{_SELECT_ITEM} WHERE {where} ORDER BY last_seen_at DESC, item_id LIMIT :limit"),
+                {**params, "limit": limit + 1},
             )
             items = [_item(r) for r in rows]
-        return items, int(total)
+        return items[:limit], len(items) > limit

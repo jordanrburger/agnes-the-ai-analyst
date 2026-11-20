@@ -4056,11 +4056,12 @@ def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
     from src.repositories import use_pg
 
     current = get_value("sharepoint", "label_filter", default={})
-    merged = {**(current if isinstance(current, dict) else {}), **label_patch}
-    messages = validate_label_filter_patch(merged)
+    effective = {**(current if isinstance(current, dict) else {}), **label_patch}
+    effective = {key: value for key, value in effective.items() if value is not None}
+    messages = validate_label_filter_patch(effective)
     if messages:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})
-    if merged.get("mode", "off") != "off" and not use_pg():
+    if effective.get("mode", "off") != "off" and not use_pg():
         raise RequiresPostgresBackend("sharepoint label filter")
 
 
@@ -6635,7 +6636,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mode": {
                     "kind": "select",
                     "options": ["off", "audit", "enforce"],
-                    "default": "off",
+                    "default": _switch_default_path(("sharepoint", "label_filter", "mode"), "off"),
                     "hint": (
                         "off reads nothing. audit reads labels and records what would be skipped but keeps every "
                         "file. enforce skips a file with a listed label before download, removes a stored copy and holds "

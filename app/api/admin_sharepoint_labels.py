@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -14,7 +15,7 @@ from app.api.admin_sharepoint import (
     _validate_graph_id,
 )
 from app.auth.access import require_admin
-from app.cursor import MAX_OFFSET
+from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from connectors.sharepoint import purview_labels
 from src.audit_helpers import log_safe
 from src.repositories import sharepoint_label_observations_repo
@@ -103,11 +104,9 @@ class LabelSummary(BaseModel):
 
 
 class LabelItems(BaseModel):
-    connection_id: str
-    total: int
-    limit: int
-    offset: int
-    items: list[LabelItem]
+    data: list[LabelItem]
+    has_more: bool
+    next_cursor: str | None
 
 
 class LabelProbeRequest(BaseModel):
@@ -156,12 +155,17 @@ def label_items(
     ext: str | None = Query(default=None, max_length=16),
     changed: bool | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
 ) -> Any:
-    """Drill-down over the recorded label reads: item id, library, extension, outcome, label ids and decision.
-    File names and paths are never stored."""
+    """Drill-down over the recorded label reads, most recently read first: item id, library, extension, outcome,
+    label ids and decision. File names and paths are never stored. `next_cursor` names the next page."""
     _sharepoint_connection_or_404(connection_id)
-    items, total = sharepoint_label_observations_repo().items(
+    try:
+        key = decode_key_cursor(cursor, parts=2)
+        after = (datetime.fromisoformat(key[0]), key[1]) if key else None
+    except ValueError:
+        raise_invalid_cursor()
+    items, has_more = sharepoint_label_observations_repo().items(
         connection_id,
         outcome=outcome.value if outcome else None,
         decision=decision.value if decision else None,
@@ -170,9 +174,10 @@ def label_items(
         ext=ext,
         changed=changed,
         limit=limit,
-        offset=offset,
+        after=after,
     )
-    return {"connection_id": connection_id, "total": total, "limit": limit, "offset": offset, "items": items}
+    next_cursor = encode_key_cursor([items[-1]["last_seen_at"], items[-1]["item_id"]]) if has_more and items else None
+    return {"data": items, "has_more": has_more, "next_cursor": next_cursor}
 
 
 @router.post("/probe", response_model=LabelProbe)
