@@ -184,6 +184,8 @@ function WorkflowRoute() {
     role,
     roleKnown: show !== undefined,
     paused: state.kind === 'paused',
+    viewerId: bootstrap.user.id ?? undefined,
+    canEdit: show?.can_manage === true && (show.instance !== true || viewer.isAdmin),
     onDone: closeDesigner,
   })
 

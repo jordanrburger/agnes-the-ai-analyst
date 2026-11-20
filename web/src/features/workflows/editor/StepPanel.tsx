@@ -13,8 +13,10 @@ import {
   type Control,
   type FieldChange,
 } from './fields'
+import { AskDesigner, type DesignerAsk } from './AskDesigner'
 import { stepsOf } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
+import { withYamlEdit } from './YamlView'
 
 export type PanelTarget = { kind: 'workflow' } | { kind: 'step'; name: string; focus?: 'approval' }
 
@@ -92,6 +94,8 @@ export function StepPanel({
   catalogueState,
   onRetryCatalogue,
   onClose,
+  onEditAsYaml,
+  designer,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -102,6 +106,8 @@ export function StepPanel({
   catalogueState: 'pending' | 'failed' | 'ready'
   onRetryCatalogue?: () => void
   onClose: () => void
+  onEditAsYaml?: () => void
+  designer?: DesignerAsk
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -121,6 +127,7 @@ export function StepPanel({
       ? workflowControls(catalogue, ctx)
       : stepControls(catalogue, kind, body, ctx)
   }, [catalogue, body, kind, definition, contracts, placed, stepName])
+  const shown = useMemo(() => withYamlEdit(controls, onEditAsYaml), [controls, onEditAsYaml])
   const { apply } = editor
   const onChange = useCallback(
     (change: FieldChange) =>
@@ -143,6 +150,11 @@ export function StepPanel({
       title={title}
       subtitle={subtitle}
       closeLabel="Close the step’s settings"
+      bar={
+        designer && stepName !== null
+          ? { buttons: <AskDesigner designer={designer} name={stepName} title={title} /> }
+          : undefined
+      }
     >
       {catalogueState === 'pending' ? (
         <StateView state="loading" message="Loading the fields…" />
@@ -163,7 +175,7 @@ export function StepPanel({
           key={`${targetKey(target)}:${editor.revision}`}
           sectionId={sectionId}
           title={title}
-          controls={controls}
+          controls={shown}
           source={body}
           forms={forms}
           focus={

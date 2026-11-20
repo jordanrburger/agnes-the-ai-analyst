@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
-import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
+import { stepAsk, versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
 import { SHOW, WF_ID } from './testing/fixtures'
 import {
   bodyOf,
@@ -170,6 +170,34 @@ describe('Saved version bar', () => {
     await waitFor(async () => expect((await savedBar()).textContent).toContain('Olga Owner'))
     expect(link('Review and activate')).toBeNull()
     expect(link('Check readiness')).toBeNull()
+  })
+})
+
+describe('Ask the designer', () => {
+  const composerText = (region: HTMLElement) => {
+    const src = region.querySelector('iframe')?.getAttribute('src') ?? ''
+    return new URL(src, window.location.origin).searchParams.get('q')
+  }
+
+  it('names the step by its title and its name', () => {
+    expect(stepAsk('notify_finance', 'Notify finance')).toBe(
+      'Change the step “Notify finance” (`notify_finance`): ',
+    )
+  })
+
+  it('opens designer mode with the message in the chat composer and drops it from the address', async () => {
+    const view = renderAt(`/workflows/${WF_ID}?designer=1&ask=notify`)
+    const chat = await screen.findByRole('region', { name: 'Designer chat' })
+    await waitFor(() => expect(composerText(chat)).toBe('Change the step “Notify” (`notify`): '))
+    await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('ask'))
+    expect(composerText(chat)).toBe('Change the step “Notify” (`notify`): ')
+  })
+
+  it('puts nothing in the composer for a link that names no step of the newest version', async () => {
+    const view = renderAt(`/workflows/${WF_ID}?designer=1&ask=nope`)
+    const chat = await screen.findByRole('region', { name: 'Designer chat' })
+    await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('ask'))
+    expect(composerText(chat)).toBeNull()
   })
 })
 

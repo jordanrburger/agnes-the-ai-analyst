@@ -30,7 +30,7 @@ function truncated(text: string): string {
   return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : text
 }
 
-function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | null) {
+export function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | null) {
   const client = useMemo(() => workflowsApi(api), [api])
   const latest = show.version
   const cached = version !== null && latest?.version_number === version ? latest.yaml : undefined

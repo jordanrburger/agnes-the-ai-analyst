@@ -5,12 +5,19 @@ import { designerChatSrc, isWorkflowSignal, savedVersionOf } from './designer'
 
 const IGNORE = () => undefined
 
+export interface DesignerQuestion {
+  text: string
+  seq: number
+}
+
 export function DesignerChat({
   artifactId,
+  ask,
   onChange,
   onSaved,
 }: {
   artifactId: string
+  ask?: DesignerQuestion | null
   onChange: () => void
   onSaved?: (version: number) => void
 }) {
@@ -29,8 +36,8 @@ export function DesignerChat({
   }
   return (
     <FramedPage
-      key={artifactId}
-      src={designerChatSrc(artifactId)}
+      key={`${artifactId}:${ask?.seq ?? 0}`}
+      src={designerChatSrc(artifactId, ask?.text)}
       title="Workflow designer chat"
       onLocation={IGNORE}
       onEscape={IGNORE}
