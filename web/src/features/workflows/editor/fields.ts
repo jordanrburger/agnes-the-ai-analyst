@@ -24,7 +24,14 @@ import type {
 import { bindingField, bindingUses, usedByText, type BindingTools } from './BindingsSection'
 import { stepTitles } from './ops'
 import { flatRows, outputFieldsField, schemaText } from './OutputFields'
-import { refTextField, valueGroups, type EditScope, type ValueGroup } from './ValuePicker'
+import {
+  refTextField,
+  SCOPE_LOADING,
+  SCOPE_UNKNOWN,
+  valueGroups,
+  type EditScope,
+  type ValueGroup,
+} from './ValuePicker'
 
 export interface Control {
   key: string
@@ -198,6 +205,10 @@ function refGroups(ctx: ControlContext): ValueGroup[] | null {
   return ctx.scope ? valueGroups(ctx.scope, stepTitles(ctx.definition)) : null
 }
 
+function refWaiting(ctx: ControlContext): string {
+  return ctx.scope === null ? SCOPE_UNKNOWN : SCOPE_LOADING
+}
+
 function conditionHelp(name: string, fallback: string): (values: FormValues) => string {
   return (values) => {
     const text = textOf(values[name])
@@ -223,6 +234,7 @@ function refControl(
       maxLength: base.limits?.max_length ?? undefined,
       long,
       groups: refGroups(ctx),
+      waiting: refWaiting(ctx),
       problems: ctx.problems(key),
     }),
     key,

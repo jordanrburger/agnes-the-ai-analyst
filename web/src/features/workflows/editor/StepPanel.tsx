@@ -113,7 +113,7 @@ export function StepPanel({
     [definition, stepName],
   )
   const kind = stepName !== null && body ? catalogueKind(stepKind(body)) : null
-  const scope = stepName === null ? null : (editor.preview?.scope?.[stepName] ?? null)
+  const scope = stepName === null ? null : editor.preview?.scope?.[stepName]
   const controls = useMemo(() => {
     if (!catalogue || !body) return []
     const ctx = {

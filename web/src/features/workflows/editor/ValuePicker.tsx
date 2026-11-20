@@ -106,16 +106,21 @@ export function insertReference(
   }
 }
 
+export const SCOPE_LOADING = 'The values in reach of this step are being checked.'
+export const SCOPE_UNKNOWN =
+  'The values in reach of this step could not be worked out. Fix the problems in the steps before it first.'
+
 export function menuItems(
   groups: readonly ValueGroup[] | null,
   insert: (reference: string) => void,
+  waiting = SCOPE_LOADING,
 ): OverflowMenuItem[] {
   if (groups === null)
     return [
       {
-        label: 'Loading what this step can use…',
+        label: 'Nothing to insert yet',
         disabled: true,
-        disabledReason: 'The values in reach of this step are being checked.',
+        disabledReason: waiting,
         onSelect: () => {},
       },
     ]
@@ -140,12 +145,14 @@ function RefInput({
   maxLength,
   long,
   groups,
+  waiting,
 }: CustomFieldProps & {
   tooltip?: ReactNode
   required?: boolean
   maxLength?: number
   long: boolean
   groups: readonly ValueGroup[] | null
+  waiting?: string
 }) {
   const field = useFieldContext<string>()
   const element = useRef<Element | null>(null)
@@ -186,7 +193,7 @@ function RefInput({
         <OverflowMenu
           label={`Insert a value into ${label}`}
           align="end"
-          items={menuItems(groups, insert)}
+          items={menuItems(groups, insert, waiting)}
           trigger={
             <ButtonInline type="button" aria-label={`Insert a value into ${label}`}>
               Insert a value
@@ -234,6 +241,7 @@ export function refTextField(spec: {
   maxLength?: number
   long: boolean
   groups: readonly ValueGroup[] | null
+  waiting?: string
   problems?: readonly string[]
 }): FormField {
   return {
@@ -251,6 +259,7 @@ export function refTextField(spec: {
         maxLength={spec.maxLength}
         long={spec.long}
         groups={spec.groups}
+        waiting={spec.waiting}
       />
     ),
   }
