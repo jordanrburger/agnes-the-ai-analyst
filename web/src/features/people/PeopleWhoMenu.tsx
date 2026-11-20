@@ -1,7 +1,7 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ResourcePicker, type PickerItem } from '../../patterns'
+import { ResourcePicker, ToolbarButton, type PickerItem } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { flattenUnits, unitParam, type UnitNode } from './model'
 import {
@@ -59,15 +59,10 @@ export function PeopleWhoMenu({
     <>
       <DropdownMenu>
         <DropdownMenu.Trigger asChild>
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            aria-label={`Who: ${whoLabel(search)}`}
-          >
+          <ToolbarButton active={search.who !== undefined} aria-label={`Who: ${whoLabel(search)}`}>
             {`Who · ${whoLabel(search)}`}
             <ChevronDown aria-hidden size={14} />
-          </Button>
+          </ToolbarButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="start" className="tw:w-80">
           <DropdownMenu.Label>Whose cards to show</DropdownMenu.Label>

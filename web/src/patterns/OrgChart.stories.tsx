@@ -152,12 +152,15 @@ export const WithControls: Story = {
   ),
 }
 
-const DOTS = IDENTITY_COLORS.slice(0, 2).map((color, index) => ({
+const DOTS = [0, 2].map((slot, index) => ({
   id: `g${index + 1}`,
   label: index === 0 ? 'Platform guild' : 'CS leads',
-  main: color.main,
-  mainDark: color.mainDark,
+  main: IDENTITY_COLORS[slot]?.main ?? '',
+  mainDark: IDENTITY_COLORS[slot]?.mainDark ?? '',
+  slot,
 }))
+
+const DOTS_LABEL = 'Groups: Platform guild, CS leads'
 
 export const WithGroupDots: Story = {
   args: {
@@ -168,8 +171,8 @@ export const WithGroupDots: Story = {
         [...TREE.nodes].map(([id, node], index) => [
           id,
           index % 2 === 0
-            ? { ...node, dots: DOTS, dotsMore: index === 0 ? 3 : 0 }
-            : { ...node, muted: true },
+            ? { ...node, unit: undefined, dots: DOTS, dotsLabel: DOTS_LABEL }
+            : { ...node, unit: undefined, muted: true },
         ]),
       ),
     },
@@ -177,7 +180,7 @@ export const WithGroupDots: Story = {
 }
 
 export const DotsAlone: Story = {
-  render: () => <OrgChartDots dots={DOTS} more={2} />,
+  render: () => <OrgChartDots dots={DOTS} label={DOTS_LABEL} />,
 }
 
 export const ReservedHeight: Story = {

@@ -143,6 +143,7 @@ export interface IndexPageBase {
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
+  beside?: ReactNode
   aside?: IndexAside | IndexAsideLegacy
   nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
@@ -400,6 +401,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     narrowQuery,
     intro,
     notice,
+    beside,
     aside,
     nav,
     children,
@@ -441,6 +443,36 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   useFocusReturn(frame, Boolean(v2?.open), activeSearchRef)
   const asideRef = useRef<HTMLElement | null>(null)
   useAsideFocus(asideRef, docked && v2 !== undefined, v2?.focusKey, v2?.holdFocus === true)
+  const body = single ? (
+    <SingleList
+      single={single}
+      model={model!}
+      title={title}
+      viewsModel={viewsModel}
+      editor={editor}
+      setEditor={(next) => {
+        setEditor(next)
+        if (next === null) focusActiveTab()
+      }}
+      menu={menu}
+      searchRef={shortcuts ? searchRef : undefined}
+      slices={
+        slicesInToolbar ? (
+          viewsModel ? (
+            <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+          ) : (
+            views
+          )
+        ) : undefined
+      }
+      pagePrimary={
+        header.primaryAction ??
+        (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
+      }
+    />
+  ) : (
+    'sections' in props && <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
+  )
   const list = (
     <div className="index-page" data-in-pane={host ? '' : undefined}>
       <PageHeader
@@ -474,37 +506,13 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
       )}
       {host ? null : intro}
       {notice}
-      {single ? (
-        <SingleList
-          single={single}
-          model={model!}
-          title={title}
-          viewsModel={viewsModel}
-          editor={editor}
-          setEditor={(next) => {
-            setEditor(next)
-            if (next === null) focusActiveTab()
-          }}
-          menu={menu}
-          searchRef={shortcuts ? searchRef : undefined}
-          slices={
-            slicesInToolbar ? (
-              viewsModel ? (
-                <IndexViewTabs model={viewsModel} setEditor={setEditor} />
-              ) : (
-                views
-              )
-            ) : undefined
-          }
-          pagePrimary={
-            header.primaryAction ??
-            (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
-          }
-        />
+      {beside ? (
+        <div className="index-beside">
+          <div className="index-beside__main">{body}</div>
+          <div className="index-beside__aside">{beside}</div>
+        </div>
       ) : (
-        'sections' in props && (
-          <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
-        )
+        body
       )}
     </div>
   )

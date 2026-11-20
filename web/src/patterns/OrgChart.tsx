@@ -157,20 +157,42 @@ const boxStyle = (box: ChartBox): CSSProperties => ({
   height: box.h,
 })
 
-export function OrgChartDots({ dots, more }: { dots: readonly OrgChartDot[]; more?: number }) {
+export function OrgChartDots({
+  dots,
+  more,
+  label,
+}: {
+  dots: readonly OrgChartDot[]
+  more?: number
+  label?: string
+}) {
+  const placed = dots.some((dot) => dot.slot !== undefined)
+  const cells = placed
+    ? Array.from({ length: Math.max(...dots.map((dot) => dot.slot ?? 0)) + 1 }, (_, slot) =>
+        dots.find((dot) => dot.slot === slot),
+      )
+    : dots
   return (
-    <span className="org-chart__dots" role="group" aria-label="Groups">
-      {dots.map((dot) => (
-        <span
-          key={dot.id}
-          className="org-chart__dot"
-          role="img"
-          title={dot.label}
-          aria-label={dot.label}
-          style={dotVars(dot)}
-        />
-      ))}
-      {more !== undefined && more > 0 && <span className="org-chart__dots-more">{`+${more}`}</span>}
+    <span className="org-chart__dots">
+      {cells.map((dot, index) =>
+        dot ? (
+          <span
+            key={dot.id}
+            className="org-chart__dot"
+            aria-hidden
+            title={dot.label}
+            style={dotVars(dot)}
+          />
+        ) : (
+          <span key={`empty-${index}`} className="org-chart__dot" data-empty="" aria-hidden />
+        ),
+      )}
+      {more !== undefined && more > 0 && (
+        <span className="org-chart__dots-more" aria-hidden={label ? true : undefined}>
+          {`+${formatNumber(more)}`}
+        </span>
+      )}
+      {label && <span className="tw:sr-only">{label}</span>}
     </span>
   )
 }
@@ -187,7 +209,10 @@ function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity 
         <span className="org-chart__name">{node.title}</span>
         {node.badges}
         {node.dots && node.dots.length > 0 && (
-          <OrgChartDots dots={node.dots} more={node.dotsMore} />
+          <>
+            {' '}
+            <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
+          </>
         )}
       </span>
     ),

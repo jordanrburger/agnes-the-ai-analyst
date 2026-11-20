@@ -227,8 +227,8 @@ function Home({
       )}
       {operations && (
         <SidePanelSection
-          title="Operations"
-          description="Agent questions to the unit's people, last 7 days"
+          title="Agent questions"
+          description="Questions agents asked the unit's people, last 7 days"
         >
           <FactList
             facts={[
@@ -236,7 +236,7 @@ function Home({
               { label: 'People asked', value: formatNumber(operations.people_asked) },
               ...(median ? [{ label: 'Median answer time', value: median }] : []),
             ]}
-            label="Operations of this unit"
+            label="Agent questions to this unit"
           />
         </SidePanelSection>
       )}

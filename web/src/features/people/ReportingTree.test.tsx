@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { IDENTITY_COLORS } from '../../patterns/identityColors'
 import { ReportingTree } from './ReportingTree'
+import type { GroupsLayer, LayerGroup } from './useGroupsLayer'
 
 function node(id: string, parent: string | null, count: number) {
   return {
@@ -313,28 +314,32 @@ describe('the Groups highlight with one group', () => {
   })
 })
 
-function layerOf() {
-  const guild = {
-    id: 'g1',
-    label: 'Platform guild',
+function layerGroup(id: string, label: string, slot: number, members: string[]): LayerGroup {
+  return {
+    id,
+    label,
     origin: undefined,
-    memberCount: 2,
-    colour: IDENTITY_COLORS[0],
-    members: new Set(['ana@x.test', 'ben@x.test']),
+    memberCount: members.length,
+    listed: members.length,
+    loadedCount: members.length,
+    truncated: false,
+    on: true,
+    slot,
+    colour: IDENTITY_COLORS[slot],
+    members: new Set(members),
     loading: false,
     failed: false,
     retry: () => undefined,
   }
-  const leads = {
-    ...guild,
-    id: 'g2',
-    label: 'CS leads',
-    memberCount: 1,
-    colour: IDENTITY_COLORS[1],
-    members: new Set(['ana@x.test']),
-  }
+}
+
+function layerOf(): GroupsLayer {
+  const guild = layerGroup('g1', 'Platform guild', 0, ['ana@x.test', 'ben@x.test'])
+  const leads = layerGroup('g2', 'CS leads', 2, ['ana@x.test'])
   return {
     active: true,
+    own: false,
+    deciding: false,
     groups: [guild, leads],
     coloured: ['g1', 'g2'],
     membership: new Map([
@@ -344,14 +349,18 @@ function layerOf() {
     overlaps: [{ key: 'g1|g2', first: 'Platform guild', second: 'CS leads', count: 1 }],
     rows: [],
     loading: false,
+    failed: false,
+    error: undefined,
+    truncated: false,
     full: false,
     toggle: vi.fn(),
     add: vi.fn(),
+    retry: vi.fn(),
   }
 }
 
 describe('the Groups highlight on the chart', () => {
-  it('draws a named dot per group on a card, fades the others and shows the overlap in the legend', async () => {
+  it('names the groups in the card, keeps each dot at its colour slot and fades the others', async () => {
     render(
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -359,7 +368,6 @@ describe('the Groups highlight on the chart', () => {
         <ReportingTree
           show="people"
           layer={layerOf()}
-          onHover={() => undefined}
           levels={3}
           from={undefined}
           focus={undefined}
@@ -372,10 +380,14 @@ describe('the Groups highlight on the chart', () => {
       </QueryClientProvider>,
     )
     await screen.findByRole('tree', { name: 'Org chart' })
-    expect(screen.getAllByRole('img', { name: 'Platform guild' })).toHaveLength(2)
-    expect(screen.getAllByRole('img', { name: 'CS leads' })).toHaveLength(1)
-    expect(screen.getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
-    expect(screen.getByRole('switch', { name: /^Platform guild/ })).toBeTruthy()
+    const ana = screen.getByRole('treeitem', {
+      name: 'ana Groups: Platform guild, CS leads',
+    })
+    expect(screen.getByRole('treeitem', { name: 'ben Group: Platform guild' })).toBeTruthy()
+    expect(
+      [...ana.querySelectorAll('.org-chart__dot')].map((dot) => dot.hasAttribute('data-empty')),
+    ).toEqual([false, true, false])
     expect(screen.getByRole('treeitem', { name: /^cleo/ }).closest('[data-muted]')).toBeTruthy()
+    expect(ana.closest('[data-unit]')).toBeNull()
   })
 })

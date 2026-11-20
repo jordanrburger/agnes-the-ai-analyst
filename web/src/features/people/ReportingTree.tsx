@@ -1,9 +1,9 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { ListRow, Note, StateView } from '../../patterns'
+import { AppLink, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { peopleApi, personKey } from './api'
@@ -18,7 +18,6 @@ import {
 } from '../../patterns/orgChartLayout'
 import { lensNoun, lensOn, toChartTree } from './orgChartNodes'
 import { expandNotice } from './expandNotice'
-import { GroupsLegend } from './GroupsLegend'
 import type { GroupsLayer } from './useGroupsLayer'
 import { ReportingChartControls } from './ReportingChartControls'
 import { REVEAL_PAGE, personId, useReportingLines } from './useReportingLines'
@@ -75,7 +74,6 @@ export function ReportingTree({
   unit,
   layer,
   hovered,
-  onHover,
   selected,
   onOpenPerson,
   onOpenAgent,
@@ -97,7 +95,6 @@ export function ReportingTree({
   unit?: string
   layer?: GroupsLayer
   hovered?: string
-  onHover?: (id: string | undefined) => void
   selected?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
@@ -208,14 +205,7 @@ export function ReportingTree({
   useEffect(() => {
     if (expandLimit > 0) advance.current()
   }, [expandLimit, tree.nodes.size])
-  const framed = (content: ReactNode) => (
-    <OrgChartReserve>
-      <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-4">
-        <div className="tw:min-w-72 tw:flex-1">{content}</div>
-        {layer && onHover && <GroupsLegend layer={layer} hovered={hovered} onHover={onHover} />}
-      </div>
-    </OrgChartReserve>
-  )
+  const framed = (content: ReactNode) => <OrgChartReserve>{content}</OrgChartReserve>
   if (first.isPending) return framed(<StateView state="loading" message="Loading the org chart" />)
   if (first.isError) {
     const missing = missingParam(first.error)
@@ -372,13 +362,31 @@ export function ReportingTree({
     )
   ) : undefined
 
+  const notes = [
+    first.data.viewer_outside_directory && !focus && !from ? (
+      <span key="you">You are not in the directory yet, so the tree opens from the top.</span>
+    ) : null,
+    outside > 0 && !from ? (
+      <AppLink key="outside" href={OUTSIDE_HREF}>
+        {`${pluralize(outside, 'person has', 'people have')} an account but ${pluralWord(outside, 'is', 'are')} not in the directory`}
+      </AppLink>
+    ) : null,
+  ].filter((note) => note !== null)
+  const line =
+    summary || notes.length > 0 ? (
+      <>
+        {summary}
+        {notes.map((note, index) => (
+          <Fragment key={note.key}>
+            {(summary || index > 0) && ' · '}
+            {note}
+          </Fragment>
+        ))}
+      </>
+    ) : undefined
+
   return framed(
     <>
-      {first.data.viewer_outside_directory && !focus && !from && (
-        <Note tone="neutral">
-          You are not in the directory yet, so the tree opens from the top.
-        </Note>
-      )}
       <ReportingChartControls
         startLabel={startLabel}
         from={Boolean(from)}
@@ -418,18 +426,11 @@ export function ReportingTree({
         mine={mine}
         exportName="org-chart"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
-        summary={summary}
+        summary={line}
         selected={selected}
         lensOn={lensOn(lens) || Boolean(layer)}
         fit={lensOn(lens)}
       />
-      {outside > 0 && !from && (
-        <ListRow
-          muted
-          href={OUTSIDE_HREF}
-          title={`${pluralize(outside, 'person has', 'people have')} an account but ${pluralWord(outside, 'is', 'are')} not in the directory`}
-        />
-      )}
     </>,
   )
 }

@@ -7,6 +7,8 @@ const FIXING_BOUND = 2000
 export interface FixingRows {
   rows: PeopleSearchRow[]
   reasons: ReadonlyMap<string, LinesNode>
+  total: number
+  truncated: boolean
 }
 
 export function rowOfNode(node: LinesNode): PeopleSearchRow {
@@ -34,33 +36,46 @@ export function rowOfNode(node: LinesNode): PeopleSearchRow {
   }
 }
 
+const AT_ONCE = 3
+
 export function useFixingRows({ enabled, unit }: { enabled: boolean; unit: string | undefined }) {
   return useQuery({
     queryKey: [...PEOPLE_KEY, 'fixing', unit ?? ''],
     enabled,
     queryFn: async (): Promise<FixingRows> => {
-      const matched = new Map<string, LinesNode>()
-      let offset = 0
-      for (;;) {
-        const page = await reportingLines({
+      const page = (offset: number) =>
+        reportingLines({
           depth: 0,
           highlight: 'needs_fixing',
           reveal: true,
           ...(unit && { unit }),
           ...(offset > 0 && { revealOffset: offset }),
         })
-        page.nodes.forEach((node) => {
+      const head = await page(0)
+      const total = head.highlight_total ?? 0
+      const step = head.highlight_revealed ?? 0
+      const offsets: number[] = []
+      for (let offset = step; step > 0 && offset < Math.min(total, FIXING_BOUND); offset += step)
+        offsets.push(offset)
+      const pages = [head]
+      for (let index = 0; index < offsets.length; index += AT_ONCE)
+        pages.push(...(await Promise.all(offsets.slice(index, index + AT_ONCE).map(page))))
+      const matched = new Map<string, LinesNode>()
+      pages.forEach((answer) =>
+        answer.nodes.forEach((node) => {
           if (node.highlight_match && node.kind === 'person') matched.set(node.id, node)
-        })
-        const revealed = page.highlight_revealed ?? 0
-        offset += revealed
-        if (revealed === 0 || offset >= (page.highlight_total ?? 0) || matched.size >= FIXING_BOUND)
-          break
-      }
+        }),
+      )
+      const revealed = pages.reduce((sum, answer) => sum + (answer.highlight_revealed ?? 0), 0)
       const nodes = [...matched.values()]
+      const rows = nodes.map(rowOfNode)
       return {
-        rows: nodes.map(rowOfNode),
-        reasons: new Map(nodes.map((node) => [(node.email ?? '').toLowerCase(), node])),
+        rows,
+        reasons: new Map(
+          nodes.map((node, index) => [(rows[index]?.email ?? '').toLowerCase(), node]),
+        ),
+        total,
+        truncated: revealed < total,
       }
     },
   })

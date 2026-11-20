@@ -8271,6 +8271,24 @@ tr:hover .row-hover-reveal,
   min-width: 0;
 }
 
+.index-beside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.index-beside__main {
+  flex: 1 1 0;
+  min-width: min(18rem, 100%);
+}
+
+.index-beside__aside {
+  flex: none;
+  width: 18rem;
+  max-width: 100%;
+}
+
 .index-page-frame__aside {
   position: sticky;
   top: 0;

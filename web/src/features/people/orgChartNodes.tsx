@@ -2,7 +2,7 @@ import { StatusMark } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
   coverageWords,
@@ -22,7 +22,7 @@ import { AgentBadge, PersonFace } from './PeopleTable'
 import type { PeopleGroup } from './peopleView'
 import type { LayerGroup } from './useGroupsLayer'
 
-export const MAX_DOTS = 4
+const NAMED_GROUPS = 2
 
 export interface ChartLayer {
   membership: ReadonlyMap<string, readonly LayerGroup[]>
@@ -71,6 +71,29 @@ export function fixWords(node: LinesNode): string | undefined {
   const reason = node.fix_reason
   if (!reason) return undefined
   return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
+
+export function groupDots(groups: readonly LayerGroup[]) {
+  return groups.flatMap((group) =>
+    group.colour
+      ? [
+          {
+            id: group.id,
+            label: group.label ?? '',
+            main: group.colour.main,
+            mainDark: group.colour.mainDark,
+            slot: group.slot,
+          },
+        ]
+      : [],
+  )
+}
+
+export function groupsLabel(groups: readonly LayerGroup[]): string | undefined {
+  const names = groups.flatMap((group) => (group.label ? [group.label] : []))
+  if (names.length === 0) return undefined
+  const rest = names.length - NAMED_GROUPS
+  return `${pluralWord(names.length, 'Group', 'Groups')}: ${names.slice(0, NAMED_GROUPS).join(', ')}${rest > 0 ? ` and ${formatNumber(rest)} more` : ''}`
 }
 
 export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
@@ -188,8 +211,11 @@ function chartNode(
   const lit = layer
     ? layer.hovered
       ? memberOf.some((group) => group.id === layer.hovered)
-      : memberOf.length > 0
+      : on
+        ? Boolean(node.highlight_match)
+        : memberOf.length > 0 || layer.membership.size === 0
     : undefined
+  const dotsLabel = groupsLabel(memberOf)
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -209,7 +235,7 @@ function chartNode(
     avatar: <Mark node={node} />,
     photoUrl:
       node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
-    unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
+    unit: node.kind === 'person' && !layer ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
     noteTone:
@@ -220,21 +246,10 @@ function chartNode(
           : undefined,
     heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
     muted: layer ? !lit : on && !node.highlight_match,
-    dots: memberOf.slice(0, MAX_DOTS).flatMap((group) =>
-      group.colour
-        ? [
-            {
-              id: group.id,
-              label: group.label,
-              main: group.colour.main,
-              mainDark: group.colour.mainDark,
-            },
-          ]
-        : [],
-    ),
-    dotsMore: Math.max(0, memberOf.length - MAX_DOTS),
+    dots: groupDots(memberOf),
+    dotsLabel,
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
-    tooltip: [name, sub, note].filter(Boolean).join(' · '),
+    tooltip: [name, sub, note, dotsLabel].filter(Boolean).join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
       ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
       : node.kind === 'agent' && lens?.onOpenAgent

@@ -43,16 +43,19 @@ unit or group**, and two choices:
   **A unit you pick** (the unit and the units below it; on the List the picker
   also offers **Not in the directory**, the accounts the directory does not know
   yet). **Include agents** adds the agents you may see; it is on by default.
+  If you are in no unit, **My unit** on the List says so and offers **Show the
+  whole company**.
 - **Highlight** picks what to light up: **Nothing**, **Leads**, **Agents**,
-  **Groups**, **Agent questions**, **Cover gaps** and, for an admin with admin
+  **Groups**, **Agent questions**, **Coverage gaps** and, for an admin with admin
   rights active, **Needs fixing**. Each option says in the menu what it shows.
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
 asked, the gap, or what needs fixing. On the Org chart, a Highlight opens the
-way to them. The search lists matching people, units and groups as you type;
-picking a unit sets Who, picking a group colours it, and on the List the words
-also narrow the rows. Your choices are in the address, so a copied link opens
+way to them. On the Org chart the search lists matching people, units and
+groups as you type; on the List it lists units and groups and your words narrow
+the rows. Use the arrow keys and Enter to pick one. Picking a unit sets Who,
+picking a group colours it. Your choices are in the address, so a copied link opens
 the same chart or list.
 
 ### The Org chart
@@ -82,7 +85,7 @@ purpose by the People settings does not count.
 **Agent questions** marks the people agents asked in the last 7 days: a card says "12
 questions this week" and is tinted darker the more it got (on the List it keeps
 those people, most questions first, and each row says how many). A question counts for everyone it was
-handed to, so it stays with the person first asked after a handover. **Cover gaps** marks the gaps in who covers
+handed to, so it stays with the person first asked after a handover. **Coverage gaps** marks the gaps in who covers
 whom: an agent without a backup, an agent whose owner is no longer active (admins
 only), a person whose Responsibilities have no backup, and a person who is the
 only one holding a topic; each card and each List row says which. Both are for everyone and show
@@ -128,7 +131,7 @@ filtering. It shows the unit's **lead** (the person placed in the unit whose
 manager is outside it; with several, the one with the most reports inside it,
 and when they tie it says it is unclear and names them), how many people and
 agents are in it or below it, the **Responsibilities** from their Job
-Descriptions, **Operations** (agent questions to them in the last 7 days and the
+Descriptions, **Agent questions** (questions agents asked them in the last 7 days and the
 median time to an answer), **Coverage gaps**, the people, sub-units and agents,
 and what they **own** that you may open (artifacts, data apps, Metric Owner
 metrics, decision and curated domains); what you may not open is only counted.
@@ -173,15 +176,22 @@ as People rows. **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
 reached from the chips. **Highlight → Groups** colours groups on both tabs. On
 the Org chart each person's card shows a dot per coloured group they belong to
-(up to four, then **+N**; hover a dot for the group's name), and cards outside
-every coloured group fade. A legend beside the chart names each group's colour,
-counts its members, switches it on or off and offers **Add a group…** with a
-search; it also lists where the coloured groups overlap, such as "Platform
-guild ∩ CS leads · 1". Hover a group in the legend to light up only its
-members. At most eight groups are coloured at once; to begin with they are your
-own groups, or the largest groups you may see. On the List, Highlight → Groups
-keeps only the members of the coloured groups and adds a **Groups** column.
-The groups are in the address (`?hl=groups&groups=ID,ID`).
+(up to four, then **+N**; hover a dot for the group's name), each colour always
+in the same place on the card, and cards outside every coloured group fade.
+While Groups is on, cards drop their unit colour, so a colour on a card always
+means a group. A legend beside the chart, and beside the table on the List
+(under them on a narrow screen), names each group's colour, counts its members,
+switches it on or off and offers **Add a group…** with a search; it also lists
+where the coloured groups overlap, such as "Platform guild ∩ CS leads · 1",
+the first three and **Show N more** for the rest. Hover a group in the legend to
+light up only its members. A group you switch off stays in the legend, and the
+other groups keep their colours. At most eight groups are coloured at once:
+**Add a group…** says so when eight are on, and a ninth picked in the search
+shows a message instead. To begin with they are your own groups; if you are in
+no group, nothing is coloured until you add one. A very large group colours its
+first 1,000 members and says so ("first 1,000 of 3,214 members"). On the List,
+Highlight → Groups keeps only the members of the coloured groups and adds a
+**Groups** column. The groups are in the address (`?hl=groups&groups=ID,ID`).
 
 Who sees which group:
 

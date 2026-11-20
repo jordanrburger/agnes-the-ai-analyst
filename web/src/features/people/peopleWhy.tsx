@@ -7,7 +7,7 @@ import {
   type PeopleGroupMember,
   type PeopleSearchRow,
 } from './model'
-import { MAX_DOTS, fixWords } from './orgChartNodes'
+import { fixWords, groupDots } from './orgChartNodes'
 import type { PeopleHighlight } from './peopleView'
 import type { WhyColumn } from './PeopleTable'
 import type { LayerGroup } from './useGroupsLayer'
@@ -37,22 +37,10 @@ export function rowOfMember(member: PeopleGroupMember): PeopleSearchRow {
 }
 
 function GroupsCell({ groups }: { groups: readonly LayerGroup[] }): ReactNode {
-  const dots = groups.slice(0, MAX_DOTS).flatMap((group) =>
-    group.colour
-      ? [
-          {
-            id: group.id,
-            label: group.label,
-            main: group.colour.main,
-            mainDark: group.colour.mainDark,
-          },
-        ]
-      : [],
-  )
   return (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <OrgChartDots dots={dots} more={Math.max(0, groups.length - MAX_DOTS)} />
-      <span>{groups.map((group) => group.label).join(', ')}</span>
+      <OrgChartDots dots={groupDots(groups)} />
+      <span>{groups.flatMap((group) => (group.label ? [group.label] : [])).join(', ')}</span>
     </span>
   )
 }

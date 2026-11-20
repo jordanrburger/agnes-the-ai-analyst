@@ -5,24 +5,20 @@ import { PeopleFind } from './PeopleFind'
 import { PeopleHighlightMenu } from './PeopleHighlightMenu'
 import { PeopleTabs } from './PeopleTabs'
 import { PeopleWhoMenu } from './PeopleWhoMenu'
-import {
-  groupsParam,
-  groupIds,
-  peopleHref,
-  type PeopleSearch,
-  type PeopleViewId,
-} from './peopleView'
+import { peopleHref, type PeopleSearch, type PeopleViewId } from './peopleView'
 
 export function PeopleToolbar({
   view,
   search,
   isAdmin,
   onFindPerson,
+  onGroup,
 }: {
   view: PeopleViewId
   search: PeopleSearch
   isAdmin: boolean
   onFindPerson: (email: string) => void
+  onGroup: (id: string) => void
 }) {
   const navigate = useNavigate()
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })
@@ -43,13 +39,7 @@ export function PeopleToolbar({
           onQuery={(q) => go({ q: q || undefined })}
           onPerson={(email) => onFindPerson(email)}
           onUnit={(unit) => go({ who: 'unit', unit, q: undefined })}
-          onGroup={(id) =>
-            go({
-              hl: 'groups',
-              groups: groupsParam([...new Set([...(groupIds(search.groups) ?? []), id])]),
-              q: undefined,
-            })
-          }
+          onGroup={onGroup}
         />
         <PeopleWhoMenu
           search={search}

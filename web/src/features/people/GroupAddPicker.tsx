@@ -15,7 +15,7 @@ export function GroupAddPicker({
 }: {
   open: boolean
   taken: readonly string[]
-  onPick: (id: string) => void
+  onPick: (id: string, label: string) => void
   onDismiss: () => void
 }) {
   const cursors = useRef(new Map<string, string>())
@@ -50,7 +50,7 @@ export function GroupAddPicker({
       submitLabel={() => 'Colour this group'}
       onSubmit={(chosen) => {
         const picked = chosen[0]
-        if (picked) onPick(picked.id)
+        if (picked) onPick(picked.id, picked.name)
         onDismiss()
       }}
       onDismiss={onDismiss}

@@ -1,5 +1,6 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
+import { ToolbarButton } from '../../patterns'
 import { PEOPLE_HIGHLIGHTS, type PeopleHighlight } from './peopleView'
 
 interface Option {
@@ -25,7 +26,7 @@ export const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, Option> = {
     help: 'People agents asked something in the last 7 days; a stronger tint means more.',
   },
   gaps: {
-    label: 'Cover gaps',
+    label: 'Coverage gaps',
     help: 'Where nobody can step in: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds.',
   },
   fixing: {
@@ -55,15 +56,13 @@ export function PeopleHighlightMenu({
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
+        <ToolbarButton
+          active={shown !== undefined}
           aria-label={`Highlight: ${highlightLabel(shown)}`}
         >
           {`Highlight · ${highlightLabel(shown)}`}
           <ChevronDown aria-hidden size={14} />
-        </Button>
+        </ToolbarButton>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" className="tw:w-96">
         <DropdownMenu.Label>What to light up</DropdownMenu.Label>

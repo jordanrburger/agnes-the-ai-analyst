@@ -13,6 +13,7 @@ export interface OrgChartDot {
   label: string
   main: string
   mainDark: string
+  slot?: number
 }
 
 export interface OrgChartNode {
@@ -31,6 +32,7 @@ export interface OrgChartNode {
   matchesBelow?: number
   dots?: readonly OrgChartDot[]
   dotsMore?: number
+  dotsLabel?: string
   tooltip?: string
   href?: string
   onOpen?: () => void

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -20,6 +20,15 @@ const UNITS = {
 }
 
 const search: { body: unknown } = { body: undefined }
+
+const me: { body: unknown } = { body: undefined }
+
+const ME = {
+  email: 'ada@example.com',
+  name: 'Ada',
+  unit_path: ['Sales'],
+  groups: [{ id: 'g1', label: 'Platform guild', origin: 'okta', unlisted: false }],
+}
 
 const requested: URL[] = []
 
@@ -64,11 +73,24 @@ beforeEach(() => {
   localStorage.clear()
   requested.length = 0
   search.body = SEARCH
+  me.body = ME
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
     requested.push(url)
     if (url.pathname === '/api/directory/units') return json(UNITS)
+    if (url.pathname === '/api/directory/person') return json(me.body)
+    if (url.pathname === '/api/directory/groups/g3')
+      return json({
+        ...GROUP('g3', 'Everyone in Sales', [MEMBER('cy@example.com', 'Cy Group')]),
+        member_count: 3214,
+        members: {
+          data: [MEMBER('cy@example.com', 'Cy Group')],
+          has_more: false,
+          next_cursor: null,
+          total: 3214,
+        },
+      })
     if (url.pathname === '/api/directory/groups/g1')
       return json(
         GROUP('g1', 'Platform guild', [
@@ -152,7 +174,7 @@ describe('the People toolbar', () => {
   it('shows one search, Who and Highlight, and no views row', async () => {
     mount('/people?view=chart&who=mine')
     expect(
-      await screen.findByRole('searchbox', { name: 'Find a person, unit or group' }),
+      await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
     ).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Who: My unit' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Highlight: Nothing' })).toBeTruthy()
@@ -176,14 +198,14 @@ describe('the People toolbar', () => {
 
   it('keeps the same toolbar in the same place when the tab changes', async () => {
     mount('/people?view=chart')
-    const find = await screen.findByRole('searchbox', { name: 'Find a person, unit or group' })
+    const find = await screen.findByRole('combobox', { name: 'Find a person, unit or group' })
     const strip = find.closest('.index-toolbar')?.previousElementSibling
     expect(strip).toBeTruthy()
     fireEvent.click(screen.getByText('List'))
     await waitFor(() =>
       expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(true),
     )
-    const after = screen.getByRole('searchbox', { name: 'Find a person, unit or group' })
+    const after = screen.getByRole('combobox', { name: 'Find a person, unit or group' })
     expect(after).toBe(find)
     expect(after.closest('.index-toolbar')?.previousElementSibling).toBe(strip)
   })
@@ -204,14 +226,47 @@ describe('the List highlighted', () => {
     )
   })
 
-  it('lists only the members of the coloured groups, with a Groups column', async () => {
+  it('lists only the members of the coloured groups, with the legend beside the table', async () => {
     mount('/people?view=list&hl=groups&groups=g1%2Cg2')
     expect(await screen.findByText('Ana Group')).toBeTruthy()
     expect(screen.getByText('Ben Group')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Groups' })).toBeTruthy()
-    expect(screen.getAllByRole('img', { name: 'CS leads' })).toHaveLength(1)
-    expect(screen.getAllByRole('img', { name: 'Platform guild' })).toHaveLength(2)
+    expect(screen.getByText('Platform guild, CS leads')).toBeTruthy()
+    const legend = screen.getByRole('complementary', { name: 'Groups in the list' })
+    expect(legend.closest('.index-beside__aside')).toBeTruthy()
+    expect(within(legend).getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
     expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(false)
+  })
+
+  it('colours the reader’s own groups when the address names none, and never guesses others', async () => {
+    mount('/people?view=list&hl=groups')
+    expect(await screen.findByText('Ana Group')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: /^Platform guild/ })).toBeChecked()
+    expect(requested.some((url) => url.pathname === '/api/directory/groups')).toBe(false)
+  })
+
+  it('says the reader is in no groups yet and colours nothing', async () => {
+    me.body = { ...ME, groups: [] }
+    mount('/people?view=list&hl=groups')
+    expect(
+      await screen.findByText('You are in no groups yet. Add a group to colour its members.'),
+    ).toBeTruthy()
+    expect(requested.some((url) => url.pathname.startsWith('/api/directory/groups'))).toBe(false)
+  })
+
+  it('says when a group has more members than were loaded', async () => {
+    mount('/people?view=list&hl=groups&groups=g3')
+    expect(await screen.findByText(/first 1 of 3,214 members/)).toBeTruthy()
+    expect(screen.getByText('Cy Group')).toBeTruthy()
+    expect(screen.getByText('1+')).toBeTruthy()
+  })
+
+  it('shows the no-unit state for Groups on My unit when the reader has no unit', async () => {
+    me.body = { ...ME, unit_path: null }
+    mount('/people?view=list&who=mine&hl=groups&groups=g1')
+    expect(await screen.findByText('No unit to show')).toBeTruthy()
+    expect(screen.queryByText('Ana Group')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show the whole company' })).toBeTruthy()
   })
 })
 

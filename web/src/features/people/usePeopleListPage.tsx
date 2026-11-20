@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
@@ -28,7 +29,7 @@ import { effectiveHighlight, includeAgents, listScope } from './peopleScope'
 import { whyColumn, rowOfMember } from './peopleWhy'
 import { usePeopleAside } from './PersonPanel'
 import { useFixingRows } from './useFixingRows'
-import { useGroupsLayer } from './useGroupsLayer'
+import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
 
 function narrow(
@@ -54,11 +55,13 @@ export function usePeopleListPage({
   email,
   isAdmin,
   enabled,
+  layer,
 }: {
   search: PeopleSearch
   email: string | null | undefined
   isAdmin: boolean
   enabled: boolean
+  layer: GroupsLayer
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
   const navigate = useNavigate()
   const go = (next: PeopleSearch) =>
@@ -67,12 +70,6 @@ export function usePeopleListPage({
   const mine = useMineUnit(email, enabled && search.who === 'mine')
   const scope = listScope(search, { isAdmin, mine })
   const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
-  const layer = useGroupsLayer({
-    enabled: enabled && hl === 'groups',
-    search,
-    email,
-    onChange: (groups) => go({ ...search, groups }),
-  })
   const fixing = useFixingRows({
     enabled: enabled && scope.client === 'fixing' && !scope.waiting && !scope.unavailable,
     unit: outside ? undefined : scope.unit,
@@ -98,14 +95,28 @@ export function usePeopleListPage({
   })
   const first = list.data?.pages[0]
   const directoryEmpty = first?.directory_empty === true
-  const unavailable = first?.view_unavailable ?? null
-  const groupRows = layer.rows.map(rowOfMember)
-  const clientRows =
-    scope.client === 'groups'
+  const noUnit = scope.unavailable === true || first?.view_unavailable === 'not_in_directory'
+  const unavailable = noUnit ? 'not_in_directory' : (first?.view_unavailable ?? null)
+  const groupRows = useMemo(() => layer.rows.map(rowOfMember), [layer.rows])
+  const clientRows = scope.unavailable
+    ? []
+    : scope.client === 'groups'
       ? narrow(groupRows, { q: search.q, unit: scope.unit, outside })
       : scope.client === 'fixing'
         ? narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside })
         : undefined
+  const clientTruncated = scope.unavailable
+    ? false
+    : scope.client === 'groups'
+      ? layer.truncated
+      : scope.client === 'fixing'
+        ? fixing.data?.truncated === true
+        : false
+  const clientQuery = scope.unavailable
+    ? { isError: false, error: null, refetch: () => undefined }
+    : scope.client === 'groups'
+      ? { isError: layer.failed, error: layer.error, refetch: layer.retry }
+      : { isError: fixing.isError, error: fixing.error, refetch: () => void fixing.refetch() }
   const rows = useMemo<PeopleSearchRow[] | undefined>(
     () =>
       outside
@@ -114,10 +125,15 @@ export function usePeopleListPage({
     [list.data, everyone.data, outside],
   )
   const source = scope.client === 'fixing' ? fixing : outside ? everyone : list
-  const clientPending =
-    scope.client === 'groups' ? layer.loading : scope.client === 'fixing' ? fixing.isPending : false
+  const clientPending = scope.unavailable
+    ? false
+    : scope.client === 'groups'
+      ? layer.loading
+      : scope.client === 'fixing'
+        ? fixing.isPending
+        : false
   const cut = outside && (everyone.data?.more ?? 0) > 0
-  const narrowed = Boolean(search.q || search.who || hl)
+  const narrowed = !noUnit && Boolean(search.q || search.who || hl)
   const nobody =
     directoryEmpty &&
     rows?.length === 0 &&
@@ -174,33 +190,36 @@ export function usePeopleListPage({
             resetScroll: false,
           })
         }
+        onGroup={(id) => layer.add(id, undefined, { q: undefined })}
       />
     ),
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
     notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
     aside,
     chrome: 'none',
-    beforeBody:
-      hl === 'groups' ? (
-        <GroupsLegend layer={layer} hovered={undefined} onHover={() => undefined} />
+    beside:
+      hl === 'groups' && !nobody ? (
+        <GroupsLegend layer={layer} label="Groups in the list" />
       ) : undefined,
     query: {
       data: shown,
       isPending: scope.waiting === true || clientPending || (clientRows ? false : source.isPending),
-      isError: clientRows ? fixing.isError : source.isError,
-      error: clientRows ? fixing.error : source.error,
-      refetch: () => void (clientRows ? fixing : source).refetch(),
+      isError: clientRows ? clientQuery.isError : source.isError,
+      error: clientRows ? clientQuery.error : source.error,
+      refetch: () => void (clientRows ? clientQuery.refetch() : source.refetch()),
       narrowed,
       total: nobody
         ? undefined
         : clientRows
-          ? clientRows.length
+          ? clientTruncated
+            ? undefined
+            : clientRows.length
           : outside
             ? cut
               ? undefined
               : rows?.length
             : first?.total,
-      truncated: clientRows ? false : outside ? cut : list.hasNextPage,
+      truncated: clientRows ? clientTruncated : outside ? cut : list.hasNextPage,
       more:
         !clientRows && !outside && list.hasNextPage
           ? {
@@ -222,7 +241,16 @@ export function usePeopleListPage({
       rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
       onRowActivate: open,
       sharedCells: true,
-      emptyAction: directoryEmpty && isAdmin ? emptyAdminAction() : undefined,
+      emptyAction: noUnit ? (
+        <Button
+          variant="secondary"
+          onClick={() => go({ ...search, who: undefined, unit: undefined })}
+        >
+          Show the whole company
+        </Button>
+      ) : directoryEmpty && isAdmin ? (
+        emptyAdminAction()
+      ) : undefined,
       messages: {
         loading: 'Loading people…',
         empty: emptyMessage({ directoryEmpty, unavailable }),
