@@ -22,6 +22,7 @@ budget:
 
 from __future__ import annotations
 
+import difflib
 import inspect
 import json
 import os
@@ -29,6 +30,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
+import pydantic
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
@@ -1487,16 +1489,171 @@ def title_from_name(name: str) -> str:
     return " ".join(part.capitalize() for part in name.split("_") if part)
 
 
+def _registered_tool(mcp: Any, name: str) -> Any:
+    manager = getattr(mcp, "_tool_manager", None)
+    return manager.get_tool(name) if manager is not None else None
+
+
+TOOL_ERROR_LIMIT = 600
+_ECHOED_NAME_LIMIT = 64
+_ECHOED_NAMES_SHOWN = 5
+_TAKES_MIN_BUDGET = 160
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[: max(limit - 1, 0)]}…"
+
+
+def _listed(names: list[str], separator: str = ", ", limit: int = _ECHOED_NAME_LIMIT) -> str:
+    shown = separator.join(_clip(name, limit) for name in names[:_ECHOED_NAMES_SHOWN])
+    hidden = len(names) - _ECHOED_NAMES_SHOWN
+    return f"{shown} and {hidden} more" if hidden > 0 else shown
+
+
+def schema_is_closed(schema: Any) -> bool:
+    return (
+        isinstance(schema, dict)
+        and isinstance(schema.get("properties"), dict)
+        and schema.get("additionalProperties") in (None, False)
+        and not schema.get("patternProperties")
+    )
+
+
+def _schema_is_closed(tool: Any) -> bool:
+    if not schema_is_closed(getattr(tool, "parameters", None)):
+        return False
+    try:
+        signature = inspect.signature(tool.fn)
+    except (TypeError, ValueError):
+        return False
+    return not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
+
+
+def _tool_takes(schema: Mapping[str, Any], budget: int) -> str:
+    properties = list(schema.get("properties") or {})
+    required = set(schema.get("required") or [])
+    entries = [f"{_clip(key, _ECHOED_NAME_LIMIT)} (required)" for key in properties if key in required]
+    entries += [_clip(key, _ECHOED_NAME_LIMIT) for key in properties if key not in required]
+    if not entries:
+        return "It takes no arguments."
+    shown = 1
+    while shown < len(entries):
+        rest = len(entries) - shown - 1
+        candidate = f"It takes {', '.join(entries[: shown + 1])}{f' and {rest} more' if rest else ''}."
+        if len(candidate) > budget:
+            break
+        shown += 1
+    hidden = len(entries) - shown
+    return f"It takes {', '.join(entries[:shown])}{f' and {hidden} more' if hidden else ''}."
+
+
+def missing_arguments_message(names: list[str]) -> str:
+    return _clip(f"missing required argument(s): {_listed(names)}", TOOL_ERROR_LIMIT)
+
+
+def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> str | None:
+    properties = schema.get("properties") or {}
+    unknown = [str(key) for key in arguments if key not in properties]
+    if not unknown:
+        return None
+    required = schema.get("required") or []
+    missing = [key for key in required if key in properties and key not in arguments]
+    open_names = [key for key in properties if key not in arguments]
+    guesses: dict[str, str] = {}
+    if len(missing) == 1 and len(unknown) == 1:
+        guesses[unknown[0]] = missing[0]
+    for key in unknown[:_ECHOED_NAMES_SHOWN]:
+        if key in guesses or len(key) > _ECHOED_NAME_LIMIT:
+            continue
+        close = difflib.get_close_matches(key, [n for n in open_names if n not in guesses.values()], n=1)
+        if close:
+            guesses[key] = close[0]
+    name = _clip(tool_name, _ECHOED_NAME_LIMIT)
+    head = f"{name} does not take: {_listed(unknown)}."
+    hint = ""
+    if guesses:
+        pairs = [f"{right} instead of {wrong}" for wrong, right in guesses.items()]
+        hint = f" Did you mean {_listed(pairs, ' and ', limit=TOOL_ERROR_LIMIT)}?"
+    takes = _tool_takes(schema, max(TOOL_ERROR_LIMIT - len(head) - len(hint) - 1, _TAKES_MIN_BUDGET))
+    if len(head) + 1 + len(takes) + len(hint) > TOOL_ERROR_LIMIT:
+        hint = ""
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}{hint}"
+
+
+_BUILT_IN_ERROR_TYPES = frozenset(
+    {
+        "missing",
+        "literal_error",
+        "enum",
+        "too_short",
+        "too_long",
+        "string_too_short",
+        "string_too_long",
+        "string_pattern_mismatch",
+        "extra_forbidden",
+        "int_from_float",
+        "finite_number",
+        "multiple_of",
+    }
+)
+
+
+def _validation_reason(item: Mapping[str, Any]) -> str:
+    kind = str(item.get("type") or "")
+    built_in = (
+        kind in _BUILT_IN_ERROR_TYPES
+        or kind.endswith(("_type", "_parsing"))
+        or kind.startswith(("greater_than", "less_than", "union_tag_"))
+    )
+    return _clip(str(item.get("msg")), 120) if built_in else "invalid value"
+
+
+def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
+    missing: list[str] = []
+    invalid: list[str] = []
+    for item in error.errors(include_url=False):
+        where = ".".join(str(part) for part in item.get("loc") or ()) or "arguments"
+        if item.get("type") == "missing" and len(item.get("loc") or ()) == 1:
+            missing.append(where)
+        else:
+            invalid.append(f"{_clip(where, _ECHOED_NAME_LIMIT)} ({_validation_reason(item)})")
+    name = _clip(tool.name, _ECHOED_NAME_LIMIT)
+    parts = []
+    if missing:
+        parts.append(f"{name} is missing {_listed(missing)}.")
+    if invalid:
+        parts.append(f"{name} got an invalid value for {_listed(invalid, '; ', limit=TOOL_ERROR_LIMIT)}.")
+    head = " ".join(parts)
+    takes = _tool_takes(tool.parameters, max(TOOL_ERROR_LIMIT - len(head) - 1, _TAKES_MIN_BUDGET))
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}"
+
+
+def _argument_model_name(tool: Any) -> str | None:
+    model = getattr(getattr(tool, "fn_metadata", None), "arg_model", None)
+    return model.__name__ if model is not None else None
+
+
 def surface_tool_failure_reasons(mcp: Any) -> None:
     base_call_tool = mcp.call_tool
 
     async def call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        tool = _registered_tool(mcp, name)
+        checked = tool is not None and _schema_is_closed(tool)
+        if checked and isinstance(arguments, Mapping):
+            refusal = unknown_arguments_message(name, tool.parameters, arguments)
+            if refusal:
+                raise ToolError(refusal)
         try:
             return await base_call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
             if exc.__cause__ is None:
                 raise
             raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc.__cause__
+        except ToolError as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, pydantic.ValidationError) or cause.title != _argument_model_name(tool):
+                raise
+            raise ToolError(_invalid_arguments_message(tool, cause)) from cause
 
     mcp.call_tool = call_tool
 
