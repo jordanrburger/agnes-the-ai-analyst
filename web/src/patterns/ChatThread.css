@@ -986,17 +986,14 @@ button.chat-agent-chip:focus-visible {
   .chat-data__table :is(th, td) {
     white-space: nowrap;
   }
-
-  .chat-data__body {
-    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  }
 }
 
-:root[data-theme='dark']
+:root[data-look='next'][data-theme='dark']
   .chat-answer-frame
   [data-answer-text]
   [class~='tw:group/zoom']
-  svg:not(.marks) {
+  [class~='tw:origin-center']
+  > svg:not(.marks, [aria-roledescription], [id^='mermaid']) {
   padding: 12px;
   border-radius: var(--ds-radius-md, 8px);
   background: #fff;

@@ -333,11 +333,14 @@ export function ChatSuggestions({
   onPick: (text: string) => void
   onEdit?: (text: string) => void
 }) {
+  const next = useLookNext()
   return (
     <div role="group" aria-label="Ask next" className="chat-suggestions">
-      <span className="chat-suggestions__label" aria-hidden>
-        Ask next
-      </span>
+      {next && (
+        <span className="chat-suggestions__label" aria-hidden>
+          Ask next
+        </span>
+      )}
       {items.slice(0, 3).map((item) => (
         <div key={item} className="chat-suggestion-row">
           <button

@@ -23,17 +23,24 @@ export const AppPreviewPane = ({ preview }: { preview: AppPreview }) => {
             state="empty"
             size="page"
             title="Can't show a preview here"
-            message={state.href ? 'Open the app in a new tab to use it.' : state.error}
+            message={state.error}
             action={
               state.href ? (
-                <Button
-                  variant="primary"
-                  onClick={() => window.open(state.href ?? '', '_blank', 'noopener')}
-                  aria-label="Open in new tab (opens a new tab)"
-                >
-                  Open in new tab
-                  <ExternalLink aria-hidden size={14} />
-                </Button>
+                <div className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => preview.open(state.slug, state.href ?? '')}
+                  >
+                    Try again
+                  </Button>
+                  <Button
+                    variant="primary"
+                    onClick={() => window.open(state.href ?? '', '_blank', 'noopener')}
+                  >
+                    Open in new tab
+                    <ExternalLink aria-hidden size={14} />
+                  </Button>
+                </div>
               ) : undefined
             }
           />

@@ -9,6 +9,7 @@ import {
   sameOriginUrl,
   bareToolName,
 } from './dataApp'
+import { useLookNext } from '../../patterns'
 import { unwrapped } from './toolText'
 import type { SidePane } from './useSidePane'
 
@@ -37,6 +38,7 @@ export const useAppPreview = (
 ): AppPreview => {
   const [state, setState] = useState<AppPreviewState | null>(null)
   const [paneErrored, setPaneErrored] = useState<ReadonlySet<string>>(EMPTY)
+  const next = useLookNext()
   const latest = useRef(state)
   const calls = useRef(new Map<string, string>())
   const applied = useRef(new Set<string>())
@@ -94,7 +96,7 @@ export const useAppPreview = (
     (directive: DataAppDirective) => {
       switch (directive.render) {
         case 'data_app_preview':
-          if (latest.current) show(directive)
+          if (latest.current || !next) show(directive)
           return
         case 'data_app_preview_refresh':
           setState((current) =>
@@ -114,7 +116,7 @@ export const useAppPreview = (
           return
       }
     },
-    [show, close],
+    [show, close, next],
   )
 
   const onFrame = useCallback(

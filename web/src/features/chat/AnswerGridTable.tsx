@@ -1,4 +1,4 @@
-import { Button, Table, Tooltip } from '@keboola/design'
+import { Button, MarkdownTable, Table, Tooltip } from '@keboola/design'
 import { Copy, Download, Table2 } from '@keboola/design/icons'
 import { useMemo, type ComponentProps } from 'react'
 import { ChatCaption } from '../../patterns/ChatBlocks'
@@ -58,6 +58,8 @@ export const dataTableOf = (node: GridNode): AnswerTable | null => {
 
 const MAX_ALIGNED = 12
 
+const SORT_FROM = 6
+
 export function AnswerGridTable({
   node,
   className: _className,
@@ -110,7 +112,13 @@ export function AnswerGridTable({
         />
       </figcaption>
       <div className="chat-data__body">
-        <Table className="chat-data__table" {...rest} />
+        {rowCount >= SORT_FROM ? (
+          <MarkdownTable sortable className="chat-data__sortable">
+            <Table className="chat-data__table" {...rest} />
+          </MarkdownTable>
+        ) : (
+          <Table className="chat-data__table" {...rest} />
+        )}
       </div>
     </figure>
   )

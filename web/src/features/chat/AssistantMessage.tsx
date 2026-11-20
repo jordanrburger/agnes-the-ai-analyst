@@ -382,7 +382,12 @@ export const AssistantMessage = ({
         actions={
           live ||
           failed ||
-          !copyText ||
+          (!copyText &&
+            segments.every((segment) => segment.kind === 'steps') &&
+            apps.length === 0 &&
+            chipFiles.length === 0 &&
+            !card &&
+            !message.producerRunId) ||
           message.id.startsWith('local-') ||
           message.agentHandoff?.permission ? undefined : (
             <AnswerFooter

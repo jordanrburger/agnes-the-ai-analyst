@@ -17,6 +17,30 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'c
 
 const LOOKUP_COMMAND = /^\s*agnes\s+(query|snapshot\s+query)\b/
 
+const DOCUMENT_READERS: ReadonlySet<string> = new Set([
+  'skill_read',
+  'documentation_get',
+  'documentation_search',
+  'artifact_read',
+  'artifact_page_read',
+  'artifact_page_section_read',
+  'store_read_markdown',
+  'knowledge_search',
+  'collections_search',
+  'collection_file_read',
+  'WebFetch',
+  'Read',
+])
+
+const FILE_PRINT = /^\s*(cat|head|tail|less|more|sed)\b/
+
+const readsDocument = (part: ToolPart) => {
+  const bare = plainToolName(part.tool)
+  if (DOCUMENT_READERS.has(bare)) return true
+  const command = typeof part.args.command === 'string' ? part.args.command : ''
+  return bare === 'Bash' && FILE_PRINT.test(command)
+}
+
 export const isDataLookup = (part: ToolPart) => {
   const bare = plainToolName(part.tool)
   if (LOOKUP_TOOLS.has(bare)) return true
@@ -50,7 +74,7 @@ export const singleValueOf = (table: AnswerTable): number | null => {
 }
 
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
-  if (part.state !== 'output-available') return null
+  if (part.state !== 'output-available' || readsDocument(part)) return null
   const lookup = isDataLookup(part)
   const view = resultView(part.result)
   const shape =
@@ -133,7 +157,7 @@ export const tableTsv = (table: AnswerTable) => delimited(table, '\t', tsvCell)
 
 const tableTitle = (part: ToolPart) => {
   const past = stepLabels(part.tool, part.args).past
-  return past === 'Looked up data' || !past.startsWith('Looked up ')
+  return past === 'Looked up data' || (!isDataLookup(part) && !past.startsWith('Looked up '))
     ? 'Result'
     : readableName(past.replace(/^Looked up /, ''))
 }

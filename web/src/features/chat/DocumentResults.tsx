@@ -38,7 +38,13 @@ export const DocumentResults = memo(function DocumentResults({
         <ChatCaption
           icon={<FileSearch />}
           title={pluralize(documents.length, 'file', 'files')}
-          meta={linked < documents.length ? `${linked} with links` : undefined}
+          meta={
+            linked === 0
+              ? 'No links'
+              : linked < documents.length
+                ? `${linked} with links`
+                : undefined
+          }
           actions={
             linked > 0 && (
               <Button
@@ -68,7 +74,13 @@ export const DocumentResults = memo(function DocumentResults({
         ) : (
           document.name
         ),
-        hint: !document.url ? 'No link' : document.nameOnly ? 'Matched by name only' : undefined,
+        hint:
+          [
+            linked > 0 && !document.url ? 'No link' : '',
+            document.nameOnly ? 'Matched by name only' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined,
         snippet: document.snippet || undefined,
         hoverActions: document.url ? (
           <Tooltip tooltip="Copy link" placement="top" triggerAsChild>
