@@ -96,6 +96,21 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "search_index": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "pgvector_installed",
+            "postgres_major",
+            "embedding_model",
+            "embedding_dimension",
+            "chunks_total_estimate",
+            "chunks_embedded_estimate",
+            "artifact_sections_embedded_percent",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
     "graph_reads_daily": {
         "columns": [
             "instance",
@@ -540,6 +555,49 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
     assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
 
 
+def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extension(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    chunks = (
+        "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) VALUES "
+        "('sx1', 'sxc', 'sxf', 0, 'a', ARRAY[0.1]::real[]), ('sx2', 'sxc', 'sxf', 1, 'b', ARRAY[0.2]::real[]), "
+        "('sx3', 'sxc', 'sxf', 2, 'c', ARRAY[0.3]::real[]), ('sx4', 'sxc', 'sxf', 3, 'd', NULL)"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+        conn.execute(sa.text(chunks))
+    try:
+        columns, rows = read_instance_table("search_index")
+    finally:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("DELETE FROM corpus_chunks"))
+
+    (row,) = rows
+    with get_engine().connect() as conn:
+        installed = bool(conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first())
+    assert row["pgvector_installed"] is installed
+    assert row["chunks_total_estimate"] == 4 and row["chunks_embedded_estimate"] == 3
+    assert row["embedding_dimension"] == 384 and isinstance(row["embedding_model"], str)
+    assert row["postgres_major"] >= 14 and row["artifact_sections_embedded_percent"] == 0
+    assert {c["name"] for c in columns} == set(row)
+
+
+def test_search_index_of_an_empty_instance_is_all_zero(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+    _, (row,) = read_instance_table("search_index")
+
+    assert row["chunks_total_estimate"] == 0 and row["chunks_embedded_estimate"] == 0
+
+
 def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
     import sqlalchemy as sa
 
@@ -761,9 +819,7 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
     ],
     ids=["endpoint", "switch_off", "destination_not_opted_in"],
 )
-def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
-    env, section, patch
-):
+def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(env, section, patch):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 
