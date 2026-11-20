@@ -6792,6 +6792,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_check_measured_estimate",
+        purpose="rollout",
+        issue=7943,
+        introduced="2026-11-20",
+        config_keys=("features", "memory_check_measured_estimate"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks pace budget recovery by what evaluations really cost. When a proposal that ran out "
+            "of the daily check budget is queued again, each evaluation is counted at the mean cost of the "
+            "proposal evaluations that finished in the last 7 days with at least one attempt, leaving out "
+            "those the budget stopped, capped at the budget; with no such evaluation it falls back to the "
+            "planned attempts times the typical attempt cost. More waiting proposals fit in a day's budget; "
+            "the budget itself still stops spending, and an evaluation that runs out halfway waits again. "
+            "Needs memory_check_recovery on. Off: as before. Postgres only. Read on every check run."
+        ),
+    ),
+    Switch(
         name="okta_groups_upfront",
         purpose="rollout",
         issue=7804,

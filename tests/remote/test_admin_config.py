@@ -494,6 +494,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_measured_estimate": SweptFlag(
+        ("features", "memory_check_measured_estimate"), inert_while_off=("corporate_memory_v2",)
+    ),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),

@@ -12846,6 +12846,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
             ),
         },
+        "memory_check_measured_estimate": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_measured_estimate", False),
+            "hint": (
+                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
+                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
+                "budget recovery on. Takes effect on the next check run."
+            ),
+        },
         "admin_pause_covers_reads": {
             "kind": "bool",
             "default": _flag_default("features", "admin_pause_covers_reads", False),

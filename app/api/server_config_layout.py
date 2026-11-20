@@ -5222,6 +5222,15 @@ FIELDS: dict[str, _Field] = {
         "daily check budget, and are then re-checked like any other item.",
         "control": "toggle",
     },
+    "features.memory_check_measured_estimate": {
+        "label": "Pace memory check recovery by measured cost",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
+        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
