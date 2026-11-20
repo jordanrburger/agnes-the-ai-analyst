@@ -451,8 +451,6 @@ class ArtifactAttachment(_Frame):
 
 
 class WorkingCopy(_Frame):
-    """The diagram editor's unsaved definition of the designer conversation's own workflow."""
-
     artifact_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1)
     yaml: str = Field(min_length=1, max_length=262144)

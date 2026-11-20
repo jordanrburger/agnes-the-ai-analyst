@@ -4051,7 +4051,6 @@
       },
       "WorkingCopy": {
         "additionalProperties": false,
-        "description": "The diagram editor's unsaved definition of the designer conversation's own workflow.",
         "properties": {
           "artifact_id": {
             "maxLength": 64,
