@@ -1,20 +1,50 @@
 import { StatusMark } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
 import { stubCount } from '../../patterns/orgChartLayout'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
-import { Mark, accountable, nodeHref } from './LinesTree'
 import {
+  agentHref,
   lineCounts,
   linesMissing,
   linesName,
   needsWord,
+  personHref,
   personName,
   personStatusLabel,
+  type PersonRef,
   type LinesNode,
   type LinesTree,
 } from './model'
-import { AgentBadge } from './PeopleTable'
+import { AgentBadge, PersonFace } from './PeopleTable'
+
+export function accountable(node: LinesNode): PersonRef | null {
+  const ref = node.agent?.accountable
+  return ref ? { email: ref.email, user_id: ref.user_id ?? null, name: ref.name ?? null } : null
+}
+
+export function photoHref(email: string): string {
+  return `/api/directory/people/${encodeURIComponent(email)}/photo`
+}
+
+export function nodeHref(node: LinesNode): string {
+  return node.kind === 'agent'
+    ? agentHref(node.id.slice('agent:'.length))
+    : personHref(node.email ?? node.id.slice('person:'.length))
+}
+
+export function Mark({ node }: { node: LinesNode }) {
+  if (node.kind === 'agent')
+    return (
+      <AgentAvatar
+        seed={node.id.slice('agent:'.length)}
+        size={32}
+        outline={node.agent?.status === 'draft'}
+      />
+    )
+  return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
+}
 
 export function chartSub(node: LinesNode): string | undefined {
   if (node.kind === 'agent') {
@@ -54,7 +84,7 @@ export function chartNote(node: LinesNode, open: boolean): string | undefined {
   return open ? count : `+ ${count}`
 }
 
-function moreLabel(node: LinesNode, shown: number, missing: number): string {
+export function moreLabel(node: LinesNode, shown: number, missing: number): string {
   const word = node.kind === 'agent' ? 'agent' : 'direct report'
   return shown > 0
     ? `Show ${formatNumber(missing)} more`
@@ -91,6 +121,9 @@ function chartNode(
       </>
     ),
     avatar: <Mark node={node} />,
+    photoUrl:
+      node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
+    unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
     noteTone: personStatusLabel(node) ? 'warning' : undefined,

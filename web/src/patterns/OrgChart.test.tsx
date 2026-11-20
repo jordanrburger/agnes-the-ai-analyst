@@ -52,41 +52,46 @@ function Chart() {
 }
 
 describe('OrgChart keyboard', () => {
-  it('opens a collapsed card with ArrowRight, then moves into the first child once it has loaded', async () => {
+  it('opens a closed card with ArrowDown, lands on the loading item, then on the first report', async () => {
     render(<Chart />)
     const ana = screen.getAllByRole('treeitem')[0]!
     ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
     expect(ana).toHaveAttribute('aria-expanded', 'true')
-    await screen.findByRole('treeitem', { name: 'Ben' })
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Ben' }))
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(ana)
-  })
-
-  it('does nothing on ArrowRight for a card with nobody under it', async () => {
-    render(<Chart />)
-    const ana = screen.getAllByRole('treeitem')[0]!
-    ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    await screen.findByRole('treeitem', { name: 'Ben' })
-    const ben = screen.getByRole('treeitem', { name: 'Ben' })
-    ben.focus()
-    fireEvent.keyDown(ben, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(ben)
-  })
-
-  it('moves into the loading item when ArrowRight is pressed again before the branch arrives', async () => {
-    render(<Chart />)
-    const ana = screen.getAllByRole('treeitem')[0]!
-    ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
     expect(document.activeElement).toHaveAccessibleName('Loading Ana')
     await screen.findByRole('treeitem', { name: 'Ben' })
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Ben' }))
+  })
+
+  it('goes Up to the manager and Left and Right between siblings', async () => {
+    render(<Chart />)
+    const ana = screen.getAllByRole('treeitem')[0]!
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
+    await screen.findByRole('treeitem', { name: 'Ben' })
+    const ben = screen.getByRole('treeitem', { name: 'Ben' })
+    fireEvent.keyDown(ben, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(ben)
+    fireEvent.keyDown(ben, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(ana)
+  })
+
+  it('stays put on ArrowDown for a card with nobody under it and closes an open card with Shift+ArrowUp', async () => {
+    render(<Chart />)
+    const ana = screen.getAllByRole('treeitem')[0]!
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
+    await screen.findByRole('treeitem', { name: 'Ben' })
+    const ben = screen.getByRole('treeitem', { name: 'Ben' })
+    ben.focus()
+    fireEvent.keyDown(ben, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(ben)
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowUp', shiftKey: true })
+    expect(ana).toHaveAttribute('aria-expanded', 'false')
   })
 })

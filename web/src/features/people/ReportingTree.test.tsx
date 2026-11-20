@@ -73,7 +73,6 @@ describe('Reporting lines after Expand all', () => {
             focus={undefined}
             viewer="ana@x.test"
             isAdmin={false}
-            onShow={() => undefined}
             onLayout={() => undefined}
             onLevels={() => undefined}
             onFrom={() => undefined}

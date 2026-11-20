@@ -180,7 +180,7 @@ from src.models.directory import (
     UserOrgAttributes,
 )
 from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
-from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
+from src.models.people import AgentResponsibility, AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -853,6 +853,7 @@ __all__ = [
     "JobDescription",
     "HelpRecord",
     "DirectoryCorrection",
+    "AgentResponsibility",
     "AgentUnit",
     "Capability",
     "CapabilityEvidence",

@@ -16,7 +16,7 @@ import type {
 } from './model'
 
 export async function call<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {
@@ -45,7 +45,6 @@ export async function call<T>(
 }
 
 export type DirectoryUnit = components['schemas']['DirectoryUnit']
-export type DirectoryUnitMember = components['schemas']['DirectoryPersonCard']
 
 export const PEOPLE_KEY = ['people'] as const
 export const PEOPLE_PAGE = 50
@@ -87,6 +86,8 @@ export const peopleApi = {
     call('PUT', '/api/directory/me/job-description', body),
   reportCorrection: (body: CorrectionIn): Promise<CorrectionOut> =>
     call('POST', '/api/directory/corrections', body),
+  confirmCorrection: (id: string): Promise<CorrectionOut> =>
+    call('POST', `/api/directory/corrections/${encodeURIComponent(id)}/confirm`),
 }
 
 export interface LinesQuery {

@@ -1,7 +1,7 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import type { ApiClient } from '../../api/client'
 import {
@@ -14,7 +14,6 @@ import {
   StatusMark,
   type DetailSection,
 } from '../../patterns'
-import { Segmented } from '../../patterns/Segmented'
 import {
   directoryUnit,
   peopleKey,
@@ -25,7 +24,6 @@ import {
 } from './api'
 import {
   agentHref,
-  agentLedUnits,
   isAgentLed,
   needsWord,
   personHref,
@@ -35,20 +33,30 @@ import {
   type PeopleSearchRow,
   type UnitNode,
 } from './model'
-import { OrgTree } from './OrgTree'
 import { AgentBadge } from './PeopleTable'
+import { chartFocusHref } from './peopleView'
 import { PeopleSearchRows, QuickFilterRows } from './QuickFilter'
 import { AgentLedBadge, UnitTitle, unitCounts } from './UnitTreePane'
-
-export type UnitDisplay = 'list' | 'tree'
 
 interface UnitDetailProps {
   api: ApiClient
   param: string
   node: UnitNode | undefined
-  display: UnitDisplay
-  onDisplay: (display: UnitDisplay) => void
   backHref: string | undefined
+}
+
+function chartLink(email: string | undefined, agentId?: string): ReactNode {
+  const href = agentId
+    ? chartFocusHref(`agent:${agentId}`, { agents: true })
+    : email
+      ? chartFocusHref(email)
+      : undefined
+  if (!href) return undefined
+  return (
+    <Button asChild variant="secondary">
+      <AppLink href={href}>Open in chart</AppLink>
+    </Button>
+  )
 }
 
 const AGENTS = { one: 'agent', other: 'agents' }
@@ -272,6 +280,7 @@ function AgentLedDetail({
         badges: <AgentLedBadge />,
         subtitle: 'A unit of agents under one agent; no person is a member.',
         back: backHref ? { href: backHref, label: 'Units' } : undefined,
+        secondaryAction: lead ? chartLink(undefined, lead.id) : undefined,
         facts: [
           {
             label: 'Led by',
@@ -305,7 +314,7 @@ export function UnitDetail(props: UnitDetailProps) {
   return <PeopleUnitDetail {...props} />
 }
 
-function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: UnitDetailProps) {
+function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
   const unit = useQuery({ queryKey: unitKey(param), queryFn: () => directoryUnit(api, param) })
   const rows = useUnitRows(param)
   const more = rows.data?.more ?? 0
@@ -317,10 +326,8 @@ function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: Un
         title={`Showing ${formatNumber(shown)} of ${formatNumber(shown + more)}. ${rest}`}
       />
     ) : null
-  const moreRow = partialRow('Search People for the rest.')
   const agents = (rows.data?.items ?? []).filter(isAgent)
   const children = node?.children ?? []
-  const agentLed = useMemo(() => agentLedUnits(node?.children ?? []), [node])
 
   const listSections = (found: DirectoryUnit): DetailSection[] => [
     {
@@ -382,32 +389,6 @@ function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: Un
       : []),
   ]
 
-  const treeSections: DetailSection[] = [
-    {
-      id: 'reporting-lines',
-      title: 'Reporting lines',
-      frame: false,
-      body: (
-        <Loaded
-          query={rows}
-          loading="Loading reporting lines"
-          failed="The reporting lines could not be loaded."
-        >
-          {(data) =>
-            data.items.length > 0 ? (
-              <>
-                <OrgTree rows={data.items} agentLed={agentLed} />
-                {moreRow}
-              </>
-            ) : (
-              <StateView state="empty" message="Nobody is in this unit yet." />
-            )
-          }
-        </Loaded>
-      ),
-    },
-  ]
-
   return (
     <DetailPage<DirectoryUnit>
       query={{ ...unit, refetch: () => void unit.refetch() }}
@@ -418,22 +399,13 @@ function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: Un
           agent_count: node?.agent_count ?? 0,
         }),
         back: backHref ? { href: backHref, label: 'Units' } : undefined,
-        secondaryAction: (
-          <Segmented
-            type="single"
-            size="small"
-            aria-label="Display"
-            value={display}
-            onValueChange={(value: string) => {
-              if (value === 'list' || value === 'tree') onDisplay(value)
-            }}
-          >
-            <Segmented.Item value="list">List</Segmented.Item>
-            <Segmented.Item value="tree">Tree</Segmented.Item>
-          </Segmented>
+        secondaryAction: chartLink(
+          found.direct_members?.[0]?.email ??
+            rows.data?.items.find((row) => row.kind === 'person')?.email ??
+            undefined,
         ),
       })}
-      sections={(found) => (display === 'tree' ? treeSections : listSections(found))}
+      sections={listSections}
       loading="Loading this unit…"
       notFound={
         <StateView state="not_found" message="No unit with this name is in the directory." />

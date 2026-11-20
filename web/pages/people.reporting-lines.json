@@ -12,6 +12,6 @@
     "sheet": true
   },
   "gate": {
-    "skip": "Retired: the route only redirects to /people, which now opens on the reporting lines, keeping ?from and ?show. /people is gated directly."
+    "skip": "Retired: the route only redirects to /people?view=chart, keeping ?from and ?focus. /people is gated directly."
   }
 }

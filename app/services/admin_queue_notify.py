@@ -346,8 +346,11 @@ def _directory_correction_card(row: dict) -> dict:
     field = _CORRECTION_FIELDS.get(str(row.get("field") or ""), "Directory")
     return {
         "title": name_for_email(row.get("what")) or "Directory correction",
-        "body": _join(f"{field} reported wrong"),
-        "url": "/admin/directory",
+        "body": _join(
+            f"{field} reported wrong",
+            f"Confirmed by {_person(row.get('confirmed_by'))}" if row.get("confirmed_by") else None,
+        ),
+        "url": "/admin/directory?tab=review",
     }
 
 
@@ -355,7 +358,7 @@ def _orphaned_agent_card(row: dict) -> dict:
     return {
         "title": display_name(row.get("what")) or "Agent",
         "body": _join("Owner deactivated", _person(row.get("owner"))),
-        "url": "/admin/directory",
+        "url": "/admin/directory?tab=review",
     }
 
 

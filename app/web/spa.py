@@ -324,6 +324,24 @@ def _people_enabled() -> bool:
     return people_enabled()
 
 
+def _agent_chat_setup_available() -> bool:
+    from src.agent_chat_setup.switch import available
+
+    return available()
+
+
+def _agent_chat_setup_switched_on() -> bool:
+    from src.agent_chat_setup.switch import enabled
+
+    return enabled()
+
+
+def _agent_conversations_enabled() -> bool:
+    from app.chat.agent_conversations import conversations_enabled
+
+    return conversations_enabled()
+
+
 def _directory_enabled() -> bool:
     from src.directory.resolve import directory_enabled
 
@@ -377,6 +395,9 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
+    "agent_chat_setup": _agent_chat_setup_available,
+    "agent_chat_setup_switch": _agent_chat_setup_switched_on,
+    "agent_conversations": _agent_conversations_enabled,
     "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {

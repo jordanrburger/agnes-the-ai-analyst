@@ -1,0 +1,143 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import {
+  ViewTabs,
+  type FacetSelection,
+  type IndexPageBase,
+  type IndexPageSingle,
+} from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { peopleApi, peopleKey, unitsKey } from './api'
+import {
+  ACCOUNTS_ONLY,
+  AccountsOnlyNote,
+  PEOPLE_SUBTITLE,
+  emptyMessage,
+  emptyAdminAction,
+  peopleFacets,
+  PEOPLE_VIEWS,
+  peopleGroupHref,
+  viewCount,
+} from './PeopleIndex'
+import { peopleColumns, rowHref } from './PeopleTable'
+import { PeopleTabs } from './PeopleTabs'
+import { personHref, type PeopleSearchRow } from './model'
+import { PEOPLE_GROUPS, peopleHref, type PeopleSearch } from './peopleView'
+
+export function usePeopleListPage({
+  search,
+  email,
+  isAdmin,
+  enabled,
+}: {
+  search: PeopleSearch
+  email: string | null | undefined
+  isAdmin: boolean
+  enabled: boolean
+}): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
+  const navigate = useNavigate()
+  const { term, setTerm } = useUrlSearchTerm('q', enabled)
+
+  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled })
+  const query = {
+    q: search.q,
+    view: search.group,
+    unit: search.unit,
+    includeAgents: search.agents === true || search.group === 'agents',
+  }
+  const list = useInfiniteQuery({
+    queryKey: peopleKey(query),
+    enabled,
+    queryFn: ({ pageParam }) => peopleApi.search({ ...query, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
+  })
+  const first = list.data?.pages[0]
+  const directoryEmpty = first?.directory_empty === true
+  const unavailable = first?.view_unavailable ?? null
+  const rows = useMemo<PeopleSearchRow[] | undefined>(
+    () => list.data?.pages.flatMap((page) => page.data),
+    [list.data],
+  )
+  const nobody =
+    directoryEmpty && rows?.length === 0 && !search.q && !search.unit && search.agents !== true
+  const facets = peopleFacets(units.data?.units ?? [], search)
+  const back = peopleHref(search, 'list')
+  const open = (row: PeopleSearchRow) => void navigate({ href: rowHref(row, back) })
+  const go = (next: PeopleSearch) =>
+    void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
+  const setSelection = (next: FacetSelection) =>
+    go({
+      ...search,
+      unit: next.unit?.[0] ?? undefined,
+      agents: (next.agents ?? []).length > 0 ? true : undefined,
+    })
+
+  return {
+    header: {
+      title: 'People',
+      subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
+      count: nobody ? undefined : 'auto',
+    },
+    tabs: <PeopleTabs active="list" search={search} />,
+    secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
+    notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
+    views: directoryEmpty ? undefined : (
+      <ViewTabs
+        views={PEOPLE_VIEWS.map((view) => ({
+          id: view.id,
+          label: view.label,
+          href: peopleGroupHref(search, view.id),
+          count: viewCount(first?.view_counts, view.id),
+        }))}
+        activeId={search.group ?? 'everyone'}
+        onSelect={(id) => go({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) })}
+      />
+    ),
+    chrome: nobody ? 'none' : undefined,
+    search: {
+      label: 'Search people',
+      placeholder: 'Search by name, title, unit or responsibility',
+      value: term,
+      onChange: setTerm,
+      server: true,
+    },
+    facets: {
+      label: 'Filter people',
+      list: facets.list,
+      selection: facets.selection,
+      onChange: setSelection,
+    },
+    query: {
+      data: rows,
+      isPending: list.isPending,
+      isError: list.isError,
+      error: list.error,
+      refetch: () => void list.refetch(),
+      total: nobody ? undefined : first?.total,
+      truncated: list.hasNextPage,
+      more: list.hasNextPage
+        ? {
+            busy: list.isFetchingNextPage,
+            auto: false,
+            error: list.isFetchNextPageError,
+            onLoad: () => void list.fetchNextPage(),
+          }
+        : undefined,
+    },
+    body: {
+      columns: peopleColumns(back),
+      rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
+      onRowActivate: open,
+      sharedCells: true,
+      emptyAction: directoryEmpty && isAdmin ? emptyAdminAction() : undefined,
+      messages: {
+        loading: 'Loading people…',
+        empty: emptyMessage({ directoryEmpty, unavailable }),
+        nothingFound: 'Nobody matches.',
+        failed: 'People could not be loaded.',
+      },
+    },
+  }
+}

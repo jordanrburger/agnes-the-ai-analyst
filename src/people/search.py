@@ -6,6 +6,7 @@ from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
 from src.people.hidden import hidden_people
+from src.people.agent_responsibilities import responsibilities_view
 from src.people.place import (
     accountability_for,
     effective_unit,
@@ -221,8 +222,10 @@ def search(
         hidden_ids = set(hidden.values())
         listed = [a for a in agents if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids]
         places = accountability_for(listed, caller_id, admin=admin)
+        agent_duties = responsibilities_view([a["id"] for a in listed]) if people_enabled() else {}
         for a in listed:
             place = places.get(a["id"]) or {}
+            duties = agent_duties.get(a["id"], [])
             if inside_any(place.get("unit_path"), hidden_units):
                 continue
             owner = place.get("owner") or {}
@@ -240,8 +243,8 @@ def search(
                     "manager": None,
                     "accountable": owner or None,
                     "under": place.get("parent"),
-                    "responsibilities": [],
-                    "matched_responsibility": None,
+                    "responsibilities": duties,
+                    "matched_responsibility": _matched(duties, wanted),
                     "agent_count": 0,
                     "agent": {
                         "description": a.get("description"),
@@ -259,6 +262,7 @@ def search(
                                 owner.get("name") or "",
                                 " / ".join(place.get("unit_path") or []),
                                 *agent_units.get(a["id"], []),
+                                *(d["text"] for d in duties),
                             ]
                         )
                     ),
