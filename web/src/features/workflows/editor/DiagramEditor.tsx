@@ -99,7 +99,7 @@ export function DiagramEditor({
   const bindingEditor = useBindingEditor({
     api,
     definition,
-    apply: editor.apply,
+    editor,
     isOwner,
     schema: dsl.data?.json_schema,
   })
@@ -272,7 +272,7 @@ export function DiagramEditor({
   for (const [index, warning] of (preview?.warnings ?? []).entries()) {
     items.push({
       id: `warning:${index}`,
-      tone: 'neutral',
+      tone: 'warn',
       title: sentence(warning.message),
       detail: 'A warning; you can still save.',
     })

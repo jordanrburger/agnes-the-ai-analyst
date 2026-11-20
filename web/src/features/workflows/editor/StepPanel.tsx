@@ -158,7 +158,7 @@ export function StepPanel({
       }}
       title={title}
       subtitle={subtitle}
-      closeLabel="Close the step’s settings"
+      closeLabel={stepName === null ? 'Close the workflow’s settings' : 'Close the step’s settings'}
       bar={
         designer && stepName !== null
           ? { buttons: <AskDesigner designer={designer} name={stepName} title={title} /> }

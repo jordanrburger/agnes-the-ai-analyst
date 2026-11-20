@@ -153,7 +153,7 @@ export function DefinitionEditor({
   const back = useMutation({
     mutationFn: (yaml: string) =>
       client.previewEdits(id, { base_version: base.version, yaml, ops: [] }),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (preview, yaml) => onEditInDiagram?.(handBackStart(base, yaml, preview)),
     onError: (error, yaml) => {
       setConflict(null)

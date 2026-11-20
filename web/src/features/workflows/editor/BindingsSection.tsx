@@ -1,6 +1,6 @@
 import { Button, ButtonInline, FieldItem, Select, useFieldContext } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { unwrap } from '../../../api/errors'
 import {
@@ -27,6 +27,7 @@ import type { PickerSearchPage } from '../../../patterns/ResourcePicker'
 import { workflowsApi } from '../api'
 import { clip, humanize, isObj, str, type Obj } from '../present'
 import type { Definition, EditOp } from '../types'
+import { applyWithUndo, type ApplyView } from './structure'
 import { stepsOf, stepTitles, titleOf } from './ops'
 import type { PlacedIssue } from './problems'
 
@@ -292,7 +293,7 @@ function BindingSelect({
       action={
         tools && creatable.length > 0 ? (
           <ButtonInline type="button" onClick={() => tools.create(creatable, onChange)}>
-            New binding…
+            Add a binding…
           </ButtonInline>
         ) : undefined
       }
@@ -582,6 +583,7 @@ function BindingDialog({
         : current && value === current.value
           ? 'Choose a different value first.'
           : null
+  const nameTaken = !current && NAME.test(name) && taken.has(name)
   const visibleFor = (each: string) =>
     kinds.length > 1 ? (shown: FormValues) => (str(shown.kind) || first) === each : undefined
   const fields: FormField[] = []
@@ -593,6 +595,7 @@ function BindingDialog({
       required: true,
       maxLength: 32,
       pattern: { regex: NAME_PATTERN, message: NAME_MESSAGE },
+      problems: nameTaken ? [`Another binding is already named ${name}.`] : undefined,
       help: (shown) => `Steps refer to it as $bindings.${str(shown.name).trim() || 'name'}.`,
     })
   fields.push(
@@ -643,7 +646,7 @@ function BindingDialog({
       {forms.body(
         {
           id: 'workflow-binding',
-          title: current ? 'Binding' : 'New binding',
+          title: 'Binding',
           fields,
           values: start,
           hideSubmit: true,
@@ -659,16 +662,20 @@ function BindingDialog({
 export function useBindingEditor({
   api,
   definition,
-  apply,
+  editor,
   isOwner,
   schema,
 }: {
   api: ApiClient
   definition: Definition | undefined
-  apply: (op: EditOp) => void
+  editor: ApplyView
   isOwner: boolean
   schema: unknown
 }): { tools: BindingTools; dialog: ReactNode } {
+  const latest = useRef(editor)
+  latest.current = editor
+  const current = useCallback(() => latest.current, [])
+  const apply = editor.apply
   const [request, setRequest] = useState<BindingRequest | null>(null)
   const kinds = useMemo(() => bindingKinds(schema), [schema])
   const open = useCallback(
@@ -682,9 +689,14 @@ export function useBindingEditor({
       create: (allowed, done) => open({ kinds: allowed, done }),
       change: (name) => open({ name, kinds: [] }),
       add: () => open({ kinds }),
-      remove: (name) => apply({ op: 'remove_binding', name }),
+      remove: (name) =>
+        applyWithUndo(
+          current,
+          [{ op: 'remove_binding', name }],
+          `Removed the binding “${humanize(name)}”`,
+        ),
     }),
-    [kinds, open, apply],
+    [kinds, open, current],
   )
   const dialog =
     request && definition ? (
