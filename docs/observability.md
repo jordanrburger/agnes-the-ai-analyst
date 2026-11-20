@@ -2051,7 +2051,7 @@ content:
 | workload | the prompt is | the completion is |
 |---|---|---|
 | `chat` / `agent_api` | the customer's conversation and data | the customer's conversation |
-| `extraction` (facts, OCR, vision, NER) | the customer's document | a derived artifact (facts, proposals) |
+| `extraction`, `ocr`, `vision`, `anonymization` (facts, OCR, vision, NER) | the customer's document | a derived artifact (facts, proposals) |
 | `builder` | an admin-authored draft plus candidate ids | a config patch |
 | `corporate_memory` / `knowledge` / `semantic_layer` | employee notes, catalog text | derived notes |
 
