@@ -21,6 +21,13 @@ the designer saves a version. It starts with three suggestions:
 You need edit access to the workflow to open the designer. Only the owner can
 activate a version.
 
+The diagram next to the chat can be edited too, the same way as **Edit** on
+the workflow's Diagram tab. If the designer saves while you have changes in the
+diagram that you have not saved, your changes are applied to the designer's new
+version and anything that no longer fits is listed. In a step's panel,
+**Ask the designer** puts a message about that step in the chat's message box;
+it is not sent until you finish it and send it.
+
 ## What you approve
 
 Before the designer saves, the chat asks for your approval. The card says
