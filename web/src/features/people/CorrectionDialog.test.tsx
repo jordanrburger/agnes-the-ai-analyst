@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { CORRECTION_SENT_MESSAGE, CorrectionDialog } from './CorrectionDialog'
+import { CORRECTION_SENT_MESSAGE, CorrectionDialog, sourcePhrase } from './CorrectionDialog'
 import { peopleApi } from './api'
 import type { DirectoryPerson } from './model'
 
@@ -23,5 +23,25 @@ describe('CorrectionDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
     await userEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('says where the field comes from', async () => {
+    const placed = {
+      ...person,
+      in_directory: true,
+      manager_email: 'boss@test.com',
+      title: 'Analyst',
+      source: 'hr',
+      updated_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      field_sources: { manager_email: 'hr', title: 'admin' },
+    } as unknown as DirectoryPerson
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CorrectionDialog person={placed} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText(/Manager comes from the hr import, updated/)).toBeTruthy()
+    expect(sourcePhrase('admin')).toBe('an admin edit')
+    expect(sourcePhrase('sync:okta')).toBe('the okta sync')
   })
 })

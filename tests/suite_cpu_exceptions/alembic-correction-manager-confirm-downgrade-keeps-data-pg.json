@@ -1,0 +1,1 @@
+{"file": "tests/db_pg/test_alembic_correction_manager_confirm_downgrade_keeps_data.py", "exception": "bug"}

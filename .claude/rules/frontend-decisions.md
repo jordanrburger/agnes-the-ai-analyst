@@ -9,9 +9,10 @@ before asking how a page should look, behave or be built: a question answered
 here is not asked again, and the answer here wins over what a neighbouring page
 does.
 
-The log is append-only. A new answer is added in the PR that needed it, as the
-next `D<n>`. A reversed answer gets a new entry that names the one it
-supersedes; the old entry stays.
+A new answer is added in the PR that needed it, as the next `D<n>`; numbers
+are never reused. A reversed or finished answer is rewritten or deleted in
+the PR that changes it, and git keeps the history. An entry that changes only
+part of an older one adds a `**Superseded in part by D<n>:**` line to it.
 
 Entry format:
 
@@ -22,21 +23,6 @@ Entry format:
 **Why:** <one sentence>
 **Source:** <PR or issue link>
 ```
-
-### D1: Does a new page get a Jinja version?
-
-**Answer:** No. A new page is React only, with `"legacy": false` in its route
-record and no `/_legacy` twin.
-**Why:** A twin exists only to compare a migrated page with the page it
-replaced; a new page replaced nothing.
-**Source:** `docs/frontend-spa.md`, keboola/agnes-the-ai-analyst#3132
-
-### D2: How does page CSS reach a React page?
-
-**Answer:** Through the `stylesheets` list in the page's route record, the same
-files the Jinja twin loads. No second copy of the CSS in `web/`.
-**Why:** One stylesheet serving both heads keeps the parity gate meaningful.
-**Source:** `.claude/rules/frontend-mirrors.md`
 
 ### D3: Can a page lay itself out by hand?
 
@@ -68,23 +54,6 @@ queue eject the second PR with `merge_conflict`; GitHub does not honor merge
 drivers server-side.
 **Source:** `web/tsr.config.json`, `.github/workflows/ci.yml` (Web job)
 
-### D5: Is each migrated page flipped in its own PR?
-
-**Answer:** No. Pages are built and merged staged (React head at its path,
-`spa: false`), then flipped together in one batch PR once their gates pass.
-**Why:** Flips touch the shared route registry; one batch is one conflict
-instead of one per page.
-**Source:** `docs/superpowers/specs/2026-10-09-spa-rewrite-acceleration-design.md`
-
-### D6: Which pages stay Jinja for good?
-
-**Answer:** None. Every page is ported, including `/login*`, `/auth/logout`,
-`/privacy`, `/slack/bind` and `/_debug/error-surfaces`. A page with an open
-blocker (sign-in, logout) is resolved first and ported last.
-**Why:** The migration ends with no Jinja page left, not with a list of
-exceptions.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q1)
-
 ### D7: Can an SPA route be public (signed out)?
 
 **Answer:** Yes, through a `public: true` route option; the shell then serves
@@ -113,15 +82,6 @@ No migration to Markdown.
 **Why:** The allowlist was built so news can embed video (YouTube, Vimeo,
 Loom) and richer layout than Markdown gives.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q4), `src/sanitize_news.py`
-
-### D10: Does a migration drop a control the Jinja page has?
-
-**Answer:** No. Everything the Jinja page shows is ported (on `/me/profile`:
-the table-policy readout and the browser notification toggle). When an
-archetype such as `DetailPage` cannot hold a section, the page gets a
-page-specific section or the archetype grows.
-**Why:** Dropping a user-visible control is a product change, not a migration.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q5)
 
 ### D11: Do LLM builders share one pattern?
 
@@ -157,31 +117,14 @@ A new editor dependency only if those cannot do the job.
 **Why:** The design system already ships the editors.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q9)
 
-### D15: How is `/how-it-works` migrated?
-
-**Answer:** As a bespoke page with the same look it has today, no pattern
-(listed in `web/src/patterns/bespoke.json`), and among the last pages, since it
-may be folded into the documentation pages instead.
-**Why:** Building a pattern for a page that may disappear is wasted work.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q10), keboola/agnes-the-ai-analyst#3853
-
-### D16: What happens to a Jinja PR in flight when its page is migrated?
-
-**Answer:** The page is migrated anyway, and the in-flight PR is asked (a
-comment on it) to move its template edits to the React head. `/apps` and
-`/apps/detail/{slug}` (staged today) go into the next flip batch without
-waiting for draft #3463, which follows.
-**Why:** A long-lived draft cannot hold a page's migration hostage.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
-
 ### D17: Can a page add its own stylesheet?
 
-**Answer:** No. A new or migrated React page adds no page stylesheet to its
+**Answer:** No. A page adds no page stylesheet to its
 route record; its look comes from the patterns and `@keboola/design`. The one
 exception is `css/filter_toolbar.css`, the shared filter toolbar's stylesheet,
 which `web/src/design-system-baseline.test.ts` allows as a pattern stylesheet.
 The page entries that exist are frozen in `web/design-system-baseline.json` and
-only shrink. Supersedes D2.
+only shrink.
 **Why:** Page CSS is how pages drift apart; one fix in `patterns.css` reaches
 every page.
 **Source:** `web/src/design-system-baseline.test.ts`, `.claude/rules/frontend-patterns.md`
@@ -191,8 +134,8 @@ every page.
 **Answer:** The white sheet. App-chrome pages get it by default (`sheet`
 defaults to `true` for `chrome: "app"`; admin chrome has its own white
 container). `"sheet": false` opts a page out and needs a reason in its PR.
-**Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
-reads as a different product.
+**Why:** Pages sit on a white sheet, and a page left on the grey reads as a
+different product.
 **Source:** `app/web/spa.py` (`sheet`), keboola/agnes-the-ai-analyst#4017
 
 ### D19: What does a page show while it loads?
@@ -272,22 +215,6 @@ sibling pages stay `SectionTabs`.
 **Why:** a tab held only in component state is lost on reload and cannot be
 linked; one pattern keeps every in-page tab strip alike.
 **Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
-
-### D27: Is a finished page staged first and flipped in a later batch?
-
-**Answer:** No, not by default. A page whose React head is finished lands
-flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
-`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
-later) is kept for risky pages only: sign-in and sign-out, chat and the
-builders. Several pages may share one PR. A pull request is not brought up to
-date with `main` unless it conflicts; the merge queue tests it against `main`.
-Templates are still deleted in a later batch. This supersedes D5.
-**Why:** staging made every page pass the merge queue two or three times
-(pattern, staged head, flip), each pass with a fresh Devin review and a
-full-suite run, so a finished page took one to two days to land. The shared
-registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
-files (#3944).
-**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
 
 ### D28: How does a page show a date or time?
 
@@ -402,7 +329,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D46: How is sharing shown?
 
-**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. Jinja pages use the matching macro until they move to React; `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
+**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
 **Why:** Library said "Specific groups", Artifacts said "Selected people", and the same record read "Only you" in one place and "Private" in another.
 **Source:** sharing vocabulary PR (Library + Artifacts)
 
@@ -432,7 +359,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D51: How is the web app served once every page is React?
 
-**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and the Artifacts reader host (D65). The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
 
@@ -460,18 +387,6 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** A per-route bootstrap is stale the moment the client navigates to a different route without asking the server.
 **Source:** TEAG-493, TEAG-498
 
-### D56: How does the switch to client-side navigation reach instances?
-
-**Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
-**Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
-**Source:** TEAG-493, TEAG-498
-
-### D57: When is a flipped page's Jinja twin deleted?
-
-**Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
-**Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
-**Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
-
 ### D58: Which linter and formatter check `web/`?
 
 **Answer:** oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) run directly over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
@@ -492,9 +407,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D61: Which colour does a Badge get, and when is a label a status instead?
 
-**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). Pages still served from Jinja use `ds.status_mark(tone, label)` with the same tones and words. A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
+**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
 **Why:** The 2026-10-21 audit found 79 badges drawing a status in four colour vocabularies and 16 kinds in solid fills; next to StatusMark they read as two systems and the solid fills were the loudest thing on most screens.
-**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`), `app/web/templates/_components.html` (`ds.status_mark`)
+**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`)
 
 ### D62: How many notices does a page show, and what is a notice?
 
@@ -504,12 +419,12 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D63: What does a page show when there is nothing in it?
 
-**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. Jinja pages use `state.panel(…, page=True)`, which draws the same layout. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
+**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
-**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
 
-### D64: How is `/how-it-works` migrated? (supersedes D15)
+### D64: Where did `/how-it-works` go?
 
 **Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
 **Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
@@ -521,10 +436,10 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** The reader host never sees the app's session (its own `pub_session` cookie is minted by the handoff), has no rail and no theme cookie, and puts a strict per-document CSP on an origin shared with author content; the SPA shell, the bootstrap and the client router assume the app's session, rail and theme. The rewrite's acceptance is that no page is served by a Jinja template, which the reader host already meets.
 **Source:** TEAG-493, TEAG-499 (product owner call, 2026-11-02), `app/artifacts/pages.py`, keboola/agnes-the-ai-analyst#3132
 
-### D66: What is the end state of the SPA rewrite? (supersedes D27, D56, D57)
+### D66: How is the SPA served and guarded?
 
-**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a second line left over from D56, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay. D27's staging and flip batches, D56's switch and second line of server checks, and D57's twin deletion are finished; those entries stay as history.
-**Why:** With the switch on everywhere and soaked, the per-route handlers, the D56 checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
+**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a leftover second line, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay.
+**Why:** With the switch on everywhere and soaked, the per-route handlers, their server checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
 **Source:** TEAG-493, TEAG-499 (Phase 2: T5 retires the switch, T6 deletes the Jinja chrome), keboola/agnes-the-ai-analyst#3132
 
 ### D67: How does a mutation say that it worked?
@@ -603,9 +518,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D79: Can a page carry section tabs and a views row at once?
 
-**Answer:** Only where a decision here names the page; `web/src/patterns/views-tabs-guard.test.ts` lists each one with its decision. People (`/people`) is the first: it opens on the reporting lines, the section tabs (Reporting lines, People, Units) switch between sibling pages, and the views People and People and agents pick what the tree shows, so the two rows do different jobs. The People list (`/people/list`) is the second, with the views Everyone, My unit, Leads and Agents and the counts the search already returns in `view_counts`. The tree is drawn as cards (each node's `ListRow` in a bordered design-system `Card` inside `BranchList`, under one `SectionCard` with Expand all, Collapse all and, once started from a lead, From the top), because the approved board draws a tree of cards; a lead's card starts it from them (⋯ → Show their reporting line). `/people/reporting-lines` and a `/people` link carrying list parameters redirect, so old links keep working. Every other page keeps one tab row.
+**Answer:** Only where a decision here names the page; `web/src/patterns/views-tabs-guard.test.ts` lists each one with its decision. People (`/people`) is the first: one route whose tabs (Reporting lines, People, Units) pick the view (`?view=chart|list|units`, the list by default, the last one remembered), and on the chart the views People and People and agents pick what the tree shows, so the two rows do different jobs. The People list (`?view=list`) is the second, with the views Everyone, My unit, Leads and Agents and the counts the search already returns in `view_counts`. The tree is drawn as cards (each node's `ListRow` in a bordered design-system `Card` inside `BranchList`, under one `SectionCard` with Expand all, Collapse all and, once started from a lead, From the top), because the approved board draws a tree of cards; a lead's card starts it from them (⋯ → Show their reporting line). `/people/list`, `/people/units`, `/people/reporting-lines`, `?layout=list` and `?show=agents` redirect, so old links keep working. Every other page keeps one tab row.
 **Why:** The approved People design draws both rows and opens People on the organization's tree; folding the views into the Filter hid the four sets people pick most, and opening on the list hid the tree (R&D browser tests, 2026-11-08; decided under the product owner's delegation).
-**Source:** Design artifact "People" (board 8, Prototype v2), `web/src/routes/people/index.tsx`, `web/src/routes/people/list.tsx`
+**Source:** Design artifact "People" (board 8, Prototype v2), `web/src/routes/people/index.tsx`, `web/src/features/people/usePeopleListPage.tsx`
 **Superseded in part by D80:** the tree is served a branch at a time and has no Expand all.
 **Superseded in part by D81:** the tree is drawn as the board draws it, a top-down chart; the list of cards is the alternative.
 
@@ -620,9 +535,34 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** As the approved board draws it, a top-down chart: cards joined by connector lines, an agent-led unit in a dashed frame with its name, "agent-led unit", who leads it and who is accountable, the start of a line highlighted, the path to the viewer's card inked and the card marked "(you)". It is the main view; **Show as list** switches to the list of cards (`BranchList` tree mode, D80) and the list is the default below 640px, where a chart is not usable, with **Show as chart** to switch back (`?layout=list|chart`). The chart is the shared pattern `OrgChart` (`web/src/patterns/OrgChart.tsx`, the pure `orgChartLayout.ts`, approved by Zdeněk 2026-11-13, relayed by the coordinating session) on `BranchList` tree mode, fed by `features/people/orgChartNodes.tsx`, so the keyboard is the list's (one Tab stop, arrow keys, Home and End, first-letter typeahead, focus kept when an item goes away; the order is the tree's reading order, not the screen's rows). It is not `FlowDiagram`: a flow diagram is a graph of steps with ports and zoom that loads React Flow, and has no tree semantics, collapsible branches or keyboard tree. It loads a branch at a time as D80 does, `Levels shown` (2 to 5, in the URL) sets the depth of the first call, and a wide company scrolls sideways inside the chart, never the page. Opened on a line (the viewer's, or the found person's), each person on the path stands alone with one stub card ("+ N more here", a `treeitem`) in place of their peers, so the top and the viewer fit one screen; the stub, or Expand all, shows the peers, and Collapse all returns to the path. Expand all opens level by level up to a stated card limit, then says "Showing N of M people" with Expand more, and the chart keeps the card in view (or focused) where it was on screen when branches open. A person's card counts people as reports and agents separately, from the API's `reports_count` and `agent_count` (every agent they are accountable for that the viewer may see, under any agent, the same number as their card), in the chart and the list alike, never agents as reports, and the chart has no legend (board 8 removed it). The chart draws only what the API returns: no count of agents the viewer may not see.
 **Why:** The board draws a tree of connected cards, and a vertical indented list of cards read as a different page; the first answer (D79) took the list for the board.
 **Source:** `web/src/patterns/OrgChart.tsx`, `web/src/patterns/orgChartLayout.ts`, Design artifact "People" (boards 5 and 8); product owner request, 2026-11-13
+**Superseded in part by D83:** the chart is a canvas, not a scrolling box; the list of cards is replaced by the focus view; the keyboard follows the drawing.
 
 ### D82: How does the viewer's Comments panel take a passage, and how is it narrowed? (amends D70, D71)
 
 **Answer:** The composer sits at the top of the panel with Post always shown. While Comments is open, a finished selection in the artifact becomes the comment's passage at once; when the comment already has text, it stays on its passage and a `Note` offers **Move it there**. The list is narrowed with `PanelFilter`: Status (single choice, Open by default) and People (everyone who wrote or replied) in the Filter menu, and ordering (newest or oldest first) in its compact Display menu. Reply is on every thread, whatever its status. This replaces D70's single `Open ▾` exception for comments and D71's "Reply on every open thread".
 **Why:** The product owner compared the viewer with the review page (2026-11-18): each selection needed another click on Comment, the composer sat collapsed at the bottom with no visible Post, comments could not be narrowed by person or ordered, and a resolved comment could not be answered.
 **Source:** `web/src/features/artifact-viewer/CommentsPanel.tsx`, `web/src/patterns/PanelFilter.tsx` (`display`); product owner (2026-11-18)
+
+### D83: How does the org chart move, and what replaces the list of cards? (supersedes the scrolling box, the list and the tree keyboard of D81)
+
+**Answer:** The chart is a canvas: one transform on a stage inside an `overflow: hidden` viewport, so the page never scrolls sideways. Drag pans, a pinch or Ctrl+wheel zooms at the pointer (0.15 to 2), and the bar above has zoom out and in, **Fit**, **100%**, **My place**, **Compact**, **Colour by unit**, **Export PNG** and **Export SVG**; a clickable minimap shows the view. The layout (`orgChartLayout.ts`, view math in `orgChartView.ts`, export in `orgChartExport.ts`, all pure) stacks four or more reports with nobody under them in one column and seven or more in two around a spine, keeps a manager with a team in the row, and has a detailed (224px, two-line titles) and a compact density. The view stays anchored on the card in view (or focused) when branches open, and Find a person, a breadcrumb crumb and My place fly to the card. `OrgChart` stays `BranchList` tree mode for assistive technology, but the arrow keys follow the drawing (capture phase, before the list's own): Up to the manager, Down to the first report (a closed card opens first, landing on its loading item), Left and Right between siblings in tree order, Shift+Up closes, Enter opens the person; Home, End and first-letter typeahead are the list's. Focus that the browser scrolls natively becomes a pan. Export is built in the client from the layout (a standalone SVG with the theme's resolved colours, rasterised on a canvas for PNG, capped at 8192px a side), with no server renderer; a PDF is the SVG printed. A photo is an optional `photoUrl` that falls back to the avatar, and the unit colour comes from the identity palette with `unit` as the key. The list of cards (`LinesTree`) and the Units tree display (`OrgTree`) are deleted: **Show focus view** (`?layout=focus`, the default below 640px, `?layout=list` still opens it) shows one person with their managers above, their reports and agents below and colleagues who share their manager, as `OrgChartFocus` fed by `features/people/FocusView.tsx`, which is also a profile's Team section; a card is a link that moves the focus. A unit links into the chart with **Open in chart** (`?focus=`).
+**Why:** A fixed-height scrolling box clipped names, showed one card and a half on a phone and made a wide team a long row (product review §03, W5); the list of cards read as a different page than the chart (D81) and the tree keyboard (arrows in reading order) did not match what is drawn.
+**Source:** `web/src/patterns/OrgChart.tsx`, `OrgChartFocus.tsx`, `orgChartLayout.ts`, `orgChartView.ts`, `orgChartExport.ts`, `web/src/features/people/FocusView.tsx`; People and Directory implementation brief, W5
+
+### D84: What do the People tabs and views do, and where did Units and the focus view go? (supersedes the tabs of D79 and the focus view of D83)
+
+**Answer:** People has two tabs, **Org chart** and **List** (`?view=chart|list`, the List by default, the last one remembered, a phone always on the List), and both carry the same views row: Everyone, My unit, Leads, Agents and, for an admin with admin rights active, Needs fixing (`?group=`). On the List a view filters; on the chart it is a lens that opens the paths to its matches by itself (the first 200, then Show the next N; the server's `highlight`, `unit`, `reveal` on `GET /api/directory/reporting-lines`), folds the other colleagues on each path into one "+ N more here" card (`stubs` keep every child on a path), fades what does not match (`muted`), counts the matches under every card and fits the view; a lens that only faded cards in place left most matches hidden in closed branches (product owner, 2026-11-16). A **Unit** filter (`?unit=`) narrows both tabs; the List's adds Not in the directory. Agents show by default (`?agents=0` hides them, from Display on the chart). A person's card or row opens a person panel (`IndexPage` `aside`, `?person=`) and an agent's an agent panel (`?agent=`), one at a time; Find a person opens the path, the card and the panel together, and **Open profile** or **Open agent** goes on to the full page; a profile's Team section lists the manager and reports. The Units tab, the focus view (`OrgChartFocus`), the breadcrumb, Compact and the Colour by unit toggle are gone: the unit tree's job is the Unit filter, the focus view's job is the panel, cards are always coloured by unit, and one **Export…** dialog replaces the two export buttons.
+**Why:** The first click-through (16 Nov 2026) found switches that did nothing or could not be turned off, a third tab for what is a filter, and a click that left the chart; the CRM's org chart showed lenses that keep the tree whole.
+**Source:** People review v4 (product owner, 2026-11-16), `web/src/features/people/usePeopleChartPage.tsx`, `web/src/features/people/PersonPanel.tsx`, `web/src/patterns/OrgChart.tsx`
+
+### D85: Which People tab and view open first? (supersedes the "List by default" part of D84)
+
+**Answer:** `/people` with nothing in the address opens the **Org chart** on the **My unit** view (`?view=chart&group=my_unit`); the last tab used in the browser still wins, and a phone still opens the List. A link that names a view or a group keeps it, so **Everyone** stays reachable as `?view=chart`.
+**Why:** The second click-through (16 Nov 2026) found that people come to People to see where they and their team sit, not to scan a list of everyone.
+**Source:** product owner, 2026-11-17; `web/src/features/people/peopleView.ts` (`DEFAULT_PEOPLE_VIEW`, `DEFAULT_PEOPLE_GROUP`)
+
+### D86: Where do groups show in People?
+
+**Answer:** As chips (`ResourceChip kind="group"`) on the person panel, the profile and the hover card (three and +N). A group page and a Groups list are `IndexPage`s reached from the chips and the People ⋯ menu, not a third tab (D83 stays two tabs). On the chart a **Group** view with a picker (`?group=access_group&access_group=`), not on the List.
+**Why:** Groups explain who sits where without competing with Units, and the two People tabs stay the places people already know.
+**Source:** product owner, 2026-11-18; `docs/superpowers/specs/2026-11-18-people-groups-design.md`

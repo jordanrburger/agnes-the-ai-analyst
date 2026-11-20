@@ -314,6 +314,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -1697,6 +1698,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
+
+
 def _run_artifact_visits_close(payload: dict) -> dict:
     """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
     from app.artifacts.access import artifacts_enabled
@@ -1810,6 +1817,17 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
             "artifacts-reserved-expire: kept form answer cleanup failed; retrying on the next run", exc_info=True
         )
         result["reader_drafts_error"] = True
+    try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
     try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
@@ -2623,6 +2641,12 @@ def _run_capability_evidence(payload: dict) -> dict:
     return run_capability_evidence(payload)
 
 
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -2630,9 +2654,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
+    from app.render import previews
     from app.render.service import sweep
 
-    return sweep()
+    return {**sweep(), "previews": previews.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -3334,6 +3359,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
@@ -3473,6 +3507,15 @@ def register_all_kinds() -> None:
             handler=_run_capability_evidence,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
             retry_in_seconds=None,
         )
     )

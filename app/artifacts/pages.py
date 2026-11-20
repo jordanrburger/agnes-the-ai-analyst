@@ -1141,6 +1141,7 @@ def reader_menu_script_tag(
     pages_url: str | None = None,
     open_comments: int | None = None,
     xlsx: bool = False,
+    share_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1268,6 +1269,8 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if share_url:
+        attrs += f' data-share-url="{html.escape(share_url, quote=True)}"'
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
@@ -2395,6 +2398,7 @@ def render_respond_page(
     reader_name: str,
     audience: str,
     max_bytes: int,
+    reader: str = "",
 ) -> str:
     safe_id = html.escape(share_id, quote=True)
     if state == "ready":
@@ -2411,7 +2415,7 @@ def render_respond_page(
         actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
     max_bytes_text = str(int(max_bytes))
     body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
-  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}"{_html_attr("data-reader", reader) if reader else ""}>
 <div class="rule">answer to {html.escape(title)}</div>
 <h1>Send your answer</h1>
 <p id="rs-lead">{lead}</p>

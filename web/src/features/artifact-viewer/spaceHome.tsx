@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -6,6 +6,7 @@ import type { components } from '../../api/schema'
 import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
 import { formatRelative } from '../../patterns/timeFormat'
 import { memberSpacePath, spaceManageHref } from '../artifact-detail/model'
+import { GRID_CARD_WIDTH, SMALL_CARD_WIDTH, useThumbs } from '../artifacts-filters/thumbs'
 
 type SpaceIndex = components['schemas']['SpaceIndex']
 
@@ -41,6 +42,7 @@ export function mergeIndex(
   pages: SpaceIndex[],
   shareId: string | null | undefined,
   trail: string[] | null,
+  thumbFor: (id: string) => string | null = () => null,
 ): SpaceOverviewGroup[] {
   const path = memberSpacePath(trail ?? [], shareId)
   const seen = new Set<string>()
@@ -69,10 +71,7 @@ export function mergeIndex(
           id: item.id,
           title: item.title,
           summary: item.summary,
-          ...(item.cover_url &&
-          (item.cover_source === 'author' || item.cover_source === 'extracted')
-            ? coverUrls(item.id)
-            : { cover: null }),
+          ...coverOf(item, thumbFor(item.id)),
           meta: item.updated_at ? `Updated ${formatRelative(item.updated_at)}` : undefined,
           href:
             trail === null
@@ -96,6 +95,7 @@ export function SpaceHome({
   first,
   summary,
   onSettings,
+  staticPreviews = false,
 }: {
   api: ApiClient
   id: string
@@ -104,6 +104,7 @@ export function SpaceHome({
   first: SpaceIndex
   summary?: string | null
   onSettings?: () => void
+  staticPreviews?: boolean
 }) {
   const router = useRouter()
   const urlSearch = useSearch({ strict: false }) as { q?: string }
@@ -125,7 +126,16 @@ export function SpaceHome({
     placeholderData: keepPreviousData,
   })
   const pages = index.data?.pages ?? []
-  const groups = mergeIndex(pages, shareId, trail)
+  const queryClient = useQueryClient()
+  const thumbFor = useThumbs(
+    api,
+    JSON.stringify(['artifact-detail', id, 'space-home', settled]),
+    pages.map((page) => page.groups.flatMap((group) => group.items)),
+    first.index_layout === 'cards' ? GRID_CARD_WIDTH : SMALL_CARD_WIDTH,
+    staticPreviews,
+    () => void queryClient.invalidateQueries({ queryKey: ['artifact-detail', id, 'space-home'] }),
+  )
+  const groups = mergeIndex(pages, shareId, trail, thumbFor)
   const latest = pages.at(-1) ?? first
   return (
     <SpaceOverview
@@ -170,6 +180,13 @@ export function SpaceHome({
       }}
     />
   )
+}
+
+function coverOf(item: SpaceIndex['groups'][number]['items'][number], thumb: string | null) {
+  if (thumb) return { cover: thumb }
+  return item.cover_url && item.cover_source && item.cover_source !== 'generated'
+    ? coverUrls(item.id)
+    : { cover: null }
 }
 
 function coverUrls(id: string) {

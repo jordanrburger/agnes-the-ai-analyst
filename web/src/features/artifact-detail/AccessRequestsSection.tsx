@@ -33,7 +33,7 @@ export function AccessRequestsSection({
         result.status === 'resolved'
           ? `${change.name} already had access, so nothing was changed`
           : change.decision === 'approve'
-            ? `Shared with ${change.name} as ${requestRoleLabel(result.granted_level)}`
+            ? `Approved. ${change.name} can open it as ${requestRoleLabel(result.granted_level)}`
             : 'Request declined',
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
@@ -89,7 +89,7 @@ export function AccessRequestsSection({
                     decide.mutate({ id: request.id, name, decision: 'approve', level })
                   }
                 >
-                  {quickShare ? 'Share' : 'Approve as Reader'}
+                  Approve
                 </Button>
                 <Button
                   variant="secondary"

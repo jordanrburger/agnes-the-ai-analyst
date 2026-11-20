@@ -16,6 +16,7 @@ from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
 from src.workflows.engine import console
+from src.workflows.engine import rerun as engine_rerun
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -93,6 +94,9 @@ class RunOut(BaseModel):
     parent_run_id: str | None = None
     replayed_from_run_id: str | None = None
     replay_context: dict[str, Any] | None = None
+    rerun_of_run_id: str | None = Field(
+        default=None, description="For a run started with Run again from the failed step: the failed run it continues."
+    )
     error: str | None = None
     cancel_requested_at: datetime | None = None
     created_at: datetime
@@ -153,6 +157,24 @@ class ProgressOut(BaseModel):
     current: list[str]
 
 
+class RerunProblemOut(BaseModel):
+    code: str
+    message: str
+
+
+class RerunStateOut(BaseModel):
+    run_id: str | None = Field(default=None, description="The run that already ran this one again, if any.")
+    allowed: bool = Field(description="Whether you may run it again: the workflow's owner or an active deputy.")
+    problem: RerunProblemOut | None = Field(
+        default=None, description="Why it cannot be run again now; null when it can (or already was)."
+    )
+    takes_over: list[str] = Field(
+        default_factory=list,
+        description="Ids of this run's steps that succeeded: a rerun takes their outputs and does not run or "
+        "approve them again.",
+    )
+
+
 class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
@@ -176,6 +198,9 @@ class RunConsoleDetailOut(BaseModel):
         default_factory=list,
         description="For a test run of a version that was not active: the data-sharing sentences an activation "
         "would ask the owner to acknowledge. Nothing was acknowledged; the run only simulated those writes.",
+    )
+    rerun: RerunStateOut | None = Field(
+        default=None, description="For a failed live run: whether it can be run again from its failed step."
     )
 
 
@@ -216,8 +241,25 @@ class CancelOut(BaseModel):
     already_finished: bool
 
 
+class RerunStepOut(BaseModel):
+    step_path: str
+    branch: str
+    iteration: int
+
+
+class RerunOut(RunOut):
+    takes_over: list[RerunStepOut] = Field(
+        default_factory=list,
+        description="The steps of the failed run that succeeded: the new run takes their outputs and does not run "
+        "or approve them again.",
+    )
+
+
 def _refused(exc: RunRefused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message})
+    detail = {"error": exc.code, "message": exc.message}
+    if exc.run_id is not None:
+        detail["run_id"] = exc.run_id
+    return HTTPException(status_code=exc.status, detail=detail)
 
 
 @router.post("/api/workflows/{artifact_id}/runs", status_code=201, response_model=RunOut)
@@ -490,6 +532,31 @@ def cancel_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
         action="workflow.run.cancel",
         resource=result["run_id"],
         params={"already_finished": result["already_finished"]},
+    )
+    return result
+
+
+@router.post("/api/workflow-runs/{run_id}/rerun", status_code=201, response_model=RerunOut)
+def rerun_failed_run(
+    run_id: str,
+    user: Any = Depends(get_current_user),
+    _enabled: None = Depends(require_workflows_surface),
+) -> dict:
+    """Run a failed live run again from its failed step: a new live run takes over every step that succeeded, without approving it again, and runs the rest. The workflow's owner or an active deputy; once per run."""
+    pub_access.require_person(user)
+    try:
+        result = engine_rerun.start_rerun(user=user, caller_user_id=human_id(user), run_id=run_id)
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.run.rerun",
+        resource=result["id"],
+        params={
+            "artifact_id": result["artifact_id"],
+            "rerun_of_run_id": run_id,
+            "taken_over": len(result["takes_over"]),
+        },
     )
     return result
 

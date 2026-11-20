@@ -90,10 +90,12 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
         reporter = _joined_ref(row["reporter_user_id"], row.get("reporter_email"), row.get("reporter_name"))
         about = person_ref(row["about_email"], row.get("about_user_id"), row.get("about_name"))
         decided_by = _joined_ref(row.get("decided_by"), row.get("decider_email"), row.get("decider_name"))
+        confirmed_by = _joined_ref(row.get("confirmed_by"), row.get("confirmer_email"), row.get("confirmer_name"))
     else:
         reporter = _account_ref(row["reporter_user_id"])
         about = _email_ref(row["about_email"])
         decided_by = _account_ref(row.get("decided_by"))
+        confirmed_by = _account_ref(row.get("confirmed_by"))
     current = current_value(row["field"], attrs)
     manager = row["field"] == "manager"
     proposed_email = normalize_email(row["proposed"]) if manager and "@" in row["proposed"] else ""
@@ -111,6 +113,8 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
         "state": row["state"],
         "decided_by": decided_by,
         "decided_at": row.get("decided_at"),
+        "confirmed_by": confirmed_by,
+        "confirmed_at": row.get("confirmed_at"),
         "created_at": row["created_at"],
     }
 
@@ -119,7 +123,7 @@ def with_names(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     with_directory_names(
         item.get(key)
         for item in items
-        for key in ("reporter", "about", "decided_by", "current_manager", "proposed_manager")
+        for key in ("reporter", "about", "decided_by", "confirmed_by", "current_manager", "proposed_manager")
     )
     return items
 
@@ -184,6 +188,18 @@ def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) 
     else:
         raise CorrectionNotApplicable("a correction about something else is applied by hand, not here")
     return values
+
+
+def manager_account(about_email: str) -> dict[str, Any] | None:
+    attrs = directory_repo().get(about_email)
+    manager_email = normalize_email((attrs or {}).get("manager_email"))
+    if not manager_email or manager_email == normalize_email(about_email):
+        return None
+    linked = directory_repo().resolve_person(manager_email)
+    account = users_repo().get_by_id(linked["user_id"]) if linked and linked.get("user_id") else None
+    if account is None:
+        account = users_repo().get_by_email_ci(manager_email)
+    return account if active_person_ref(account) is not None else None
 
 
 def active_person_ref(account: dict[str, Any] | None) -> dict[str, Any] | None:

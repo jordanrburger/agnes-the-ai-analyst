@@ -615,8 +615,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
-        "changes from the support tracker.",
+        "help": "Pull is for an instance the support tracker cannot reach.",
         "control": "radio",
         "option_labels": {
             "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
@@ -876,6 +875,15 @@ FIELDS: dict[str, _Field] = {
         "overdue until the sweep next runs.",
         "control": "text",
     },
+    "certified_queries.run_max_rows": {
+        "label": "Rows returned by a certified query run",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "The most rows a person or an agent gets back when they run a certified query; the rest is cut "
+        "off and the answer says it was truncated. Never more than the instance's ceiling for SQL queries.",
+    },
     "telemetry.export_statement_timeout_s": {
         "label": "Telemetry export time limit",
         "area": "server",
@@ -1119,6 +1127,44 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
+    },
+    "artifacts.readable_link.burst": {
+        "label": "Readable link lookups before the slowdown",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Lookups one client address or one account gets at once on readable artifact links before each further one waits, 1 to 100000.",
+    },
+    "artifacts.readable_link.refill_seconds": {
+        "label": "Readable link slowdown step",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "After the burst, one more lookup is allowed every this many seconds, 1 to 3600.",
+    },
+    "artifacts.readable_link.max_wait_seconds": {
+        "label": "Longest wait on a readable link",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a slowed-down lookup waits for its turn before it is refused, 1 to 30.",
+    },
+    "artifacts.readable_link.max_waiters": {
+        "label": "Waiting readable link lookups",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most slowed-down lookups waiting at once in one app process; the rest are refused, 1 to 100000.",
+    },
+    "artifacts.readable_link.idle_ttl_seconds": {
+        "label": "Forget an unused readable link allowance",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
     },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
@@ -1575,6 +1621,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
         "1 to 365.",
     },
+    "artifacts.limits.response_receipt_retention_days": {
+        "label": "Form answer receipt retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days the receipt of a saved form answer is kept, 1 to 3,650. Within it a resent "
+        "answer is not saved twice and its fields count as sent.",
+    },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
         "area": "server",
@@ -1881,6 +1935,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
         "another operation holds, after which the background job runs again a minute later, and how long each "
         "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
+    },
+    "session_telemetry.claims_statement_timeout_s": {
+        "label": "Identity claims query limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 10 by default) for each database query of an identity claims read (agnes admin "
+        "telemetry claims); it also bounds the wait for a free database connection slot. Past it the read answers "
+        "503 identity_claims_timeout.",
+    },
+    "session_telemetry.claims_read_timeout_s": {
+        "label": "Identity claims read limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 20 by default) shared by all database queries of one identity claims read; each "
+        "query gets at most what is left of it. Kept below the 30 s the CLI and the MCP tool wait.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
@@ -2249,6 +2320,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "After that only a super admin reads it. 1 to 1000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.concurrency": {
+        "label": "Rating calls at once",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.builtin.questions_version": {
@@ -2777,7 +2856,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
-        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "permissions are read per document, unless exact answers in document mode are on too.",
+        "control": "toggle",
+    },
+    "graph.exact_answers_document_mode": {
+        "label": "Exact answers when permissions are read per document",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets exact answers work while SharePoint permissions are read per document, each number worked out "
+        "over the files that person can open. Needs exact answers from the graph on. They're still refused while "
+        "the graph's visibility mode is all evidence, because that check doesn't finish in time. A first answer "
+        "about a large subject can take too long and work on a retry. Off, exact answers are refused in this mode.",
         "control": "toggle",
     },
     "graph.typed_values": {
@@ -2848,6 +2938,16 @@ FIELDS: dict[str, _Field] = {
         "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
         "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
         "for skill and for memory.",
+        "control": "toggle",
+    },
+    "graph.record_unknown_sources": {
+        "label": "Say which dependents the graph doesn't record",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
+        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        'agents can read their absence as "nothing depends on it".',
         "control": "toggle",
     },
     "graph.record_organisations": {
@@ -3301,6 +3401,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
         "documents that changed. A connection stays on rows once it has moved.",
+        "control": "toggle",
+    },
+    "extraction.facts.canonical_id_prefix_enabled": {
+        "label": "Keep ids spelled differently",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
+        "such as product-category for product_category, instead of dropping it.",
         "control": "toggle",
     },
     "extraction.facts.empty_reply_guard_enabled": {
@@ -3798,15 +3907,6 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
-    "features.new_version_notice": {
-        "label": "Tell open tabs about a new version",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
-        "so nobody keeps working in the previous version. Off by default.",
-        "control": "toggle",
-    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -3825,15 +3925,6 @@ FIELDS: dict[str, _Field] = {
         "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
-    "features.admin_queue_skips_linked_reports": {
-        "label": "Leave reports sent to the support tracker out of Needs you",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
-        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3841,18 +3932,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
-        "control": "toggle",
-    },
-    "features.keboola_export_full_refresh": {
-        "label": "Read Keboola Direct extract tables through the Storage API export",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
-        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
-        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3871,94 +3950,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
-        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responders": {
-        "label": "Responder queues for issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
-        "to their group on My reports, and can reassign them. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_withdraw": {
-        "label": "Withdraw issue reports from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
-        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
-        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_relink": {
-        "label": "Send released issue reports back to the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
-        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
-        "intake that takes relinks. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_participants": {
-        "label": "Participants on issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
-        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_awaiting_reporter": {
-        "label": "Mark issue reports as waiting on the reporter",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responder_reply_items": {
-        "label": "Tell responder groups when a reporter replies",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_duplicates": {
-        "label": "Mark issue reports as duplicates",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_connectors": {
-        "label": "Issue Connectors",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
-        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_answer_first": {
-        "label": "Automated answers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
-        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "report assigned to the support tracker is sent there, and members of a responder group work the reports "
+        "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
     "issue_answer_first.thanks_phrases": {
@@ -3986,24 +3979,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.support_pull_inbound": {
-        "label": "Pull changes from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
-        "Off by default. Turn it on only once the support intake answers changes.",
-        "control": "toggle",
-    },
-    "features.issue_reply_follow_up": {
-        "label": "Open a follow-up ticket on a reply to a closed report",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
-        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
-        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
@@ -4552,6 +4527,15 @@ FIELDS: dict[str, _Field] = {
         "suggested account from its hint, and get an Inbox notification when identities newly need one.",
         "control": "toggle",
     },
+    "features.cowork_telemetry_ingest": {
+        "label": "Accept Cowork sessions over telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Cowork conversations exported by the Claude admin console's Monitoring setting are stored as "
+        "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
+        "control": "toggle",
+    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",
@@ -4598,6 +4582,34 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
+    "directory.sync.enabled": {
+        "label": "Directory sync",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Sweeps your identity provider (Microsoft Entra ID, Okta or Google Workspace, the one whose group "
+        "source you already connected) on a schedule: it lists everyone, adds people who never signed in, follows "
+        "renames and departures, and fills the manager, title and unit that an import or an admin edit leaves empty. "
+        "Off reads nothing from any provider.",
+        "control": "toggle",
+    },
+    "directory.sync.departure_grace_days": {
+        "label": "Days a leaver stays",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "How many days a person the identity provider reports as having left stays in the chart, counts and "
+        "search before they drop out of them. 0 removes them on the next sweep. Their records are kept either way.",
+    },
+    "directory.sources": {
+        "label": "Directory sync providers",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one "
+        "and minutes between sweeps (60, or 360 for Google). Leave empty to use the defaults. "
+        "Their order is set in Directory → Sources.",
+    },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",
         "area": "privacy",
@@ -4633,6 +4645,25 @@ FIELDS: dict[str, _Field] = {
         "help": "Members of these groups, external guests for example, are not listed or found by others. "
         "Their own card tells them.",
         "control": "chips",
+    },
+    "people.unlisted_groups": {
+        "label": "Groups not shown in People",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "These groups do not appear in People, for their members either; admins see them marked Unlisted. "
+        "To leave a group's members out of People, use Groups left out of the People section.",
+        "control": "chips",
+    },
+    "people.handover_after_hours": {
+        "label": "Working hours before an unanswered agent question goes to the backup",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone. A question to an agent's owner then goes to the "
+        "agent's backup and, after the same time, up the owner's manager line, until someone answers.",
+        "unit": "hours",
+        "control": "number",
     },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
@@ -4745,8 +4776,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "rows",
         "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
-        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
-        "read through the export. "
+        "than this warns and suggests Whole table (Storage API export). "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
@@ -5103,6 +5133,16 @@ FIELDS: dict[str, _Field] = {
         "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
         "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
         "read. Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_reconcile_earlier_captures": {
+        "label": "Reconcile evidence when a conversation is captured again later",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
+        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
+        "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
     "features.memory_group_scoped_knowledge": {
@@ -7481,6 +7521,55 @@ FIELDS: dict[str, _Field] = {
         "unit": "MiB",
         "help": "Temporary disk space one render's browser gets, in memory.",
     },
+    "render.previews.sizes": {
+        "label": "Card picture widths",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Widths in pixels of the small pictures artifact cards load, largest first; at most four.",
+    },
+    "render.previews.enabled": {
+        "label": "Screenshots for artifact cards",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "Agnes photographs artifacts that have no picture of their own and shows the screenshot on cards and link previews.",
+    },
+    "render.previews.timeout_seconds": {
+        "label": "Screenshot time limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "number",
+        "unit": "seconds",
+        "help": "Longest one artifact screenshot may take.",
+    },
+    "render.previews.recycle_after_renders": {
+        "label": "Restart the screenshot browser after",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Screenshots before the screenshot browser is thrown away and started fresh.",
+    },
+    "render.previews.recycle_after_minutes": {
+        "label": "Restart the screenshot browser every",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "number",
+        "unit": "minutes",
+        "help": "Minutes before the screenshot browser is thrown away and started fresh.",
+    },
+    "render.previews.backfill_per_hour": {
+        "label": "Older artifacts photographed per hour",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "number",
+        "help": "How many older artifacts without a picture get a screenshot each hour; new versions always go first.",
+    },
     "computers.max_running": {
         "label": "Computers running at once",
         "area": "server",
@@ -8552,12 +8641,17 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "push.apns.enabled", "values": [True]},
     ),
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
+    (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("mcp_edge_identity.", "features.mcp_edge_full_tools"), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
+    (
+        ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),
+        {"key": "features.telemetry_identity_hints", "values": [True]},
+    ),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (
@@ -8599,7 +8693,11 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
-    (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
+    (
+        ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
+        {"key": "features.people", "values": [True]},
+    ),
+    (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
 ]
 
 

@@ -3558,6 +3558,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_INSTANCE_BRAND_SHORT": "Agnes",
                 "AGNES_APPROVALS": "on",
                 "AGNES_CO_SESSION": "",
+                "AGNES_APPROVAL_TIMEOUT_REPLY": "",
             },
         )
         manager._provider.spawn.assert_not_awaited()

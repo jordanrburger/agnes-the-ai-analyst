@@ -10,6 +10,7 @@ from typing import Any
 
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.company_build import (
+    CANONICAL_ID_PREFIX_KEY,
     PROVIDER_SCRIPTED,
     PROVIDERS,
     TABLE_REASK_KEY,
@@ -28,6 +29,7 @@ from scripts.eval.company_build import (
     document_work,
     import_ontology,
     load_fixture,
+    ontology_gate,
     pinned_build,
     reserve_calls,
     table_part_limits,
@@ -230,7 +232,7 @@ def sample_extraction(
     request: SampleRequest, *, client: Any | None = None, log: Callable[[str], None] = print
 ) -> dict[str, Any]:
     from connectors.sharepoint.facts_extraction import _Extractor, build_system_prompt, extract_one
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import (
         DEFAULT_EXTRACTION_PROMPT,
         TABLE_ROW_EDGES_RULE,
@@ -258,6 +260,7 @@ def sample_extraction(
     reask = table_reask(lock) if request.table_reask is None else request.table_reask
     built_with = bool(build.manifest.get(TABLE_RELATIONSHIPS_KEY, False))
     built_row_edges = bool(build.manifest.get(TABLE_ROW_EDGES_KEY, False))
+    built_canonical_ids = bool(build.manifest.get(CANONICAL_ID_PREFIX_KEY, False))
     limits = table_part_limits(lock)
     parts = None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]}
     if build.manifest.get("extraction_table_parts") != parts:
@@ -372,9 +375,10 @@ def sample_extraction(
                 cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
             )
             budget.settle("extract", reserved, cost)
-        off_ontology = drop_off_ontology(result, vocabulary)
+        canonicalised, off_ontology = ontology_gate(result, vocabulary, built_canonical_ids)
         kept = {
             "off_ontology_dropped": off_ontology,
+            **({"ids_canonicalised": canonicalised} if built_canonical_ids else {}),
             "nodes": result.nodes,
             "edges": result.edges,
             "dropped": result.dropped,

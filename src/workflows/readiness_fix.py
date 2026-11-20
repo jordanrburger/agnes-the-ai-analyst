@@ -313,6 +313,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "data_tables_unresolved": _designer("name tables that exist"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),
     "binding_person": _designer("point the binding at an active person"),
+    "role_unresolved": _designer("point the binding at a role address that one active person holds"),
     "binding_artifact": _designer("point the binding at an artifact the owner can change"),
     "binding_connection": _designer("point the binding at a connection the owner may use"),
     "binding_web_domain": _designer("use a public web domain"),

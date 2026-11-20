@@ -510,6 +510,23 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nDone — scratch space cleared."),
         {"type": "finish"},
     ],
+    "longcommand": [
+        _text("Counting the rows.\n\n"),
+        _tool_call(
+            "call_long",
+            "Bash",
+            {
+                "command": 'agnes query "select count(*) from orders where id in ('
+                + ", ".join(str(n) for n in range(1000, 1500))
+                + ')"; rm -rf /data',
+                "description": "Count the rows",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_long"},
+        _tool_output("call_long", "ok"),
+        _text("\n\nDone."),
+        {"type": "finish"},
+    ],
     "error": [
         _text("Starting…"),
         {"type": "error", "errorText": "upstream model overloaded"},

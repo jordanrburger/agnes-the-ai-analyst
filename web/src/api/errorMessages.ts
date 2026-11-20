@@ -97,7 +97,8 @@ const MESSAGES: Record<string, Message> = {
   external_url_requires_linked: 'An address can only be set on a linked app.',
   invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
   nothing_to_update: 'There is nothing to save yet. Change something first.',
-  owner_cannot_author: 'The owner of an app does not need to be added as an author.',
+  owner_cannot_author:
+    "The app's owner is no longer allowed to build apps, so code cannot be pushed to this app. Ask an admin to add the owner to a group with Build apps in Access.",
   not_a_draft: 'This action only applies to a draft.',
   parent_is_draft: 'A draft cannot have its own drafts. Create the draft from the main app.',
   invalid_branch: 'That branch name cannot be used. Pick a simpler branch name.',

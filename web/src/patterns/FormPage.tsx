@@ -153,6 +153,7 @@ export interface SelectOption {
   value: string
   label: string
   hint?: ReactNode
+  unavailable?: string
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -522,6 +523,10 @@ function SearchableSelect({
         allowClear={false}
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
+        itemToDisabled={(option) => !!option.unavailable}
+        itemToLabel={(option) =>
+          option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+        }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
           if (next) onChange(next.value)
@@ -844,7 +849,12 @@ function FieldControl({
                 tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
-                items={spec.options}
+                items={spec.options.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  hint: option.unavailable ?? option.hint,
+                  disabled: !!option.unavailable,
+                }))}
               />
             )
           case 'person':

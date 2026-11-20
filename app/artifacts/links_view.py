@@ -97,7 +97,12 @@ def resolve_target(repo: Any, user: Any, ref: str) -> dict:
         kind, token = parse_artifact_ref(ref)
     except ArtifactRefError as exc:
         raise InvalidContent(str(exc)) from exc
-    target = repo.get_by_share_id(token) if kind == "share" else repo.get(token) or repo.get_by_share_id(token)
+    if kind == "words":
+        target = repo.get_by_link_words(token)
+    elif kind == "share":
+        target = repo.get_by_share_id(token)
+    else:
+        target = repo.get(token) or repo.get_by_share_id(token)
     if not _readable(user, target):
         raise NotFound("no such artifact")
     return target  # type: ignore[return-value]

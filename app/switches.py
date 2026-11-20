@@ -214,7 +214,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="issue_reports",
-        purpose="rollout",
+        purpose="config",
         introduced="2026-09-29",
         config_keys=("features", "issue_reports_enabled"),
         # No environment override: a NEW knob is changed by an admin on the
@@ -237,7 +237,8 @@ SWITCHES: tuple[Switch, ...] = (
             "its author and to admins via the API, and turning this on restores the "
             "surface with nothing lost. Still requires a Postgres-backed instance "
             "underneath (issue_reports/issue_comments are a PG-only table pair, A3 "
-            "ratchet) — opting in on DuckDB keeps the button hidden."
+            "ratchet) — opting in on DuckDB keeps the button hidden. A setting, not a rollout: an instance "
+            "may run without issue reporting at all."
         ),
     ),
     Switch(
@@ -832,26 +833,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="admin_queue_skips_linked_reports",
-        purpose="rollout",
-        issue=5736,
-        introduced="2026-10-27",
-        config_keys=("features", "admin_queue_skips_linked_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
-            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
-            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
-            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
-            "every report that is not resolved waits for the admins, as before."
-        ),
-    ),
-    Switch(
         name="keboola_precision_notice",
         purpose="rollout",
         issue=5723,
@@ -871,45 +852,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="issue_reply_follow_up",
-        purpose="rollout",
-        issue=5629,
-        introduced="2026-10-26",
-        config_keys=("features", "issue_reply_follow_up"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A reply on an issue report whose support ticket was closed for good opens a follow-up "
-            "ticket: the reply is stored, the outbound sender asks the support intake to move the "
-            "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
-            "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
-            "409 replies_closed, as before."
-        ),
-    ),
-    Switch(
-        name="support_pull_inbound",
-        purpose="rollout",
-        issue=7392,
-        introduced="2026-11-13",
-        config_keys=("features", "support_pull_inbound"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
-            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
-            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
-            "intake that answers op changes. Off: support.inbound is read as push, as before."
-        ),
-    ),
-    Switch(
         name="support_inbound",
         purpose="config",
         config_keys=("support", "inbound"),
@@ -924,7 +866,7 @@ SWITCHES: tuple[Switch, ...] = (
             "How support tracker changes reach this instance. push: the tracker calls POST "
             "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
             "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
-            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
+            "or inbound route."
         ),
     ),
     Switch(
@@ -950,9 +892,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="issue_triage",
-        purpose="rollout",
-        issue=5835,
-        introduced="2026-10-28",
+        purpose="config",
         config_keys=("features", "issue_triage"),
         env_var="",
         kind="bool",
@@ -970,218 +910,13 @@ SWITCHES: tuple[Switch, ...] = (
             "reassigned it there, who and when. "
             "Reports filed before the rubric was switched on are sent as before. Admins see each "
             "responder's open reports, the reports waiting for triage and how often triage was unsure or "
-            "failed on /admin/issues/triage. Off: a new report is sent "
-            "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
-            "routes answer 404. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_responders",
-        purpose="rollout",
-        issue=6012,
-        introduced="2026-10-30",
-        config_keys=("features", "issue_responders"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Responder queues for issue reports, with issue triage on and its rubric on: a member of a "
-            "group the rubric names as a responder, or of the coordinators group, sees the reports assigned "
-            "to that group on /me/issues under Assigned to my teams, and can reply to, resolve and reassign "
-            "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
-            "reassign names another responder and a reason, is refused when the report changed since it was "
-            "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
-            "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
-            "a report in the support tracker, is shown to responders and admins only. "
-            "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
-            "Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_withdraw",
-        purpose="rollout",
-        issue=6136,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_withdraw"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Withdraw an issue report from the support tracker, with issue responders on: reassigning a report "
-            "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
-            "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
-            "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
-            "on the answer. The coordinators also respond to the reports the support tracker holds: they see "
-            "them under Assigned to my teams, read and reply to them as an admin does, and can withdraw them. "
-            "Needs a support intake that answers op withdraw. Off: such a move is refused with "
-            "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
-            "on every call."
-        ),
-    ),
-    Switch(
-        name="issue_relink",
-        purpose="rollout",
-        issue=6157,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_relink"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Send an issue report that left the support tracker back to it, with issue responders on: "
-            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
-            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
-            "take the report again (op rebind naming the released key, retried until it answers), and links the "
-            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
-            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
-            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
-            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
-            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
-            "Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_participants",
-        purpose="rollout",
-        issue=6164,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_participants"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
-            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
-            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
-            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
-            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
-            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
-            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
-            "their replies go there; the ticket's request participants who use this instance join the report. "
-            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
-            "reporter, the report's responders and admins see a report, as before; participants already added "
-            "are kept and get their access back when it is on again; adds and removals already queued for the "
-            "support tracker are still sent. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_awaiting_reporter",
-        purpose="rollout",
-        issue=6412,
-        introduced="2026-11-03",
-        config_keys=("features", "issue_awaiting_reporter"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Mark an issue report as waiting on its reporter: an admin, or with issue responders on a responder of "
-            "the report, moves an open report to awaiting_customer, and the reporter and participants get the "
-            'notification "Waiting for your reply". A reply from the reporter or a participant, or the same staff '
-            "taking it back, returns it to open. Refused for a report the support tracker holds, whose status the "
-            "tracker sets. Each move and return is in the responder history. Off: the action is not offered and its "
-            "routes answer 404, and a reply leaves the status as it is. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_responder_reply_items",
-        purpose="rollout",
-        issue=7447,
-        introduced="2026-11-13",
-        config_keys=("features", "issue_responder_reply_items"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
-            "group gives the group's members a Needs you item, one per report and person, unless the report is "
-            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
-            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
-            "notifies nobody on the responding side, as before. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_duplicates",
-        purpose="rollout",
-        issue=6172,
-        introduced="2026-11-01",
-        config_keys=("features", "issue_duplicates"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Mark an issue report a duplicate of another, with issue responders and participants on: a responder "
-            "of the duplicate or an admin names the original report and a reason. The duplicate is resolved here "
-            'and reads "Tracked in #N" to its reporter, and replies on it are refused with a pointer to the '
-            "original. Its reporter and participants join the original as participants, up to the original's 20 "
-            "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
-            "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
-            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
-            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
-            "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
-            "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_connectors",
-        purpose="rollout",
-        issue=7448,
-        introduced="2026-11-14",
-        config_keys=("features", "issue_connectors"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
-            "chat or ticketing tool, and hands its token to whoever runs it. Each connector is its own service "
-            "account, and its token works only on the connector API. Off: the admin routes and the connector API "
-            "answer 404 and the admin MCP tools are hidden; connectors already registered are kept and work again "
-            "when it is on. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_answer_first",
-        purpose="rollout",
-        issue=7488,
-        introduced="2026-11-14",
-        config_keys=("features", "issue_answer_first"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Automated answers: with Issue Connectors and issue triage on, a triaged report waits for the "
-            "instance's answer-first connector (set with `agnes admin issue connector update <name> "
-            "--answers-first`) before it reaches its responder; with no answer before the connector's timeout "
-            "(default 15 minutes) it is routed as before. Reports to a sensitive rubric responder and reports "
-            "withheld from connectors are never held. Off: no report is held and a connector cannot be set to "
-            "answer first; holds already running time out and route. Live, read on every call."
+            "failed on /admin/issues/triage. With the rubric on, a member of a responder group or of the "
+            "coordinators group sees the reports assigned to that group under Assigned to my teams on "
+            "/me/issues, replies to, resolves, reassigns and marks them duplicates without being an admin, and "
+            "gets a Needs you item when one is assigned to the group or its reporter replies. Off: a new report is "
+            "sent to the support tracker as before, a report already assigned keeps its responder, only admins "
+            "work other people's reports, and the rubric routes answer 404. A setting, not a rollout: an "
+            "instance may run without triage. Live, read on every call."
         ),
     ),
     Switch(
@@ -2292,6 +2027,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_reconcile_earlier_captures",
+        purpose="rollout",
+        issue=7853,
+        introduced="2026-11-19",
+        config_keys=("features", "memory_reconcile_earlier_captures"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a conversation that kept going is captured again with a later end, its earlier capture's proposal "
+            "evidence is reconciled like a re-read of the same end, except that it is re-pointed only to a new signal "
+            "with the same wording (never by subject alone, so a correction reaches the agent): moved to the new end, "
+            "kept while `memory_keep_quoted_evidence` is on and its quote is still in the conversation, otherwise "
+            "withdrawn, with `memory.evidence_superseded` in the audit log. Withdrawn evidence is never restored: a row "
+            "from an earlier end whose new wording a withdrawn row of the same proposal holds is withdrawn too. "
+            "When the agent attaches signal evidence from that conversation to the same proposal, "
+            "evidence from it kept by its quote is withdrawn with the same audit action, so one conversation leaves "
+            "one row. Off: evidence from an earlier capture stays as it was. Needs `corporate_memory_v2` on. Read on "
+            "each capture and each time evidence is attached."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,
@@ -2821,24 +2581,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="new_version_notice",
-        purpose="rollout",
-        issue=6957,
-        introduced="2026-11-09",
-        config_keys=("features", "new_version_notice"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A browser tab left open across an upgrade says that a new version is live and offers "
-            "Reload, so it stops running the previous version against the new server. Off: the "
-            "tab keeps the version it loaded until the person reloads it."
-        ),
-    ),
-    Switch(
         name="admin_apps_status_marks",
         purpose="rollout",
         issue=6534,
@@ -3351,7 +3093,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Certifying calls each input as the query owner and the daily check as the reference owner, with "
             "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
             "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Running a query fetches each input as the person or agent who runs it, with their own sign-in. "
             "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "running one answers `404 feature_disabled`, "
             "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),
@@ -3774,6 +3518,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_canonical_id_prefix",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7756,
+        config_keys=("extraction", "facts", "canonical_id_prefix_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps a node whose id prefix spells its ontology type with other separators or "
+            "case, such as product-category:rain-shell for a product_category node. The id is rewritten to "
+            "the type's spelling before the off-ontology check, the reply's relationships to it follow, and "
+            "the run report counts them as facts_ids_canonicalised. A node whose type is not in the ontology, "
+            "or whose prefix is another word, is still dropped. Off: such a node and its relationships are "
+            "dropped as off-ontology."
+        ),
+    ),
+    Switch(
         name="extraction_facts_table_relationships",
         purpose="rollout",
         introduced="2026-11-12",
@@ -4133,18 +3898,20 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The whole org structure in one switch. The People section: `/people` opening on the reporting lines, "
-            "`/people/list` to find a colleague by name, title, unit or responsibility, a person's card, the units "
-            "as a list or a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
+            "The whole org structure in one switch. The People section: `/people` with the views list, reporting "
+            "lines and units to find a colleague by name, title, unit or responsibility, a person's card, the units "
+            "as a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
             "Job Descriptions (`/api/directory/me/job-description`, `agnes directory job-description`, the MCP tool "
             "`directory_job_description_set`), an agent's place (parent agent, unit, backup) through Settings Changes, "
             "correction reports and orphaned agents for admins, Capabilities and Help Records (`/api/v1/help-records`, "
             "`agnes help-records`, the MCP tools `record_help`, `help_records_list` and `help_record_decide`; helped "
             "counts on cards unless `capabilities.help_counts` is false), and the routes for IdP Directory sync "
-            "(locked until the scheduled sync is released: there is no setting for it yet and they answer `409 directory_sync_unavailable`). While it is on, every route the "
+            "(they answer `409 directory_sync_off` until `directory.sync.enabled` is on). While it is on, every route the "
             "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
             "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
-            "stored stay stored. Postgres only. Read on every request."
+            "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
+            "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
+            "without them the owner writes those lines. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -5165,8 +4932,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
             "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "Stored covers include the screenshot Agnes takes of a version without a picture of its own (the "
+            "preview service in apps-runner, setting render.previews.enabled), and cards load the cached cover "
+            "sizes in one request per page. "
             "On by default since 2026-11-11. "
-            "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
+            "Off: a card without a stored cover renders a live preview of the artifact from the reader host, "
+            "and Agnes takes no screenshots."
         ),
     ),
     Switch(
@@ -6503,8 +6274,28 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Exact counts, sums, averages, medians, minimums and maximums over the graph, computed only over what the "
             "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
-            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
-            "because that mode's timing hasn't been measured."
+            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse "
+            "unless `graph_exact_answers_document_mode` is on too."
+        ),
+    ),
+    Switch(
+        name="graph_exact_answers_document_mode",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "exact_answers_document_mode"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `graph_exact_answers` answer while `sharepoint_read_model` is `document`, each number worked out "
+            "over the claims whose files the caller can open. Needs `graph_exact_answers` on too. It answers only "
+            "while `graph_visibility_mode` is `any_evidence`; under `all_evidence` it refuses, because that check "
+            "doesn't finish in time for a reader who can open most documents. A first read on a large subject can "
+            "time out before it is cached and answers on a retry. Off: refused in document mode. Read on every call."
         ),
     ),
     Switch(
@@ -6591,6 +6382,25 @@ SWITCHES: tuple[Switch, ...] = (
             "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
             "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
+        ),
+    ),
+    Switch(
+        name="graph_record_unknown_sources",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "record_unknown_sources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a `graph neighbors` or `graph edges` answer holds a table or a metric, add `not_tracked`: the "
+            "kinds of dependent the Record Route does not record yet (data apps, and pipelines that run outside "
+            "Agnes), each marked unknown, so an agent reports them as unknown rather than reading silence as none. "
+            "Off: answers carry no such list."
         ),
     ),
     Switch(
@@ -6820,29 +6630,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_export_full_refresh",
-        purpose="rollout",
-        issue=7273,
-        introduced="2026-11-12",
-        config_keys=("features", "keboola_export_full_refresh"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Keboola local tables read through the Storage API export: a full refresh of a `local` Keboola table "
-            "(not incremental or partitioned) downloads the table as a parquet export, the same path `materialized` "
-            "tables use, instead of reading it row by row through the DuckDB Keboola extension, so a table of tens "
-            "of millions of rows syncs in minutes instead of hitting the extractor timeout. If the export fails the "
-            "extension is tried; a table with row filters (`where_filters`) also goes through the parquet export "
-            "and is no longer loaded into memory whole. A Keboola full-refresh table with a bucket and no row filters "
-            "registered without a query mode (REST, CLI, MCP) becomes `materialized`, as the Add data source wizard and the "
-            "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
-        ),
-    ),
-    Switch(
         name="ai_settings_redesign",
         purpose="rollout",
         issue=7316,
@@ -6956,8 +6743,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
             "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
             "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
-            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
-            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the latest stored "
+            "telemetry batches found through the identity's latest 100 sessions. Off: no hint is stored or shown, and "
             "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
             "every request."
         ),
@@ -7004,6 +6791,27 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
+        ),
+    ),
+    Switch(
+        name="cowork_telemetry_ingest",
+        purpose="rollout",
+        issue=6433,
+        introduced="2026-11-19",
+        config_keys=("features", "cowork_telemetry_ingest"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cowork sessions over telemetry: OTLP logs sent with `service.name` `cowork` (the Claude admin "
+            "console's Monitoring setting) are stored as sessions of client `cowork`, with prompts, responses, "
+            "token usage, tool calls and rejected tool decisions, and reach session analysis like Claude Code "
+            "sessions. The owner is resolved as for Claude Code: the token's account, or for a service-account "
+            "token the `agnes.user` resource attribute, then `user.email`. Off: Cowork batches are answered "
+            "and dropped, as before. Postgres only. Read on every batch."
         ),
     ),
     Switch(

@@ -250,22 +250,22 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
     _write(
         docs_dir,
         "p",
-        body="Open [Agents](/agents) or the [Library](/library). [Shared](/me/issues?status=open&scope=shared).\n",
+        body="Open [Agents](/agents) or the [Library](/library). [Assigned](/me/issues?status=open&scope=assigned).\n",
     )
     state = {"on": False, "reports": True}
     monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
-    monkeypatch.setitem(documentation.FEATURE_GATES, "issue_participants", lambda: state["on"])
+    monkeypatch.setitem(documentation.FEATURE_GATES, "responder_queues", lambda: state["on"])
     monkeypatch.setitem(documentation.FEATURE_GATES, "issue_reports", lambda: state["reports"])
     page = documentation.get_page("p")
     assert page is not None
     assert documentation.page_markdown(page, brand="B", server_url="").startswith(
-        "Open Agents or the [Library](/library). Shared."
+        "Open Agents or the [Library](/library). Assigned."
     )
     state["on"] = True
     rendered = documentation.page_markdown(page, brand="B", server_url="")
-    assert "[Agents](/agents)" in rendered and "[Shared](/me/issues?status=open&scope=shared)" in rendered
+    assert "[Agents](/agents)" in rendered and "[Assigned](/me/issues?status=open&scope=assigned)" in rendered
     state["reports"] = False
-    assert "[Shared]" not in documentation.page_markdown(page, brand="B", server_url="")
+    assert "[Assigned]" not in documentation.page_markdown(page, brand="B", server_url="")
 
 
 def test_gated_paths_are_live_routes_with_known_gates():

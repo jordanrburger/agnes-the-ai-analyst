@@ -46,7 +46,7 @@ export function bannerItems(input: BannerInput): NoteItem[] {
   }
   const items: NoteItem[] = input.requests.map((r) => ({
     id: `request-${r.id}`,
-    tone: 'warn',
+    tone: 'neutral',
     title: `${requester(r)} asked to open this`,
     detail:
       [
@@ -56,7 +56,7 @@ export function bannerItems(input: BannerInput): NoteItem[] {
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    action: { label: 'Approve as Reader', onClick: () => input.onDecide(r.id, 'approve') },
+    action: { label: 'Approve', onClick: () => input.onDecide(r.id, 'approve') },
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))

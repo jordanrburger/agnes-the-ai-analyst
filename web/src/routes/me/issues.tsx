@@ -100,7 +100,6 @@ function MyIssuesRoute() {
     refetchInterval: LIST_REFRESH_MS,
   })
   const responderQueue = mine.data?.responderQueue === true
-  const sharedWithMe = mine.data?.sharedWithMe === true
   const current: Scope = scope ?? 'mine'
   const onAssigned = current === 'assigned'
   const onShared = current === 'shared'
@@ -173,27 +172,23 @@ function MyIssuesRoute() {
         subtitle: SUBJECTS[current],
       }}
       views={
-        responderQueue || sharedWithMe || current !== 'mine' ? (
-          <ViewTabs
-            views={[
-              { id: 'mine', label: 'My reports', href: scopeHref('mine') },
-              ...(responderQueue || onAssigned
-                ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
-                : []),
-              ...(sharedWithMe || onShared
-                ? [{ id: 'shared', label: 'Shared with me', href: scopeHref('shared') }]
-                : []),
-            ]}
-            activeId={current}
-            onSelect={(id) =>
-              void navigate({
-                search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
-                replace: true,
-                resetScroll: false,
-              })
-            }
-          />
-        ) : undefined
+        <ViewTabs
+          views={[
+            { id: 'mine', label: 'My reports', href: scopeHref('mine') },
+            ...(responderQueue || onAssigned
+              ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
+              : []),
+            { id: 'shared', label: 'Shared with me', href: scopeHref('shared') },
+          ]}
+          activeId={current}
+          onSelect={(id) =>
+            void navigate({
+              search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
+              replace: true,
+              resetScroll: false,
+            })
+          }
+        />
       }
       filter={
         <ExclusiveFacetFilter

@@ -61,15 +61,60 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/directory/sync/run": ("admin directory sync run", "admin_directory_sync_run"),
     "/api/directory/people": ("directory search", "directory_search"),
     "/api/directory/units": ("directory units", "directory_units"),
+    "/api/directory/groups": ("directory groups", "directory_groups"),
+    "/api/directory/groups/{group_id}": ("directory group", "directory_group"),
+    "/api/directory/route": ("directory route", "directory_route"),
+    "/api/directory/resolve": ("directory resolve", "directory_resolve"),
+    "/api/directory/changes": ("directory changes", "directory_changes"),
     "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
     "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),
     "/api/directory/corrections": ("directory correction", "directory_correction_report"),
+    "/api/directory/corrections/{correction_id}/confirm": (
+        "directory correction-confirm",
+        "directory_correction_confirm",
+    ),
     "/api/admin/directory/corrections": ("admin directory corrections", "admin_directory_corrections"),
     "/api/admin/directory/corrections/{correction_id}/decide": (
         "admin directory decide",
         "admin_directory_correction_decide",
     ),
     "/api/admin/directory/orphans": ("admin directory orphans", "admin_directory_orphans"),
+    "/api/admin/directory/people/{person}": ("admin directory person set", "admin_directory_person_set"),
+    "/api/admin/directory/people/{person}/edits/{field}": (
+        "admin directory person release",
+        "admin_directory_person_release",
+    ),
+    "/api/admin/directory/differences": ("admin directory differences", "admin_directory_differences"),
+    "/api/admin/directory/unmatched": ("admin directory unmatched", "admin_directory_unmatched"),
+    "/api/admin/directory/people/{person}/link": ("admin directory link", "admin_directory_link"),
+    "/api/admin/directory/people/{person}/aliases": ("admin directory alias add", "admin_directory_alias_add"),
+    "/api/admin/directory/people/{person}/aliases/{email}": (
+        "admin directory alias remove",
+        "admin_directory_alias_remove",
+    ),
+    "/api/admin/directory/departed": ("admin directory departed", "admin_directory_departed"),
+    "/api/admin/directory/main-source": ("admin directory main-source show", "admin_directory_main_source"),
+    "/api/admin/directory/main-source/preview": (
+        "admin directory main-source preview",
+        "admin_directory_main_source_preview",
+    ),
+    "/api/admin/directory/only-in-provider": ("admin directory only-in-provider", "admin_directory_only_in_provider"),
+    "/api/admin/directory/provider-notices": ("admin directory provider-notices", "admin_directory_provider_notices"),
+    "/api/admin/directory/sources": ("admin directory sources", "admin_directory_sources"),
+    "/api/admin/directory/sources/{source}": ("admin directory remove-source", "admin_directory_source_remove"),
+    "/api/admin/directory/sources/{source}/imports": ("admin directory import", "admin_directory_import_plan"),
+    "/api/admin/directory/sources/{source}/imports/{import_id}": (
+        "admin directory plan show",
+        "admin_directory_import_get",
+    ),
+    "/api/admin/directory/sources/{source}/imports/{import_id}/apply": (
+        "admin directory plan apply",
+        "admin_directory_import_apply",
+    ),
+    "/api/admin/directory/sources/{source}/imports/{import_id}/revert": (
+        "admin directory plan revert",
+        "admin_directory_import_revert",
+    ),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -101,6 +146,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/data-requests/{request_id}/start": ("admin data-request start", "data_request_start"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/certified-queries/{query_id}/run": ("certified-query run", "certified_query_run"),
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/workflows": ("workflow create", "workflow_create"),
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
@@ -121,6 +167,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/rerun": ("workflow rerun", "workflow_rerun"),
     "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
     "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
     "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
@@ -1660,7 +1707,18 @@ _COLLAB_SESSIONS_REASON = (
     "tools; the approvals are not, by design: accepting an invitation and its guard rails, or answering a "
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
+_DIRECTORY_SOURCE_SECRETS_REASON = (
+    "issuing a SCIM token hands out a credential, so it is never MCP-exposed (CONTRIBUTING.md's 'admin "
+    "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
+    "source token`"
+)
 _EXEMPT: dict[str, str] = {
+    "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
+    "/api/directory/sources/{source}": (
+        "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
+        "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
+        "agent run never holds; the admin tools are `admin_directory_import_plan` and `admin_directory_import_apply`"
+    ),
     "/api/admin/artifact-guests/challenge-key/rotate": (
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
@@ -2173,6 +2231,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/thumbs": (
+        "bundle of card thumbnails behind the Artifacts list and Space cards, web UI only; CLI and MCP callers "
+        "read the cover through `cover_url`, which `artifact show` and `artifact_get` already return"
     ),
     "/api/artifacts/{artifact_id}/ask-context": (
         "backs the React Ask refusal page only (web UI): the title and the ways back when Ask is off for the "
@@ -2897,18 +2959,6 @@ _EXEMPT: dict[str, str] = {
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
-    ),
-    "/api/admin/directory/sources/{source}": (
-        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
-        "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
-        "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
-        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status "
-        "and run and the correction queue"
-    ),
-    "/api/admin/directory/sources": (
-        "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
-        "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
-        "`directory_unit`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
@@ -5268,6 +5318,10 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/directory/people/{person}/photo": (
+        "an image the web UI draws next to a person, served from the identity provider through the instance; "
+        "binary content an agent or script has no use for, so no CLI/MCP surface"
+    ),
     "/api/v1/agents/avatar-looks": (
         "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
         "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
@@ -5753,6 +5807,11 @@ _EXEMPT: dict[str, str] = {
         "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
         "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
     ),
+    "/api/artifacts/by-code/{words}": (
+        "link resolution, not a feature of its own: src/artifacts/refs.py calls it to turn a readable link "
+        "(`https://<main host>/a/<words>`) into the artifact id for every `agnes artifact ...` command and "
+        "single-artifact `artifact_*` MCP tool -- there is nothing for a human to run on it directly"
+    ),
     # The chat/Library "Publish" actions reuse artifact_create's shape
     # once it exists (spec §15) but the file-selection step itself is a
     # web/CLI affordance, not a distinct agent-facing tool.
@@ -6070,3 +6129,17 @@ def test_data_app_secret_writes_have_no_mcp_tool():
     assert setters <= {"data_app_secret_unset"}, (
         f"vault writes are never MCP-exposed - {sorted(_VAULT_WRITE_PUT_ROUTES)}: {_DATA_APPS_SECRETS_REASON}"
     )
+
+
+def test_directory_source_credential_actions_have_no_mcp_tool():
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    credential_tools = {
+        n
+        for n in names
+        if n.startswith("admin_directory_source_") and any(w in n for w in ("add", "create", "secret", "token"))
+    }
+    assert not credential_tools, f"{sorted(credential_tools)}: {_DIRECTORY_SOURCE_SECRETS_REASON}"

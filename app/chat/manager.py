@@ -8037,6 +8037,7 @@ class ChatManager:
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": self._approvals_env(session),
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
+            runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
 
     def _revoke_native_tickets(self, chat_id: str) -> None:
@@ -11736,6 +11737,7 @@ class ChatManager:
             admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
         if admission.kind == "register":
             frame.pop("arguments", None)
+            frame.pop("command_cut", None)
             frame["command"] = f"{admission.external_call['source']}.{admission.external_call['tool']}"
             frame["external_call"] = admission.external_call
             frame["allow_session"] = False

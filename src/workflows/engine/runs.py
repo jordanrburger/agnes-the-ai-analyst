@@ -25,6 +25,7 @@ class RunRefused(WorkflowError):
         self.code = code
         self.status = status
         self.retry_after = retry_after
+        self.run_id: str | None = None
 
 
 def _workflow(artifact_id: str) -> dict[str, Any]:
@@ -148,7 +149,6 @@ def _require_editor_may_test(workflow: dict[str, Any], version_number: int) -> N
 
 def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> str:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
-
     from src.workflows import exposure
 
     try:
@@ -413,7 +413,6 @@ def authorize_run(
     deputy_may_view: bool = False,
 ) -> dict[str, Any]:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
-
     from src.workflows import exposure
 
     root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
@@ -518,6 +517,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "parent_run_id",
         "replayed_from_run_id",
         "replay_context",
+        "rerun_of_run_id",
         "error",
         "cancel_requested_at",
         "created_at",
@@ -635,7 +635,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
             else engine.definition_for(tree_run["activation_id"])
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
-    shown = [s for s in steps if not _internal(s["step_path"])]
+    shown = [s for s in steps if not internal_step(s["step_path"])]
     result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
@@ -644,12 +644,17 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
     result["console"] = console.detail_view(snapshot, shown, invocations)
+    from src.workflows.engine.rerun import rerun_view
+
+    result["console"]["rerun"] = rerun_view(
+        user, caller_user_id, tree[0], tree, steps, snapshot["definition"], snapshot["invocations"]
+    )
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
     return result
 
 
-def _internal(step_path: str) -> bool:
+def internal_step(step_path: str) -> bool:
     return step_path in INTERNAL_STEPS or step_path.endswith(INTERNAL_STEP_SUFFIXES)
 
 
@@ -688,7 +693,7 @@ def paths_report(
         for run in runs
         for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
     }
-    shown = [s for s in steps if not _internal(s["step_path"]) and s["run_id"] in owners]
+    shown = [s for s in steps if not internal_step(s["step_path"]) and s["run_id"] in owners]
     ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
 
     def flagged(key: str) -> list[str]:

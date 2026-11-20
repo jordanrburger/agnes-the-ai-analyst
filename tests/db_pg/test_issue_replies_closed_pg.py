@@ -57,8 +57,8 @@ def _push(client, issue_id: str, **over):
     return r.json()
 
 
-def _close(client, issue_id: str, *, updated_at: str = T0) -> None:
-    assert _push(client, issue_id, updated_at=updated_at, replies_closed=True)["applied"] == 1
+def _close(client, issue_id: str, *, updated_at: str = T0, **over) -> None:
+    assert _push(client, issue_id, updated_at=updated_at, replies_closed=True, **over)["applied"] == 1
 
 
 def _flag(issue_id: str) -> bool:
@@ -148,7 +148,7 @@ class TestRefusals:
     @pytest.mark.parametrize("who", ["analyst_token", "admin_token"])
     def test_a_comment_is_refused(self, env, who):
         app, c, row = env
-        _close(c, row["id"])
+        _close(c, row["id"], issue_key=None)
         r = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hello?"}, headers=auth(app[who]))
         _assert_replies_closed(r)
         assert repo().list_comments(row["id"]) == []
@@ -157,7 +157,7 @@ class TestRefusals:
     def test_an_upload_is_refused(self, env, who):
         app, c, row = env
         comment = add_comment(c, row["id"], app[who], "a file follows")
-        _close(c, row["id"])
+        _close(c, row["id"], issue_key=None)
         _assert_replies_closed(_upload(c, row["id"], comment["id"], app[who]))
         assert repo().list_comment_uploads(comment["id"]) == []
 
@@ -208,7 +208,7 @@ class TestTheRepositoryIsTheGuard:
 
         app, c, row = env
         comment = add_comment(c, row["id"], app["analyst_token"], "a file follows")
-        _close(c, row["id"])
+        _close(c, row["id"], issue_key=None)
         with pytest.raises(IssueRepliesClosed):
             repo().create_upload(
                 upload_id="a" * 32,

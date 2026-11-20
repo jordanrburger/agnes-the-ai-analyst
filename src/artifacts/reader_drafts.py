@@ -277,15 +277,19 @@ def _version_live(artifact_id: str, version: int, page: str) -> None:
 
 
 def load(artifact_id: str, version: int, page: str, reader: Reader) -> dict[str, Any]:
+    from src.artifacts import response_receipts
+
     _version_live(artifact_id, version, page)
     row = _repo().get(artifact_id, version, page, reader.kind, reader.id)
+    sent = response_receipts.sent(artifact_id, version, page, reader)
     if row is None:
-        return {"version": int(version), "page": page, "fields": {}, "updated_at": None}
+        return {"version": int(version), "page": page, "fields": {}, "sent": sent, "updated_at": None}
     updated: datetime | None = row.get("updated_at")
     return {
         "version": int(version),
         "page": page,
         "fields": _encode(_decode(row["fields"])),
+        "sent": sent,
         "updated_at": updated.isoformat() if updated is not None else None,
     }
 
@@ -359,7 +363,14 @@ def resume_version(artifact_id: str, reader: Reader, head: int) -> int | None:
 
 
 def drop_reader(kind: str, reader_id: str) -> int:
-    return int(_repo().delete_reader(kind, reader_id))
+    from src.artifacts import response_receipts
+
+    repo = _repo()
+    receipts = response_receipts._repo()
+    with repo.engine.begin() as conn:
+        removed = repo.delete_reader_in(conn, kind, reader_id)
+        receipts.delete_reader_in(conn, kind, reader_id)
+    return int(removed)
 
 
 def prune(days: int | None = None) -> dict[str, int]:
