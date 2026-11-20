@@ -49,7 +49,9 @@ This page is the how-to.
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
   route. A route that returns a materialized body large enough to take more
-  than 10 ms to encode builds it off the loop and returns a `Response`: in a
+  than 10 ms to encode produces the final response bytes off the loop
+  (serialization and the character encoding both, since `Response` encodes a
+  `str` when it is constructed) and returns a `Response` of those bytes: in a
   thread when the encoder releases the GIL or encodes in bounded steps, in a
   subprocess when one call holds the GIL longer (a one-shot `json.dumps` of a
   very large object does). A streamed response stays streamed, with the
@@ -111,9 +113,11 @@ Postgres-only, so turn it on before the window you want to observe. A
 synchronous wait can show as loop lag while the route's loop CPU stays low,
 but lag is sampled every 250 ms, so a short wait between samples may not show
 at all. A route whose `loop_cpu_ms_sum` divided by its request count stays
-above 10 ms is worth investigating first, but the figure sums every stretch
-of the request on the loop (routing, dependencies, handler, response) and
-averages away rare long stalls; a violation is established by measuring one
+above 10 ms is worth investigating first, but the figure sums the timed
+stretches of the route's own task (routing, dependencies, handler, response)
+and averages away rare long stalls, while middleware and response work the
+framework runs in a task of its own (a streamed body) can stall the loop
+without raising it; a violation is established by measuring one
 uninterrupted synchronous stretch on production-size input.
 
 ## Incidents
