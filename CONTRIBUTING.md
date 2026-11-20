@@ -250,8 +250,10 @@ memory) stays on the loop.
 
 Offload it:
 
-- An HTTP route or a dependency that needs no `await` and binds no
-  `ContextVar` is a plain `def`, which FastAPI runs in the AnyIO threadpool. A
+- An HTTP route or a dependency that does blocking work and needs nothing from
+  the running loop (no `await`, no `asyncio.create_task`, no loop-local state,
+  no `ContextVar` binding) is a plain `def`, which FastAPI runs in the AnyIO
+  threadpool; cheap code that needs the loop stays `async def`. A
   WebSocket endpoint stays `async def` (FastAPI awaits it directly, so a `def`
   one runs on the loop and then fails) and offloads its blocking steps; its
   `def` dependencies are still offloaded. A `ContextVar.set()` in a `def`
@@ -266,9 +268,13 @@ Offload it:
   chunk into one buffer there. An endpoint that accepts large bodies enforces
   a small byte limit (one that also holds without `Content-Length`), or
   streams the input and assembles, decodes and validates it in the thread
-  with the same schema, the same `422` error shape and the same published
-  `requestBody` in OpenAPI (compare the operation in
-  `tests/snapshots/openapi.json` before and after).
+  with the same schema, the same accepted content types (FastAPI parses only
+  `application/json` and `application/*+json` as JSON), the same `422` error
+  shape and the same published `requestBody` in OpenAPI (compare the operation
+  in `tests/snapshots/openapi.json` before and after). A large invalid body
+  produces a large `422`, which the app's async validation handler builds on
+  the loop, so an unbounded error response is built in the thread too, with
+  the same field allowlist.
 - Otherwise offload the blocking part with `run_in_threadpool`
   (`starlette.concurrency`) or `anyio.to_thread.run_sync`, both on the AnyIO
   threadpool, or `asyncio.to_thread`, which uses the loop's default executor
@@ -286,8 +292,10 @@ Offload it:
   the thread and returns a `Response` built there (on the default JSON path
   bare `bytes` are validated against the `response_model`, or without one
   decoded and encoded again as a JSON string). FastAPI returns such a response as is, so the route itself does the
-  `response_model` validation and filtering it relied on, carries over its
-  status code, media type, headers and cookies (a header set on the injected
+  `response_model` validation and filtering it relied on, declares that
+  `response_model` explicitly so OpenAPI keeps the success schema (a
+  `-> Response` annotation drops an inferred one), carries over its status
+  code, media type, headers and cookies (a header set on the injected
   `response` parameter does not reach a returned `Response`), and sends no
   body for a status that allows none (`1xx`, `204`, `205`, `304`). A streamed response stays
   streamed: offload the blocking read or the encoding of each chunk where the

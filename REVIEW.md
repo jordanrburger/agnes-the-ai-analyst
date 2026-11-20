@@ -392,7 +392,10 @@ and also flag:
   media type, headers or cookies, or sends a body with a status that allows
   none (`1xx`, `204`, `205`, `304`); a streamed response turned into a
   buffered one; a body parameter replaced by a raw `Request` without keeping
-  the operation's `requestBody` and `422` in OpenAPI.
+  the operation's `requestBody`, `422` and accepted content types; a returned
+  `Response` that drops the operation's published success schema; a cheap
+  handler that needs the running loop (`asyncio.create_task`, loop-local
+  state) moved to `def`.
 
 **Do not flag:** cheap in-memory work whose total cost is bounded small
 (formatting a short string, a small dict already in memory, a page whose item

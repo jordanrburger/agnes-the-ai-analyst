@@ -36,11 +36,12 @@ def detail(plugin_id: str,
 
 An HTTP handler that reads app-state, touches files or builds a large response
 is a plain `def`, which FastAPI runs in the threadpool. Use `async def` only
-when it awaits something, sets a `ContextVar` later code reads, or is a
-WebSocket endpoint (always `async def`), and then offload every blocking or
+when it awaits something, needs the running loop (`asyncio.create_task`),
+sets a `ContextVar` later code reads, or is a WebSocket endpoint (always
+`async def`), and then offload every blocking or
 CPU-heavy step. A large materialized response is returned as a
 `Response` built in the thread that keeps the route's validation, status,
-headers and cookies, never as bare `bytes`; a streamed one stays streamed. A
+headers, cookies and declared `response_model`, never as bare `bytes`; a streamed one stays streamed. A
 large request body gets a small enforced byte limit, or is streamed and decoded
 in the thread with its OpenAPI `requestBody` kept, since FastAPI parses it on
 the loop. `tests/test_event_loop_offload_guard.py` pins the auth
