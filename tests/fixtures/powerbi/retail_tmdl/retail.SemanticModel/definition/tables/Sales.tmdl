@@ -1,0 +1,51 @@
+/// One row per sold item.
+table Sales
+	lineageTag: aaaaaaaa-0000-0000-0000-000000000001
+
+	/// Total sold amount.
+	measure 'Sales Amount' = SUM(Sales[Amount])
+		formatString: #,0
+		displayFolder: Basics
+		lineageTag: aaaaaaaa-0000-0000-0000-000000000002
+
+	measure 'Sales LY' =
+			CALCULATE (
+			    [Sales Amount],
+			    DATEADD ( Calendar[Date], -1, YEAR )
+			)
+		isHidden
+		lineageTag: aaaaaaaa-0000-0000-0000-000000000003
+
+	measure 'Margin Pct' = ```
+			DIVIDE ( [Margin], [Sales Amount] )
+			```
+		formatString: 0.0%
+
+	column Amount
+		dataType: double
+		sourceColumn: AMOUNT
+		summarizeBy: sum
+		lineageTag: aaaaaaaa-0000-0000-0000-000000000004
+
+	column DateKey
+		dataType: int64
+		isHidden
+		sourceColumn: DATE_KEY
+		sortByColumn: Amount
+
+	column ProductKey
+		dataType: int64
+		sourceColumn: PRODUCT_KEY
+
+	column Net = [Amount] * 0.8
+		dataType: double
+
+	partition Sales = m
+		mode: import
+		source =
+				let
+				    Source = Server,
+				    Data = Source{[Name=Db,Kind="Database"]}[Data],
+				    T = Data{[Name="FCT_SALES",Kind="Table"]}[Data]
+				in
+				    T

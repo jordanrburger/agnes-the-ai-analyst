@@ -64,7 +64,14 @@ from src.mcp_images import (
     screen_images,
     with_image_summary,
 )
-from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
+from src.mcp_tooling import (
+    cap_passthrough_result,
+    missing_arguments_message,
+    passthrough_tool_result,
+    schema_is_closed,
+    tool_result_is_error,
+    unknown_arguments_message,
+)
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -132,16 +139,19 @@ def _mcp_param_mismatch(schema: Any, arguments: Mapping[str, Any], headers: Any)
         raise MCPError(code=rejection.code, message=rejection.message, data=rejection.data)
 
 
-def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]], tool_name: str) -> Dict[str, Any]:
     given = dict(arguments or {})
     properties = schema.get("properties") if isinstance(schema, dict) else None
     properties = properties if isinstance(properties, dict) else {}
+    refusal = unknown_arguments_message(tool_name, schema, given) if schema_is_closed(schema) else None
+    if refusal:
+        raise ToolError(refusal)
     if not all(_safe_ident(name) for name in properties):
         return given
     required = schema.get("required") if isinstance(schema, dict) else None
     missing = sorted(name for name in (required or []) if name in properties and name not in given)
     if missing:
-        raise ToolError(f"missing required argument(s): {', '.join(missing)}")
+        raise ToolError(missing_arguments_message(missing))
     return {name: value for name, value in given.items() if name in properties and value is not None}
 
 
@@ -214,7 +224,9 @@ def _authorize_call(
     def validate_request() -> None:
         if row is not None:
             _mcp_param_mismatch(fresh.get("input_schema"), arguments, headers)
-            shaped["arguments"] = passthrough_arguments(fresh.get("input_schema"), arguments)
+            shaped["arguments"] = passthrough_arguments(
+                fresh.get("input_schema"), arguments, str(fresh.get("exposed_name") or tool_id)
+            )
 
     try:
         authority = agent_call_authority(caller, caller_agent_id)

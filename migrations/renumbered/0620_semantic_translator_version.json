@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0620_remove_maintainer_ops"
+  ],
+  "stamp": "0621_semantic_translator_version"
+}

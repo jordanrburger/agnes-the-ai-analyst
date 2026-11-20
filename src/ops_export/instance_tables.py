@@ -145,6 +145,23 @@ def _graph_size_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
+def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.ingest.embeddings import EMBED_DIM, embedding_model_name
+    from src.repositories import ops_export_repo
+
+    stats = ops_export_repo().search_index_stats()
+    row = {
+        "pgvector_installed": stats["pgvector_installed"],
+        "postgres_major": stats["postgres_major"],
+        "embedding_model": embedding_model_name(),
+        "embedding_dimension": EMBED_DIM,
+        "chunks_total_estimate": stats["chunks_total_estimate"],
+        "chunks_embedded_estimate": stats["chunks_embedded_estimate"],
+        "artifact_sections_embedded_percent": stats["artifact_sections_embedded_percent"],
+    }
+    return _columns(row), [row]
+
+
 def _graph_reads_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -190,6 +207,8 @@ def read_instance_table(
         return _graph_size_table()
     if table == "graph_reads_daily":
         return _graph_reads_table()
+    if table == "search_index":
+        return _search_index_table()
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
     if table == "export_status":

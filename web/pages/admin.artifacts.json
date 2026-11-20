@@ -1,0 +1,13 @@
+{
+  "path": "/admin/artifacts",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifacts",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

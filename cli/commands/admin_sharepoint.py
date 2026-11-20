@@ -1831,6 +1831,8 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     limit = facts.get("provider_limit")
     if limit:
         return f" · [bold yellow]paused: provider limit ({limit.get('provider')})[/bold yellow]"
+    if facts.get("facts_waiting_for_ontology"):
+        return " · [bold yellow]waiting for an ontology (build one at /admin/ontology)[/bold yellow]"
     n = facts.get("facts_pending_documents")
     if not n:
         return ""

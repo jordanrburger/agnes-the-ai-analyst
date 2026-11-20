@@ -70,6 +70,7 @@ export interface IndexSearchLocal<T> extends IndexSearchBase {
 export interface IndexSearchServer extends IndexSearchBase {
   server: true
   searchText?: never
+  debounce?: { maxLength: number }
 }
 
 export type IndexSearch<T> = IndexSearchLocal<T> | IndexSearchServer

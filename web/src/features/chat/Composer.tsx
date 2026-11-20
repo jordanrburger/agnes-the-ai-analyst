@@ -64,6 +64,7 @@ export interface ComposerProps {
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
+  wide?: boolean
 }
 
 const placeholderFor = (
@@ -128,6 +129,7 @@ export const Composer = ({
   onDialogChange,
   sendWhileAnswering = false,
   sendHeld = false,
+  wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -154,8 +156,8 @@ export const Composer = ({
   return (
     <div
       ref={shell}
-      style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      style={wide ? undefined : chatColumn}
+      className={`${wide ? '' : 'chat-gutter tw:mx-auto tw:px-4 tw:pb-4 '}tw:w-full ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
