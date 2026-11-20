@@ -197,6 +197,9 @@ def test_the_newest_designer_session_is_current_and_the_last_one_with_messages_i
     assert ids("analyst@test.com", "wf-other") == []
     assert repo.find_profile_session("analyst@test.com", "workflow-designer", wf).id == talked.id
 
+    repo.append_message(session_id=fresh.id, role="user", content="What does it do?")
+    assert ids("analyst@test.com") == [fresh.id, talked.id]
+
 
 @pytest.mark.pg_only
 def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backend, seeded_app_both, switch):

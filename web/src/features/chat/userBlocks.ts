@@ -146,11 +146,6 @@ export const userBlocks = (text: string): UserBlocks => {
     files: uploads.files,
     quote: selection?.quote ?? null,
     question: selection?.question ?? afterUploads,
-    rewritten:
-      attached !== null ||
-      copied !== null ||
-      run !== null ||
-      day !== null ||
-      uploads.files.length > 0,
+    rewritten: attached !== null || run !== null || day !== null || uploads.files.length > 0,
   }
 }
