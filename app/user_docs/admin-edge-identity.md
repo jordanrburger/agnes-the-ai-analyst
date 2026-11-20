@@ -24,8 +24,8 @@ person.
   one every tool the person may use.
 - A tool from a connected MCP source is offered when it is on the allowlist
   under the name the agent sees, under the same rules as for any other MCP
-  connection of that person, such as the grant to one of the person's groups.
-  For a source where each person signs in with their own account, the person
+  connection of that person: it has to be granted to one of the person's
+  groups, and an admin reaches it without a grant. For a source where each person signs in with their own account, the person
   also has to connect it in [Settings › Connections](/settings/connections)
   first.
 - A call to any other tool is refused before it runs, as if the tool did not
