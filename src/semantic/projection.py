@@ -22,6 +22,9 @@ from src.repositories import column_metadata_repo, glossary_repo, metric_repo
 from src.semantic.dialect import (
     SERVER_SIDE_NOTE_MARKER,
     LocalExpression,
+    definition_only_dialect,
+    definition_only_enabled,
+    is_placeholder_expression,
     resolve_local_expression,
     resolve_unknown_dialect_expression,
     unknown_dialect_metrics,
@@ -803,6 +806,7 @@ class ProjectionReport:
     # Kept separate from `skipped`, which is reserved for metrics that never
     # made it into `metric_definitions` at all.
     warehouse_only: list[dict] = field(default_factory=list)
+    definition_only: list[dict] = field(default_factory=list)
 
 
 def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]:
@@ -1103,6 +1107,17 @@ def project_document(
             if resolved.sql is None:
                 report.skipped.append(
                     {"kind": "metric", "name": metric_name, "reason": "no expression in any usable dialect"}
+                )
+                continue
+            definition_dialect = definition_only_dialect(metric.get("expression"))
+            if definition_dialect or (definition_only_enabled() and is_placeholder_expression(resolved.sql)):
+                report.definition_only.append(
+                    {
+                        "kind": "metric",
+                        "name": metric_name,
+                        "dialect": definition_dialect or resolved.dialect,
+                        "reason": "definition_only" if definition_dialect else "placeholder_expression",
+                    }
                 )
                 continue
             # `dataset` is the documented binding key (docs/semantic-layer.md).

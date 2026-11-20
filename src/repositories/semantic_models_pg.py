@@ -153,6 +153,25 @@ class SemanticModelsPgRepository:
             )
         return self.get(model_id)  # type: ignore[return-value]
 
+    def stamp_translator_version(self, model_id: str, version: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE semantic_models SET translator_version = :v WHERE id = :id"),
+                {"v": version, "id": model_id},
+            )
+
+    def list_stale_translator(self, current: int) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM semantic_models WHERE translator_version < :v ORDER BY id"),
+                    {"v": current},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._decode_row(dict(r)) for r in rows]
+
     def get(self, model_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
