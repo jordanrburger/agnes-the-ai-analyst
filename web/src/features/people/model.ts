@@ -84,6 +84,27 @@ export interface PeopleAgentFacts {
 
 export type PersonStatus = 'active' | 'deactivated' | 'not_reported'
 
+export type PersonGroup = components['schemas']['PersonGroupOut']
+export type PeopleGroupRow = components['schemas']['PeopleGroupRow']
+export type PeopleGroupList = components['schemas']['PeopleGroupList']
+export type PeopleGroupDetail = components['schemas']['PeopleGroupDetail']
+export type PeopleGroupMember = components['schemas']['PeopleGroupMember']
+export type GroupOrigin = PersonGroup['origin']
+
+export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
+  google: 'Google Workspace',
+  okta: 'Okta',
+  microsoft: 'Microsoft Entra ID',
+  keboola: 'Keboola',
+  agnes: 'Agnes',
+}
+
+export const GROUPS_PATH = '/people/groups'
+
+export function groupHref(id: string): string {
+  return `${GROUPS_PATH}/${encodeURIComponent(id)}`
+}
+
 export interface PersonStatusFields {
   status?: PersonStatus | null
   not_reported_by?: string | null
@@ -210,6 +231,7 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   ask_agent: AgentRef | null
   is_self: boolean
   capabilities?: CapabilityOut[]
+  groups?: PersonGroup[]
 }
 
 export interface JobDescriptionIn {

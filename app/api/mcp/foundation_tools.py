@@ -1280,6 +1280,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
+    "directory_groups",
+    "directory_group",
     "directory_route",
     "directory_resolve",
     "directory_changes",
@@ -2365,6 +2367,8 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
         "directory_route",
         "directory_resolve",
         "directory_changes",
@@ -10465,6 +10469,7 @@ def register_foundation_tools(
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
+        access_group: str = "",
     ) -> dict:
         """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
@@ -10474,12 +10479,13 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
+            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group`` and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
         params: dict[str, str | int] = {"depth": depth}
         if focus.strip():
@@ -10498,9 +10504,59 @@ def register_foundation_tools(
             params["reveal"] = "true"
         if reveal_offset:
             params["reveal_offset"] = reveal_offset
+        if access_group.strip():
+            params["access_group"] = access_group.strip()
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_groups(query: str = "", limit: int = 50, cursor: str = "") -> dict:
+        """The groups People shows, by label, each with its ``id``, ``label``, ``name`` (the Group Key), ``origin`` (``google``, ``okta``, ``microsoft``, ``keboola`` or ``agnes``), ``description``, ``member_count`` and ``unlisted``. Use it to find a group's id for ``directory_group`` or for ``directory_reporting_lines`` with ``highlight="access_group"``; it describes the organization and grants nothing. Never listed: Everyone, service-account groups, and the Super Admin and other protected groups unless the person you work for is a super admin; a group named in ``people.unlisted_groups`` is listed only when they are an admin with admin rights active, with ``unlisted`` true. Members of ``people.hidden_groups`` and deactivated accounts are not counted.
+
+        Args:
+            query: Words that must all appear in the label, Group Key or description; empty for every group.
+            limit: Groups per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups`` and ``agnes directory groups``; read one group and its people with ``directory_group``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/groups", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_group(group_id: str, query: str = "", limit: int = 100, cursor: str = "") -> dict:
+        """One group People shows and a page of its people: the group's ``id``, ``label``, ``origin``, ``description``, ``member_count`` and ``unlisted``, and ``members`` with each person's ``email``, ``name``, ``in_directory``, ``title``, ``unit``, ``unit_path`` and ``status``, sorted by name. It describes the organization and grants nothing. Members of ``people.hidden_groups`` and deactivated accounts are left out.
+
+        Args:
+            group_id: The group's id, from ``directory_groups``.
+            query: Words that must all appear in a member's name, email, title or unit path; empty for everyone.
+            limit: Members per page, 1 to 100.
+            cursor: ``members.next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups/{group_id}`` and ``agnes directory group``; list the groups with ``directory_groups``. 404 ``people_group_not_found`` for an unknown group, one excluded from People, and one named in ``people.unlisted_groups`` when the person you work for is not an admin with admin rights active. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/groups/{_path_segment(group_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

@@ -17,6 +17,7 @@ export const PEOPLE_GROUPS = [
   'operations',
   'coverage',
   'needs_fixing',
+  'access_group',
 ] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
@@ -40,6 +41,7 @@ export interface PeopleSearch {
   levels?: number
   unit?: string
   group?: PeopleGroup
+  access_group?: string
   person?: string
   agent?: string
   unit_panel?: string
@@ -80,7 +82,8 @@ export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
     raw.find !== undefined ||
     searchFlag(raw.agents) ||
     (raw.group !== undefined && groupOf(raw.group) === undefined) ||
-    (raw.view === 'list' && raw.group === 'needs_fixing') ||
+    (raw.view === 'list' && (raw.group === 'needs_fixing' || raw.group === 'access_group')) ||
+    (text(raw.access_group) !== undefined && raw.group !== 'access_group') ||
     (raw.view === 'chart' && raw.unit === NOT_IN_DIRECTORY_PARAM)
   )
 }
@@ -96,7 +99,8 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     raw.view === 'everyone' ||
     raw.view === 'units' ||
     (raw.layout === 'list' && !legacyFocus)
-  const group = groupOf(raw.group) ?? legacyGroup
+  const accessGroup = text(raw.access_group)
+  const group = groupOf(raw.group) ?? legacyGroup ?? (accessGroup ? 'access_group' : undefined)
   const levels =
     typeof raw.levels === 'number' || typeof raw.levels === 'string'
       ? clampLevels(Number(raw.levels))
@@ -117,6 +121,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(levels !== DEFAULT_LEVELS && { levels }),
     ...(text(raw.unit) && { unit: text(raw.unit) }),
     ...(group && { group }),
+    ...(accessGroup && { access_group: accessGroup }),
     ...(text(raw.person) && { person: text(raw.person) }),
     ...(text(raw.agent) && { agent: text(raw.agent) }),
     ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
@@ -143,7 +148,9 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   if (search.agents === false) next.agents = '0'
   if (search.view && search.view !== view) delete next.q
   if (view === 'chart' && next.unit === NOT_IN_DIRECTORY_PARAM) delete next.unit
-  if (view === 'list' && next.group === 'needs_fixing') delete next.group
+  if (view === 'list' && (next.group === 'needs_fixing' || next.group === 'access_group'))
+    delete next.group
+  if (view === 'list' || next.group !== 'access_group') delete next.access_group
   return PEOPLE_PATH + stringifySearch(next)
 }
 
@@ -197,3 +204,6 @@ export const chartFocusHref = (focus: string, extra: PeopleSearch = {}): string 
   peopleHref({ ...extra, focus }, 'chart')
 
 export const chartFromHref = (from: string): string => peopleHref({ from }, 'chart')
+
+export const chartGroupHref = (id: string): string =>
+  peopleHref({ group: 'access_group', access_group: id }, 'chart')

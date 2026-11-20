@@ -5638,7 +5638,7 @@ counts the artifacts and data apps you may not). With the switch off these field
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
-tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
+tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_groups`, `directory_group`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
 its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
@@ -5755,21 +5755,28 @@ Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unres
 lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
 defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
 whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
+`GET /api/directory/groups?q=&limit=&cursor=` lists the groups the People section shows, each with `id`, `name` (the Group Key), `label`, `origin` (`google`, `okta`, `microsoft`, `keboola`, `agnes`), `description`, `member_count` and `unlisted`, sorted by label; every word of `q` must appear in the label, name or description. `GET /api/directory/groups/{group_id}?q=&limit=&cursor=` answers one group with the same fields and `members`, a page of at most 100 people (`email`, `user_id`, `name`, `in_directory`, `title`, `unit`, `unit_path`, `status`, `not_reported_by`, `not_reported_since`, `has_photo`) sorted by name, with `q` matching name, email local part, title and unit path. Any signed-in person may read both. Never shown: Everyone, service-account groups, and the Super Admin and other protected groups to anyone but a super admin; groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of members and counts. An unlisted group for anyone else, an excluded group and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. The routes describe the organization and grant nothing; while the People section is switched off they answer `409 people_disabled`. Audited as `directory.groups_read` and `directory.group_read`.
+
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
-directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
-job-description show|set`; MCP adds `directory_reporting_lines`, `directory_route`, `directory_resolve` and `directory_changes`.
-`highlight=my_unit|leads|agents|needs_fixing|operations|coverage` marks one view on the tree (`highlight_match`,
+directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `agnes directory group GROUP [QUERY]`, `agnes directory reporting-lines [--focus EMAIL] [--root
+ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
+`highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
 days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
-what the caller may see.
+what the caller may see. `access_group` (with `access_group=<group id>`, found through `GET
+/api/directory/groups`) marks the people of one group; it answers `422 reporting_lines_access_group_required`
+without the id, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
+group page's `404 people_group_not_found` for a group the caller may not see.
 
 - /api/directory/people
 - /api/directory/units
 - /api/directory/reporting-lines
+- /api/directory/groups
+- /api/directory/groups/{group_id}
 - /api/directory/route
 - /api/directory/resolve
 - /api/directory/changes
