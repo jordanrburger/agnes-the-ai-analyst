@@ -1551,6 +1551,16 @@ def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _people_group_exists(group_id: str, user: dict[str, Any]) -> bool:
+    from src.people import groups as people_groups
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return people_groups.group_rules(people_groups.viewer_of(user)).shown(group_id)
+    except RequiresPostgresBackend:
+        return False
+
+
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
@@ -1657,6 +1667,7 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
     "directory_person": EntityLookup(exists=_directory_person_exists, not_found="directory_person_not_found"),
+    "people_group": EntityLookup(exists=_people_group_exists, not_found="people_group_not_found"),
 }
 
 

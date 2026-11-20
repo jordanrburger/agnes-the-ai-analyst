@@ -47,6 +47,11 @@ vi.mock('../../api/sessionExpiry', () => ({
         }),
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       )
+    if (path.includes('access_group=gone'))
+      return new Response(
+        JSON.stringify({ detail: { error: 'people_group_not_found', message: 'No such group.' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      )
     if (failing.reveal && path.includes('reveal_offset='))
       return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
     if (path.startsWith('/api/directory/person'))
@@ -69,7 +74,7 @@ vi.mock('../../api/sessionExpiry', () => ({
           outside_directory_count: 0,
           directory_empty: false,
           viewer_outside_directory: false,
-          highlight_total: failing.total,
+          highlight_total: path.includes('access_group=g1') ? 2 : failing.total,
           highlight_revealed: path.includes('reveal=true') ? Math.min(failing.total, 200) : 0,
         }
       : { data: [], next_cursor: null }
@@ -287,5 +292,57 @@ describe('Reporting lines when a view cannot run', () => {
     await new Promise((done) => setTimeout(done, 50))
     expect(screen.queryByText(/The paths could not be opened/)).toBeNull()
     failing.total = 1
+  })
+})
+
+function mountGroup(accessGroup: string | undefined, onAccessGroup = vi.fn()) {
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ReportingTree
+        show="people"
+        group="access_group"
+        accessGroup={accessGroup}
+        onAccessGroup={onAccessGroup}
+        levels={3}
+        from={undefined}
+        focus={undefined}
+        viewer="ana@x.test"
+        isAdmin={false}
+        onLevels={() => undefined}
+        onFrom={() => undefined}
+        onFocus={() => undefined}
+        onFind={() => undefined}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+describe('the Group view', () => {
+  it('asks for the group, counts its members and says nothing else is lit', async () => {
+    vi.mocked(sessionFetch).mockClear()
+    mountGroup('g1')
+    await screen.findByRole('tree', { name: 'Org chart' })
+    const paths = vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
+    expect(paths.some((path) => path.includes('highlight=access_group&access_group=g1'))).toBe(true)
+    expect(screen.getByText(/2 members in the company/)).toBeTruthy()
+  })
+
+  it('asks for no highlight until a group is picked', async () => {
+    vi.mocked(sessionFetch).mockClear()
+    mountGroup(undefined)
+    await screen.findByRole('tree', { name: 'Org chart' })
+    const paths = vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
+    expect(paths.some((path) => path.includes('highlight='))).toBe(false)
+    expect(screen.getByText('Pick a group to light up its members.')).toBeTruthy()
+  })
+
+  it('says a group that is not shown is gone and keeps the picker within reach', async () => {
+    mountGroup('gone')
+    expect(
+      await screen.findByText('That group is not shown in People any more. Choose another group.'),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose a group…' })).toBeTruthy()
   })
 })

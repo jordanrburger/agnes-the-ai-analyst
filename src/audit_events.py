@@ -5607,6 +5607,12 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
     ),
+    "directory.groups_read": AuditEvent(
+        "directory.groups_read", "read", "Someone listed the groups the People section shows."
+    ),
+    "directory.group_read": AuditEvent(
+        "directory.group_read", "read", "Someone read a group and its members in the People section."
+    ),
     "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
     "directory.resolve_read": AuditEvent("directory.resolve_read", "read", "Someone asked who holds a role."),
     "directory.changes_read": AuditEvent(

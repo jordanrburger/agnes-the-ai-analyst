@@ -52,6 +52,61 @@ class AgentResponsibility(BaseModel):
     approved_at: datetime | None = None
 
 
+GroupOrigin = Literal["google", "okta", "microsoft", "keboola", "agnes"]
+
+
+class PersonGroupOut(BaseModel):
+    id: str
+    label: str
+    origin: GroupOrigin = Field(
+        description="Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`."
+    )
+    unlisted: bool = Field(
+        default=False,
+        description="Set only for an admin with admin rights active: the group is in `people.unlisted_groups`.",
+    )
+
+
+class PeopleGroupRow(PersonGroupOut):
+    name: str = Field(description="The Group Key.")
+    description: str | None = None
+    member_count: int = Field(
+        description="Active people in the group, without members of `people.hidden_groups` and deactivated accounts."
+    )
+
+
+class PeopleGroupList(BaseModel):
+    data: list[PeopleGroupRow]
+    has_more: bool
+    next_cursor: str | None = None
+    total: int
+
+
+class PeopleGroupMember(BaseModel):
+    email: str
+    user_id: str | None = None
+    name: str | None = None
+    in_directory: bool
+    title: str | None = None
+    unit: str | None = None
+    unit_path: list[str] | None = None
+    status: PersonStatus = Field(description=STATUS_DESCRIPTION)
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
+    has_photo: bool
+
+
+class PeopleGroupMembers(BaseModel):
+    data: list[PeopleGroupMember]
+    has_more: bool
+    next_cursor: str | None = None
+    total: int
+
+
+class PeopleGroupDetail(PeopleGroupRow):
+    members: PeopleGroupMembers
+
+
 class AlsoOwnsItem(BaseModel):
     kind: Literal["metric", "decision_domain", "curated_domain"]
     id: str

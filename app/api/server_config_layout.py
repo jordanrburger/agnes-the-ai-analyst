@@ -4637,6 +4637,15 @@ FIELDS: dict[str, _Field] = {
         "Their own card tells them.",
         "control": "chips",
     },
+    "people.unlisted_groups": {
+        "label": "Groups not shown in People",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "These groups do not appear in People, for their members either; admins see them marked Unlisted. "
+        "To leave a group's members out of People, use Groups left out of the People section.",
+        "control": "chips",
+    },
     "people.handover_after_hours": {
         "label": "Working hours before an unanswered agent question goes to the backup",
         "area": "privacy",
@@ -8675,7 +8684,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
-    (("people.hidden_groups", "people.handover_after_hours"), {"key": "features.people", "values": [True]}),
+    (
+        ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
+        {"key": "features.people", "values": [True]},
+    ),
     (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
 ]
 

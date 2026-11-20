@@ -45,6 +45,11 @@ export const VIEW_HELP: Record<HelpedView, ViewHelp> = {
       'Lights up the gaps: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds. Each card says which gap.',
     list: 'The gaps: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds. Each row says which gap.',
   },
+  access_group: {
+    hint: 'The members of one group',
+    shows: 'Lights up the members of the group you pick.',
+    list: 'The members of one group, on the org chart.',
+  },
   needs_fixing: {
     hint: 'Directory entries to fix',
     shows:

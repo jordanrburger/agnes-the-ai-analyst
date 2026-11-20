@@ -794,6 +794,8 @@ class TestPeopleAndCapabilitiesSmoke:
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
             "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "groups": c.get("/api/directory/groups", headers=analyst),
+            "group": c.get("/api/directory/groups/nope", headers=analyst),
             "route": c.get("/api/directory/route", params={"topic": "analyst"}, headers=analyst),
             "resolve": c.get("/api/directory/resolve", params={"address": "manager:analyst@test.com"}, headers=analyst),
             "changes": c.get("/api/directory/changes", headers=analyst),
@@ -838,6 +840,7 @@ class TestPeopleAndCapabilitiesSmoke:
             "people",
             "units",
             "lines",
+            "groups",
             "route",
             "changes",
             "job",
@@ -856,6 +859,8 @@ class TestPeopleAndCapabilitiesSmoke:
         ):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
+        assert reads["group"].status_code == 404
+        assert reads["group"].json()["detail"]["error"] == "people_group_not_found"
         assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
         assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
         assert reads["photo"].status_code == 404

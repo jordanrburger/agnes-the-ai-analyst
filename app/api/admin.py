@@ -7405,6 +7405,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "counted in the units and not found by anyone else; their own card tells them. Read on every call."
             ),
         },
+        "unlisted_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Groups, by id or name, that the People section does not show: not on cards, in the group list or "
+                "on the chart, for their members too. Admins with admin rights active still see them, marked "
+                "Unlisted. Unlike hidden_groups, the members stay listed. Read on every call."
+            ),
+        },
     },
     "render": {
         "max_concurrent": {

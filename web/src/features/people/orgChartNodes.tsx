@@ -23,15 +23,19 @@ import type { PeopleGroup } from './peopleView'
 
 export interface ChartLens {
   group?: PeopleGroup
+  accessGroup?: string
   unit?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
 }
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
-  Boolean(lens && (lens.group || lens.unit))
+  Boolean(
+    lens && !(lens.group === 'access_group' && !lens.accessGroup) && (lens.unit || lens.group),
+  )
 
 export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
+  access_group: ['member', 'members'],
   agents: ['agent', 'agents'],
   leads: ['lead', 'leads'],
   my_unit: ['person', 'people'],

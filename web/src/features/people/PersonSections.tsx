@@ -15,6 +15,7 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { GroupChips } from './GroupChips'
 import { PersonTeam } from './PersonTeam'
 import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
@@ -281,6 +282,13 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     onDialog: actions.onCapabilityDialog,
   })
   if (capabilities) sections.push(capabilities)
+  if ((person.groups ?? []).length > 0)
+    sections.push({
+      id: 'groups',
+      title: 'Groups',
+      frame: false,
+      body: <GroupChips groups={person.groups ?? []} size="md" />,
+    })
   if (person.also_owns.length > 0)
     sections.push({
       id: 'also-owns',

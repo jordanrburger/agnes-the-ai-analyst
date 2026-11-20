@@ -220,6 +220,8 @@ user sees there, and when to send them.
 - `/people/{id}` — a person's page: their title, whom they report to, what
   they answer for, their team, the agents of theirs the user may run, and
   *Report a correction* when something is wrong. Opened from a row on People.
+- `/people/groups` — **Groups**, in the People menu: the access groups the user may see, each with its origin and how many people are in it; a click opens the group. Groups that are protected, belong to service accounts or are kept out of the listing by the People settings do not appear, and an admin with admin rights active sees an unlisted group marked Unlisted. Only on an instance with the People section on.
+- `/people/groups/{id}` — one group's page: its label, origin and description and the people in it, searchable by name, email, title or unit. Reached from a group chip on a person's panel, profile or card preview; the org chart's **Group** view lights up the same people.
 
 ## Data & semantics
 

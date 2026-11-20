@@ -9,7 +9,7 @@ import {
 } from '../../patterns'
 import { peopleApi, unitsKey } from './api'
 import { DEFAULT_LEVELS } from './chartLevels'
-import { personHref, unitParam } from './model'
+import { GROUPS_PATH, personHref, unitParam } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
 import { chartHelp, viewHint } from './viewHelp'
@@ -47,8 +47,11 @@ export function usePeopleChartPage({
       resetScroll: false,
     })
   const group = search.group === 'needs_fixing' && !isAdmin ? undefined : search.group
+  const afterAgents = PEOPLE_VIEWS.findIndex((view) => view.id === 'agents') + 1
   const views = [
-    ...PEOPLE_VIEWS,
+    ...PEOPLE_VIEWS.slice(0, afterAgents),
+    { id: 'access_group' as const, label: 'Group' },
+    ...PEOPLE_VIEWS.slice(afterAgents),
     ...(isAdmin ? [{ id: 'needs_fixing' as const, label: NEEDS_FIXING }] : []),
   ]
   const groupHref = (id: string) =>
@@ -99,6 +102,7 @@ export function usePeopleChartPage({
   return {
     header: {
       title: 'People',
+      menu: [{ label: 'Groups', href: GROUPS_PATH }],
       subtitle:
         'Who reports to whom, from one person down. An agent sits under the person who answers for it and may lead agents and a unit of its own; nobody reports to an agent.',
     },
@@ -124,6 +128,7 @@ export function usePeopleChartPage({
           agentsShown(search) || group === 'agents' || group === 'coverage' ? 'agents' : 'people'
         }
         group={group}
+        accessGroup={search.access_group}
         unit={search.unit}
         filter={
           <FacetFilter
@@ -144,7 +149,8 @@ export function usePeopleChartPage({
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
-        onClearGroup={() => go({ group: undefined })}
+        onClearGroup={() => go({ group: undefined, access_group: undefined })}
+        onAccessGroup={(id) => go({ group: 'access_group', access_group: id })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}

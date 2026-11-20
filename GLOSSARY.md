@@ -1729,6 +1729,14 @@ _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
 The People view, for an admin with admin rights active, that marks directory problems an admin can fix: a person whose manager is not in the directory (not one left out on purpose by the People settings), who sits in a reporting loop, whose account is deactivated, whom directory sync stopped reporting, or who is alone at the top with no manager and nobody under them, and an agent whose accountable person is not in the directory. Each match says why on its card.
 _Avoid_: needs attention (a Workflow readiness state), needs you (something waiting on a person), problems
 
+**Unlisted group**:
+A Group an admin keeps out of People with `people.unlisted_groups`: nobody sees it there, its members included; admins with admin rights active see it marked Unlisted. Its members stay listed.
+_Avoid_: hidden group, private group, secret group
+
+**Group page**:
+People's page of one Group: its name, where it comes from and its members as People rows. It grants nothing, and the Group is managed under Admin → Access.
+_Avoid_: team page, unit page
+
 **Unit panel**:
 The panel beside the People chart or List that opens when a unit is clicked in a person's or an agent's panel: the unit's lead (derived, never stored, as the person placed in the unit whose manager is outside it), its people and agents, the Responsibilities from their Job Descriptions, Operations, Coverage and what they own that the viewer may open. It describes the unit and grants nothing; **Filter by this unit** sets the Unit filter.
 _Avoid_: unit page, unit home, team page, department view

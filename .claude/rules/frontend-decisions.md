@@ -560,3 +560,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** `/people` with nothing in the address opens the **Org chart** on the **My unit** view (`?view=chart&group=my_unit`); the last tab used in the browser still wins, and a phone still opens the List. A link that names a view or a group keeps it, so **Everyone** stays reachable as `?view=chart`.
 **Why:** The second click-through (16 Nov 2026) found that people come to People to see where they and their team sit, not to scan a list of everyone.
 **Source:** product owner, 2026-11-17; `web/src/features/people/peopleView.ts` (`DEFAULT_PEOPLE_VIEW`, `DEFAULT_PEOPLE_GROUP`)
+
+### D86: Where do groups show in People?
+
+**Answer:** As chips (`ResourceChip kind="group"`) on the person panel, the profile and the hover card (three and +N). A group page and a Groups list are `IndexPage`s reached from the chips and the People ⋯ menu, not a third tab (D83 stays two tabs). On the chart a **Group** view with a picker (`?group=access_group&access_group=`), not on the List.
+**Why:** Groups explain who sits where without competing with Units, and the two People tabs stay the places people already know.
+**Source:** product owner, 2026-11-18; `docs/superpowers/specs/2026-11-18-people-groups-design.md`
