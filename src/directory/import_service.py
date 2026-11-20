@@ -15,6 +15,14 @@ from src.repositories import directory_imports_repo
 from src.repositories.directory_imports_pg import DirectoryImportError
 
 
+def _unit_groups() -> list[dict[str, Any]]:
+    from src.directory import unit_groups
+
+    if not unit_groups.enabled():
+        return []
+    return directory_imports_repo().unit_group_members()
+
+
 def effective_columns(source: str, explicit: dict[str, Any] | None) -> dict[str, Any] | None:
     if explicit:
         return explicit
@@ -64,6 +72,7 @@ def plan_import(
         else {},
         known_emails=repo.known_emails(managers),
         rows_received=parsed.received - parsed.blank_rows,
+        unit_groups=_unit_groups(),
     )
     extra: dict[str, Any] = {
         "columns": parsed.columns,
@@ -102,6 +111,7 @@ def plan_removal(
         held_elsewhere=repo.held_elsewhere(source, everyone, removing=True),
         agent_owners=repo.agent_owners(everyone),
         skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
+        unit_groups=_unit_groups(),
     )
     plan.no_change = False
     plan.summary["no_change"] = False
@@ -163,6 +173,7 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
         held_elsewhere=repo.held_elsewhere(source, everyone),
         agent_owners=repo.agent_owners(set(state.rows) - {r["email"] for r in incoming}),
         skip_guards=(EMPTY, OLDER_SNAPSHOT, INVALID_EMAIL),
+        unit_groups=_unit_groups(),
     )
     extra: dict[str, Any] = {"reverts": import_id, "discards": discards}
     return repo.create(

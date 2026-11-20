@@ -16,7 +16,9 @@ EMPTY = "empty"
 MASS_REMOVAL = "mass_removal"
 OLDER_SNAPSHOT = "older_snapshot"
 INVALID_EMAIL = "invalid_email"
-GUARD_CODES = (EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL)
+UNIT_GROUP_EMPTIED = "unit_group_emptied"
+UNIT_GROUP_ACCESS = "unit_group_access"
+GUARD_CODES = (EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL, UNIT_GROUP_EMPTIED)
 AGENT_OWNER_REMOVED = "agent_owner_removed"
 MANAGER_UNKNOWN = "manager_unknown"
 DEFAULT_REMOVAL_PERCENT = 20
@@ -165,6 +167,7 @@ def build_plan(
     known_emails: Collection[str] = (),
     skip_guards: Collection[str] = (),
     rows_received: int | None = None,
+    unit_groups: Collection[dict[str, Any]] = (),
 ) -> Plan:
     current = {email: stored_row(row) for email, row in state.rows.items()}
     incoming_by_email = {row["email"]: row for row in incoming}
@@ -249,6 +252,8 @@ def build_plan(
         invalid=invalid_emails or [],
         skip=skip_guards,
     )
+    effects = unit_group_effects(changes, unit_groups, elsewhere)
+    guards.extend(_unit_group_guards(effects, skip_guards))
     notices = _notices(
         rows=rows,
         removals=removals,
@@ -257,6 +262,7 @@ def build_plan(
         known_emails=known_emails,
         duplicates=duplicates or [],
     )
+    notices.extend(_unit_group_notices(effects))
     return Plan(
         mode=mode,
         rows=rows,
@@ -389,6 +395,95 @@ def _notices(
             }
         )
     return found
+
+
+def _unit_matches(path: list[str] | None, group: dict[str, Any]) -> bool:
+    if not path:
+        return False
+    target = list(group["unit_path"])
+    return path[: len(target)] == target if group["include_below"] else path == target
+
+
+def unit_group_effects(
+    changes: list[dict[str, Any]], groups: Collection[dict[str, Any]], elsewhere: Collection[str] = ()
+) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    unit_changes = []
+    for change in changes:
+        unit = (change.get("fields") or {}).get("unit")
+        if unit is None and change["kind"] != "removed":
+            continue
+        gone = change["kind"] == "removed" and change["email"] not in elsewhere
+        if change["kind"] == "removed" and not gone:
+            continue
+        unit_changes.append((change["email"], (unit or {}).get("before"), None if gone else (unit or {}).get("after")))
+    for group in groups:
+        members = set(group["emails"])
+        leaving = joining = 0
+        for email, before, after in unit_changes:
+            was = _unit_matches(before, group)
+            now = _unit_matches(after, group)
+            if email in members and not now:
+                leaving += 1
+            elif now and not was and email not in members:
+                joining += 1
+        if leaving or joining:
+            found.append(
+                {
+                    "group_id": group["group_id"],
+                    "name": group["name"],
+                    "members": len(members),
+                    "leaving": leaving,
+                    "joining": joining,
+                }
+            )
+    return sorted(found, key=lambda g: (g["name"], g["group_id"]))
+
+
+def _unit_group_guards(effects: list[dict[str, Any]], skip: Collection[str]) -> list[dict[str, Any]]:
+    if UNIT_GROUP_EMPTIED in skip:
+        return []
+    hit = [
+        g
+        for g in effects
+        if g["members"] and (g["leaving"] >= g["members"] or (g["leaving"] >= 2 and g["leaving"] * 4 > g["members"]))
+    ]
+    if not hit:
+        return []
+    return [
+        {
+            "code": UNIT_GROUP_EMPTIED,
+            "accept": UNIT_GROUP_EMPTIED,
+            "message": (
+                f"Importing this would empty, or take more than a quarter of the members from, {len(hit)} unit "
+                f"{'group' if len(hit) == 1 else 'groups'}. A renamed unit looks like this. "
+                "Check the groups in the plan, re-point a group to the new unit name, or import anyway by "
+                "accepting unit_group_emptied."
+            ),
+            "detail": {
+                "groups": [
+                    {"group_id": g["group_id"], "name": g["name"], "members": g["members"], "leaving": g["leaving"]}
+                    for g in hit[:MAX_LISTED]
+                ],
+                "count": len(hit),
+            },
+        }
+    ]
+
+
+def _unit_group_notices(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not effects:
+        return []
+    return [
+        {
+            "code": UNIT_GROUP_ACCESS,
+            "message": (
+                f"This changes who is in {len(effects)} unit {'group' if len(effects) == 1 else 'groups'}, "
+                "and so what those members can reach."
+            ),
+            "detail": {"count": len(effects), "groups": effects[:MAX_LISTED]},
+        }
+    ]
 
 
 def unaccepted(guards: list[dict[str, Any]], accept: Collection[str]) -> list[dict[str, Any]]:

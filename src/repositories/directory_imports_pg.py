@@ -336,6 +336,12 @@ class DirectoryImportsPgRepository:
             ).all()
         return {r[0] for r in found}
 
+    def unit_group_members(self) -> list[dict[str, Any]]:
+        from src.directory.unit_groups import members_by_group
+
+        with self._engine.connect() as conn:
+            return members_by_group(conn)
+
     def create(
         self,
         *,
