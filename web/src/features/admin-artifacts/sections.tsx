@@ -672,7 +672,7 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                   label: 'Search exposed artifacts',
                   placeholder: 'Owner, email, artifact id or title',
                   value: ctx.q,
-                  onChange: (next) => ctx.onQueryChange(next.slice(0, SEARCH_MAX_CHARS)),
+                  onChange: ctx.onQueryChange,
                   server: true,
                   debounce: { maxLength: SEARCH_MAX_CHARS },
                 }}

@@ -44,7 +44,7 @@ export function DebouncedSearchInput({
       role="searchbox"
       aria-label={label}
       placeholder={placeholder}
-      aria-keyshortcuts="/"
+      aria-keyshortcuts={inputRef ? '/' : undefined}
       autoComplete="off"
       value={draft}
       maxLength={maxLength}

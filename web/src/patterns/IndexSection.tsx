@@ -187,19 +187,17 @@ export function IndexSection<T>({
           {showToolbar && (
             <>
               <div className="fbar" role="group" aria-label={toolbarLabel}>
-                {search?.server && search.debounce ? (
+                {search && (
                   <div className="fbar__search" role="search">
-                    <DebouncedSearchInput
-                      q={search.value}
-                      label={search.label}
-                      placeholder={search.placeholder ?? ''}
-                      maxLength={search.debounce.maxLength}
-                      onCommit={search.onChange}
-                    />
-                  </div>
-                ) : (
-                  search && (
-                    <div className="fbar__search" role="search">
+                    {search.server && search.debounce ? (
+                      <DebouncedSearchInput
+                        q={search.value}
+                        label={search.label}
+                        placeholder={search.placeholder ?? ''}
+                        maxLength={search.debounce.maxLength}
+                        onCommit={search.onChange}
+                      />
+                    ) : (
                       <SearchInput
                         type="search"
                         className="fbar__search-input"
@@ -211,8 +209,8 @@ export function IndexSection<T>({
                         allowClear
                         onValueChange={search.onChange}
                       />
-                    </div>
-                  )
+                    )}
+                  </div>
                 )}
                 {filter?.control}
                 {facets && <FacetMenuControl facets={facets} rows={all} menu={menu} />}
