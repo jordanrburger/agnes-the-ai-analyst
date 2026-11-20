@@ -460,6 +460,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "src/agent_tool_preflight.py": 1,
     "src/artifacts/editor_assistant.py": 1,
     "src/artifacts/mentions.py": 1,
+    "src/artifacts/service.py": 1,
     "src/artifacts/watches.py": 1,
     "src/audience_classes.py": 1,
     "src/content_systems/resolve.py": 1,
