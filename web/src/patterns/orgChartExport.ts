@@ -1,4 +1,11 @@
-import { linkPath, METRICS, type OrgChartDensity, type OrgChartLayout } from './orgChartLayout'
+import {
+  linkPath,
+  METRICS,
+  type ChartBox,
+  type OrgChartDensity,
+  type OrgChartKind,
+  type OrgChartLayout,
+} from './orgChartLayout'
 
 export const EXPORT_SCALE = 2
 export const EXPORT_MAX_SIDE = 8192
@@ -15,6 +22,7 @@ export interface ExportPalette {
   accent: string
   text: string
   muted: string
+  warning: string
   font: string
 }
 
@@ -26,6 +34,9 @@ export interface ExportCard {
   accent?: boolean
   you?: boolean
   unit?: string
+  muted?: boolean
+  noteTone?: 'warning' | 'danger'
+  photo?: string
 }
 
 export interface ExportFrame {
@@ -43,6 +54,130 @@ export interface ExportSource {
   more: ReadonlyMap<string, string>
   ink: ReadonlySet<string>
   title: string
+  transparent?: boolean
+}
+
+export interface ExportChoice {
+  format: 'png' | 'svg'
+  scope: 'all' | 'view' | 'branch'
+  agents: boolean
+  photos: boolean
+  onlyHighlighted: boolean
+  transparent: boolean
+}
+
+export interface ExportRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export const TOO_LARGE_FOR_PNG = 'This chart is too large for a PNG. Export it as SVG instead.'
+export const HIGHLIGHT_FIRST = 'Turn on a view first to export only the highlighted cards.'
+export const PICK_FIRST = 'Pick a person first to export their branch.'
+export const NOTHING_PICKED =
+  'Nothing to export with these choices. Pick what to export or what to include.'
+
+export function exportChoiceProblem(
+  choice: ExportChoice,
+  state: { lensOn: boolean; selected?: string; size: ExportSize; picked?: number },
+): string | undefined {
+  if (choice.onlyHighlighted && !state.lensOn) return HIGHLIGHT_FIRST
+  if (choice.scope === 'branch' && !state.selected) return PICK_FIRST
+  if (state.picked === 0) return NOTHING_PICKED
+  if (choice.format === 'png' && !state.size.readable) return TOO_LARGE_FOR_PNG
+  return undefined
+}
+
+function ancestorsOf(byId: ReadonlyMap<string, ChartBox>, id: string): string[] {
+  const found: string[] = []
+  let current = byId.get(id)?.parentId ?? null
+  while (current !== null) {
+    found.push(current)
+    current = byId.get(current)?.parentId ?? null
+  }
+  return found
+}
+
+export function exportSelection(
+  layout: OrgChartLayout,
+  nodes: ReadonlyMap<string, { muted?: boolean; kind?: OrgChartKind }>,
+  choice: ExportChoice,
+  view: ExportRect,
+  selected?: string,
+): ReadonlySet<string> {
+  const cards = layout.boxes.filter((box) => box.kind === 'card')
+  const under = (id: string, top: string) =>
+    id === top || ancestorsOf(layout.byId, id).includes(top)
+  let ids = cards.map((box) => box.id)
+  if (choice.scope === 'branch' && selected) ids = ids.filter((id) => under(id, selected))
+  if (choice.scope === 'view')
+    ids = ids.filter((id) => {
+      const box = layout.byId.get(id)!
+      return (
+        box.x < view.x + view.width &&
+        box.x + box.w > view.x &&
+        box.y < view.y + view.height &&
+        box.y + box.h > view.y
+      )
+    })
+  if (!choice.agents) {
+    const agents = ids.filter((id) => nodes.get(id)?.kind === 'accent')
+    ids = ids.filter((id) => !agents.some((agent) => under(id, agent)))
+  }
+  if (choice.onlyHighlighted) {
+    const kept = new Set(ids)
+    const lit = ids.filter((id) => nodes.get(id)?.muted !== true)
+    const picked = new Set<string>()
+    for (const id of lit) {
+      picked.add(id)
+      for (const above of ancestorsOf(layout.byId, id)) if (kept.has(above)) picked.add(above)
+    }
+    ids = ids.filter((id) => picked.has(id))
+  }
+  return new Set(ids)
+}
+
+export function cropLayout(
+  layout: OrgChartLayout,
+  ids: ReadonlySet<string>,
+  pad = 24,
+): OrgChartLayout {
+  const boxes = layout.boxes.filter((box) => ids.has(box.id))
+  if (boxes.length === 0) return { ...layout, boxes: [], links: [], frames: [], byId: new Map() }
+  const kept = layout.frames.filter((frame) => ids.has(frame.id))
+  const left = Math.min(...boxes.map((box) => box.x), ...kept.map((frame) => frame.x))
+  const top = Math.min(...boxes.map((box) => box.y), ...kept.map((frame) => frame.y))
+  const right = Math.max(
+    ...boxes.map((box) => box.x + box.w),
+    ...kept.map((frame) => frame.x + frame.w),
+  )
+  const bottom = Math.max(
+    ...boxes.map((box) => box.y + box.h),
+    ...kept.map((frame) => frame.y + frame.h),
+  )
+  const dx = pad - left
+  const dy = pad - top
+  const moved = boxes.map((box) => ({ ...box, x: box.x + dx, y: box.y + dy }))
+  return {
+    width: right - left + pad * 2,
+    height: bottom - top + pad * 2,
+    boxes: moved,
+    frames: kept.map((frame) => ({ ...frame, x: frame.x + dx, y: frame.y + dy })),
+    links: layout.links
+      .filter((link) => ids.has(link.from) && ids.has(link.to))
+      .map((link) => ({
+        ...link,
+        x1: link.x1 + dx,
+        y1: link.y1 + dy,
+        x2: link.x2 + dx,
+        y2: link.y2 + dy,
+        bend: link.bend + dy,
+        ...(link.spine !== undefined && { spine: link.spine + dx }),
+      })),
+    byId: new Map(moved.map((box) => [box.id, box])),
+  }
 }
 
 export interface ExportSize {
@@ -118,9 +253,10 @@ export function layoutToSvg(source: ExportSource): string {
   const m = METRICS[density]
   const compact = density === 'compact'
   const parts: string[] = []
-  parts.push(
-    `<rect width="${layout.width}" height="${layout.height}" fill="${palette.background}"/>`,
-  )
+  if (!source.transparent)
+    parts.push(
+      `<rect width="${layout.width}" height="${layout.height}" fill="${palette.background}"/>`,
+    )
   for (const frame of layout.frames) {
     const info = frames.get(frame.id)
     parts.push(
@@ -168,6 +304,7 @@ export function layoutToSvg(source: ExportSource): string {
     if (!card) continue
     const fill = card.you ? palette.selected : card.accent ? palette.accentSoft : palette.surface
     const stroke = ink.has(box.id) ? palette.accent : palette.border
+    if (card.muted) parts.push('<g opacity="0.45">')
     parts.push(
       `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="${fill}" stroke="${stroke}"/>`,
     )
@@ -178,10 +315,17 @@ export function layoutToSvg(source: ExportSource): string {
     const face = compact ? 28 : 36
     const faceX = box.x + 14 + face / 2
     const faceY = box.y + (compact ? box.h / 2 : 14 + face / 2)
-    parts.push(
-      `<circle cx="${faceX}" cy="${faceY}" r="${face / 2}" fill="${palette.border}"/>`,
-      `<text x="${faceX}" y="${faceY + 4}" font-size="${compact ? 11 : 12}" font-weight="600" text-anchor="middle" fill="${palette.text}">${escapeXml(card.initials)}</text>`,
-    )
+    if (card.photo) {
+      const clip = `face-${escapeXml(box.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      parts.push(
+        `<clipPath id="${clip}"><circle cx="${faceX}" cy="${faceY}" r="${face / 2}"/></clipPath>`,
+        `<image href="${escapeXml(card.photo)}" x="${faceX - face / 2}" y="${faceY - face / 2}" width="${face}" height="${face}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice"/>`,
+      )
+    } else
+      parts.push(
+        `<circle cx="${faceX}" cy="${faceY}" r="${face / 2}" fill="${palette.border}"/>`,
+        `<text x="${faceX}" y="${faceY + 4}" font-size="${compact ? 11 : 12}" font-weight="600" text-anchor="middle" fill="${palette.text}">${escapeXml(card.initials)}</text>`,
+      )
     const left = box.x + 14 + face + 10
     const room = box.x + box.w - 10 - left
     parts.push(
@@ -192,7 +336,16 @@ export function layoutToSvg(source: ExportSource): string {
         text(left, box.y + (compact ? 38 : 44), fitText(card.sub, room, 12), 12, palette.muted),
       )
     if (card.note && !compact)
-      parts.push(text(left, box.y + m.cardH - 12, fitText(card.note, room, 11), 11, palette.muted))
+      parts.push(
+        text(
+          left,
+          box.y + m.cardH - 12,
+          fitText(card.note, room, 11),
+          11,
+          card.noteTone ? palette.warning : palette.muted,
+        ),
+      )
+    if (card.muted) parts.push('</g>')
   }
   const body = parts.join('')
   const font = palette.font

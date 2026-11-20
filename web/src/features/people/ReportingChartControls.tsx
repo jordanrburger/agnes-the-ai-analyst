@@ -1,3 +1,5 @@
+import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
@@ -22,20 +24,30 @@ export function StartChip({
 
 export function ReportingChartControls({
   startLabel,
-  fromTop,
+  from,
+  up,
+  filter,
   levels,
+  agents,
+  onAgents,
   onTop,
   onExpandAll,
   onCollapseAll,
   onLevels,
+  onResetDisplay,
 }: {
   startLabel: string
-  fromTop: boolean
+  from: boolean
+  up?: { name: string; onUp: () => void }
+  filter?: ReactNode
   levels: number
+  agents: boolean
+  onAgents?: (shown: boolean) => void
   onTop: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
   onLevels: (levels: number) => void
+  onResetDisplay?: () => void
 }) {
   const choices = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
     const value = MIN_LEVELS + index
@@ -43,7 +55,17 @@ export function ReportingChartControls({
   })
   return (
     <OrgChartControls
-      chip={<StartChip startLabel={startLabel} fromTop={fromTop} onTop={onTop} />}
+      chip={
+        <>
+          {filter}
+          {from && <StartChip startLabel={startLabel} fromTop onTop={onTop} />}
+          {up && (
+            <Button variant="invisible" size="small" onClick={up.onUp}>
+              {`Up to ${up.name}`}
+            </Button>
+          )}
+        </>
+      }
       onExpandAll={onExpandAll}
       onCollapseAll={onCollapseAll}
       display={
@@ -54,9 +76,24 @@ export function ReportingChartControls({
             value: String(levels),
             onChange: (value) => onLevels(Number(value)),
           }}
-          changed={levels !== DEFAULT_LEVELS}
+          fields={
+            onAgents
+              ? {
+                  label: 'Show',
+                  items: [{ key: 'agents', label: 'Agents' }],
+                  shown: agents ? ['agents'] : [],
+                  onChange: (shown) => onAgents(shown.includes('agents')),
+                }
+              : undefined
+          }
+          changed={levels !== DEFAULT_LEVELS || !agents}
           onReset={() => {
+            if (onResetDisplay) {
+              onResetDisplay()
+              return
+            }
             onLevels(DEFAULT_LEVELS)
+            onAgents?.(true)
           }}
         />
       }

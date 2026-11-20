@@ -1,9 +1,9 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { IndexPage, ListPanePage } from '../../patterns'
+import { IndexPage } from '../../patterns'
+import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { usePeopleChartPage } from '../../features/people/usePeopleChartPage'
 import { usePeopleListPage } from '../../features/people/usePeopleListPage'
-import { usePeopleUnitsPage } from '../../features/people/usePeopleUnitsPage'
 import {
   isLegacyPeopleSearch,
   parsePeopleSearch,
@@ -18,22 +18,23 @@ export const Route = createFileRoute('/people/')({
   beforeLoad: ({ location }) => {
     const raw = location.search as Record<string, unknown>
     if (!isLegacyPeopleSearch(raw)) return
-    throw redirect({ href: peopleCanonicalHref(raw, readStoredView()), replace: true })
+    const narrow =
+      typeof window !== 'undefined' && window.matchMedia?.(PHONE_QUERY).matches === true
+    throw redirect({ href: peopleCanonicalHref(raw, readStoredView(), narrow), replace: true })
   },
   component: PeopleRoute,
 })
 
 function PeopleRoute() {
-  const { bootstrap, api } = Route.useRouteContext()
+  const { bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
-  const view = resolvePeopleView(search, undefined)
+  const narrow = useNarrow(PHONE_QUERY)
+  const view = resolvePeopleView(search, undefined, narrow)
   useEffect(() => writeStoredView(view), [view])
   const email = bootstrap.user.email
   const isAdmin = Boolean(bootstrap.user.is_admin)
   const chart = usePeopleChartPage({ search, email, isAdmin })
   const list = usePeopleListPage({ search, email, isAdmin, enabled: view === 'list' })
-  const units = usePeopleUnitsPage({ api, search, enabled: view === 'units' })
-  if (view === 'units') return <ListPanePage {...units} />
   if (view === 'chart') return <IndexPage {...chart} sections={chart.sections} />
   return <IndexPage {...list} search={list.search} />
 }

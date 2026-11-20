@@ -2410,6 +2410,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "task_wait_max_days",
     ):
         rules[("autonomous_agent", key)] = (int, 1, None)
+    rules[("people", "handover_after_hours")] = (int, 1, None)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
         rules[("session_analysis", "clustering", key)] = (int, lo, hi)
     rules[("session_analysis", "clustering", "refit_drift_threshold")] = (
@@ -7380,6 +7381,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "people": {
+        "handover_after_hours": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Working hours (Monday to Friday in the addressee's time zone) after which an unanswered agent "
+                "question to the agent's owner goes to the agent's backup, then up the owner's manager line. "
+                "Read on every call."
+            ),
+        },
         "hidden_groups": {
             "kind": "array",
             "item_kind": "string",

@@ -13,7 +13,9 @@
     "0611_workflow_live_rerun",
     "0612_artifact_previews",
     "0613_correction_manager_confirm",
-    "0614_agent_responsibilities"
+    "0614_agent_responsibilities",
+    "0615_agent_question_handover",
+    "0616_directory_changes"
   ],
-  "stamp": "0615_computer_held_profile"
+  "stamp": "0617_computer_held_profile"
 }

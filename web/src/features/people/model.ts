@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
-import { unitsViewHref } from './peopleView'
+import { unitListHref } from './peopleView'
 import { sinceWord } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PersonRef {
   email: string
@@ -11,6 +12,30 @@ export interface PersonRef {
 export interface AgentRef {
   id: string
   name: string
+}
+
+export interface AgentBrief {
+  id: string
+  name: string
+  role?: string | null
+  description?: string | null
+  status?: string | null
+  mine?: boolean
+  card?: {
+    ownership?: {
+      kind: string
+      via_groups?: AgentRef[]
+      via_everyone?: boolean
+    }
+  } | null
+  accountability?: {
+    owner?: PersonRef | null
+    parent?: AgentRef | null
+    children?: AgentRef[]
+    leads_unit?: { name: string } | null
+    unit_path?: string[] | null
+  } | null
+  responsibilities?: { text: string }[]
 }
 
 export interface Responsibility {
@@ -98,15 +123,22 @@ export interface PeopleSearchRow extends PersonStatusFields {
   agent: PeopleAgentFacts | null
   capabilities?: CapabilityOut[]
   matched_capability?: number | null
+  operations_count?: number | null
+  coverage_reason?: CoverageReason | null
+  coverage_detail?: string | null
 }
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents'
+export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
+
+export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents' | 'operations' | 'coverage'
 
 export interface PeopleViewCounts {
   everyone: number
   my_unit: number | null
   leads: number
   agents: number
+  operations?: number | null
+  coverage?: number | null
 }
 
 export interface PeopleSearchResponse {
@@ -335,7 +367,7 @@ export function unitLabel(path: readonly string[] | null | undefined): string {
 }
 
 export function unitHref(path: readonly string[]): string {
-  return unitsViewHref(unitParam(path))
+  return unitListHref(unitParam(path))
 }
 
 export function unitPathOf(text: string): string[] {
@@ -345,7 +377,7 @@ export function unitPathOf(text: string): string[] {
     .filter((part) => part !== '')
 }
 
-export function personName(person: Pick<PersonRef, 'name' | 'email'>): string {
+export function personName(person: { email: string; name?: string | null }): string {
   return person.name?.trim() || person.email
 }
 
@@ -353,12 +385,6 @@ export function firstName(person: Pick<PersonRef, 'name' | 'email'>): string {
   const name = person.name?.trim()
   if (name) return name.split(/\s+/)[0] ?? name
   return person.email.split('@')[0] ?? person.email
-}
-
-export function alsoOwnsEmpty(person: { is_self: boolean }, first: string): string {
-  return person.is_self
-    ? 'Nothing else in Agnes names you as its owner yet.'
-    : `Nothing else in Agnes names ${first} as its owner yet.`
 }
 
 export const ANSWERS_HEADER = 'Responsibilities and Capabilities'
@@ -667,4 +693,36 @@ export interface AgentLedUnitRef {
   name: string
   unit_path: string[]
   agent_count: number
+}
+
+const COVERAGE_WORDS: Record<string, string> = {
+  agent_no_backup: 'No backup for this agent',
+  owner_deactivated: 'Its owner is no longer active',
+  no_backup: 'Responsibilities without a backup',
+}
+
+export function coverageWords(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+}): string | undefined {
+  const reason = item.coverage_reason
+  if (!reason) return undefined
+  if (reason === 'only_holder')
+    return item.coverage_detail
+      ? `Only person holding ${item.coverage_detail}`
+      : 'Only person holding a topic'
+  return COVERAGE_WORDS[reason]
+}
+
+export function questionsWord(item: { operations_count?: number | null }): string | undefined {
+  const count = item.operations_count
+  return count ? `${pluralize(count, 'question', 'questions')} this week` : undefined
+}
+
+export function lensNote(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+  operations_count?: number | null
+}): string | undefined {
+  return [coverageWords(item), questionsWord(item)].filter(Boolean).join(' · ') || undefined
 }

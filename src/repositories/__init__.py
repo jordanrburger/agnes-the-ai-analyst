@@ -452,6 +452,7 @@ __all__ = [
     "job_descriptions_repo",
     "help_records_repo",
     "directory_corrections_repo",
+    "directory_changes_repo",
     "agent_place_repo",
     "agent_units_repo",
     "agent_responsibilities_repo",
@@ -1687,6 +1688,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
@@ -3137,6 +3139,10 @@ def job_descriptions_repo() -> Any:
 
 def help_records_repo() -> Any:
     return _build("help_records")
+
+
+def directory_changes_repo() -> Any:
+    return _build("directory_changes")
 
 
 def directory_corrections_repo() -> Any:

@@ -7998,6 +7998,14 @@ button.resource-chip:active {
   gap: var(--space-3);
 }
 
+.side-panel--docked__body > .side-panel-section + .side-panel-section {
+  margin-top: var(--space-6);
+}
+
+.side-panel--docked__body .list-row[data-size='large'] {
+  --list-row-inset: var(--space-2);
+}
+
 .side-panel-section__head {
   display: flex;
   align-items: flex-start;
@@ -11957,6 +11965,30 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   .share-row .share-row__remove {
     transition: none;
   }
+}
+
+.view-tabs {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.index-toolbar:has(> .view-tabs) {
+  align-items: flex-start;
+}
+
+.index-toolbar > .view-tabs {
+  flex: 0 1 auto;
+}
+
+.view-tabs__description {
+  width: 0;
+  min-width: 100%;
+  margin: 0 0 var(--space-2);
+  color: var(--ds-text-muted);
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lh-13, 18px);
 }
 
 :root[data-look='next'] .fbar.fbar--ranked:has(> .fbar__grow) {

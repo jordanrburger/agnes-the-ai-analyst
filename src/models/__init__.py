@@ -24,7 +24,7 @@ from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
 from src.models.agent_settings_changes import AgentSettingsChange
-from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.agent_questions import AgentContact, AgentQuestion, AgentQuestionHop
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
@@ -170,6 +170,7 @@ from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
     DirectoryAdminEdit,
+    DirectoryChange,
     DirectoryIdentity,
     DirectoryImport,
     DirectoryPerson,
@@ -492,6 +493,7 @@ __all__ = [
     "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
+    "AgentQuestionHop",
     "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
@@ -631,6 +633,7 @@ __all__ = [
     "GoogleGroupSyncState",
     "OrgSource",
     "DirectoryAdminEdit",
+    "DirectoryChange",
     "DirectoryIdentity",
     "DirectoryImport",
     "DirectoryPerson",

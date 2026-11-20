@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -16,6 +16,10 @@ class PersonRefOut(BaseModel):
     email: str
     user_id: str | None = None
     name: str | None = None
+
+
+class PersonColleagueOut(PersonRefOut):
+    title: str | None = None
 
 
 class AgentRefOut(BaseModel):
@@ -50,6 +54,55 @@ class AgentResponsibility(BaseModel):
 
 class AlsoOwnsItem(BaseModel):
     kind: Literal["metric", "decision_domain", "curated_domain"]
+    id: str
+    name: str
+    href: str | None = None
+
+
+class UnitLead(BaseModel):
+    person: PersonRefOut | None = Field(
+        default=None, description="The unit's lead, or null when several people tie (see `candidates`)."
+    )
+    why: str
+    candidates: list[PersonRefOut] = Field(default_factory=list)
+
+
+class UnitLeadAgent(BaseModel):
+    id: str
+    name: str
+
+
+class UnitAgent(BaseModel):
+    id: str
+    name: str
+    role: str | None = None
+    owner: PersonRefOut | None = None
+
+
+class UnitResponsibility(BaseModel):
+    person: PersonRefOut
+    text: str
+    note: str | None = None
+    cadence: str | None = None
+
+
+class UnitOperations(BaseModel):
+    questions: int = Field(description="Agent questions addressed to the unit's people in the last 7 days.")
+    people_asked: int
+    median_answer_seconds: float | None = Field(
+        default=None, description="Median time from asking to answer for the answered ones; null when none were."
+    )
+
+
+class UnitCoverageGap(BaseModel):
+    reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"]
+    detail: str | None = None
+    person: PersonRefOut | None = None
+    agent: AgentRefOut | None = None
+
+
+class UnitOwnedItem(BaseModel):
+    kind: Literal["artifact", "data_app", "metric", "decision_domain", "curated_domain"]
     id: str
     name: str
     href: str | None = None
@@ -107,6 +160,16 @@ class PeopleSearchRow(BaseModel):
     matched_capability: int | None = Field(
         default=None, description="The index into capabilities of the one the query matched, when one did."
     )
+    operations_count: int | None = Field(
+        default=None,
+        description="With `view=operations`, how many agent questions were addressed to them in the last 7 days.",
+    )
+    coverage_reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"] | None = Field(
+        default=None, description="With `view=coverage`, the gap; see `coverage_reason` of the reporting lines."
+    )
+    coverage_detail: str | None = Field(
+        default=None, description="With `coverage_reason=only_holder`, the Capability only they hold."
+    )
 
 
 class PeopleViewCounts(BaseModel):
@@ -114,6 +177,10 @@ class PeopleViewCounts(BaseModel):
     my_unit: int | None = None
     leads: int
     agents: int
+    operations: int | None = None
+    coverage: int | None = Field(
+        default=None, description="Only counted while `view=coverage`; null in every other view."
+    )
 
 
 class PeopleSearchResponse(BaseModel):
@@ -203,6 +270,38 @@ class ReportingLinesNode(BaseModel):
         description="On a person node with `include_agents=true`, how many ready agents they are accountable for that you may see, at any depth and under any agent, counted like the agents on their card (all of their own agents on your own node). Null without `include_agents` and on an agent node.",
     )
     agent: ReportingLinesAgent | None = None
+    highlight_match: bool = Field(
+        default=False, description="With `highlight` or `unit`, this node matches; false without either."
+    )
+    highlight_below: int = Field(
+        default=0,
+        description="With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.",
+    )
+    fix_reason: (
+        Literal[
+            "manager_not_listed",
+            "manager_cycle",
+            "deactivated",
+            "not_reported",
+            "no_manager",
+            "accountable_not_listed",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="With `highlight=needs_fixing`, why this node needs fixing: a manager the directory does not list (not one left out by `people.hidden_groups`), a manager loop, a deactivated account, a person the directory sync provider stopped reporting, a person alone at the top with no manager and nobody under them, or an agent whose accountable person is not in the directory. Null otherwise.",
+    )
+    operations_count: int | None = Field(
+        default=None,
+        description="With `highlight=operations`, how many agent questions were addressed to this person in the last 7 days. Null otherwise.",
+    )
+    coverage_reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"] | None = Field(
+        default=None,
+        description="With `highlight=coverage`, the gap: an agent without a backup (`agent_no_backup`) or whose owner is deactivated (`owner_deactivated`, admins with admin rights active), a person whose Responsibilities have no backup (`no_backup`), or the only person holding a topic (`only_holder`). Null otherwise.",
+    )
+    coverage_detail: str | None = Field(
+        default=None, description="With `coverage_reason=only_holder`, the Capability only this person holds."
+    )
 
 
 class ReportingLines(BaseModel):
@@ -224,6 +323,14 @@ class ReportingLines(BaseModel):
     viewer_outside_directory: bool = Field(
         default=False,
         description="You are not in the tree; a `focus` on yourself is then dropped and the answer starts at the top.",
+    )
+    highlight_total: int = Field(
+        default=0,
+        description="With `highlight` or `unit`, how many nodes match in the whole tree you may see, or under `root` when given.",
+    )
+    highlight_revealed: int = Field(
+        default=0,
+        description="With `reveal=true`, how many matches this answer opened the path to (at most 200; ask for the next ones with `reveal_offset`).",
     )
 
 
@@ -337,6 +444,83 @@ class CapabilityEvidenceAsk(BaseModel):
 
 class CapabilityEvidenceDecision(BaseModel):
     capability_id: str | None = None
+
+
+class RouteSource(BaseModel):
+    by: Literal["self"] = Field(description="Who wrote the line: the person themselves, in their Job Description.")
+    updated_at: datetime | None = Field(default=None, description="When their Job Description was last saved.")
+
+
+class RouteAnswersFor(BaseModel):
+    person: PersonRefOut
+    title: str | None = None
+    why: str = Field(description="The Responsibility that matched, as `Responsibility: <line>`.")
+    source: RouteSource
+
+
+class RouteCanDoNow(BaseModel):
+    agent: AgentRefOut = Field(description="A ready agent you may run.")
+    accountable: PersonRefOut = Field(description="The person accountable for that agent.")
+
+
+class RouteBackup(BaseModel):
+    person: PersonRefOut
+    after_hours: int = Field(description="Working hours without an answer before a question goes to this person.")
+
+
+class RouteNear(BaseModel):
+    person: PersonRefOut
+    title: str | None = None
+    unit: str | None = None
+
+
+class DirectoryRoute(BaseModel):
+    topic: str
+    answers_for: RouteAnswersFor | None = Field(
+        default=None, description="Who answers for the topic; null when no Responsibility matched."
+    )
+    can_do_now: RouteCanDoNow | None = Field(
+        default=None, description="An agent you may run that can take it now; null when none fits."
+    )
+    backup: RouteBackup | None = None
+    escalation: list[PersonRefOut] = Field(
+        default_factory=list, description="Up to three active people up the manager line, hidden people left out."
+    )
+    sources: dict[str, str] = Field(
+        default_factory=dict, description="Where each fact comes from, by the key it answers."
+    )
+    near: list[RouteNear] = Field(
+        default_factory=list,
+        description="With no matching Responsibility: people whose title or unit matched, so the answer can say it does not know.",
+    )
+
+
+class RoleAddressAnswer(BaseModel):
+    address: str
+    kind: Literal["lead", "manager", "responsible"]
+    person: PersonRefOut
+    since: datetime | None = Field(
+        default=None,
+        description="When the directory row that makes them hold the role was last written (lead: their own row; manager: the report's row; responsible: their Job Description).",
+    )
+    why: str
+
+
+class DirectoryChangeOut(BaseModel):
+    email: str
+    name: str | None = None
+    kind: Literal["joined", "left", "moved", "manager", "title", "agent_orphaned"]
+    before: Any | None = None
+    after: Any | None = None
+    source: str | None = None
+    at: datetime
+
+
+class DirectoryChanges(BaseModel):
+    since: datetime
+    data: list[DirectoryChangeOut]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 UnitNode.model_rebuild()

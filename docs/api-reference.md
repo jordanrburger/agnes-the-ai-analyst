@@ -5608,7 +5608,7 @@ else `null` (show the email). Help Records' `helper` and `helped` and a Capabili
 `name` when the person's own account name is the one shown.
 `GET /unit?name=` answers one unit: its path, the units directly below it, `member_count` (people in it or
 below, the count the Units tree shows), `direct_member_count` and `direct_members` (only the people whose own
-unit it is; while the `people` switch is off, `members` in their place); it names no lead, because the imported directory records none for a unit of people; `name` may be a path with ` / ` between levels (a
+unit it is; while the `people` switch is off, `members` in their place); with the People section off it names no lead, because the imported directory records none for a unit of people; with it on the answer is also the unit's home (below); `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
 unit but no path is counted and listed where the Units tree puts them: under the only branch with
@@ -5617,6 +5617,20 @@ that name, else in the deepest unit its branches share, else in no unit. 404 for
 `directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
 `agnes directory unit <name>`.
 
+With the `people` switch on, `GET /unit` also answers the home of everyone in the unit or below it: `lead`
+(`{person, why, candidates}`: derived, never stored, as the person placed exactly in the unit whose manager
+is outside it, the one with the most reports inside the unit when several, and `person: null` with the
+tied `candidates` when they tie; null when nobody qualifies), `agent_count` and `agents` (ready agents you
+may see whose unit is this one or below it, the same agents the Units tree counts for you),
+`responsibilities` (their Job Description lines, each with its person, the first 100, `responsibility_count`
+all of them), `operations` (`{questions, people_asked, median_answer_seconds}` for the agent questions
+addressed to them in the last 7 days), `coverage` (gaps `{reason, detail, person, agent}`: `agent_no_backup`,
+`owner_deactivated` for an admin with admin rights active, `no_backup` for a person whose Responsibilities
+have no backup, `only_holder` for the only person holding a topic) and `owned` (artifacts, data apps, Metric
+Owner metrics, decision and curated domains they own that you may open, with `href`; `owned_hidden_count`
+counts the artifacts and data apps you may not). With the switch off these fields are absent. The CLI
+`agnes directory unit` and the MCP tool `directory_unit` show them.
+
 - /api/directory/person
 - /api/directory/unit
 
@@ -5624,7 +5638,7 @@ that name, else in the deepest unit its branches share, else in no unit. 404 for
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
-tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_job_description`,
+tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
 its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
@@ -5640,7 +5654,7 @@ Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
-directory does not know the caller), `view=leads` keeps the people someone reports to, `unit` (a path with
+directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `unit` (a path with
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
@@ -5720,15 +5734,45 @@ session gets none. Members of `people.hidden_groups` are left out. `root_ids` na
 answer, `focus_id` the focus, `total` the size of the whole tree. `404 reporting_lines_node_not_found`
 (with `param` and `value`) for an unknown `root` or `focus`, which includes someone not in the
 directory, `422 reporting_lines_focus_outside_root` for a focus outside `root`.
-Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`,
+`GET /route?topic=` answers who handles a topic: `{topic, answers_for: {person, title, why, source: {by:
+"self", updated_at}} | null, can_do_now: {agent: {id, name}, accountable} | null, backup: {person, after_hours} |
+null, escalation: [person], sources: {answers_for, can_do_now, backup, escalation}, near: [{person, title, unit}]}`.
+`topic` is 1 to 200 characters. It is matched against Responsibilities with the people search ranking: the best
+active person is `answers_for` with `why: "Responsibility: <line>"` and their Job Description's `updated_at`;
+`can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may
+run (an agent session gets `null`); `backup` is the backup of that agent, else the person's backup from their agents,
+with `after_hours` (`people.handover_after_hours`, default 4 working hours); `escalation` is up to three active
+people up the manager line, members of `people.hidden_groups` left out. With no matching Responsibility
+`answers_for` is `null` and `near` lists up to five people whose title or unit matched. Describes the organization
+and grants nothing. The person card (`GET /person`) also carries `colleagues`: the people with the same manager,
+not the person, at most 20, active accounts only, hidden groups left out, each with `email`, `user_id`, `name` and
+`title`; with the People section off the field is absent.
+`GET /api/directory/resolve?address=` turns a role address into the person who holds it now: `lead:<unit path>` (levels joined with
+` / ` or `/`), `manager:<email>` or `responsible:<topic>`. The answer is `{address, kind, person, since, why}`; `since` is when the
+directory row behind the answer was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their
+Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unresolved` (nobody active holds it; members of
+`people.hidden_groups` are never returned) and `409 role_ambiguous` with `candidates`. `GET /api/directory/changes?since=&limit=&cursor=`
+lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
+defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
+whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
+Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
 directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory job-description show|set`; MCP adds
-`directory_reporting_lines`.
+ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+job-description show|set`; MCP adds `directory_reporting_lines`, `directory_route`, `directory_resolve` and `directory_changes`.
+`highlight=my_unit|leads|agents|needs_fixing|operations|coverage` marks one view on the tree (`highlight_match`,
+`highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
+days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
+whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
+on the node, and places the agents the caller may see. Both are for every signed-in person and name only
+what the caller may see.
 
 - /api/directory/people
 - /api/directory/units
 - /api/directory/reporting-lines
+- /api/directory/route
+- /api/directory/resolve
+- /api/directory/changes
 - /api/directory/me/job-description
 #### Correction reports
 
@@ -14739,9 +14783,9 @@ An agent that cannot finish a task without a person can ask one of its **contact
 
 `DELETE /api/v1/agents/{agent_id}/contacts/{email}` — `204`; `404 contact_not_found`. Questions already open stay open and can still be answered. Owner only. Audited as `agent.contact.remove`. CLI `agnes agent contact remove`.
 
-`POST /api/v1/agent-tasks/ask` — `{contact_email, question, tried}` → `200 {question_id, state, asked_of, expires_at, task_state, replayed, message}`. The running agent's own tool (`ask_contact`), authenticated by the session credential of a live unattended run of the agent's owner that holds a task. `tried` (what the agent already tried) is required. In one transaction it records the question, posts a card in the contact's main conversation with the agent and a copy in the owner's task topic, adds an Inbox item for the contact (a Slack link as well when Slack is set up and the person linked it), puts the task to `waiting_for_answer` and marks the run yielded. From then on every tool, MCP and model call of that run is refused (`401 This run has finished its task` on a session token, `403 task_yielded` with the header `x-agnes-run-refusal: task_yielded` on a broker ticket), so the run can only end. A repeat from the same run returns the same question with `replayed: true`. Reminder and expiry deadlines are working days (Monday to Friday) in the contact's time zone, no holidays: `autonomous_agent.question_reminder_working_days` (default 1) and `autonomous_agent.question_expiry_working_days` (default 3). Errors: `403 contact_not_allowed` (not on the list, inactive or no longer able to run the agent), `409 ask_requires_task`, `409 task_not_running`, `409 task_already_delivered`, `409 question_limit_reached`, `403 agent_paused`, `409 autonomous_agent_disabled`, `422 question_required|tried_required|question_too_long|tried_too_long`. A run that asked cannot deliver (`409 task_waiting_for_answer`), and its refused calls are not reported to the owner as a failed schedule. Audited as `agent.question.ask`. MCP `ask_contact`.
+`POST /api/v1/agent-tasks/ask` — `{contact_email, question, tried}` → `200 {question_id, state, asked_of, expires_at, task_state, replayed, message}`. The running agent's own tool (`ask_contact`), authenticated by the session credential of a live unattended run of the agent's owner that holds a task. `tried` (what the agent already tried) is required. In one transaction it records the question, posts a card in the contact's main conversation with the agent and a copy in the owner's task topic, adds an Inbox item for the contact (a Slack link as well when Slack is set up and the person linked it), puts the task to `waiting_for_answer` and marks the run yielded. From then on every tool, MCP and model call of that run is refused (`401 This run has finished its task` on a session token, `403 task_yielded` with the header `x-agnes-run-refusal: task_yielded` on a broker ticket), so the run can only end. A repeat from the same run returns the same question with `replayed: true`. Reminder and expiry deadlines are working days (Monday to Friday) in the contact's time zone, no holidays: `autonomous_agent.question_reminder_working_days` (default 1) and `autonomous_agent.question_expiry_working_days` (default 3). `contact_email` may be the agent's owner, who is always askable without a contact row; with the People section on, an unanswered question to the owner is handed to the agent's backup and then up the owner's manager line after `people.handover_after_hours` working hours (see the answer route). Errors: `403 contact_not_allowed` (not the owner and not on the list, inactive or no longer able to run the agent), `409 ask_requires_task`, `409 task_not_running`, `409 task_already_delivered`, `409 question_limit_reached`, `403 agent_paused`, `409 autonomous_agent_disabled`, `422 question_required|tried_required|question_too_long|tried_too_long`. A run that asked cannot deliver (`409 task_waiting_for_answer`), and its refused calls are not reported to the owner as a failed schedule. Audited as `agent.question.ask`. MCP `ask_contact`.
 
-`POST /api/v1/agent-questions/{question_id}/answer` — `{text}` → `200 {status, reason?}`. Only the person the question was addressed to, with their own session or personal access token (a sandbox, session-bound or agent credential gets `403`; any other person gets `404 question_not_found`). The question's stored state decides, never a timestamp: an `open` question takes the answer (`accepted`), the task goes back to `queued` and the sweep starts it in a new run that receives the answer as quoted data; an `expired` question keeps the first answer and shows it to the owner without reopening the task (`late`: a message in the owner's topic, or an Inbox item that carries the question and the answer when the topic is closed); an answered one, or an expired one that already holds a late answer, ignores the answer (`ignored`, `reason: already_answered`; `question_cancelled` when the task was cancelled). An answer to an open question during a pause is accepted and the task starts after the agent is resumed. `422 answer_required|answer_too_long`. Audited as `agent.question.answer`. CLI `agnes agent question answer`; no MCP tool by design.
+`POST /api/v1/agent-questions/{question_id}/answer` — `{text}` → `200 {status, reason?}`. Only the person the question was addressed to, or a person it was handed over to, with their own session or personal access token (a sandbox, session-bound or agent credential gets `403`; any other person gets `404 question_not_found`). With the People section on, a question to the agent's owner that stays unanswered for `people.handover_after_hours` working hours (default 4) is handed to the agent's backup, then to the owner's manager and up the line; each person it reaches gets a card in their chat and an Inbox item that says why, everyone it was handed to may answer, the first answer counts and `answered_by` records who gave it. Approval questions of an Agent Exchange are not handed over. The chat message card carries `why` for a person it was handed to, and the task's `question` carries `handed_to` (role, person and time of each hand-over). The question's stored state decides, never a timestamp: an `open` question takes the answer (`accepted`), the task goes back to `queued` and the sweep starts it in a new run that receives the answer as quoted data; an `expired` question keeps the first answer and shows it to the owner without reopening the task (`late`: a message in the owner's topic, or an Inbox item that carries the question and the answer when the topic is closed); an answered one, or an expired one that already holds a late answer, ignores the answer (`ignored`, `reason: already_answered`; `question_cancelled` when the task was cancelled). An answer to an open question during a pause is accepted and the task starts after the agent is resumed. `422 answer_required|answer_too_long`. Audited as `agent.question.answer`. CLI `agnes agent question answer`; no MCP tool by design.
 
 Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (Inbox item, Slack link) when `remind_at` passes and the question is still open; at `expires_at` the question expires, the owner gets an Inbox item and a note in the task topic, and the task continues in a new run without the answer. A paused agent's questions are not reminded or expired; on resume each open question keeps its unspent working time, so the deadlines move by the time the agent was paused.
 

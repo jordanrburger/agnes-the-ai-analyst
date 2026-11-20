@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -19,6 +18,8 @@ const UNITS = {
     { name: 'Sales', unit_path: ['Sales'], member_count: 2, agent_count: 0, children: [] },
   ],
 }
+
+const search: { body: unknown } = { body: undefined }
 
 const SEARCH = {
   data: [],
@@ -38,11 +39,12 @@ function json(body: unknown, status = 200) {
 
 beforeEach(() => {
   localStorage.clear()
+  search.body = SEARCH
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
     if (url.pathname === '/api/directory/units') return json(UNITS)
-    if (url.pathname === '/api/directory/people') return json(SEARCH)
+    if (url.pathname === '/api/directory/people') return json(search.body)
     return json({ detail: `unhandled ${url.pathname}` }, 500)
   })
 })
@@ -74,22 +76,46 @@ function mount(url: string) {
 }
 
 describe('the People route', () => {
-  it('titles every view People and names the list tab Everyone', async () => {
+  it('titles the page People, names the tabs Org chart and List and sends Units to the list', async () => {
     mount('/people?view=units')
     expect(await screen.findByRole('heading', { level: 1, name: 'People' })).toBeInTheDocument()
-    expect(screen.getByText('Everyone')).toBeInTheDocument()
-    expect(screen.getByText('Reporting lines')).toBeInTheDocument()
+    expect(screen.getByText('Org chart')).toBeInTheDocument()
+    expect(screen.queryByText('Reporting lines')).toBeNull()
+    expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
   })
+})
 
-  it('keeps the space typed in the Units filter while the person pauses', async () => {
-    mount('/people?view=units')
-    const filter = await screen.findByRole('searchbox', { name: 'Find a unit' })
-    await userEvent.type(filter, 'data ')
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    expect(filter).toHaveValue('data ')
-    await userEvent.type(filter, 'platform')
-    expect(filter).toHaveValue('data platform')
-    expect(screen.getAllByText('Data Platform').length).toBeGreaterThan(0)
-    expect(screen.queryByText(/No unit matches/)).toBeNull()
+describe('Not in the directory on the List', () => {
+  it('lists only the accounts the directory does not know', async () => {
+    const row = (key: string, name: string, inDirectory: boolean) => ({
+      kind: 'person',
+      key,
+      email: key,
+      name,
+      in_directory: inDirectory,
+      title: null,
+      unit: null,
+      unit_path: null,
+      user_id: null,
+      manager: null,
+      accountable: null,
+      under: null,
+      responsibilities: [],
+      matched_responsibility: null,
+      agent_count: 0,
+      agent: null,
+      status: 'active',
+    })
+    search.body = {
+      ...SEARCH,
+      data: [row('in@x.test', 'Inside Person', true), row('out@x.test', 'Outside Person', false)],
+      total: 2,
+    }
+    mount('/people?view=list&unit=%21outside')
+    expect(await screen.findByText('Outside Person')).toBeTruthy()
+    expect(screen.queryByText('Inside Person')).toBeNull()
+    expect(screen.getByRole('link', { name: /Outside Person/ }).getAttribute('href')).toBe(
+      '/people?view=list&unit=%21outside&person=out%40x.test',
+    )
   })
 })

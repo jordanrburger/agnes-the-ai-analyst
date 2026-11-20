@@ -307,7 +307,7 @@ describe('path view', () => {
 
   it('puts the root, the parent and the viewer within one frame once their peers are stubbed', () => {
     const wide = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
-    const stubs = stubPlan(tree, chain, new Set())
+    const stubs = stubPlan(tree, [chain], new Set())
     const narrow = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     expect(reach(wide)).toBeGreaterThan(1056)
     expect(reach(narrow)).toBeLessThanOrEqual(1056)
@@ -326,7 +326,7 @@ describe('path view', () => {
     const line = linesChain(wide, 'person:v0')
 
     it('keeps the root, the parent and the viewer in one column that fits a phone frame', () => {
-      const stubs = stubPlan(wide, line, new Set())
+      const stubs = stubPlan(wide, [line], new Set())
       const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
       const centres = line.map((id) => {
         const box = layout.byId.get(id) as ChartBox
@@ -348,7 +348,7 @@ describe('path view', () => {
 
     it('keeps the same column from a start person down to the viewer', () => {
       const from = linesChain(wide, 'person:v0').slice(1)
-      const stubs = stubPlan(wide, from, new Set())
+      const stubs = stubPlan(wide, [from], new Set())
       const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
       const centres = from.map((id) => {
         const box = layout.byId.get(id) as ChartBox
@@ -361,12 +361,12 @@ describe('path view', () => {
   })
 
   it('counts the peers each stub stands for', () => {
-    const stubs = stubPlan(tree, chain, new Set())
+    const stubs = stubPlan(tree, [chain], new Set())
     expect([...stubs]).toEqual([
-      ['person:root', 'person:c0'],
-      ['person:c0', 'person:v0'],
+      ['person:root', ['person:c0']],
+      ['person:c0', ['person:v0']],
     ])
-    expect(stubCount(tree.nodes.get('person:root') as { childCount: number })).toBe(7)
+    expect(stubCount(tree.nodes.get('person:root') as { childCount: number }, 1)).toBe(7)
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
     expect(layout.boxes.filter((box) => box.kind === 'more')).toHaveLength(2)
@@ -374,16 +374,44 @@ describe('path view', () => {
   })
 
   it('restores the whole level when a stub is expanded', () => {
-    const stubs = stubPlan(tree, chain, new Set(['person:root']))
+    const stubs = stubPlan(tree, [chain], new Set(['person:root']))
     expect([...stubs.keys()]).toEqual(['person:c0'])
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     for (const id of level) expect(layout.byId.has(id)).toBe(true)
     expect(layout.byId.has(stubId('person:root'))).toBe(false)
   })
 
+  it('keeps every child on a path to a match and folds the rest into one stub', () => {
+    const paths = [
+      ['person:root', 'person:c0', 'person:v0'],
+      ['person:root', 'person:c3'],
+    ]
+    const stubs = stubPlan(tree, paths, new Set())
+    expect(stubs.get('person:root')).toEqual(['person:c0', 'person:c3'])
+    expect(stubCount(tree.nodes.get('person:root') as { childCount: number }, 2)).toBe(6)
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
+    for (const id of ['person:c0', 'person:c3', 'person:v0']) expect(layout.byId.has(id)).toBe(true)
+    expect(layout.byId.has('person:c1')).toBe(false)
+    expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
+    expectNoOverlap(layout)
+  })
+
+  it('folds nothing when every child is on a path', () => {
+    const pair = treeOf([
+      node('person:a', null, 2),
+      node('person:b', 'person:a', 0),
+      node('person:c', 'person:a', 0),
+    ])
+    const paths = [
+      ['person:a', 'person:b'],
+      ['person:a', 'person:c'],
+    ]
+    expect(stubPlan(pair, paths, new Set()).size).toBe(0)
+  })
+
   it('stubs nothing on a line whose nodes have a single child', () => {
     const lone = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
-    expect(stubPlan(lone, ['person:a', 'person:b'], new Set()).size).toBe(0)
+    expect(stubPlan(lone, [['person:a', 'person:b']], new Set()).size).toBe(0)
   })
 })
 

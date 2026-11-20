@@ -38,6 +38,8 @@ const tree = mergeLines([
       ],
       root_ids: [],
       roots_total: 1,
+      highlight_total: 0,
+      highlight_revealed: 0,
       focus_id: null,
       total: 2,
       outside_directory_count: 0,
@@ -88,7 +90,6 @@ describe('chart node mapping', () => {
       current: true,
       childCount: 5,
       missing: 0,
-      stubLabel: '+ 4 more here',
     })
   })
 
@@ -102,6 +103,8 @@ describe('chart node mapping', () => {
           ],
           root_ids: [],
           roots_total: 2,
+          highlight_total: 0,
+          highlight_revealed: 0,
           focus_id: null,
           total: 2,
           outside_directory_count: 0,
@@ -129,5 +132,111 @@ describe('chart node mapping', () => {
         detail: 'led by desk · accountable Ana',
       },
     })
+  })
+})
+
+describe('views on the chart', () => {
+  const lens = mergeLines([
+    {
+      answer: {
+        nodes: [
+          line('person:boss', null, 3, { highlight_match: false, highlight_below: 7 }),
+          line('person:lead', 'person:boss', 1, { highlight_match: true, highlight_below: 0 }),
+          line('person:gone', 'person:boss', 0, {
+            highlight_match: true,
+            highlight_below: 0,
+            fix_reason: 'manager_not_listed',
+          }),
+        ],
+        root_ids: ['person:boss'],
+        roots_total: 1,
+        highlight_total: 8,
+        highlight_revealed: 0,
+        focus_id: null,
+        total: 3,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+      },
+      at: 1,
+    },
+  ])
+  const shut = () => false
+
+  it('mutes what does not match and says how many match below a card', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'agents' })
+    expect(chart.nodes.get('person:boss')).toMatchObject({ muted: true })
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 agents below$/)
+    expect(chart.nodes.get('person:lead')?.muted).toBe(false)
+  })
+
+  it('puts the reason on a card that needs fixing', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'needs_fixing' })
+    expect(chart.nodes.get('person:gone')).toMatchObject({
+      note: "Manager isn't in the directory",
+      noteTone: 'warning',
+    })
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 cards to fix below$/)
+  })
+
+  it('mutes nothing without a view', () => {
+    const chart = toChartTree(lens, undefined, shut)
+    expect([...chart.nodes.values()].some((node) => node.muted)).toBe(false)
+    expect(chart.nodes.get('person:boss')?.note).not.toMatch(/below/)
+  })
+})
+
+describe('the Operations and Coverage lenses', () => {
+  const lens = mergeLines([
+    {
+      answer: {
+        nodes: [
+          line('person:busy', null, 0, {
+            operations_count: 12,
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('person:calm', null, 0, {
+            operations_count: 1,
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('person:solo', null, 0, {
+            coverage_reason: 'only_holder',
+            coverage_detail: 'Payouts',
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('agent:bare', null, 0, {
+            coverage_reason: 'agent_no_backup',
+            highlight_match: true,
+          } as Partial<LinesNode>),
+        ],
+        root_ids: [],
+        roots_total: 4,
+        highlight_total: 4,
+        highlight_revealed: 0,
+        focus_id: null,
+        total: 4,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+      },
+      at: 1,
+    },
+  ])
+  const shut = () => false
+
+  it('tints a person by how many questions they got and says the count', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'operations' })
+    expect(chart.nodes.get('person:busy')?.heat).toBe(3)
+    expect(chart.nodes.get('person:busy')?.note).toContain('12')
+    expect(chart.nodes.get('person:calm')?.heat).toBe(1)
+    expect(chart.nodes.get('person:calm')?.note).toBeTruthy()
+  })
+
+  it('names the gap on the card', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'coverage' })
+    expect(chart.nodes.get('person:solo')?.note).toContain('Payouts')
+    expect(chart.nodes.get('person:solo')?.noteTone).toBe('warning')
+    expect(chart.nodes.get('agent:bare')?.note).toBeTruthy()
+    expect(chart.nodes.get('person:solo')?.heat).toBeUndefined()
   })
 })

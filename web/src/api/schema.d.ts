@@ -13631,6 +13631,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_changes_api_directory_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/corrections": {
         parameters: {
             query?: never;
@@ -13767,6 +13783,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_resolve_api_directory_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_route_api_directory_route_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28506,6 +28554,7 @@ export interface components {
             paused: boolean;
             question_id: string;
             state: string;
+            why?: string | null;
         };
         AgentReachResponse: {
             acts_as_owner: components["schemas"]["ReachActor"][];
@@ -35658,6 +35707,21 @@ export interface components {
         DirectoryAliasIn: {
             email: string;
         };
+        DirectoryChangeOut: {
+            after?: unknown | null;
+            at: string;
+            before?: unknown | null;
+            email: string;
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            name?: string | null;
+            source?: string | null;
+        };
+        DirectoryChanges: {
+            data: components["schemas"]["DirectoryChangeOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+            since: string;
+        };
         DirectoryDeparted: {
             data: components["schemas"]["DepartedPerson"][];
             has_more: boolean;
@@ -35780,6 +35844,7 @@ export interface components {
             ask_agent?: components["schemas"]["AgentRefOut"] | null;
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            colleagues?: components["schemas"]["PersonColleagueOut"][];
             email: string;
             escalation?: components["schemas"]["EscalationStepOut"][];
             field_sources?: {
@@ -35856,6 +35921,17 @@ export interface components {
             unit?: string | null;
             unit_path?: string[] | null;
             updated_at?: string | null;
+        };
+        DirectoryRoute: {
+            answers_for?: components["schemas"]["RouteAnswersFor"] | null;
+            backup?: components["schemas"]["RouteBackup"] | null;
+            can_do_now?: components["schemas"]["RouteCanDoNow"] | null;
+            escalation?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            near?: components["schemas"]["RouteNear"][];
+            sources?: {
+                [key: string]: string;
+            };
+            topic: string;
         };
         DirectoryRowIn: {
             email?: string | null;
@@ -35975,10 +36051,20 @@ export interface components {
             providers: components["schemas"]["DirectorySyncProvider"][];
         };
         DirectoryUnit: {
+            agent_count?: number | null;
+            agents?: components["schemas"]["UnitAgent"][] | null;
+            coverage?: components["schemas"]["UnitCoverageGap"][] | null;
             direct_member_count?: number | null;
             direct_members?: components["schemas"]["DirectoryPersonCard"][];
+            lead?: components["schemas"]["UnitLead"] | null;
+            lead_agent?: components["schemas"]["UnitLeadAgent"] | null;
             member_count: number;
             members?: components["schemas"]["DirectoryPersonCard"][];
+            operations?: components["schemas"]["UnitOperations"] | null;
+            owned?: components["schemas"]["UnitOwnedItem"][] | null;
+            owned_hidden_count?: number | null;
+            responsibilities?: components["schemas"]["UnitResponsibility"][] | null;
+            responsibility_count?: number | null;
             sub_units: string[];
             unit: string;
             unit_path: string[];
@@ -43503,6 +43589,8 @@ export interface components {
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             email?: string | null;
             in_directory: boolean;
             key: string;
@@ -43513,6 +43601,7 @@ export interface components {
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
+            operations_count?: number | null;
             responsibilities?: (components["schemas"]["AgentResponsibility"] | components["schemas"]["Responsibility"])[];
             status?: ("active" | "deactivated" | "not_reported") | null;
             title?: string | null;
@@ -43523,9 +43612,11 @@ export interface components {
         };
         PeopleViewCounts: {
             agents: number;
+            coverage?: number | null;
             everyone: number;
             leads: number;
             my_unit?: number | null;
+            operations?: number | null;
         };
         PerUserSecretCoverage: {
             email?: string | null;
@@ -43567,6 +43658,12 @@ export interface components {
             trust?: string | null;
             under?: string | null;
             unit_path?: string[] | null;
+        };
+        PersonColleagueOut: {
+            email: string;
+            name?: string | null;
+            title?: string | null;
+            user_id?: string | null;
         };
         PersonOut: {
             email?: string | null;
@@ -45109,6 +45206,8 @@ export interface components {
         ReportingLines: {
             directory_empty: boolean;
             focus_id?: string | null;
+            highlight_revealed: number;
+            highlight_total: number;
             nodes: components["schemas"]["ReportingLinesNode"][];
             outside_directory_count: number;
             root_ids: string[];
@@ -45127,15 +45226,21 @@ export interface components {
             agent_count?: number | null;
             children_count: number;
             children_included: boolean;
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             descendants_count: number;
             email?: string | null;
+            fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
             has_photo: boolean;
+            highlight_below: number;
+            highlight_match: boolean;
             id: string;
             kind: "person" | "agent";
             level: number;
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
+            operations_count?: number | null;
             parent_id?: string | null;
             reports_count?: number | null;
             root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
@@ -45534,6 +45639,13 @@ export interface components {
         RevokeBody: {
             reason: string;
         };
+        RoleAddressAnswer: {
+            address: string;
+            kind: "lead" | "manager" | "responsible";
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            since?: string | null;
+            why: string;
+        };
         RotateChallengeKeyResponse: {
             rotated: boolean;
         };
@@ -45542,6 +45654,20 @@ export interface components {
         };
         RotateSecretRequest: {
             secret?: string | null;
+        };
+        RouteAnswersFor: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            source: components["schemas"]["RouteSource"];
+            title?: string | null;
+            why: string;
+        };
+        RouteBackup: {
+            after_hours: number;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+        };
+        RouteCanDoNow: {
+            accountable: components["schemas"]["app__api__people_models__PersonRefOut"];
+            agent: components["schemas"]["AgentRefOut"];
         };
         RouteCompareBody: {
             confirm: boolean;
@@ -45599,6 +45725,15 @@ export interface components {
             wall_ms_max: number;
             wall_ms_mean: number;
             wall_ms_sum: number;
+        };
+        RouteNear: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            title?: string | null;
+            unit?: string | null;
+        };
+        RouteSource: {
+            by: "self";
+            updated_at?: string | null;
         };
         RubricBody: {
             coordinators_group_id?: string | null;
@@ -49651,6 +49786,9 @@ export interface components {
             asked_at: string;
             asked_of?: string | null;
             expires_at: string;
+            handed_to?: {
+                [key: string]: string | null;
+            }[] | null;
             note?: string | null;
             question: string;
             question_id: string;
@@ -50592,6 +50730,27 @@ export interface components {
         UnfreezeBody: {
             reason?: string | null;
         };
+        UnitAgent: {
+            id: string;
+            name: string;
+            owner?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            role?: string | null;
+        };
+        UnitCoverageGap: {
+            agent?: components["schemas"]["AgentRefOut"] | null;
+            detail?: string | null;
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
+        };
+        UnitLead: {
+            candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            why: string;
+        };
+        UnitLeadAgent: {
+            id: string;
+            name: string;
+        };
         UnitNode: {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent_count: number;
@@ -50602,6 +50761,23 @@ export interface components {
             name: string;
             unit_id?: string | null;
             unit_path: string[];
+        };
+        UnitOperations: {
+            median_answer_seconds?: number | null;
+            people_asked: number;
+            questions: number;
+        };
+        UnitOwnedItem: {
+            href?: string | null;
+            id: string;
+            kind: "artifact" | "data_app" | "metric" | "decision_domain" | "curated_domain";
+            name: string;
+        };
+        UnitResponsibility: {
+            cadence?: string | null;
+            note?: string | null;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            text: string;
         };
         UnitTree: {
             units: components["schemas"]["UnitNode"][];
@@ -99079,6 +99255,51 @@ export interface operations {
             };
         };
     };
+    get_changes_api_directory_changes_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryChanges"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_directory_correction_api_directory_corrections_post: {
         parameters: {
             query?: never;
@@ -99446,7 +99667,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents";
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -99590,6 +99811,10 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage") | null;
+                unit?: string;
+                reveal?: boolean;
+                reveal_offset?: number;
             };
             header?: {
                 authorization?: string | null;
@@ -99605,6 +99830,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_resolve_api_directory_resolve_get: {
+        parameters: {
+            query: {
+                address: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAddressAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_route_api_directory_route_get: {
+        parameters: {
+            query: {
+                topic: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryRoute"];
                 };
             };
             401: {
@@ -99680,6 +99991,7 @@ export interface operations {
         parameters: {
             query: {
                 name: string;
+                responsibilities?: string;
             };
             header?: {
                 authorization?: string | null;

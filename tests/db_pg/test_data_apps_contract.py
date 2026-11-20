@@ -111,6 +111,19 @@ def test_list_filters_by_owner_and_state(repo):
     assert len(repo.list(limit=1000)) == 2
 
 
+def test_list_filters_by_a_list_of_owners_and_pages(repo):
+    a = repo.create(slug="oa", name="A", owner_user_id="u1")
+    b = repo.create(slug="ob", name="B", owner_user_id="u2")
+    repo.create(slug="oc", name="C", owner_user_id="u3")
+
+    assert {r["id"] for r in repo.list(owner_user_ids=["u1", "u2"])} == {a, b}
+    assert repo.list(owner_user_ids=[]) == []
+    first = repo.list(owner_user_ids=["u1", "u2"], limit=1)
+    rest = repo.list(owner_user_ids=["u1", "u2"], limit=1, offset=1)
+    assert {r["id"] for r in first + rest} == {a, b}
+    assert len(first) == len(rest) == 1
+
+
 def test_set_state_and_record_deploy(repo):
     aid = repo.create(slug="s", name="S", owner_user_id="u1")
     repo.set_state(aid, "deploying", detail="building image")

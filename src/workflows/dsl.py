@@ -50,6 +50,7 @@ DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 BINDING_KINDS = (
     "agent",
     "person",
+    "role",
     "slack_channel",
     "linear_project",
     "linear_issue",

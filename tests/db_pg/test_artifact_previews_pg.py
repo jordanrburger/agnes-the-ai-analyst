@@ -115,6 +115,7 @@ def test_a_published_version_is_queued_photographed_and_becomes_the_card(state_b
     listed = c.get("/api/artifacts", headers=tok).json()
     card = next(item for item in listed["data"] if item["id"] == row["id"])
     assert card["cover_source"] == "rendered"
+    assert card["thumb"] is not None and card["thumb"]["widths"]
     image = c.get(card["cover_url"], headers=tok)
     assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
 
