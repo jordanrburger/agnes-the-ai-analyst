@@ -33,6 +33,7 @@ def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tupl
     sender, title = _one_line(sender), _one_line(title)
     subject = f"{sender} mentioned you in “{title}”"
     text, body = compose_email(
+        kind="Mention",
         preheader=_one_line(excerpt_text)[:140],
         heading=f"{sender} mentioned you in “{title}”",
         blocks=[Quote(sender, excerpt_text)],

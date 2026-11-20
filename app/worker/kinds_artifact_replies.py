@@ -71,6 +71,7 @@ def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tupl
     sender, title = _one_line(sender), _one_line(title)
     subject = f"{sender} replied in “{title}”"
     text, body = compose_email(
+        kind="Reply",
         preheader=_one_line(excerpt_text)[:140],
         heading=f"{sender} replied in “{title}”",
         blocks=[Quote(sender, excerpt_text)],

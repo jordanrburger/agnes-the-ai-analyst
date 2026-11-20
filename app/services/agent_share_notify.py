@@ -508,6 +508,7 @@ def _decision_email(
         blocks = [*([Quote(decider, note)] if note else []), Text(follow, html.escape(follow)), card]
         preheader = note[:140] if note else follow
     text, body = compose_email(
+        kind="Sharing",
         preheader=preheader,
         heading=subject,
         blocks=blocks,
