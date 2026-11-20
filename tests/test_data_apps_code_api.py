@@ -454,46 +454,65 @@ def test_update_route_env_conflict_has_no_text_and_take_live_resolves(api_env, c
     assert r.status_code == 200, r.text
 
 
-def _draft_row_and_spec(api_env, client_as_user, files):  # noqa: F811
-    from src.data_apps.git_repos import fast_forward_live
+def test_a_draft_never_runs_in_dev_mode(api_env, client_as_user):  # noqa: F811
+    import json
+
     from src.data_apps.spec import build_container_spec
     from src.repositories import data_apps_repo
 
     data_dir = api_env["data_dir"]
     _seed_app_with_commit(data_dir, slug="wdev")
-    fast_forward_live("wdev")
     d = client_as_user.post("/api/data-apps/wdev/drafts", json={"branch": "zs"}).json()
-    if files:
-        _commit_on(data_dir, "wdev", "zs", files, "dev configs")
-    row = data_apps_repo().get(d["id"])
+    _commit_on(data_dir, "wdev", "zs", {"keboola-config/supervisord-dev/app.conf": "[program:app]\n"}, "dev")
+    row = {**data_apps_repo().get(d["id"]), "env": json.dumps({"KBC_APP_MODE": "dev"})}
     defaults = {"runtime_image": "img:1", "default_mem_limit": "1g", "default_cpus": 1.0}
-    return build_container_spec(row, defaults=defaults, data_dir=str(data_dir))["env"]
+    assert "KBC_APP_MODE" not in build_container_spec(row, defaults=defaults, data_dir=str(data_dir))["env"]
 
 
-def test_draft_with_dev_configs_gets_kbc_app_mode_dev(api_env, client_as_user):  # noqa: F811
-    env = _draft_row_and_spec(
-        api_env, client_as_user, {"keboola-config/supervisord-dev/app.conf": "[program:app]\ncommand=true\n"}
-    )
-    assert env["KBC_APP_MODE"] == "dev"
+def test_save_restart_waits_for_a_busy_draft_and_deploy_waits_for_it(api_env, client_as_user, monkeypatch):  # noqa: F811
+    from contextlib import nullcontext
 
+    from fastapi import HTTPException
 
-def test_draft_without_dev_configs_has_no_kbc_app_mode(api_env, client_as_user):  # noqa: F811
-    env = _draft_row_and_spec(api_env, client_as_user, {"keboola-config/supervisord/services/app.conf": "x"})
-    assert "KBC_APP_MODE" not in env
-
-
-def test_reload_draft_is_hot_only_when_the_previous_head_also_had_dev_configs(api_env, client_as_user):  # noqa: F811
-    from src.data_apps.git_repos import fast_forward_live
+    import app.api.data_apps as apps_mod
+    import app.services.data_app_code as svc
     from src.repositories import data_apps_repo
-    from app.services.data_app_code import _runs_hot
 
-    data_dir = api_env["data_dir"]
-    _seed_app_with_commit(data_dir, slug="whot")
-    fast_forward_live("whot")
-    d = client_as_user.post("/api/data-apps/whot/drafts", json={"branch": "zs"}).json()
-    conf = {"keboola-config/supervisord-dev/app.conf": "[program:app]\ncommand=true\n"}
-    assert _runs_hot(data_apps_repo().get(d["id"])) is False
-    _commit_on(data_dir, "whot", "zs", conf, "add dev config")
-    assert _runs_hot(data_apps_repo().get(d["id"])) is False
-    _commit_on(data_dir, "whot", "zs", {"app.py": "print(2)"}, "edit", tag="w2")
-    assert _runs_hot(data_apps_repo().get(d["id"])) is True
+    draft = _draft(api_env, client_as_user, slug="wl")
+    row = data_apps_repo().get_by_slug(draft)
+    data_apps_repo().set_state(row["id"], "running")
+    restarts, waiting = [], []
+    monkeypatch.setattr(apps_mod, "redeploy_current", lambda r: restarts.append(r["slug"]))
+    monkeypatch.setattr(apps_mod, "recorded_deployment", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(svc, "_start", lambda target, *args: waiting.append((target, args)))
+
+    acquired, deploy_holder = apps_mod.try_acquire_op_lease(draft)
+    assert acquired
+    assert svc.reload_draft(row, actor_id="u") == "restart"
+    assert svc.reload_draft(row, actor_id="u") == "restart"
+    apps_mod.release_op_lease(draft, deploy_holder)
+    for target, args in waiting:
+        target(*args)
+    assert restarts == [draft]
+
+    svc.reload_draft(row, actor_id="u")
+    svc.clear_pending_reload(draft)
+    waiting[-1][0](*waiting[-1][1])
+    assert restarts == [draft]
+
+    acquired, reload_holder = apps_mod.try_acquire_op_lease(draft)
+    with pytest.raises(HTTPException) as refused:
+        apps_mod._deploy_lease(draft, row)
+    assert refused.value.detail == "operation_in_progress"
+    svc._mark(svc._running_key(draft))
+
+    def reload_finishes():
+        svc._clear(svc._running_key(draft))
+        apps_mod.release_op_lease(draft, reload_holder)
+
+    monkeypatch.setattr(svc, "pause_for_reload", reload_finishes)
+    holder = apps_mod._deploy_lease(draft, row)
+    apps_mod.release_op_lease(draft, holder)
+
+    data_apps_repo().set_state(row["id"], "stopped")
+    assert svc.reload_draft(row, actor_id="u") == "none"

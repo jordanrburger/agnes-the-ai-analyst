@@ -356,8 +356,11 @@ was copied. Put secrets in Variables & secrets, never in code.
 **Run in draft** on a job asks first, because a draft job or page that uses
 these writes to the real systems they open. The run sets `AGNES_RUN_MODE=draft`
 so your code can tell it is a draft run; a draft job never runs as a service
-account. A draft whose code includes `keboola-config/supervisord-dev/` reloads
-when you save, without a restart.
+account.
+
+Each save restarts the draft, and the preview says **Restarting the draft**
+until it serves the saved code. A draft that is not running starts from the
+saved code the next time you deploy or open it.
 
 When live has moved on, the draft says **Draft is behind live**. Choose **Update
 draft from live** to bring live's changes in. A file changed on both sides is a

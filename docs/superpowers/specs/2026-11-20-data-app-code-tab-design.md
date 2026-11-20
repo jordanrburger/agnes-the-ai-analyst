@@ -252,21 +252,20 @@ The preview is the draft's own container, as today: a registry row with `is_draf
 deployed in `dev` mode, cloning the parent's repository at the draft branch, served
 at its own slug behind the same ingress and RBAC.
 
-**Getting a save into the preview.** Today every change needs a redeploy of the
-draft, because Agnes does not start drafts in the runtime's dev mode. The design:
+**Getting a save into the preview.** Every save restarts the draft: **Save** (and a
+push to the draft branch) redeploys the draft, and the Preview tab shows "Restarting
+the draft" until it serves again. A save while the draft is already deploying waits
+for that deploy and then restarts once, so the preview never stays on an older
+commit; an explicit `deploy` of the draft waits for a restart in progress instead of
+answering `operation_in_progress`. A draft that is not running is not started by a
+save (the response says `reload: "none"`).
 
-1. Start a draft container with `KBC_APP_MODE=dev` when its repo has
-   `keboola-config/supervisord-dev/*.conf`. The runtime then polls the draft branch
-   (`KBC_GIT_POLL_INTERVAL`, default 1 s) and hot-reloads. The data-app builder skill
-   and its templates add those files to new apps. Before relying on it, the builder
-   confirms against the runtime image what dev mode does with a repo that has no dev
-   configs; if it does not fall back cleanly, dev mode is set only for repos that
-   have them.
-2. For an app without dev configs, **Save** triggers a draft redeploy, and the
-   Preview tab shows "Restarting the draft" until it serves again.
-
-These are container environment variables of the upstream runtime, not Agnes
-configuration, so rule 5 does not apply to them.
+Hot reload through the runtime's dev mode (`KBC_APP_MODE=dev`, which polls the draft
+branch) is off in v1: it could not be checked against the runtime image, and the
+dashboard scaffold's dev config does not rebuild its compiled output, so a hot-reloaded
+preview would not change after a save. The builder templates keep their
+`keboola-config/supervisord-dev/` files; turning dev mode on is a follow-up after a
+runtime check on a test instance.
 
 **What a draft is not** (unchanged rules the preview must show plainly):
 
@@ -468,8 +467,8 @@ No decision is open.
 - No stored draft-to-conversation link; concurrency is handled by stale-base checks.
 - The change card and Undo are built here, from draft heads at turn start and end,
   and are not stored.
-- Hot reload through the runtime's dev mode where the repo supports it; redeploy on
-  save otherwise.
+- Every save restarts the draft; hot reload through the runtime's dev mode is a
+  follow-up after a runtime check.
 - A draft job run uses the draft's identity (the app's owner), the draft's slug for
   tables and files, no schedules, a confirmation and `AGNES_RUN_MODE=draft`.
 - **Copy from live** covers plain variables as well as secrets, since a new draft has

@@ -438,6 +438,21 @@ def require_op_lease(slug: str) -> str:
     raise HTTPException(status_code=409, detail="operation_in_progress")
 
 
+def _deploy_lease(slug: str, row: dict) -> str:
+    if not row.get("is_draft"):
+        return require_op_lease(slug)
+    from app.services.data_app_code import pause_for_reload, reload_running
+
+    deadline = time.monotonic() + op_lease_ttl_s()
+    while True:
+        try:
+            return require_op_lease(slug)
+        except HTTPException:
+            if not reload_running(slug) or time.monotonic() >= deadline:
+                raise
+            pause_for_reload()
+
+
 def _effective_config() -> dict:
     return {**_CONFIG_DEFAULTS, **get_data_apps_config()}
 
@@ -3485,7 +3500,7 @@ async def run_recorded_deploy(
 ) -> dict:
     from src.data_apps import deployments
 
-    holder = require_op_lease(slug)
+    holder = await run_in_threadpool(_deploy_lease, slug, row)
     deployment_id = await run_in_threadpool(
         _begin_deployment,
         row,
@@ -3668,6 +3683,10 @@ async def _deploy_locked(
             # no /api/health, no sign-in, every other request queued behind
             # an image download. `_run_wake_fn` in `data_apps_proxy.py`
             # already offloads the very same callable for the wake path.
+            if row.get("is_draft"):
+                from app.services.data_app_code import clear_pending_reload
+
+                clear_pending_reload(slug)
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc

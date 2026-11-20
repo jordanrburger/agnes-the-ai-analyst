@@ -431,7 +431,7 @@ class _Manifest(BaseModel):
 
 class CodeCommitOut(BaseModel):
     sha: str
-    reload: Literal["hot", "restart"]
+    reload: Literal["restart", "none"]
 
 
 def _problem(status: int, detail: str, **extra: Any) -> JSONResponse:
@@ -663,7 +663,7 @@ class CodeUpdateIn(BaseModel):
 class CodeUpdateOut(BaseModel):
     sha: str
     merged: list[str]
-    reload: Literal["hot", "restart"]
+    reload: Literal["restart", "none"]
 
 
 class ConflictOut(BaseModel):
