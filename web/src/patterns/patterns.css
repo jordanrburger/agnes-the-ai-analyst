@@ -8008,7 +8008,9 @@ button.resource-chip:active {
 }
 
 .side-panel--docked__body > .side-panel-section + .side-panel-section,
-.side-panel--docked__body > form + .side-panel-section {
+.side-panel--docked__body > form + .side-panel-section,
+.side-panel__body > .side-panel-section + .side-panel-section,
+.side-panel__body > form + .side-panel-section {
   margin-top: var(--space-6);
 }
 

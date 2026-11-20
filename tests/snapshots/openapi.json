@@ -169341,7 +169341,9 @@
               "approval",
               "code",
               "trigger",
-              "inputs"
+              "inputs",
+              "service_app",
+              "service_job"
             ],
             "title": "Control",
             "type": "string"

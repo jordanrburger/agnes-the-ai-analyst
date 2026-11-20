@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { FormField, FormValue, FormValues, SelectOption } from '../../../patterns/FormPage'
 import { pluralize } from '../../../patterns/pluralize'
 import { describeCondition } from '../conditions'
@@ -40,12 +41,86 @@ export interface Control {
   write?: (values: FormValues, source: Obj) => unknown
 }
 
+export interface AppJobChoices {
+  apps: readonly { slug: string; name: string; account: string }[]
+  jobs: readonly { name: string; words?: string; ownSchedule: boolean }[]
+  loading: boolean
+  grant: (app: string, job: string) => ReactNode
+}
+
 export interface ControlContext {
   definition: Definition
   contracts: ReadonlyMap<string, ContractView>
   problems: (key: string) => readonly string[]
   scope?: EditScope | null
   bindings?: BindingTools
+  instance?: boolean
+  appJobs?: AppJobChoices
+}
+
+const OWN_SCHEDULE = 'Runs on its own schedule; set it to manual first'
+
+function appJobControl(
+  key: string,
+  base: { label: string; help: string; required: boolean },
+  kind: 'app' | 'job',
+  source: Obj,
+  ctx: ControlContext,
+): Control {
+  const current = textOf(valueAt(source, key))
+  const choices = ctx.appJobs
+  if (!choices) return readonly(key, base.label, current || 'Not chosen yet', base.help)
+  const name = fieldName(key)
+  if (kind === 'app') {
+    const options = choices.apps.map((app) => ({
+      value: app.slug,
+      label: app.name,
+      hint: `as ${app.account}`,
+    }))
+    return single(
+      {
+        kind: 'select',
+        name,
+        label: base.label,
+        required: base.required,
+        options: withCurrent(options, current),
+        help: choices.loading
+          ? 'Loading the apps that run as a service account…'
+          : `${base.help} Only apps bound to an active service account are listed.`,
+        problems: ctx.problems(key),
+      },
+      key,
+      textOf,
+    )
+  }
+  const app = textOf(valueAt(source, 'input.app'))
+  const options = choices.jobs.map((job) => ({
+    value: job.name,
+    label: job.name,
+    hint: job.words,
+    unavailable: job.ownSchedule ? OWN_SCHEDULE : undefined,
+  }))
+  const scheduled = choices.jobs.some((job) => job.ownSchedule)
+    ? 'A job that runs on its own schedule cannot be picked: set it to manual in the app first. '
+    : ''
+  return single(
+    {
+      kind: 'select',
+      name,
+      label: base.label,
+      required: base.required,
+      options: withCurrent(options, current),
+      help: (values: FormValues) =>
+        !app
+          ? 'Pick the app first.'
+          : choices.loading
+            ? 'Loading the app’s jobs…'
+            : [scheduled, choices.grant(app, textOf(values[name]))],
+      problems: ctx.problems(key),
+    },
+    key,
+    textOf,
+  )
 }
 
 export const UNCHANGED = Symbol('unchanged')
@@ -441,6 +516,10 @@ function inputControl(
   const base = { label: input.label, help: input.help, required: input.required }
   const current = valueAt(source, key)
   switch (input.control) {
+    case 'service_app':
+      return appJobControl(key, base, 'app', source, ctx)
+    case 'service_job':
+      return appJobControl(key, base, 'job', source, ctx)
     case 'binding':
       return bindingControl(key, base, input.binding_kinds ?? [], current, ctx)
     case 'number':
@@ -541,6 +620,15 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
       field.label,
       plainValue('approval', current, ctx.definition),
       `Written as an expression or a list. ${YAML_ONLY_HELP}`,
+    )
+  if (ctx.instance)
+    return readonly(
+      field.key,
+      field.label,
+      parsed.mode === '' || parsed.mode === 'none'
+        ? 'Nobody'
+        : plainValue('approval', current, ctx.definition),
+      'An instance workflow starts its granted job without an approval.',
     )
   const contract = contractOf(source, ctx)
   const needsPerson = contract?.requires_person_approval === true
@@ -770,6 +858,17 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
       return [outputControl(field, current, ctx)]
     case 'approval':
       return [approvalControl(field, source, ctx)]
+    case 'service_app':
+    case 'service_job':
+      return [
+        appJobControl(
+          field.key,
+          field,
+          field.control === 'service_app' ? 'app' : 'job',
+          source,
+          ctx,
+        ),
+      ]
     case 'trigger':
       return [triggerControl(field, ctx)]
     case 'inputs':

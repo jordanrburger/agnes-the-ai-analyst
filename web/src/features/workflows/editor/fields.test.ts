@@ -49,3 +49,71 @@ describe('approval control', () => {
     )
   })
 })
+
+describe('an instance workflow’s app job', () => {
+  const JOB_CONTRACT: ContractView = {
+    name: 'app.run_job',
+    title: 'Run a job of an app',
+    effect: 'write',
+    inputs: [
+      { name: 'app', label: 'App', help: 'The app.', control: 'service_app', required: true },
+      { name: 'job', label: 'Job', help: 'The job.', control: 'service_job', required: true },
+    ],
+    destinations: [],
+  } as unknown as ContractView
+  const INPUTS: EditorField = {
+    key: 'input',
+    label: 'Inputs',
+    help: '',
+    control: 'inputs',
+    required: false,
+  }
+  const body = { call: 'app.run_job', input: { app: 'demo-sync', job: 'sync' }, approval: 'none' }
+  const ctx = {
+    ...CTX,
+    contracts: new Map([[JOB_CONTRACT.name, JOB_CONTRACT]]),
+    instance: true,
+    appJobs: {
+      apps: [{ slug: 'demo-sync', name: 'Demo sync', account: 'svc-sync' }],
+      jobs: [
+        { name: 'sync', words: 'manual', ownSchedule: false },
+        { name: 'nightly', words: 'daily', ownSchedule: true },
+      ],
+      loading: false,
+      grant: (app: string, job: string) => `grant ${app}/${job}`,
+    },
+  }
+
+  it('picks the app and the job from lists, with no value to insert', () => {
+    const fields = fieldControls(INPUTS, body, ctx).flatMap((control) => control.fields)
+    const [app, job] = fields
+    expect(app).toMatchObject({
+      kind: 'select',
+      options: [{ value: 'demo-sync', label: 'Demo sync', hint: 'as svc-sync' }],
+    })
+    expect(job).toMatchObject({ kind: 'select' })
+    expect(job!.kind === 'select' && job!.options).toEqual([
+      { value: 'sync', label: 'sync', hint: 'manual', unavailable: undefined },
+      {
+        value: 'nightly',
+        label: 'nightly',
+        hint: 'daily',
+        unavailable: 'Runs on its own schedule; set it to manual first',
+      },
+    ])
+    const help = job!.help as (values: Record<string, string>) => unknown
+    expect(help({ [job!.name]: 'sync' })).toEqual([
+      expect.stringContaining('own schedule'),
+      'grant demo-sync/sync',
+    ])
+  })
+
+  it('shows the approval fixed as Nobody, with the reason', () => {
+    const [control] = fieldControls(APPROVAL, body, ctx)
+    expect(control!.fields[0]).toMatchObject({
+      kind: 'readonly',
+      value: 'Nobody',
+      help: 'An instance workflow starts its granted job without an approval.',
+    })
+  })
+})

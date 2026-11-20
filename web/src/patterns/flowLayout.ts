@@ -23,6 +23,7 @@ export type FlowGlyph =
   | 'page'
   | 'locked'
   | 'add'
+  | 'app'
 
 export interface FlowNodeSpec {
   id: string

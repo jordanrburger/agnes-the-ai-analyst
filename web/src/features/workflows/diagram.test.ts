@@ -469,3 +469,42 @@ describe('workflow lanes', () => {
     expect(lanesOf({ trigger: { webhook: true }, do: [] })[0]?.[1]).toBeUndefined()
   })
 })
+
+describe('an app job step', () => {
+  const definition = {
+    workflow: 'demo',
+    do: [
+      {
+        run_job: {
+          call: 'app.run_job',
+          input: { app: 'demo-sync', job: 'sync' },
+          approval: 'none',
+        },
+      },
+    ],
+  }
+  const names = new Map([['demo-sync', 'Demo sync']])
+
+  it('names the job and the app on its card, with the app glyph and no initials', () => {
+    const card = diagramModel(definition, { appNames: names }).nodes.find(
+      (node) => node.id === 'n:run_job',
+    )
+    expect(card).toMatchObject({
+      glyph: 'app',
+      kindLabel: 'App job',
+      title: 'Runs sync of Demo sync',
+      logo: undefined,
+    })
+    const titled = { do: [{ run_job: { ...definition.do[0]!.run_job, title: 'Nightly sync' } }] }
+    expect(diagramModel(titled).nodes.find((node) => node.id === 'n:run_job')).toMatchObject({
+      title: 'Nightly sync',
+      detail: 'Runs sync of demo-sync',
+    })
+  })
+
+  it('says the same in the step list', () => {
+    expect(summarizeSteps(definition, names)[0]?.text).toBe(
+      'Runs sync of Demo sync, no approval needed',
+    )
+  })
+})

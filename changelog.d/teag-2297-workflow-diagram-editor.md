@@ -7,7 +7,8 @@
   with **+** (grouped by what it does, with one line each; Action lists the
   systems, such as Jira or Email, each opening its actions with the ones needing
   an approval marked, and **Find an action** finds one across all of them),
-  moves or deletes steps,
+  moves or deletes steps, picks an instance workflow's app and job from lists
+  with whether the job is granted,
   changes decisions, parallel branches and repeats, and picks values and
   bindings instead of typing references. A bar with Undo, Redo, Show as YAML,
   Edit as YAML, Cancel and **Save as a new version** appears once something

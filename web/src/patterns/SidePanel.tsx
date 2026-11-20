@@ -450,11 +450,13 @@ function SheetPanel({
               <Sheet.Body
                 ref={bodyRef}
                 onScroll={onBodyScroll}
-                className={
-                  [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                }
+                className={[
+                  'side-panel__body',
+                  footer ? '' : 'side-panel__body--end',
+                  fill ? 'side-panel__body--fill' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 {children}
               </Sheet.Body>

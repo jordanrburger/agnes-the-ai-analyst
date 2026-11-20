@@ -222,6 +222,7 @@ _CONTRACT_INPUT_TEXT: dict[tuple[str, str], tuple[str, str]] = {
 _INPUT_BINDINGS: dict[tuple[str, str], tuple[str, ...]] = {("phone.call", "agent"): ("agent",)}
 
 _SCHEMA_CONTROLS = {"string": "text_with_refs", "integer": "number", "string_list": "multiline"}
+_PICKED_CONTROLS = {("app.run_job", "app"): "service_app", ("app.run_job", "job"): "service_job"}
 
 
 def _input_text(contract_name: str, name: str) -> dict[str, str]:
@@ -241,6 +242,8 @@ def _input_view(contract: ActionContract, field: InputField) -> dict[str, Any]:
         view["binding_kinds"] = list(kinds)
     elif field.name == "sql":
         view["control"] = "code"
+    elif (contract.name, field.name) in _PICKED_CONTROLS:
+        view["control"] = _PICKED_CONTROLS[(contract.name, field.name)]
     else:
         view["control"] = _SCHEMA_CONTROLS.get(field.schema)
     return view

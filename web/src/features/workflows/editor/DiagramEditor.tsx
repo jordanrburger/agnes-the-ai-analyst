@@ -31,6 +31,8 @@ import { definitionProblems, staleBaseHead } from '../definitionCheck'
 import { diagramModel, WORKFLOW_LANES } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
+import { APP_JOB, isObj } from '../present'
+import { useAppJobChoices, useServiceAppNames } from '../ServiceJobPicker'
 import type { Definition, WorkflowShow } from '../types'
 import type { AskDesignerAbout, DesignerAsk } from './AskDesigner'
 import { useBindingEditor } from './BindingsSection'
@@ -232,12 +234,23 @@ export function useDiagramEditor({
     isOwner,
     schema: dsl.data?.json_schema,
   })
+  const appNames = useServiceAppNames(client, instance)
   const model = useMemo(
     () =>
-      definition ? diagramModel(definition, live ? { edit: true } : { selectable: true }) : null,
-    [definition, live],
+      definition
+        ? diagramModel(definition, { ...(live ? { edit: true } : { selectable: true }), appNames })
+        : null,
+    [definition, live, appNames],
   )
   const steps = useMemo(() => stepsOf(definition), [definition])
+  const openBody = target?.kind === 'step' ? steps.get(target.name) : undefined
+  const jobApp =
+    live && openBody?.call === APP_JOB
+      ? isObj(openBody.input) && typeof openBody.input.app === 'string'
+        ? openBody.input.app
+        : ''
+      : null
+  const appJobs = useAppJobChoices(client, show, jobApp)
   const placed = useMemo(
     () =>
       model && preview && fromPreview ? placeIssues(model, preview.errors, steps, catalogue) : [],
@@ -479,6 +492,8 @@ export function useDiagramEditor({
         designer={live ? designer : undefined}
         bindings={live ? bindingEditor.tools : undefined}
         readOnly={!live}
+        instance={instance}
+        appJobs={appJobs}
       />
     ) : null
     body = stacked ? (

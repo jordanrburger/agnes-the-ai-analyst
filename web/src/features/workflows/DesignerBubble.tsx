@@ -211,7 +211,7 @@ export function DesignerBubble({
           </div>
         </section>
       )}
-      {!open && (
+      {!open && clearRight === 0 && (
         <div className="tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg">
           <Button
             ref={bubble}

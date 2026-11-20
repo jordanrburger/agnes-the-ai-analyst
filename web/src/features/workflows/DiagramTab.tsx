@@ -15,6 +15,7 @@ import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
+import { useServiceAppNames } from './ServiceJobPicker'
 import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
 import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
@@ -206,8 +207,9 @@ export function DiagramTab({
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
   const drawn = surface.definition
-  const plain = useMemo(() => diagramModel(drawn ?? {}), [drawn])
-  const steps = useMemo(() => (drawn ? summarizeSteps(drawn) : []), [drawn])
+  const appNames = useServiceAppNames(client, show.instance === true)
+  const plain = useMemo(() => diagramModel(drawn ?? {}, { appNames }), [drawn, appNames])
+  const steps = useMemo(() => (drawn ? summarizeSteps(drawn, appNames) : []), [drawn, appNames])
   const open = useCallback(
     (stepId: string) => {
       const path = plain.info.get(stepId)?.path

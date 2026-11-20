@@ -17,6 +17,10 @@ import { pluralWord } from '../../patterns/pluralize'
 
 export type Obj = Record<string, unknown>
 
+export const APP_JOB = 'app.run_job'
+
+const NO_APP_NAMES: ReadonlyMap<string, string> = new Map()
+
 export const isObj = (value: unknown): value is Obj =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 export const str = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -235,11 +239,23 @@ export function stepKind(body: Obj): StepKind {
   return 'group'
 }
 
+export function appJobSentence(
+  input: unknown,
+  appNames: ReadonlyMap<string, string> = NO_APP_NAMES,
+): string {
+  const values = isObj(input) ? input : {}
+  const job = str(values.job)
+  const app = str(values.app)
+  if (!job || !app) return 'Runs a job of an app'
+  return `Runs ${job} of ${appNames.get(app) ?? app}`
+}
+
 function describe(
   definition: Definition,
   kind: StepKind,
   body: Obj,
   loops: ReadonlySet<string>,
+  appNames: ReadonlyMap<string, string>,
 ): string {
   switch (kind) {
     case 'agent': {
@@ -252,6 +268,8 @@ function describe(
     case 'call': {
       const call = str(body.call) || str(body.action)
       const input = isObj(body.input) ? body.input : {}
+      if (call === APP_JOB)
+        return `${appJobSentence(input, appNames)}, ${approvalText(body.approval)}`
       if (call === 'agnes.query')
         return `Runs a read-only data query, ${approvalText(body.approval)}`
       if (call === 'tool.read' || call === 'tool.write') {
@@ -534,7 +552,10 @@ function children(body: Obj): [string, [string, Obj][]][] {
   return out
 }
 
-export function summarizeSteps(definition: Definition): StepSummary[] {
+export function summarizeSteps(
+  definition: Definition,
+  appNames: ReadonlyMap<string, string> = NO_APP_NAMES,
+): StepSummary[] {
   const out: StepSummary[] = []
   const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
@@ -545,7 +566,7 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
           .join(' | ')
-        const text = describe(definition, kind, body, loops)
+        const text = describe(definition, kind, body, loops, appNames)
         const found = details(definition, kind, body, loops)
         const cases = found.find((detail) => detail.lines)?.lines
         out.push({

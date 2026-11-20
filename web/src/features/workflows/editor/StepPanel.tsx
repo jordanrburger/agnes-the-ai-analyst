@@ -13,6 +13,7 @@ import {
   stepGroups,
   workflowControls,
   workflowGroups,
+  type AppJobChoices,
   type Control,
   type FieldChange,
 } from './fields'
@@ -105,6 +106,8 @@ export function StepPanel({
   bindings,
   readOnly = false,
   overlay = false,
+  instance = false,
+  appJobs,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -121,6 +124,8 @@ export function StepPanel({
   bindings?: BindingTools
   readOnly?: boolean
   overlay?: boolean
+  instance?: boolean
+  appJobs?: AppJobChoices
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -138,11 +143,25 @@ export function StepPanel({
       problems: (key: string) => problemsAt(placed, stepName, key),
       scope,
       bindings,
+      instance,
+      appJobs,
     }
     return kind === null
       ? workflowControls(catalogue, ctx)
       : shownControls(body, stepControls(catalogue, kind, body, ctx))
-  }, [catalogue, body, kind, definition, contracts, placed, stepName, scope, bindings])
+  }, [
+    catalogue,
+    body,
+    kind,
+    definition,
+    contracts,
+    placed,
+    stepName,
+    scope,
+    bindings,
+    instance,
+    appJobs,
+  ])
   const groups = useMemo(() => {
     const shown = readOnly
       ? readOnlyControls(controls, body ?? {}, definition)

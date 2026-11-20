@@ -1,6 +1,8 @@
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import {
+  APP_JOB,
+  appJobSentence,
   clip,
   humanize,
   isObj,
@@ -48,6 +50,7 @@ export interface DiagramModel {
 export interface DiagramOptions {
   edit?: boolean
   selectable?: boolean
+  appNames?: ReadonlyMap<string, string>
 }
 
 interface Link {
@@ -381,16 +384,18 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
         join(prevs, gate)
         from = [{ id: gate }]
       }
+      const job = callName === APP_JOB ? appJobSentence(body.input, options.appNames) : null
+      const titled = typeof body.title === 'string' && body.title.trim() !== ''
       id = add(
         {
           shape: 'card',
           tone: 'action',
-          glyph: 'action',
-          kindLabel: CALL_LABELS[callName] ?? (service || 'Action'),
+          glyph: job ? 'app' : 'action',
+          kindLabel: job ? 'App job' : (CALL_LABELS[callName] ?? (service || 'Action')),
           lane: 'actions',
-          logo: service || undefined,
-          title,
-          detail: clip(callName, DETAIL_MAX),
+          logo: job ? undefined : service || undefined,
+          title: job && !titled ? clip(job, TITLE_MAX) : title,
+          detail: clip(job && titled ? job : job ? '' : callName, DETAIL_MAX) || undefined,
           parent,
           openable: true,
         },
