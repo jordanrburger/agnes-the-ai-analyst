@@ -24,6 +24,8 @@ from src.repositories import data_apps_repo
 
 router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
 
+_SHORTEST_VALUE_TO_MATCH = 6
+
 _VAULT_KEY_MISSING = "vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets"
 
 
@@ -155,7 +157,7 @@ def set_data_app_secret(
 
 def _token_params(payload: SecretValueBody) -> dict[str, str]:
     owner = payload.token_owner
-    if owner and payload.value in owner:
+    if owner and len(payload.value) >= _SHORTEST_VALUE_TO_MATCH and payload.value in owner:
         raise HTTPException(status_code=422, detail="token_owner_contains_secret")
     params: dict[str, str] = {}
     if payload.token_kind:
