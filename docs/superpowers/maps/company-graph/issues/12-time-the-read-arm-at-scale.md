@@ -152,10 +152,11 @@ are fixed without a switch, because answers are unchanged.
   for every visible node before the filter applied. On main, admin did not finish in 600 s. The candidate set now
   holds only nodes that have a readable claim carrying the filtered value. Evidence that comes only through an edge is
   skipped, because a node passes a filter only on its own claims. A filtered search on the 183k-node type now
-  takes 0.4 to 2.7 s for every collection-mode reader and 0.4 to 3.0 s for every document-mode reader, at load
-  4 to 29. Main timed out on 16 of 27 collection-mode and 11 of 24 document-mode reads, and took 4.8 to 15.6 s for
-  the rest. Given 600 s, main still did not finish two of them. A reader who can read fewer than 1,000 claims keeps
-  main's plan on a type with fewer than 10,000 nodes, because there main's plan is faster.
+  takes 0.6 to 2.8 s for every collection-mode reader and 0.4 to 3.0 s for every document-mode reader, at load
+  3 to 31. Two first reads after a long idle period took 7.7 s on main and the branch alike; run again, they took
+  0.5 to 3.9 s. Main timed out on 15 of 27 collection-mode and 11 of 24 document-mode reads, and took 4.3 to
+  19.6 s for the rest. Given 600 s, main still did not finish two of them. A reader who can read fewer than 1,000
+  claims keeps main's plan on a type with fewer than 10,000 nodes, because there main's plan is faster.
 - **Type-only search for a reader who sees little of the type.** The search checks the type's nodes one by one until
   it has a page. In document mode, a reader holding 0 or 1 permission sets timed out on a 150k or 300k-node type.
   When the reader can read at most about 50,000 claims, the search now checks only nodes that have a claim in a file
