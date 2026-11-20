@@ -70,7 +70,9 @@ def measured_evaluation_cost(now: datetime) -> float | None:
     from src.corporate_memory.checks import BUDGET_REASON
     from src.repositories import memory_checks_repo
 
-    mean = memory_checks_repo().proposal_evaluation_mean_cost(since=now - ESTIMATE_WINDOW, exclude_reason=BUDGET_REASON)
+    mean = memory_checks_repo().proposal_evaluation_mean_cost(
+        since=now - ESTIMATE_WINDOW, exclude_reason=BUDGET_REASON, reader=MemoryReader.organisation()
+    )
     return mean if mean is not None and mean > 0 else None
 
 

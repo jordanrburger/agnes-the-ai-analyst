@@ -831,7 +831,10 @@ class MemoryChecksPgRepository:
                 )
             )
 
-    def proposal_evaluation_mean_cost(self, *, since: datetime, exclude_reason: str) -> float | None:
+    def proposal_evaluation_mean_cost(
+        self, *, since: datetime, exclude_reason: str, reader: MemoryReader
+    ) -> float | None:
+        reader.require_organisation()
         evaluations, attempts = self._evaluations, self._attempts
         stmt = sa.select(sa.func.avg(evaluations.c.cost_usd)).where(
             evaluations.c.proposal_id.is_not(None),
