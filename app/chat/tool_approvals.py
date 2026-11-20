@@ -30,6 +30,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,8 @@ KAI_HOST_MCP_SERVER = "host"
 GRANT_KINDS = ("tool", "source", "agnes")
 
 AUTO_ALLOWED_TOOL_NAMES = frozenset({"agent_schedule_propose", "agent_schedule_list"})
+
+READ_ONLY_AUTOALLOW_SWITCH = "chat_passthrough_read_only_autoallow"
 
 #: One grant key: ``<kind>:<ref>`` with a printable, whitespace-free ref.
 _KEY_RE = re.compile(r"\A(tool|source|agnes):([A-Za-z0-9_.:@/-]{1,200})\Z")
@@ -142,6 +145,7 @@ def _passthrough_index() -> list[dict[str, Any]]:
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
     from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+    from src.workflows.rights import marked_read_only
 
     try:
         sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
@@ -160,9 +164,48 @@ def _passthrough_index() -> list[dict[str, Any]]:
                 "source_name": source.get("name") or "",
                 "exposed_name": tool.get("exposed_name") or "",
                 "mutating": bool(tool.get("mutating")),
+                "read_only": marked_read_only(tool),
             }
         )
     return out
+
+
+def read_only_autoallow_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(READ_ONLY_AUTOALLOW_SWITCH))
+
+
+def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
+    if not isinstance(tool_name, str):
+        return None
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp" or not parts[2]:
+        return None
+    server, rest = parts[1], parts[2]
+    if server == AGNES_MCP_SERVER and "." in rest:
+        matches = {t["tool_id"]: t for t in index if rest == f"{t['source_name']}.{t['exposed_name']}"}
+    elif server == FOUNDATION_MCP_SERVER and not _is_foundation_namespace_name(rest):
+        matches = {t["tool_id"]: t for t in index if t["exposed_name"] == rest}
+    else:
+        return None
+    if len(matches) != 1:
+        return None
+    (tool,) = matches.values()
+    return tool["tool_id"] if tool["read_only"] else None
+
+
+def read_only_tool_for_frame(tool_name: Any) -> str | None:
+    if not read_only_autoallow_enabled():
+        return None
+    return _read_only_match(tool_name, _passthrough_index())
+
+
+def read_only_frame_resolver() -> Callable[[Any], str | None]:
+    if not read_only_autoallow_enabled():
+        return lambda _name: None
+    index = _passthrough_index()
+    return lambda name: _read_only_match(name, index)
 
 
 def _approved_keys(agent_id: str) -> set[str]:

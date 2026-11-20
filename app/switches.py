@@ -576,6 +576,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_passthrough_read_only_autoallow",
+        purpose="rollout",
+        issue=7171,
+        introduced="2026-11-20",
+        config_keys=("features", "chat_passthrough_read_only_autoallow"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A connected-service tool that an admin marked read-only by hand (Admin > MCP tools, mutating off) "
+            "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
+            "expose under the same name, and a call that shares with everyone or publicly still ask. Off: every "
+            "connected-service tool asks as before."
+        ),
+    ),
+    Switch(
         name="settings_follow_approval_level",
         purpose="rollout",
         issue=7614,
