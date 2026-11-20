@@ -10252,6 +10252,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
             ),
         },
+        "gap_merge_complete_linkage": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
+                "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
+            ),
+        },
         "question_offers": {
             "kind": "bool",
             "default": False,

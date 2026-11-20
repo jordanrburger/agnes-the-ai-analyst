@@ -565,6 +565,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_gap_merge_complete_linkage": SweptFlag(
+        ("corporate_memory_v2", "gap_merge_complete_linkage"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_question_offers": SweptFlag(
         ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
     ),

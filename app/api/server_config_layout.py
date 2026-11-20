@@ -8539,6 +8539,15 @@ FIELDS: dict[str, _Field] = {
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
         "control": "toggle",
     },
+    "corporate_memory_v2.gap_merge_complete_linkage": {
+        "label": "Merge only source gaps that are all alike",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
+        "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.question_offers": {
         "label": "Offer open knowledge questions in chat",
         "area": "knowledge",
