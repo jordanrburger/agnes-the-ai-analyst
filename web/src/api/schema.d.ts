@@ -911,6 +911,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["artifacts_overview_api_admin_artifacts_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/owned-by/{user_id}": {
         parameters: {
             query?: never;
@@ -921,6 +937,22 @@ export interface paths {
         get: operations["owned_by_api_admin_artifacts_owned_by__user_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/previews/retry-failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retry_failed_previews_api_admin_artifacts_previews_retry_failed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1065,6 +1097,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide_code_review_api_admin_artifacts__artifact_id__code_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/{artifact_id}/public-link/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["turn_off_public_link_api_admin_artifacts__artifact_id__public_link_off_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28149,6 +28197,9 @@ export interface components {
             trashed_by_email?: string | null;
             usage_tracking: boolean;
         };
+        AdminArtifactReasonBody: {
+            reason: string;
+        };
         AdminChatSession: {
             crash_count: number;
             id: string;
@@ -30056,6 +30107,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        ArtifactKinds: {
+            document: number;
+            sheet: number;
+            space: number;
+        };
         ArtifactKnowledgeArtifact: {
             content_system_ref?: string | null;
             data_mode: string;
@@ -31191,6 +31247,14 @@ export interface components {
         AttentionAcknowledgeRequest: {
             schedule_id?: string | null;
         };
+        AttentionCondition: {
+            count: number | null;
+            definition: string;
+            id: string;
+            label: string;
+            link: string;
+            status: "ok" | "could_not_check";
+        };
         AttentionItem: {
             action: string;
             area: string;
@@ -31198,6 +31262,15 @@ export interface components {
             severity: "bad" | "warn";
             target: string;
             text: string;
+        };
+        AttentionSection: {
+            as_of: string;
+            conditions: components["schemas"]["AttentionCondition"][];
+            definitions: {
+                [key: string]: string;
+            };
+            section: "attention";
+            window_days: number;
         };
         AttentionSummaryOut: {
             all_failed: boolean;
@@ -32964,6 +33037,12 @@ export interface components {
             approved: boolean;
             group: string;
             user_id?: string | null;
+        };
+        CodeReviewCounts: {
+            by_state: {
+                [key: string]: number;
+            };
+            oldest_held?: string | null;
         };
         CodeReviewDecisionBody: {
             decision: "approve" | "revoke";
@@ -35167,6 +35246,16 @@ export interface components {
             name: string;
             state: "missing" | "no_access";
         };
+        DataIdentity: {
+            active?: boolean | null;
+            artifacts: number;
+            audience_groups?: number | null;
+            email?: string | null;
+            failing: number;
+            last_success_age_s?: number | null;
+            name?: string | null;
+            user_id: string;
+        };
         DataPackageDefinition: {
             certified: boolean;
             id: string;
@@ -36927,6 +37016,27 @@ export interface components {
             effective: components["schemas"]["EffectiveExecutionProfile"] | null;
             policy: components["schemas"]["ExecutionPolicyOut"];
             profile: components["schemas"]["StoredExecutionProfile"] | null;
+        };
+        ExposureSection: {
+            as_of: string;
+            definitions: {
+                [key: string]: string;
+            };
+            outside: components["schemas"]["OutsideArtifact"][];
+            outside_page: number;
+            outside_page_size: number;
+            outside_total: number;
+            section: "exposure";
+            tiles: components["schemas"]["ExposureTiles"];
+            window_days: number;
+        };
+        ExposureTiles: {
+            active_guests: number;
+            groups_or_people: number;
+            instance: number;
+            private: number;
+            public_link_active: components["schemas"]["PublicLinkTiles"];
+            with_guests: number;
         };
         ExposureView: {
             as_of: string;
@@ -40322,6 +40432,25 @@ export interface components {
         LiveCursorsChoiceBody: {
             visibility: "visible" | "hidden";
         };
+        LiveDataSection: {
+            as_of: string;
+            code_review: components["schemas"]["CodeReviewCounts"];
+            definitions: {
+                [key: string]: string;
+            };
+            identities: components["schemas"]["DataIdentity"][];
+            identities_total: number;
+            section: "live_data";
+            tiles: components["schemas"]["LiveDataTiles"];
+            window_days: number;
+        };
+        LiveDataTiles: {
+            latest_attempt_failed: number;
+            none: number;
+            oldest_failing_success_age_s?: number | null;
+            shared: number;
+            viewer: number;
+        };
         LlmCostResponse: {
             by: string;
             groups: {
@@ -43228,6 +43357,21 @@ export interface components {
             text: string;
             truncated: boolean;
         };
+        OutsideArtifact: {
+            anonymous_read_events: number;
+            artifact_id: string;
+            guests: boolean;
+            last_requested_change?: components["schemas"]["RequestedChange"] | null;
+            level: "public_link" | "guests";
+            live_data: boolean;
+            owner_email?: string | null;
+            owner_name?: string | null;
+            owner_user_id: string;
+            password: boolean;
+            read_events_in_window: number;
+            title: string;
+            title_hidden: boolean;
+        };
         OverrideBody: {
             decision?: ("normal" | "restrict" | "erase") | null;
         };
@@ -43999,6 +44143,10 @@ export interface components {
             spend: components["schemas"]["SpendState"];
             state?: string | null;
         };
+        PersonalAgentUse: {
+            enabled_people: number;
+            people_with_run: number;
+        };
         PhoneCall: {
             agent_id: string;
             agent_name: string | null;
@@ -44342,6 +44490,14 @@ export interface components {
             total_count: number;
             unchecked_count: number;
         };
+        PreviewQueue: {
+            backfill_eta_s?: number | null;
+            backfill_per_hour: number;
+            backfill_remaining: number;
+            oldest_queued_age_s?: number | null;
+            queued: number;
+            running: number;
+        };
         PreviewRecipient: {
             email?: string | null;
             key: string;
@@ -44351,6 +44507,11 @@ export interface components {
         PreviewRequest: {
             content: string;
             surface: "setup" | "llms_txt";
+        };
+        PreviewRetryResponse: {
+            cap: number;
+            remaining: number;
+            requeued: number;
         };
         PreviewSkill: {
             body: string;
@@ -44558,6 +44719,18 @@ export interface components {
             account_status: "active" | "suspended" | "disabled" | "deleted";
             departure: boolean;
             source: string;
+        };
+        PublicLinkOffResponse: {
+            artifact_id: string;
+            owner_notified: boolean;
+            public_link_active: boolean;
+            visibility: string;
+        };
+        PublicLinkTiles: {
+            total: number;
+            with_live_data: number;
+            with_password: number;
+            without_password: number;
         };
         PublishFileBody: {
             content_system?: string | null;
@@ -44921,6 +45094,37 @@ export interface components {
             owner_state?: ("ok" | "expired" | "not_connected") | null;
             state?: ("expired" | "not_connected") | null;
             type: string;
+        };
+        ReadingSection: {
+            as_of: string;
+            comments: number;
+            decisions: number;
+            definitions: {
+                [key: string]: string;
+            };
+            engaged_visits: number;
+            follows: number;
+            median_active_s?: number | null;
+            median_scroll_pct?: number | null;
+            published_never_read: number;
+            reads_from?: string | null;
+            section: "reading";
+            top_read: components["schemas"]["TopRead"][];
+            utm_sources: components["schemas"]["UtmSource"][];
+            visits: number;
+            visits_from?: string | null;
+            visits_retention_days: number;
+            watches: number;
+            webhooks: number;
+            weekly: components["schemas"]["ReadingWeek"][];
+            window_days: number;
+        };
+        ReadingWeek: {
+            anonymous_read_events: number;
+            guest_readers: number;
+            named_readers: number;
+            read_events: number;
+            week: string;
         };
         ReasonBody: {
             reason?: string | null;
@@ -45430,6 +45634,12 @@ export interface components {
             target: components["schemas"]["RenderTargetOut"];
             viewports?: components["schemas"]["RenderViewportOut"][];
         };
+        RenderJobs: {
+            by_status: {
+                [key: string]: number;
+            };
+            retained_minutes: number;
+        };
         RenderScreenshotOut: {
             bytes: number;
             sha256: string;
@@ -45648,6 +45858,10 @@ export interface components {
         RequestRate: {
             mean: number;
             peak: number;
+        };
+        RequestedChange: {
+            at?: string | null;
+            by?: string | null;
         };
         RequiredCoverage: {
             configured: boolean;
@@ -47612,6 +47826,22 @@ export interface components {
             handled: string[];
             new: string[];
             open: string[];
+        };
+        ServicesSection: {
+            as_of: string;
+            blobs_pending_delete: number;
+            definitions: {
+                [key: string]: string;
+            };
+            failed_now: number;
+            heads_without_preview: number;
+            queue: components["schemas"]["PreviewQueue"];
+            render_jobs: components["schemas"]["RenderJobs"];
+            render_times: "not_measured";
+            retry_cap: number;
+            section: "services";
+            store_probe?: components["schemas"]["StoreProbe"] | null;
+            window_days: number;
         };
         ServingProcess: {
             all_in_one: boolean;
@@ -49605,6 +49835,12 @@ export interface components {
             version: string;
             visibility_status?: string | null;
         };
+        StoreProbe: {
+            error?: string | null;
+            ok: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         StoreSubmissionActionStatusResponse: {
             ok: boolean;
             status: string;
@@ -50597,6 +50833,13 @@ export interface components {
             source_name?: string | null;
             tool_id?: string | null;
         };
+        TopRead: {
+            anonymous_read_events: number;
+            artifact_id: string;
+            read_events: number;
+            title: string;
+            title_hidden: boolean;
+        };
         TopSpend: {
             as_of: string;
             basis: "reservation";
@@ -51420,6 +51663,20 @@ export interface components {
             events_total: number;
             window_minutes: number;
         };
+        UsageOwner: {
+            agent_version_share: number | null;
+            artifacts: number;
+            bytes: number;
+            concentrated: boolean;
+            email?: string | null;
+            kind: "person" | "service_account";
+            last_publish?: string | null;
+            name?: string | null;
+            share?: number | null;
+            state: "active" | "deactivated";
+            user_id: string;
+            versions: number;
+        };
         UsageQueryResponse: {
             group_alias?: string | null;
             group_by?: string | null;
@@ -51430,6 +51687,22 @@ export interface components {
                 [key: string]: unknown;
             }[];
             total: number;
+        };
+        UsageSection: {
+            as_of: string;
+            by_kind: components["schemas"]["ArtifactKinds"];
+            definitions: {
+                [key: string]: string;
+            };
+            owners: components["schemas"]["UsageOwner"][];
+            owners_total: number;
+            personal_agent: components["schemas"]["PersonalAgentUse"];
+            section: "usage";
+            surface_coverage_pct: number | null;
+            surfaces: components["schemas"]["UsageSurface"][];
+            tiles: components["schemas"]["UsageTiles"];
+            weekly: components["schemas"]["UsageWeek"][];
+            window_days: number;
         };
         UsageSummaryResponse: {
             dau_avg: number;
@@ -51455,6 +51728,27 @@ export interface components {
                 [key: string]: unknown;
             }[];
             window: string;
+        };
+        UsageSurface: {
+            author: "person" | "agent" | "personal_agent";
+            channel: "web_session" | "mcp" | "cli_api" | "scheduler" | "unknown";
+            people: number;
+            versions: number;
+            web_detail?: ("editor" | "chat_file" | "other") | null;
+        };
+        UsageTiles: {
+            artifacts: number;
+            created_in_window: number;
+            owners: number;
+            recorded_version_bytes: number;
+            trashed: number;
+            versions: number;
+            versions_in_window: number;
+        };
+        UsageWeek: {
+            created: number;
+            versions: number;
+            week: string;
         };
         UsageWindow: {
             end: string | null;
@@ -51667,6 +51961,10 @@ export interface components {
             allowed_domains: string[];
             google_synced_group_count: number;
             total: number;
+        };
+        UtmSource: {
+            source: string;
+            visits: number;
         };
         ValidateGwsBody: {
             client_id: string;
@@ -55391,6 +55689,52 @@ export interface operations {
             };
         };
     };
+    artifacts_overview_api_admin_artifacts_overview_get: {
+        parameters: {
+            query?: {
+                section?: "attention" | "usage" | "exposure" | "live_data" | "reading" | "services";
+                window?: number;
+                page?: number;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionSection"] | components["schemas"]["UsageSection"] | components["schemas"]["ExposureSection"] | components["schemas"]["LiveDataSection"] | components["schemas"]["ReadingSection"] | components["schemas"]["ServicesSection"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     owned_by_api_admin_artifacts_owned_by__user_id__get: {
         parameters: {
             query?: {
@@ -55413,6 +55757,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnedByResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_failed_previews_api_admin_artifacts_previews_retry_failed_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminArtifactReasonBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRetryResponse"];
                 };
             };
             401: {
@@ -56003,6 +56392,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    turn_off_public_link_api_admin_artifacts__artifact_id__public_link_off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminArtifactReasonBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLinkOffResponse"];
                 };
             };
             401: {

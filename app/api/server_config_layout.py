@@ -404,16 +404,6 @@ FIELDS: dict[str, _Field] = {
         "above and the chat gateway key are not used.",
         "control": "text",
     },
-    "chat.vertex_background_default": {
-        "label": "Latest Haiku for chat background work on Vertex AI",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "control": "toggle",
-        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
-        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
-        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
-    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -421,8 +411,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-5-5. Leave blank to use the latest Haiku while the switch above is on; "
-        "with it off, the CLI's own default answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "for example claude-haiku-5-5. Leave blank to use the latest Haiku, which must be enabled in the project. "
+        "An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
     },
@@ -1093,6 +1083,21 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A visit also needs real input to send the webhook.",
     },
+    "artifacts.admin_overview.retry_cap": {
+        "label": "Failed previews retried per call",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How many failed previews one Retry failed previews action queues again.",
+    },
+    "artifacts.admin_overview.cache_seconds": {
+        "label": "Reuse an overview section for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long Admin > Activity > Artifacts reuses a computed section before it reads the database again.",
+    },
     "artifacts.engagement.max_new_visits_per_hour": {
         "label": "New visits per artifact per hour",
         "area": "integrations",
@@ -1387,9 +1392,9 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "help": "On by default. Sends the queued product events to the table agnes_event while "
         "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
-        "product_events.include_person removes even that.",
+        "product_events.include_person removes even that. Turn off to keep them out of the ops export.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -3385,15 +3390,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-    "extraction.facts.batch_by_default": {
-        "label": "Batch extraction by default",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
-        "with up to 24 hours before a document reaches the graph.",
-        "control": "toggle",
-    },
     "extraction.facts.ledger_rows_enabled": {
         "label": "Extraction ledger in rows",
         "area": "knowledge",
@@ -3907,24 +3903,6 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
-    "features.product_events_unfinished_turns": {
-        "label": "Report chat answers that never finish",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
-        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
-        "control": "toggle",
-    },
-    "features.product_events_access_denials": {
-        "label": "Report why a table was refused",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A refused table read is reported with the reason and the next step, so the product events show "
-        "where people are blocked. Needs product events turned on. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3979,16 +3957,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.maintainer_ops": {
-        "label": "Maintainer operating numbers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Gives the Maintainer group operating numbers (spend, errors, "
-        "sessions, activity, memory loop), with no account or message columns. On a one-person "
-        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",

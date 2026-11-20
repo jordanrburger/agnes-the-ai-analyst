@@ -117,8 +117,6 @@ function ChatRoute() {
       workflow={workflow}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
-      branded={instance.has_logo ?? false}
-      brandMark={bootstrap.nav?.brand.logo_mark ?? null}
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0619_chat_message_spend_usd"
+    "0619_chat_message_spend_usd",
+    "0620_remove_maintainer_ops"
   ],
-  "stamp": "0620_computer_held_profile"
+  "stamp": "0621_computer_held_profile"
 }

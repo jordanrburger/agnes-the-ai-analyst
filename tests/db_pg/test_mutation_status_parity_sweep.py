@@ -92,6 +92,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "DELETE /api/me/recent-artifacts": (
         "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
     ),
+    "POST /api/admin/artifacts/previews/retry-failed": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "
+        "validated, so DuckDB answers the typed 501 where Postgres reports the empty body as 422"
+    ),
+    "POST /api/admin/artifacts/{artifact_id}/public-link/off": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "
+        "validated, so DuckDB answers the typed 501 where Postgres reports the empty body as 422"
+    ),
     "POST /api/admin/artifacts/reassign": (
         "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "
         "validated, so DuckDB answers the typed 501 where Postgres reports the empty body as 422"

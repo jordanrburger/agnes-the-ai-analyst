@@ -2859,9 +2859,9 @@ How it works:
   (`--name`), so the CLI never asks a model for a session title of its own;
   Agnes titles chats itself. Without a name, the CLI makes that call on its
   background model, which on Vertex is the latest Haiku unless
-  `chat.vertex_background_model` names another or `chat.vertex_background_default`
-  is off, where it is `claude-sonnet-4-5@20250929` and a project that has not
-  enabled that model refuses it twice on every turn.
+  `chat.vertex_background_model` names another; without that setting the CLI
+  would use `claude-sonnet-4-5@20250929`, which a project that has not enabled
+  that model refuses twice on every turn.
 
 Operator prerequisites:
 
