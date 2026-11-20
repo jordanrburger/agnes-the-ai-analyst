@@ -211,9 +211,7 @@ export function ReportingTree({
   const framed = (content: ReactNode) => (
     <OrgChartReserve>
       <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-4">
-        <div className="tw:min-w-0 tw:flex-1" style={{ flexBasis: '28rem' }}>
-          {content}
-        </div>
+        <div className="tw:min-w-72 tw:flex-1">{content}</div>
         {layer && onHover && <GroupsLegend layer={layer} hovered={hovered} onHover={onHover} />}
       </div>
     </OrgChartReserve>

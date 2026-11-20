@@ -146,6 +146,10 @@ function unitVars(unit: string): CSSProperties {
   return { '--oc-main': color.main, '--oc-main-dark': color.mainDark } as CSSProperties
 }
 
+function dotVars(dot: OrgChartDot): CSSProperties {
+  return { '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties
+}
+
 const boxStyle = (box: ChartBox): CSSProperties => ({
   left: box.x,
   top: box.y,
@@ -163,7 +167,7 @@ export function OrgChartDots({ dots, more }: { dots: readonly OrgChartDot[]; mor
           role="img"
           title={dot.label}
           aria-label={dot.label}
-          style={{ '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties}
+          style={dotVars(dot)}
         />
       ))}
       {more !== undefined && more > 0 && <span className="org-chart__dots-more">{`+${more}`}</span>}
