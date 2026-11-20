@@ -4601,11 +4601,13 @@ def create_app() -> FastAPI:
     async def redoc_ui(user: dict = Depends(_get_current_user)):
         return get_redoc_html(openapi_url="/openapi.json", title="Agnes API — ReDoc")
 
+    from concurrent.futures import Future as _Future
+
     from fastapi.responses import Response as _Response
-    from starlette.concurrency import run_in_threadpool
 
     openapi_rendered: tuple[object, bytes] | None = None
-    openapi_render_lock = threading.Lock()
+    openapi_build: _Future[bytes] | None = None
+    openapi_build_lock = threading.Lock()
 
     def _current_openapi_body() -> bytes | None:
         rendered = openapi_rendered
@@ -4613,21 +4615,36 @@ def create_app() -> FastAPI:
             return rendered[1]
         return None
 
-    def _render_openapi() -> bytes:
-        nonlocal openapi_rendered
-        with openapi_render_lock:
-            body = _current_openapi_body()
-            if body is None:
-                schema = app.openapi()
-                body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
-                openapi_rendered = (app.openapi_schema, body)
-            return body
+    def _render_openapi(build: _Future[bytes]) -> None:
+        nonlocal openapi_rendered, openapi_build
+        build.set_running_or_notify_cancel()
+        try:
+            schema = app.openapi()
+            body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
+            openapi_rendered = (schema, body)
+            build.set_result(body)
+        except BaseException as exc:
+            build.set_exception(exc)
+        finally:
+            with openapi_build_lock:
+                if openapi_build is build:
+                    openapi_build = None
+
+    def _start_or_join_openapi_build() -> _Future[bytes]:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is None:
+                openapi_build = _Future()
+                threading.Thread(
+                    target=_render_openapi, args=(openapi_build,), name="openapi-render", daemon=True
+                ).start()
+            return openapi_build
 
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
         body = _current_openapi_body()
         if body is None:
-            body = await run_in_threadpool(_render_openapi)
+            body = await asyncio.shield(asyncio.wrap_future(_start_or_join_openapi_build()))
         return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
