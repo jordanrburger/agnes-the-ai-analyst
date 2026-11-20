@@ -1630,7 +1630,7 @@ A Group with an owner, an admin or a service account, set when the group is crea
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Unit group**:
-A Group made from a unit of the directory: its members are the accounts of the people who sit in that unit, and by default in every unit below it, and they follow the directory as it changes. A person who has left is not a member from that moment; a person without an account becomes one when their account pairs. Members are never added or removed by hand. Shown on Access as "Directory · <unit> and below".
+A Group made from a unit of the directory: its members are the accounts of the people whose directory record gives the full path of that unit, and by default of every unit below it, and they follow the directory as it changes. A person who has left is not a member from that moment; a person without an account becomes one when their account pairs. Members are never added or removed by hand. Shown on Access as "Directory · <unit> and below".
 _Avoid_: Team, department group, synced group (that is a Group Source's group)
 
 **Group Source**:

@@ -161626,6 +161626,12 @@
       },
       "UnitGroupCreated": {
         "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -161707,6 +161713,12 @@
       },
       "UnitGroupOut": {
         "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -161782,6 +161794,12 @@
       },
       "UnitGroupPreview": {
         "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
           "include_below": {
             "title": "Include Below",
             "type": "boolean"
@@ -161857,6 +161875,12 @@
       },
       "UnitGroupRepointed": {
         "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -222076,7 +222100,7 @@
         ]
       },
       "post": {
-        "description": "Create an access group from a unit of the directory. Its members are the accounts of the people whose unit lies in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only), kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`.",
+        "description": "Create an access group from a unit of the directory. Its members are the accounts of the people whose own directory record gives a unit path in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only); a record that names only the unit, without the path above it, does not join. They are kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`.",
         "operationId": "create_unit_group_api_admin_unit_groups_post",
         "parameters": [
           {
@@ -222142,7 +222166,7 @@
     },
     "/api/admin/unit-groups/preview": {
       "post": {
-        "description": "Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, and how many people in that part of the tree have no account yet (they join when their account pairs with the directory person). `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there.",
+        "description": "Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, how many people in that part of the tree have no account yet (they join when their account pairs with the directory person), and `bare_unit_only`: how many people's records name only this unit without the path above it, so they do not join until the directory gives the full path. Only a person whose own directory record gives the unit's full path is in that part of the tree. `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there.",
         "operationId": "preview_unit_group_api_admin_unit_groups_preview_post",
         "parameters": [
           {

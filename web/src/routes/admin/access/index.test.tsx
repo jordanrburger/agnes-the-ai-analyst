@@ -118,6 +118,7 @@ beforeEach(() => {
         people: 4,
         would_join: 3,
         without_account: 1,
+        bare_unit_only: 2,
         sample: ['Ada Lovelace', 'Bo Berg', 'Cy Cole'],
       })
     if (url.pathname === '/api/admin/unit-groups' && request.method === 'POST')
@@ -251,6 +252,9 @@ describe('/admin/access by group', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(/1 person in that part of the tree has no account yet/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/2 people in the directory name only "Sales" without its path/),
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Create group' }))
     await waitFor(() =>

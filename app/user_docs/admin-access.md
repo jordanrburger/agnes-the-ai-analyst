@@ -43,13 +43,15 @@ Membership can come from more than one place, and [Access](/admin/access)
 labels each member with its source:
 
 - **Followed from the directory**: a unit group is made from a unit of the
-  directory, and its members are the people who sit in that unit and, by
-  default, the units below it. They join and leave as the directory changes
-  and cannot be added or removed by hand. On [Access](/admin/access), **New
-  group** offers **Ordinary group** or **From a unit** while the unit groups
-  switch is on: pick the unit, choose **This unit and everything below it** or
-  **This unit only**, and the dialog shows who would join now, a few names and
-  how many people there have no account yet. Access then shows the group as
+  directory, and its members are the people whose directory record gives the
+  full path of that unit or, by default, of a unit below it. They join and
+  leave as the directory changes and cannot be added or removed by hand. On
+  [Access](/admin/access), **New group** offers **Ordinary group** or **From a
+  unit** while the unit groups switch is on: pick the unit, choose **This unit
+  and everything below it** or **This unit only**, and the dialog shows who
+  would join now, a few names, how many people there have no account yet (they
+  join when it pairs) and how many name only the unit without its path (they
+  don't join until the directory gives it). Access then shows the group as
   *Directory*, says which unit it follows ("Members follow the directory: Sales
   and everything below it") and has no add or remove for members. **Change
   unit** points the group at another unit, for example after the directory

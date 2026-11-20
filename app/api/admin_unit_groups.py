@@ -49,6 +49,10 @@ class UnitGroupPreview(BaseModel):
     without_account: int = Field(
         description="People in that part of the tree with no account yet; they join when their account pairs."
     )
+    bare_unit_only: int = Field(
+        default=0,
+        description="People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+    )
     sample: list[str] = Field(description="At most 20 names of the accounts that would join.")
 
 
@@ -73,6 +77,10 @@ class UnitGroupOut(BaseModel):
     without_account: int = Field(
         default=0,
         description="People in that part of the tree with no account yet; they join when their account pairs.",
+    )
+    bare_unit_only: int = Field(
+        default=0,
+        description="People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
     )
     created_at: str | None = None
     created_by: str | None = None
@@ -106,6 +114,7 @@ def _require_known_unit(preview: dict[str, Any]) -> None:
 
 
 def _out(group: dict[str, Any], unit: dict[str, Any]) -> dict[str, Any]:
+    found = unit_groups_repo().preview(unit["unit_path"], unit["include_below"])
     return {
         "id": group["id"],
         "name": group["name"],
@@ -113,7 +122,8 @@ def _out(group: dict[str, Any], unit: dict[str, Any]) -> dict[str, Any]:
         "unit_path": unit["unit_path"],
         "include_below": unit["include_below"],
         "member_count": user_group_members_repo().count_members(group["id"]),
-        "without_account": unit_groups_repo().preview(unit["unit_path"], unit["include_below"])["without_account"],
+        "without_account": found["without_account"],
+        "bare_unit_only": found["bare_unit_only"],
         "created_at": str(unit["created_at"]) if unit.get("created_at") else None,
         "created_by": unit.get("created_by"),
     }
@@ -151,7 +161,7 @@ def get_unit_group(
 
 @router.post("/preview", response_model=UnitGroupPreview, dependencies=_GATES)
 def preview_unit_group(body: UnitGroupPreviewRequest, user: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, and how many people in that part of the tree have no account yet (they join when their account pairs with the directory person). `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there."""
+    """Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, how many people in that part of the tree have no account yet (they join when their account pairs with the directory person), and `bare_unit_only`: how many people's records name only this unit without the path above it, so they do not join until the directory gives the full path. Only a person whose own directory record gives the unit's full path is in that part of the tree. `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there."""
     preview = _preview(list(body.unit_path), body.include_below)
     _require_known_unit(preview)
     log_safe(
@@ -169,7 +179,7 @@ def preview_unit_group(body: UnitGroupPreviewRequest, user: dict = Depends(requi
 
 @router.post("", response_model=UnitGroupCreated, status_code=201, dependencies=_CHANGE_GATES)
 def create_unit_group(body: CreateUnitGroupRequest, user: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Create an access group from a unit of the directory. Its members are the accounts of the people whose unit lies in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only), kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`."""
+    """Create an access group from a unit of the directory. Its members are the accounts of the people whose own directory record gives a unit path in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only); a record that names only the unit, without the path above it, does not join. They are kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`."""
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Group name is required")

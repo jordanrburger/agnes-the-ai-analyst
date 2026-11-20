@@ -467,8 +467,8 @@ and when it was imported, so an admin can tell how old the directory is.
 ## Unit groups
 
 A unit group is an access group made from a unit of the directory. Its members
-are the accounts of the people who sit in that unit, and by default in every
-unit below it, so "everyone in Sales may read this" is one grant. The members
+are the accounts of the people whose directory record gives the full path of
+that unit, or by default of any unit below it, so "everyone in Sales may read this" is one grant. The members
 follow the directory: the group changes on every import, sync, admin edit,
 departure and account pairing, with no one to maintain it by hand. Creating and
 re-pointing unit groups needs the `unit_groups` rollout switch, on top of the
@@ -504,10 +504,11 @@ carries in the import. Then grant the group access like any other group.
 - Admins see each join and leave, with the group and the source that caused it,
   in the directory's changes (`agnes directory changes`, `group_joined` and
   `group_left`).
-- A person whose record names only their unit, without the path above it,
-  counts where People shows them: in the one branch with that unit name. When
-  two branches share the name, they are in neither group until the record says
-  which.
+- Membership depends only on each person's own record. A record that names
+  only the unit (`unit: Sales` with no `unit_path`) is not a member of any unit
+  group, whatever other people's records say, until the directory gives its
+  full path. The preview and the group count these people as `bare_unit_only`,
+  so you can see who is missing.
 - A service account is never a member, even when it is paired with a person.
 - A unit group can't hold a right only a super admin grants: transcript
   access, audit log access or memory domain curation. Who is in it is decided

@@ -86,5 +86,11 @@ export function previewText(preview: UnitGroupPreview, mode: 'create' | 'change'
     preview.without_account > 0
       ? ` ${pluralize(preview.without_account, 'person', 'people')} in that part of the tree ${pluralWord(preview.without_account, 'has', 'have')} no account yet and will join when their account pairs with the directory.`
       : ''
-  return `${head}.${waiting}`
+  const leaf = preview.unit_path[preview.unit_path.length - 1] ?? ''
+  const bare = preview.bare_unit_only
+  const pathless =
+    bare > 0
+      ? ` ${pluralize(bare, 'person', 'people')} in the directory ${pluralWord(bare, 'names', 'name')} only "${leaf}" without its path, so they don't join until the directory gives the full path.`
+      : ''
+  return `${head}.${waiting}${pathless}`
 }

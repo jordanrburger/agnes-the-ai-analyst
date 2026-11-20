@@ -21,37 +21,14 @@ def _path(alias: str) -> str:
     return f"ARRAY(SELECT jsonb_array_elements_text({alias}.unit_path))"
 
 
-_UNIT_ONLY = f"(NOT {_has_path('a')} AND nullif(btrim(a.unit), '') IS NOT NULL)"
-
-_PEOPLE = f"""known AS (
-  SELECT DISTINCT {_path("o")} AS path FROM user_org_attributes o WHERE {_has_path("o")}
-),
-leaves AS (
-  SELECT b.leaf, count(*) AS n, min(b.prefix) AS lo, max(b.prefix) AS hi
-  FROM (
-    SELECT DISTINCT k.path[d] AS leaf, k.path[1:d] AS prefix
-    FROM known k CROSS JOIN LATERAL generate_subscripts(k.path, 1) AS d
-  ) b
-  GROUP BY b.leaf
-),
-people AS (
-  SELECT p.id AS person_id, p.user_id, p.status,
+_PEOPLE = f"""people AS (
+  SELECT p.id AS person_id, p.user_id, p.status, a.unit,
          p.user_id IS NOT NULL AND u.kind IS DISTINCT FROM :service AS member,
-         CASE
-           WHEN {_has_path("a")} THEN {_path("a")}
-           WHEN NOT {_UNIT_ONLY} THEN NULL
-           WHEN l.leaf IS NULL THEN ARRAY[a.unit]
-           WHEN l.n = 1 THEN l.lo
-           ELSE nullif(l.lo[1:(
-             SELECT coalesce(max(i), 0) FROM generate_series(1, least(cardinality(l.lo), cardinality(l.hi))) AS i
-             WHERE l.lo[1:i] = l.hi[1:i]
-           )], '{{}}')
-         END AS path
+         CASE WHEN {_has_path("a")} THEN {_path("a")} END AS path
   FROM directory_people p
   LEFT JOIN user_org_attributes a ON a.email = lower(p.primary_email)
   LEFT JOIN users u ON u.id = p.user_id
-  LEFT JOIN leaves l ON l.leaf = a.unit AND {_UNIT_ONLY}
-  WHERE CAST(:ids AS text[]) IS NULL OR p.id = ANY(CAST(:ids AS text[])) OR {_UNIT_ONLY}
+  WHERE CAST(:ids AS text[]) IS NULL OR p.id = ANY(CAST(:ids AS text[]))
 )"""
 
 _GROUPS = """groups AS (
@@ -213,7 +190,13 @@ def drop_account(conn: sa.Connection, user_id: str, person_id: str) -> None:
 
 
 def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> dict[str, Any]:
-    params = {"ids": None, "path": list(unit_path), "below": include_below, "service": SERVICE_ACCOUNT_KIND}
+    params = {
+        "ids": None,
+        "path": list(unit_path),
+        "below": include_below,
+        "leaf": unit_path[-1],
+        "service": SERVICE_ACCOUNT_KIND,
+    }
     matching = f"""WITH {_PEOPLE},
       hit AS (
         SELECT pe.* FROM people pe
@@ -223,7 +206,10 @@ def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> d
       )"""
     counts = conn.execute(
         sa.text(
-            f"{matching} SELECT count(*) FILTER (WHERE member), count(*) FILTER (WHERE user_id IS NULL), count(*) FROM hit"
+            f"{matching} SELECT (SELECT count(*) FILTER (WHERE member) FROM hit), "
+            "(SELECT count(*) FILTER (WHERE user_id IS NULL) FROM hit), (SELECT count(*) FROM hit), "
+            "(SELECT count(*) FROM people WHERE path IS NULL AND status IS DISTINCT FROM 'departed' "
+            "AND btrim(unit) = :leaf)"
         ),
         params,
     ).one()
@@ -237,7 +223,13 @@ def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> d
             {**params, "n": SAMPLE},
         ).all()
     ]
-    return {"would_join": int(counts[0]), "without_account": int(counts[1]), "people": int(counts[2]), "sample": sample}
+    return {
+        "would_join": int(counts[0]),
+        "without_account": int(counts[1]),
+        "people": int(counts[2]),
+        "bare_unit_only": int(counts[3]),
+        "sample": sample,
+    }
 
 
 def members_by_group(conn: sa.Connection) -> list[dict[str, Any]]:

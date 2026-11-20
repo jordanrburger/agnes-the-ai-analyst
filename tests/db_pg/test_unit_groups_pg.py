@@ -222,19 +222,25 @@ def test_relinking_a_person_moves_the_membership_and_removing_the_source_goes_th
     assert _members(client, admin, group) == set()
 
 
-def test_a_unit_only_record_follows_the_branch_people_places_it_in(tmp_path, monkeypatch, pg_engine):
+def test_a_record_with_only_a_bare_unit_does_not_join(tmp_path, monkeypatch, pg_engine):
     from src.repositories import users_repo
 
     client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
     group = _create(client, admin, "Sales below", SALES).json()["id"]
     users_repo().create(id="u-bo", email="bo@example.com", name="bo")
-    assert _upsert(client, admin, [{"email": "bo@example.com", "unit": "Sales"}])[1].status_code == 200
-    assert "bo" in _members(client, admin, group)
-    preview = client.post("/api/admin/unit-groups/preview", json={"unit_path": SALES}, headers=admin).json()
-    assert ("bo" in preview["sample"], preview["would_join"]) == (True, 7)
-
-    assert _upsert(client, admin, [{"email": "x@example.com", "unit_path": ["Other", "Sales"]}])[1].status_code == 200
+    plan, applied = _upsert(client, admin, [{"email": "bo@example.com", "unit": "Sales"}])
+    assert applied.status_code == 200, applied.text
+    assert "unit_group_access" not in {n["code"] for n in plan["notices"]}
     assert "bo" not in _members(client, admin, group)
+    preview = client.post("/api/admin/unit-groups/preview", json={"unit_path": SALES}, headers=admin).json()
+    assert (preview["would_join"], preview["bare_unit_only"], "bo" in preview["sample"]) == (6, 1, False)
+    assert client.get(f"/api/admin/unit-groups/{group}", headers=admin).json()["bare_unit_only"] == 1
+
+    plan, applied = _upsert(client, admin, [{"email": "sales0@example.com", "unit": "Sales"}])
+    assert applied.status_code == 200, applied.text
+    notice = next(n for n in plan["notices"] if n["code"] == "unit_group_access")
+    assert (notice["detail"]["groups"][0]["leaving"], notice["detail"]["groups"][0]["joining"]) == (1, 0)
+    assert "sales0" not in _members(client, admin, group)
 
 
 def test_a_service_account_paired_with_a_person_never_joins(tmp_path, monkeypatch, pg_engine):

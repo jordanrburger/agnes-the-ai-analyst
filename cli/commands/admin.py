@@ -2258,6 +2258,11 @@ def _print_unit_preview(preview: dict) -> None:
     typer.echo(f"People there: {preview['people']}")
     typer.echo(f"Accounts that would be members: {preview['would_join']}")
     typer.echo(f"People without an account yet (they join when their account pairs): {preview['without_account']}")
+    if preview.get("bare_unit_only"):
+        typer.echo(
+            f"People whose record names only {preview['unit_path'][-1]!r}, without its path "
+            f"(they join once the directory gives the full path): {preview['bare_unit_only']}"
+        )
     if preview["sample"]:
         typer.echo("Sample: " + ", ".join(preview["sample"]))
 
@@ -2317,6 +2322,11 @@ def group_create(
     typer.echo(f"Created unit group: {name} (id={created['id']}), {created['joined']} accounts joined.")
     if created["without_account"]:
         typer.echo(f"{created['without_account']} people have no account yet and join when their account pairs.")
+    if created.get("bare_unit_only"):
+        typer.echo(
+            f"{created['bare_unit_only']} people name only {created['unit_path'][-1]!r} without its path "
+            "and join once the directory gives the full path."
+        )
 
 
 @group_app.command("repoint")

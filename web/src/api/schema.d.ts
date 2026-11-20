@@ -51503,6 +51503,7 @@ export interface components {
             reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
         };
         UnitGroupCreated: {
+            bare_unit_only: number;
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;
@@ -51515,6 +51516,7 @@ export interface components {
             without_account: number;
         };
         UnitGroupOut: {
+            bare_unit_only: number;
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;
@@ -51526,6 +51528,7 @@ export interface components {
             without_account: number;
         };
         UnitGroupPreview: {
+            bare_unit_only: number;
             include_below: boolean;
             people: number;
             sample: string[];
@@ -51538,6 +51541,7 @@ export interface components {
             unit_path: string[];
         };
         UnitGroupRepointed: {
+            bare_unit_only: number;
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;

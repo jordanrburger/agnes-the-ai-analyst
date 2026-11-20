@@ -253,7 +253,9 @@ def build_plan(
         invalid=invalid_emails or [],
         skip=skip_guards,
     )
-    effects = unit_group_effects(changes, unit_groups, elsewhere, unit_accounts)
+    effects = unit_group_effects(
+        changes, unit_groups, elsewhere, unit_accounts, {row["email"]: _explicit_unit_path(row) for row in rows}
+    )
     guards.extend(_unit_group_guards(effects, skip_guards))
     notices = _notices(
         rows=rows,
@@ -398,6 +400,13 @@ def _notices(
     return found
 
 
+def _explicit_unit_path(row: dict[str, Any]) -> list[str] | None:
+    path = row.get("unit_path")
+    if isinstance(path, str):
+        path = json.loads(path)
+    return [str(part) for part in path] if isinstance(path, list) and path else None
+
+
 def _unit_matches(path: list[str] | None, group: dict[str, Any]) -> bool:
     if not path:
         return False
@@ -410,8 +419,10 @@ def unit_group_effects(
     groups: Collection[dict[str, Any]],
     elsewhere: Collection[str] = (),
     accounts: Mapping[str, str] | None = None,
+    paths: Mapping[str, list[str] | None] | None = None,
 ) -> list[dict[str, Any]]:
     paired = accounts or {}
+    explicit = paths or {}
     found: list[dict[str, Any]] = []
     unit_changes = []
     for change in changes:
@@ -421,7 +432,7 @@ def unit_group_effects(
         gone = change["kind"] == "removed" and change["email"] not in elsewhere
         if change["kind"] == "removed" and not gone:
             continue
-        unit_changes.append((change["email"], None if gone else (unit or {}).get("after")))
+        unit_changes.append((change["email"], None if gone else explicit.get(change["email"])))
     for group in groups:
         members: dict[str, str] = dict(group["emails"])
         current = set(members.values())
