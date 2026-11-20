@@ -76,7 +76,7 @@ def _repo_target(row: Mapping[str, Any]) -> tuple[str, str] | None:
         if not parent or not row.get("draft_branch"):
             return None
         return str(parent["slug"]), str(row["draft_branch"])
-    return slug, git_repos.LIVE_REF
+    return slug, str(row.get("deployed_sha") or git_repos.LIVE_REF)
 
 
 def _read_manifest(row: Mapping[str, Any]) -> str | None:

@@ -1,14 +1,3 @@
-"""Pins on the left menu: an app, or one tab of an app, per person.
-
-``GET    /api/nav-pins``       the caller's pins in order, with the app name, tab label and the in-Agnes link
-``POST   /api/nav-pins``       pin an app or one of its declared tabs (the caller must be able to open the app)
-``DELETE /api/nav-pins/{id}``  remove one of the caller's own pins
-
-Behind the ``app_nav_pins`` switch, which also needs ``data_app_in_agnes_view``: a pin opens that view.
-A signed-in person only, acting on their own pins. A pin whose app the person can no longer open is left
-out of the list without naming the app; the pins of an app are removed when the app is purged.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -18,6 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from app.api.data_apps import _feature_gate
 from app.auth.data_app_viewer import can_view_data_app
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.data_apps import views_service
@@ -34,6 +24,7 @@ NavPinKind = Literal["app", "app_tab"]
 def _require_nav_pins(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_app_nav_pins_enabled
 
+    _feature_gate()
     if not get_app_nav_pins_enabled():
         raise HTTPException(status_code=404, detail="app_nav_pins_disabled")
 
@@ -146,9 +137,11 @@ def create_nav_pin(payload: NavPinCreate, response: Response, user: dict = Depen
                 status_code=422,
                 detail={"error": "tab_not_found", "message": "The app does not declare that tab."},
             )
+    repo = nav_pins_repo()
+    hidden = sum(1 for pin in repo.list_for_user(user["id"]) if _openable_row(pin["app_slug"], user["id"]) is None)
     try:
-        pin, created = nav_pins_repo().add(
-            user["id"], payload.kind, payload.app_slug, payload.tab_id, limit=NAV_PIN_LIMIT
+        pin, created = repo.add(
+            user["id"], payload.kind, payload.app_slug, payload.tab_id, limit=NAV_PIN_LIMIT + hidden
         )
     except NavPinLimitReached:
         raise HTTPException(

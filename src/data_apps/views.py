@@ -505,6 +505,9 @@ def bind_parameters(view: ViewDeclaration, supplied: Mapping[str, Any] | None) -
     for node in list(tree.find_all(exp.Placeholder)):
         name = node.this
         if name not in values:
-            raise _invalid("missing_parameter", view=view.name, parameter=name)
+            if declared[name].required:
+                raise _invalid("missing_parameter", view=view.name, parameter=name)
+            node.replace(exp.Null())
+            continue
         node.replace(_literal(declared[name].type, values[name]))
     return tree.sql(dialect="duckdb")

@@ -328,7 +328,9 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  const agentAccess = canEdit && !app.is_draft && <AgentAccessBlock api={api} slug={app.slug} />
+  const agentAccess = canEdit && app.my_role !== 'collaborator' && !app.is_draft && (
+    <AgentAccessBlock api={api} slug={app.slug} />
+  )
   if (!canEdit || (app.service_account && !isAdmin))
     return (
       <>

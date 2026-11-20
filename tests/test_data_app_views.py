@@ -141,6 +141,16 @@ class TestBinding:
         assert "CAST('2026-01-02' AS DATE)" in sql
         assert "n > 3" in sql
 
+    def test_an_omitted_optional_parameter_binds_as_null(self):
+        view = parse_views_file(
+            _file(
+                sql="SELECT * FROM t WHERE :region IS NULL OR region = :region",
+                parameters=[{"name": "region", "type": "string", "required": False}],
+            )
+        ).views[0]
+        assert "NULL IS NULL" in bind_parameters(view, {})
+        assert "region = 'eu'" in bind_parameters(view, {"region": "eu"})
+
     def test_negative_number(self):
         sql = bind_parameters(self._view(), {"name": "a", "n": "-2.5", "d": "2026-01-02"})
         assert "n > -2.5" in sql
@@ -306,6 +316,7 @@ def _manifest(**view) -> list:
 def api(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     from src.db import get_system_db
     from src.repositories import data_apps_repo
     from src.repositories.users import UserRepository

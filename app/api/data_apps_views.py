@@ -1,20 +1,3 @@
-"""Agent-readable views of a hosted data app.
-
-``GET  /api/data-apps/{slug}/views``              lists the views (and tabs) the app declares
-``POST /api/data-apps/{slug}/views/{view}/read``  runs one with bound parameters
-``GET  /api/data-apps/{slug}/agent-access``       the app's agent access state and description
-``PUT  /api/data-apps/{slug}/agent-access``       the owner or an admin turns it on or off
-``POST /api/data-apps/{slug}/agent-access/sync``  re-reads the description from the deployed version
-
-Views are served only while the app's agent access is on and its description is synced.
-
-Authorization: the caller must be able to open the app (``can_view_data_app``)
-and, for an agent session, so must the agent's owner. Only a person (session or
-user PAT) or a live agent session may call; every other restricted principal is
-refused. The SQL then runs through the ``/api/query`` path as the principal the
-caller acts as (``src.data_apps.views_service.resolve_acting_identity``).
-"""
-
 from __future__ import annotations
 
 import logging
@@ -24,8 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.data_apps import _get_row_or_404
-from app.auth.data_app_viewer import data_app_role
+from app.api.data_apps import _feature_gate, _get_row_or_404, _require_owner_or_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
@@ -86,6 +68,7 @@ class ViewReadOut(BaseModel):
 
 
 def _gate() -> None:
+    _feature_gate()
     if not views_service.switch_enabled():
         raise HTTPException(status_code=404, detail="agent_data_app_access_disabled")
 
@@ -252,13 +235,18 @@ class _AgentAccessBody(BaseModel):
 
 def _authorize_manage(user: dict, row: dict) -> dict:
     _authorize(user, row)
-    if data_app_role(user["id"], row) not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="forbidden")
+    _require_owner_or_admin(user, row)
     return user
 
 
 def _caller_manages(user: Any, row: dict) -> bool:
-    return isinstance(user, dict) and data_app_role(user["id"], row) in ("owner", "admin")
+    if not isinstance(user, dict):
+        return False
+    try:
+        _require_owner_or_admin(user, row)
+    except HTTPException:
+        return False
+    return True
 
 
 @router.get("/{slug}/agent-access", response_model=AgentAccessStateOut)
@@ -294,6 +282,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
 @router.put(
     "/{slug}/agent-access",
     response_model=AgentAccessStateOut,
+    response_model_exclude_unset=True,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def set_data_app_agent_access(
@@ -321,6 +310,7 @@ async def set_data_app_agent_access(
 @router.post(
     "/{slug}/agent-access/sync",
     response_model=AgentAccessStateOut,
+    response_model_exclude_unset=True,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_credential)):

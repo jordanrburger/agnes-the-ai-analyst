@@ -59,6 +59,7 @@ class FakeNavPins:
 def api(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     from src.db import get_system_db
     from src.repositories import data_apps_repo
     from src.repositories.users import UserRepository

@@ -24,6 +24,7 @@ import {
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 
 interface ViewSearch {
   tab?: string
@@ -37,6 +38,12 @@ export const Route = createFileRoute('/apps/view/$slug')({
 })
 
 const ASK_PANEL = 'agnes'
+
+const ASK_LEAVE_COPY = {
+  title: 'Leave without sending your question?',
+  body: 'The question you typed will be lost.',
+  confirmLabel: 'Leave',
+}
 
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
 
@@ -62,7 +69,7 @@ function DataAppViewRoute() {
     app.kind === 'hosted' &&
     !app.is_draft &&
     !app.trashed_at &&
-    canOpenApp(app)
+    (canOpenApp(app) || (app.my_role === 'owner' && Boolean(app.url)))
   const running = servable && !NOT_SERVED_STATES.has(app.state ?? '')
 
   const access = useQuery({
@@ -167,6 +174,7 @@ function DataAppViewRoute() {
                   setPanel(ASK_PANEL)
                 }}
               />
+              <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
             </div>
           ) : (
             content
