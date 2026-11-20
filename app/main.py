@@ -4604,25 +4604,31 @@ def create_app() -> FastAPI:
     from fastapi.responses import Response as _Response
     from starlette.concurrency import run_in_threadpool
 
-    openapi_body: bytes | None = None
-    openapi_build: asyncio.Future[bytes] | None = None
+    openapi_rendered: tuple[object, bytes] | None = None
+    openapi_render_lock = threading.Lock()
+
+    def _current_openapi_body() -> bytes | None:
+        rendered = openapi_rendered
+        if rendered is not None and rendered[0] is app.openapi_schema:
+            return rendered[1]
+        return None
 
     def _render_openapi() -> bytes:
-        return bytes(JSONResponse(jsonable_encoder(app.openapi())).body)
+        nonlocal openapi_rendered
+        with openapi_render_lock:
+            body = _current_openapi_body()
+            if body is None:
+                schema = app.openapi()
+                body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
+                openapi_rendered = (app.openapi_schema, body)
+            return body
 
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
-        nonlocal openapi_body, openapi_build
-        if openapi_body is None:
-            if openapi_build is None:
-                openapi_build = asyncio.ensure_future(run_in_threadpool(_render_openapi))
-            build = openapi_build
-            try:
-                openapi_body = await asyncio.shield(build)
-            finally:
-                if build.done() and openapi_build is build:
-                    openapi_build = None
-        return _Response(content=openapi_body, media_type="application/json")
+        body = _current_openapi_body()
+        if body is None:
+            body = await run_in_threadpool(_render_openapi)
+        return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
     # Mounted before the web_router catch-all so their API paths win. The configured
