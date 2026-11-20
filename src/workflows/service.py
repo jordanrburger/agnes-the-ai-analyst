@@ -260,7 +260,7 @@ def _unavailable_actions(*, instance: bool) -> list[tuple[contract_registry.Acti
 
 def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: bool) -> str | None:
     if not contract_registry.switch_on(job):
-        return "App jobs are turned off on this Agnes. An admin turns them on in the server settings first."
+        return "App jobs aren't turned on here. An admin turns them on in Settings first."
     if not instance:
         return (
             "Only an instance workflow runs a job of an app. An admin creates one with New workflow, "
@@ -268,8 +268,8 @@ def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: boo
         )
     if not _service_app_ready():
         return (
-            "No app here runs as a service account yet, so there is no job to run. Bind an app to a service "
-            "account in the app's settings first."
+            "No app runs as a service account yet. Bind an app to a service account under Data identity on its "
+            "page and deploy it so its jobs exist."
         )
     return None
 
