@@ -332,6 +332,9 @@ def derive(
             ensure_admin_source(conn)
         conn.execute(sa.text(_UPSERT), writes)
     record(conn, logged)
+    from src.directory.unit_groups import sync_members
+
+    sync_members(conn, contributions, log=log_changes)
     return changed
 
 

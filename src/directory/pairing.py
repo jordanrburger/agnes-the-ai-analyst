@@ -574,4 +574,7 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
         holder = first_holder(holdings.get(person_id, []))
         left.append({"email": email, "kind": "left", "source": holder.source if holder else "directory_sync"})
     record(conn, left)
+    from src.directory.unit_groups import sync_members
+
+    sync_members(conn, (r[0] for r in rows))
     return {r[0]: r[1] for r in rows}

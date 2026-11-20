@@ -327,7 +327,10 @@ class DirectoryImport(Base):
 class DirectoryChange(Base):
     __tablename__ = "directory_changes"
     __table_args__ = (
-        CheckConstraint("kind IN ('joined', 'left', 'moved', 'manager', 'title')", name="ck_directory_changes_kind"),
+        CheckConstraint(
+            "kind IN ('joined', 'left', 'moved', 'manager', 'title', 'group_joined', 'group_left')",
+            name="ck_directory_changes_kind",
+        ),
         Index("ix_directory_changes_at", "at"),
     )
 
@@ -338,3 +341,16 @@ class DirectoryChange(Base):
     after: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     source: Mapped[str | None] = mapped_column(String, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class UnitGroup(Base):
+    __tablename__ = "unit_groups"
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(unit_path) = 'array' AND jsonb_array_length(unit_path) > 0", name="ck_unit_groups_unit_path"),
+    )
+
+    group_id: Mapped[str] = mapped_column(String, ForeignKey("user_groups.id", ondelete="CASCADE"), primary_key=True)
+    unit_path: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    include_below: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
