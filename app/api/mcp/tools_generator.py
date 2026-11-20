@@ -54,7 +54,7 @@ from src.artifacts.action_dispatch import (
     forward_guarded,
     prepare_guard,
 )
-from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_tool_shape import OPEN_ARGUMENTS_SCHEMA, passthrough_schema_problem
 from src.mcp_images import (
     begin_call_image_audit,
     effective_is_error,
@@ -142,7 +142,8 @@ def _mcp_param_mismatch(schema: Any, arguments: Mapping[str, Any], headers: Any)
 def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]], tool_name: str) -> Dict[str, Any]:
     given = dict(arguments or {})
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    properties = properties if isinstance(properties, dict) else {}
+    if not isinstance(properties, dict):
+        return given
     refusal = unknown_arguments_message(tool_name, schema, given) if schema_is_closed(schema) else None
     if refusal:
         raise ToolError(refusal)
@@ -470,7 +471,7 @@ def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None)
     return MCPTool(
         name=row["exposed_name"],
         description=description,
-        input_schema=schema or {"type": "object", "properties": {}},
+        input_schema=schema or dict(OPEN_ARGUMENTS_SCHEMA),
         annotations=passthrough_annotations(row.get("mutating")),
     )
 
