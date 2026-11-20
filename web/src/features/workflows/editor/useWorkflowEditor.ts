@@ -87,11 +87,13 @@ export function useWorkflowEditor({
   id,
   start,
   scopeFor = [],
+  enabled = true,
 }: {
   client: PreviewClient
   id: string
   start: EditorStart
   scopeFor?: readonly string[]
+  enabled?: boolean
 }): WorkflowEditor {
   const [core, setCore] = useState<Core>(() => ({
     start,
@@ -114,6 +116,8 @@ export function useWorkflowEditor({
   const titlesRef = useRef(new Map<string, string>())
   const waiting = useRef(false)
   const seenScope = useRef(scopeKey)
+  const dirty = core.ops.length > 0 || core.start.edited === true
+  const on = enabled || dirty
 
   useEffect(() => {
     if (seenScope.current === scopeKey) return
@@ -122,6 +126,7 @@ export function useWorkflowEditor({
   }, [scopeKey])
 
   useEffect(() => {
+    if (!on) return
     let live = true
     const send = () => {
       waiting.current = false
@@ -163,7 +168,7 @@ export function useWorkflowEditor({
       waiting.current = false
       window.clearTimeout(timer)
     }
-  }, [client, id, core.edits])
+  }, [client, id, core.edits, on])
 
   const apply = useCallback((op: EditOp) => {
     setCore((c) => {
@@ -281,7 +286,7 @@ export function useWorkflowEditor({
     checking: !current && !failed,
     failure: failed ? failure.error : null,
     revision: core.revision,
-    dirty: core.ops.length > 0 || core.start.edited === true,
+    dirty,
     canUndo: core.ops.length > 0,
     canRedo: core.redo.length > 0,
     conflicts,

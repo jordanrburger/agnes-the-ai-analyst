@@ -279,6 +279,15 @@ describe('editing addresses', () => {
     expect(model.nodes[0]?.openable).toBe(true)
   })
 
+  it('makes groups and the start selectable for reading, without the slots', () => {
+    const model = diagramModel(EVERY_LIST, { selectable: true })
+    for (const key of ['fan', 'again', 'fix'])
+      expect(model.nodes.find((n) => n.id === idOf(model, key))?.openable).toBe(true)
+    expect(model.nodes[0]?.openable).toBe(true)
+    expect(model.nodes.some((n) => n.shape === 'slot')).toBe(false)
+    expect(model.slots.length).toBeGreaterThan(0)
+  })
+
   it('records each step at the path the validator reports it under', () => {
     const model = diagramModel(EVERY_LIST)
     const at = (key: string) => model.info.get(idOf(model, key))?.validatorPath

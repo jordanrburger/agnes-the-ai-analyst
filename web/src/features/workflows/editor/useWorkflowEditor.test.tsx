@@ -207,6 +207,31 @@ describe('useWorkflowEditor', () => {
     expect(hook.result.current.replayed).toBeNull()
   })
 
+  it('asks for no preview while it is off, and starts checking the moment it is on', async () => {
+    const stub = stubClient()
+    const hook = renderHook(
+      ({ enabled }) =>
+        useWorkflowEditor({
+          client: stub.client,
+          id: 'wf-1',
+          start: { head: 7, from: 7 },
+          enabled,
+        }),
+      { initialProps: { enabled: false } },
+    )
+    act(() => hook.result.current.rebase(8))
+    act(() => vi.advanceTimersByTime(PREVIEW_DELAY_MS * 2))
+    expect(stub.calls).toHaveLength(0)
+    hook.rerender({ enabled: true })
+    expect(stub.calls).toHaveLength(1)
+    expect(stub.calls[0]!.body).toMatchObject({ base_version: 8, ops: [] })
+    await settle(stub.calls[0], previewOf([], 8))
+    act(() => hook.result.current.restart({ head: 8, from: 8, definition: DEFINITION, edited: true }))
+    hook.rerender({ enabled: false })
+    expect(stub.calls).toHaveLength(2)
+    expect(hook.result.current.dirty).toBe(true)
+  })
+
   it('counts a definition handed back from the YAML editor as unsaved changes on a head move', async () => {
     const stub = stubClient()
     const start = { head: 7, from: 7, definition: DEFINITION, edited: true }

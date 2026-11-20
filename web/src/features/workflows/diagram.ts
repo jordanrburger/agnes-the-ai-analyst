@@ -47,6 +47,7 @@ export interface DiagramModel {
 
 export interface DiagramOptions {
   edit?: boolean
+  selectable?: boolean
 }
 
 interface Link {
@@ -115,7 +116,7 @@ function indexed(steps: unknown): [string, Obj, number][] {
 
 export function diagramModel(definition: Definition, options: DiagramOptions = {}): DiagramModel {
   const edit = options.edit === true
-  const selectable = edit ? { openable: true } : {}
+  const selectable = edit || options.selectable === true ? { openable: true } : {}
   const nodes: FlowNodeSpec[] = []
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
