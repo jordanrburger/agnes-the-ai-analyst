@@ -109,7 +109,7 @@ structure (a type, a guard in CI) before it becomes another rule —
     [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
-21. **Nothing blocking or CPU-heavy on the event loop:** it stalls the process; offload it —
+21. **Nothing blocking or CPU-heavy on the event loop:** it stalls the server; offload it —
     partly `tests/test_event_loop_offload_guard.py`, review · [details](CONTRIBUTING.md#keep-the-event-loop-free).
 
 ## Where the rules for each area live

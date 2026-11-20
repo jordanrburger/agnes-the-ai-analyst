@@ -26,8 +26,13 @@ This page is the how-to.
   resource (a `threading.RLock`, a thread-local) inside one of them.
 - FastAPI reads, decodes and validates a JSON request body on the loop,
   before a `def` handler starts, and `await request.body()` also joins every
-  chunk into one buffer there. A body FastAPI buffers and parses this way gets
-  a small byte limit that also holds without `Content-Length`. An endpoint
+  chunk into one buffer there. A new endpoint whose body FastAPI buffers and
+  parses this way gets a byte limit small enough to keep that under 10 ms,
+  which also holds without `Content-Length`. Adding or lowering a limit on an
+  existing endpoint is an API contract change (valid requests it accepted
+  must still pass; JSON escaping can make them several times larger on the
+  wire, `app/middleware/artifacts_body_limit.py`); where accepted bodies are
+  too large for the loop, move parsing and validation off it instead. An endpoint
   that supports large uploads keeps its configured limit, enforces it as the
   bytes arrive (as `upload_asset` in `app/api/artifact_assets.py` does), and
   offloads writing and parsing the chunks (that handler still writes its spool
@@ -63,9 +68,9 @@ This page is the how-to.
   very large object does). A streamed response stays streamed, with the
   blocking read or the encoding of each chunk offloaded where the chunk is
   produced (`app/api/data_apps_proxy.py`). The gzip middleware
-  (`app/middleware/gzip.py`) then compresses the body on the loop when the
-  client accepts gzip, so measure the production-size response with gzip
-  negotiated too, and when compression exceeds 10 ms, compress off the loop
+  (`app/middleware/gzip.py`) then compresses an eligible body on the loop when
+  it selects gzip, so measure the production-size response with gzip
+  negotiated too (check that it carries `Content-Encoding: gzip`), and when compression exceeds 10 ms, compress off the loop
   while keeping content negotiation and streaming.
 - Replacing FastAPI's own request parsing or response handling with your own
   (a raw `Request` instead of a body parameter, a returned `Response` instead

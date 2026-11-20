@@ -229,9 +229,9 @@ Every uvicorn server process (`app`, `api`, `gateway`, and the `worker` role,
 which serves its own `/readyz` and renews job leases from coroutines) runs one
 asyncio event loop, and the default instance is a single
 process ([runtime shape](docs/architecture.md#runtime-shape)).
-While synchronous code runs on that loop nothing else on the process moves:
-other requests, health probes, WebSockets, streamed chat and background loops
-all wait. Two rules decide what leaves the loop — in an `async def` route, a
+While synchronous code runs on that loop, nothing else scheduled on it moves:
+other requests, health probes, WebSockets, streamed chat and background
+coroutines all wait (threads keep running, unless the code holds the GIL). Two rules decide what leaves the loop — in an `async def` route, a
 dependency, middleware, a lifespan hook or a background coroutine:
 
 1. **A synchronous wait always leaves the loop, whatever a benchmark says:** a
@@ -262,9 +262,10 @@ this rule: [`docs/event-loop.md`](docs/event-loop.md).
 
 `scripts/verify_syncmap.py` (`check_async_route_blocking_repo`) is a partial
 syntactic check: it blocks a direct `*_repo()` call on the loop in an async
-route declared with a plain HTTP-method decorator when the diff touches the
-first line of its declaration or decorator; other decorators, indirect
-repository access and body-only edits are outside it.
+route declared with `get`, `post`, `put`, `patch` or `delete` and a literal
+positional path, when the diff touches the first line of its declaration or
+decorator; other decorators, indirect repository access and body-only edits
+are outside it.
 `tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
 of routes as plain `def`, and targeted regression tests cover a few more paths
 (`tests/test_blocking_routes_run_in_threadpool.py`,

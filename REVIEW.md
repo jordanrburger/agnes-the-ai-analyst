@@ -405,6 +405,7 @@ production-size input; a synchronous wait or other
 blocking call in the body of a plain `def` HTTP route or dependency, which
 FastAPI already runs in the threadpool (the GIL, context, response and on-loop
 serialization checks above still apply there); code that never runs on a
-uvicorn server loop (CLI, scheduler, a job body the worker runs in a thread or
+uvicorn server loop (CLI, scheduler, a job body the worker runs in a
 subprocess, scripts, and connector code reached only that way; a connector
-helper a route awaits does run on the loop); a line the diff does not add or change.
+helper a route awaits does run on the loop); a synchronous wait in a job body
+the worker runs in a thread (the GIL check above still applies to it); a line the diff does not add or change.
