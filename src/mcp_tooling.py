@@ -22,6 +22,7 @@ budget:
 
 from __future__ import annotations
 
+import difflib
 import inspect
 import json
 import os
@@ -29,6 +30,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
+import pydantic
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
@@ -1487,16 +1489,98 @@ def title_from_name(name: str) -> str:
     return " ".join(part.capitalize() for part in name.split("_") if part)
 
 
+def _registered_tool(mcp: Any, name: str) -> Any:
+    manager = getattr(mcp, "_tool_manager", None)
+    return manager.get_tool(name) if manager is not None else None
+
+
+def _schema_is_closed(tool: Any) -> bool:
+    schema = getattr(tool, "parameters", None)
+    if not isinstance(schema, dict) or not isinstance(schema.get("properties", {}), dict):
+        return False
+    if schema.get("additionalProperties") not in (None, False):
+        return False
+    try:
+        signature = inspect.signature(tool.fn)
+    except (TypeError, ValueError):
+        return False
+    return not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
+
+
+def _tool_takes(tool: Any) -> str:
+    schema = tool.parameters
+    required = set(schema.get("required") or [])
+    names = [f"{key} (required)" if key in required else key for key in schema.get("properties") or {}]
+    return f"It takes {', '.join(names)}." if names else "It takes no arguments."
+
+
+def _unknown_arguments_message(tool: Any, arguments: Mapping[str, Any]) -> str | None:
+    properties = tool.parameters.get("properties") or {}
+    unknown = [key for key in arguments if key not in properties]
+    if not unknown:
+        return None
+    required = tool.parameters.get("required") or []
+    missing = [key for key in required if key not in arguments]
+    open_names = [key for key in properties if key not in arguments]
+    guesses: dict[str, str] = {}
+    if len(missing) == 1 and len(unknown) == 1:
+        guesses[unknown[0]] = missing[0]
+    for key in unknown:
+        if key in guesses:
+            continue
+        close = difflib.get_close_matches(key, [n for n in open_names if n not in guesses.values()], n=1)
+        if close:
+            guesses[key] = close[0]
+    message = f"{tool.name} does not take: {', '.join(unknown)}. {_tool_takes(tool)}"
+    if guesses:
+        pairs = " and ".join(f"{right} instead of {wrong}" for wrong, right in guesses.items())
+        message += f" Did you mean {pairs}?"
+    return message
+
+
+def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
+    missing: list[str] = []
+    invalid: list[str] = []
+    for item in error.errors(include_url=False):
+        where = ".".join(str(part) for part in item.get("loc") or ()) or "arguments"
+        if item.get("type") == "missing" and len(item.get("loc") or ()) == 1:
+            missing.append(where)
+        else:
+            invalid.append(f"{where} ({item.get('msg')})")
+    parts = []
+    if missing:
+        parts.append(f"{tool.name} is missing {', '.join(missing)}.")
+    if invalid:
+        parts.append(f"{tool.name} got an invalid value for {'; '.join(invalid)}.")
+    return " ".join(parts + [_tool_takes(tool)])
+
+
+def _argument_model_name(tool: Any) -> str | None:
+    model = getattr(getattr(tool, "fn_metadata", None), "arg_model", None)
+    return model.__name__ if model is not None else None
+
+
 def surface_tool_failure_reasons(mcp: Any) -> None:
     base_call_tool = mcp.call_tool
 
     async def call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        tool = _registered_tool(mcp, name)
+        checked = tool is not None and _schema_is_closed(tool)
+        if checked and isinstance(arguments, Mapping):
+            refusal = _unknown_arguments_message(tool, arguments)
+            if refusal:
+                raise ToolError(refusal)
         try:
             return await base_call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
             if exc.__cause__ is None:
                 raise
             raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc.__cause__
+        except ToolError as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, pydantic.ValidationError) or cause.title != _argument_model_name(tool):
+                raise
+            raise ToolError(_invalid_arguments_message(tool, cause)) from cause
 
     mcp.call_tool = call_tool
 

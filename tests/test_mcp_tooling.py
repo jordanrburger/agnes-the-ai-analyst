@@ -1010,6 +1010,73 @@ class TestSurfaceToolFailureReasons:
         with pytest.raises(ToolError, match="Unknown tool 'no_such_tool'"):
             asyncio.run(built[0].call_tool("tool_docs", {"tool_name": "no_such_tool"}))
 
+    @staticmethod
+    def _wrapped_server():
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def lookup(tool_name: str, verbose: bool = False) -> str:
+            return f"docs for {tool_name} verbose={verbose}"
+
+        @mcp.tool()
+        def forward(target: str, **kwargs: object) -> str:
+            return f"forwarded {target}"
+
+        return mcp
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "expected"),
+        [
+            pytest.param(
+                "lookup",
+                {"tool": "x"},
+                "lookup does not take: tool. It takes tool_name (required), verbose. "
+                "Did you mean tool_name instead of tool?",
+                id="wrong-name-for-the-required-argument",
+            ),
+            pytest.param(
+                "lookup",
+                {"tool_name": "x", "verbos": True},
+                "lookup does not take: verbos. It takes tool_name (required), verbose. "
+                "Did you mean verbose instead of verbos?",
+                id="misspelled-optional-argument-is-not-dropped",
+            ),
+            pytest.param(
+                "lookup",
+                {},
+                "lookup is missing tool_name. It takes tool_name (required), verbose.",
+                id="missing-required-argument",
+            ),
+            pytest.param(
+                "lookup",
+                {"tool_name": "x", "verbose": "loud"},
+                "lookup got an invalid value for verbose (Input should be a valid boolean, unable to interpret input). "
+                "It takes tool_name (required), verbose.",
+                id="wrongly-typed-argument",
+            ),
+        ],
+    )
+    def test_a_wrong_call_says_how_to_call_the_tool(self, tool, arguments, expected):
+        is_error, text = self._failure_text(self._wrapped_server(), tool, arguments)
+        assert (is_error, text) == (True, expected)
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "expected"),
+        [
+            pytest.param("lookup", {"tool_name": "x", "verbose": True}, "docs for x verbose=True", id="valid-call"),
+            pytest.param(
+                "forward", {"target": "t", "kwargs": {}, "anything": 1}, "forwarded t", id="kwargs-tool-stays-open"
+            ),
+        ],
+    )
+    def test_a_valid_call_still_runs(self, tool, arguments, expected):
+        assert self._failure_text(self._wrapped_server(), tool, arguments) == (False, expected)
+
 
 @pytest.mark.parametrize("budget", [0, 5000, 20000])
 def test_knowledge_search_fences_survive_compaction(budget):

@@ -283,17 +283,34 @@ def _message_error(detail: dict, message: str) -> str:
     return f"{head}{tail}{details}"
 
 
+_BARE_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _code_sentence(code: str) -> str:
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
+
+
+def _field_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+
+
 def _plain_error(detail: Any) -> str | None:
+    if isinstance(detail, str):
+        return _code_sentence(detail) if _BARE_ERROR_CODE.match(detail) else None
     if not isinstance(detail, dict):
         return None
     message = _text(detail.get("message"))
     if message:
         return _message_error(detail, message)
     code = _text(detail.get("code"))
-    if not code or not set(detail) <= {"code", "message"}:
+    if code and set(detail) <= {"code", "message"}:
+        return _code_sentence(code)
+    error = detail.get("error")
+    if code or not isinstance(error, str) or not _BARE_ERROR_CODE.match(error):
         return None
-    words = code.replace("_", " ")
-    return f"{words[:1].upper()}{words[1:]}. ({code})"
+    rest = [f"{key}: {_field_text(value)}" for key, value in detail.items() if key not in {"error", "message"}]
+    return " ".join([_code_sentence(error), ", ".join(rest)]) if rest else _code_sentence(error)
 
 
 def _with_share_markdown(row: Any) -> Any:
