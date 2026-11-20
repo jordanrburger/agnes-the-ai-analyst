@@ -11,14 +11,26 @@ the document can be read as a map first and a spec second.
 Since 2026-11-12 the organizational structure plan of 2026-11-06 (§3.8 there)
 builds on this design and amends it: the Catalog became the People section,
 D6 narrowed to an accountable person, a backup and the orphan queue, and a
-Capability gained Help Records. What was built from both, behind the rollout
-switches `people`, `directory_sync` and `capabilities`, is in
-[PR #7185](https://github.com/keboola/agnes-the-ai-analyst/pull/7185); the
-automated import with safety checks is
-[#5642](https://github.com/keboola/agnes-the-ai-analyst/issues/5642). Where
-this document and the shipped behaviour differ, the user guide pages that PR
-#7185 adds (`app/user_docs/people.md` and `app/user_docs/admin-directory.md`)
-describe what Agnes does.
+Capability gained Help Records. What was built from both is on `main` since
+2026-11-20, behind the `people` rollout switch, with directory sync behind the
+`directory.sync.enabled` setting: the port from the R&D branch
+([#7677](https://github.com/keboola/agnes-the-ai-analyst/pull/7677),
+[#7678](https://github.com/keboola/agnes-the-ai-analyst/pull/7678),
+[#7185](https://github.com/keboola/agnes-the-ai-analyst/pull/7185)) and the
+stack after it, which added imports through plans with safety checks, history
+and revert ([#5642](https://github.com/keboola/agnes-the-ai-analyst/issues/5642)),
+a SCIM source, a main source of people, one directory sync inside group sync and
+groups in People ([#7468](https://github.com/keboola/agnes-the-ai-analyst/pull/7468),
+[#7477](https://github.com/keboola/agnes-the-ai-analyst/pull/7477),
+[#7475](https://github.com/keboola/agnes-the-ai-analyst/pull/7475),
+[#7548](https://github.com/keboola/agnes-the-ai-analyst/pull/7548),
+[#7761](https://github.com/keboola/agnes-the-ai-analyst/pull/7761),
+[#7768](https://github.com/keboola/agnes-the-ai-analyst/pull/7768)). Where this
+document and the shipped behaviour differ, the user guide pages
+`app/user_docs/people.md` and `app/user_docs/admin-directory.md` describe what
+Agnes does. Not built: D1's group from a unit (a Group Source of kind
+`directory`), so a grant to everyone in a unit still goes through a group an
+admin or an identity provider fills.
 
 ## 1. In plain words
 
