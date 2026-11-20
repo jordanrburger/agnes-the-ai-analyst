@@ -1087,7 +1087,7 @@ class TestSurfaceToolFailureReasons:
             inspect.Parameter(f"optional_{'o' * 50}_{i}", keyword, default=0, annotation=int) for i in range(10)
         ]
         required = [inspect.Parameter(f"required_{'r' * 50}_{i}", keyword, annotation=int) for i in range(2)]
-        wide.__signature__ = inspect.Signature(optional + required, return_annotation=str)  # type: ignore[attr-defined]
+        setattr(wide, "__signature__", inspect.Signature(optional + required, return_annotation=str))
         mcp = MCPServer("t")
         surface_tool_failure_reasons(mcp)
         mcp.tool()(wide)
