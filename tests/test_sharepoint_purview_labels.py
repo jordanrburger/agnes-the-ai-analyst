@@ -252,3 +252,40 @@ def test_saving_a_label_filter_mode_without_postgres_is_the_typed_refusal(monkey
     with pytest.raises(RequiresPostgresBackend):
         admin._validate_sharepoint_label_filter({"label_filter": {"mode": "audit"}})
     admin._validate_sharepoint_label_filter({"label_filter": {"mode": "off"}})
+
+
+@pytest.mark.parametrize(
+    "static, patch, postgres, refusal",
+    [
+        ({"mode": "audit", "max_reads_per_run": 100}, {"mode": "enforce", "max_reads_per_run": None}, True, 422),
+        ({"mode": "audit", "max_reads_per_run": 100}, {"mode": "enforce"}, True, 422),
+        ({"mode": "enforce"}, {"max_reads_per_run": 5}, True, 422),
+        ({"mode": "audit"}, {"mode": None}, False, 501),
+        ({"mode": "audit"}, {"mode": None}, True, None),
+        ({"mode": "audit", "max_reads_per_run": 100}, {"mode": "off"}, False, None),
+        ({"excluded_label_ids": ["not-a-guid"]}, {"mode": "off", "max_reads_per_run": None}, True, 422),
+        ({}, {"mode": "audit", "max_reads_per_run": None}, True, None),
+    ],
+)
+def test_a_label_filter_save_is_judged_on_the_config_the_reset_leaves_behind(
+    tmp_path, monkeypatch, static, patch, postgres, refusal
+):
+    from fastapi import HTTPException
+
+    from app.api import admin
+    from app.instance_config import reset_cache
+    from src.repositories import RequiresPostgresBackend
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("config.loader.load_instance_config", lambda: {"sharepoint": {"label_filter": static}})
+    monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
+    reset_cache()
+    try:
+        if refusal is None:
+            admin._validate_sharepoint_label_filter({"label_filter": patch})
+            return
+        expected = HTTPException if refusal == 422 else RequiresPostgresBackend
+        with pytest.raises(expected):
+            admin._validate_sharepoint_label_filter({"label_filter": patch})
+    finally:
+        reset_cache()

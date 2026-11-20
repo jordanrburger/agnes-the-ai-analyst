@@ -161,6 +161,22 @@ def test_an_encrypted_response_is_not_a_label_removal(pg_engine, monkeypatch):
     )
 
 
+def test_a_purge_is_recorded_whatever_the_outcome_of_the_read_that_caused_it(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.record(_row(label_ids=(OLD_LABEL,), decision="audit_only"))
+    assert repo.get("conn1", "item1")["purged_at"] is None
+
+    repo.record(_row(outcome="unreadable_encrypted", label_ids=(), decision="skip_unreadable", purged=True))
+
+    purged = repo.get("conn1", "item1")
+    assert (purged["label_ids"], purged["outcome"]) == ([OLD_LABEL], "unreadable_encrypted")
+    assert purged["purged_at"] is not None
+    assert repo.summary("conn1")["totals"]["purged"] == 1
+
+    repo.record(_row(outcome="throttled", label_ids=(), decision="skip_unread"))
+    assert repo.get("conn1", "item1")["purged_at"] is not None
+
+
 def test_the_drill_down_pages_by_cursor_without_skipping_or_repeating(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     for item_id in ("a", "b", "c", "d", "e"):

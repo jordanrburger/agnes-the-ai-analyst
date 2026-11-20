@@ -4048,16 +4048,15 @@ def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
 
 
 def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
-    label_patch = patch.get("label_filter")
-    if not isinstance(label_patch, dict):
+    if not isinstance(patch.get("label_filter"), dict):
         return
-    from app.instance_config import get_value
+    from app.secrets import _state_dir
     from connectors.sharepoint.purview_labels import validate_label_filter_patch
     from src.repositories import use_pg
 
-    current = get_value("sharepoint", "label_filter", default={})
-    effective = {**(current if isinstance(current, dict) else {}), **label_patch}
-    effective = {key: value for key, value in effective.items() if value is not None}
+    sharepoint = _effective_config_after(_state_dir() / "instance.yaml", {"sharepoint": patch}).get("sharepoint")
+    effective = (sharepoint if isinstance(sharepoint, dict) else {}).get("label_filter")
+    effective = effective if isinstance(effective, dict) else {}
     messages = validate_label_filter_patch(effective)
     if messages:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})

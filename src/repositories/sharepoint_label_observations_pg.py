@@ -50,8 +50,8 @@ _UPSERT = sa.text(
         error_code = EXCLUDED.error_code,
         latency_ms = EXCLUDED.latency_ms,
         decision = EXCLUDED.decision,
-        purged_at = CASE WHEN NOT ({_READ_NOW}) THEN t.purged_at
-                         WHEN EXCLUDED.decision IN {PURGED} THEN COALESCE(EXCLUDED.purged_at, t.purged_at) END,
+        purged_at = CASE WHEN EXCLUDED.purged_at IS NOT NULL THEN EXCLUDED.purged_at
+                         WHEN NOT ({_READ_NOW}) OR EXCLUDED.decision IN {PURGED} THEN t.purged_at END,
         reads = t.reads + 1,
         last_seen_at = now()
     """
