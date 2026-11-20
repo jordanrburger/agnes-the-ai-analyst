@@ -1,0 +1,83 @@
+import { useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import { AppLink, Note, Segmented } from '../../patterns'
+import type { DataAppDetail } from '../data-app-detail/types'
+import { CodeWorkspace } from './CodeWorkspace'
+import { useCodeSession } from './useCodeSession'
+
+function safeRepoLink(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+    parsed.username = ''
+    parsed.password = ''
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function ExternalCode({ app }: { app: DataAppDetail }) {
+  const href = safeRepoLink(app.repo_url)
+  return (
+    <Note tone="neutral">
+      This app&apos;s code lives in{' '}
+      {href ? (
+        <AppLink href={href} external>
+          {href}
+        </AppLink>
+      ) : (
+        'its own git repository'
+      )}
+    </Note>
+  )
+}
+
+function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+  const session = useCodeSession({ api, app, slug: app.slug })
+  const [view, setView] = useState<'code' | 'changes'>('code')
+  return (
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
+      <Segmented
+        type="single"
+        size="small"
+        aria-label="Code or changes"
+        value={view}
+        onValueChange={(value) => {
+          if (value === 'code' || value === 'changes') setView(value)
+        }}
+      >
+        <Segmented.Item value="code">Code</Segmented.Item>
+        <Segmented.Item value="changes">Changes</Segmented.Item>
+      </Segmented>
+      <CodeWorkspace
+        session={session}
+        view={view}
+        isDraft={Boolean(app.is_draft)}
+        onOpenFile={() => setView('code')}
+      />
+    </div>
+  )
+}
+
+export function CodeSection({
+  api,
+  app,
+  below,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  below?: ReactNode
+}) {
+  return (
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6">
+      {app.repo_mode === 'external' ? (
+        <ExternalCode app={app} />
+      ) : (
+        <InternalCode api={api} app={app} />
+      )}
+      {below}
+    </div>
+  )
+}

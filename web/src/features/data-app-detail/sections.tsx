@@ -54,6 +54,7 @@ import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
 import { JobsSection } from './jobs'
 import { PushAccessSection } from './pushAccess'
+import { CodeSection } from '../data-app-code/CodeSection'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -1407,6 +1408,26 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
+  if (app.kind === 'hosted') {
+    sections.push({
+      id: 'code',
+      icon: <Code aria-hidden size={16} />,
+      title: 'Code',
+      meta: 'Browse the app’s files and what changed in the draft',
+      collapsible: app.deployed_sha ? 'closed' : 'open',
+      body: (
+        <CodeSection
+          api={ctx.api}
+          app={app}
+          below={
+            ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
+              <PushAccessSection api={ctx.api} app={app} />
+            ) : undefined
+          }
+        />
+      ),
+    })
+  }
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
       id: 'settings',
@@ -1424,16 +1445,6 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         meta: 'Values the app reads; secrets are encrypted and write-only',
         collapsible: 'closed',
         body: <EnvironmentSection api={ctx.api} app={app} />,
-      })
-    }
-    if (!app.is_draft && app.repo_mode === 'internal') {
-      sections.push({
-        id: 'code',
-        icon: <Code aria-hidden size={16} />,
-        title: 'Code',
-        meta: 'Push the app’s code to its git repository',
-        collapsible: app.deployed_sha ? 'closed' : 'open',
-        body: <PushAccessSection api={ctx.api} app={app} />,
       })
     }
     sections.push({
