@@ -37,14 +37,13 @@ from src.sharepoint_access.scope import merges_cross_collections
 
 WRITE_TIME_SWITCH = "graph_write_time_resolution"
 RECONCILE_SWITCH = "graph_auto_reconcile"
+WORD_ORDER_SWITCH = "graph_word_order_key"
 RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
 
-_SOURCED = (
-    "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
-)
+_SOURCED = "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -67,6 +66,12 @@ def reconcile_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(RECONCILE_SWITCH))
+
+
+def word_order_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(WORD_ORDER_SWITCH))
 
 
 def ontology_models_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -481,6 +486,7 @@ def backfill_merge_groups(conn: Connection) -> int:
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
     attach: bool = True
+    word_order: bool = False
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
@@ -491,7 +497,7 @@ class ResolutionBatch:
     refused: Counter = field(default_factory=Counter)
 
     def keys_for(self, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> list[MatchKey]:
-        return match_keys(natural_key, type_, attrs, self.identity.get(type_))
+        return match_keys(natural_key, type_, attrs, self.identity.get(type_), word_order=self.word_order)
 
     def record_keys(
         self,
@@ -581,7 +587,7 @@ def batch_for_ingest() -> ResolutionBatch | None:
     attach = write_time_enabled()
     if not attach and not reconcile_enabled():
         return None
-    return ResolutionBatch(identity=identity_config(), attach=attach)
+    return ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
 
 
 def attach_alias(conn: Connection, found: Resolution, type_: str, natural_key: str) -> dict[str, Any]:

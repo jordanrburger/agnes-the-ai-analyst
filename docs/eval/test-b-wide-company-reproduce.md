@@ -219,7 +219,7 @@ scores only the new answers:
 ## 6. False merges: the adversarial variant
 
 The default company holds no two different entities whose names collide under any resolution rule, so "0 false
-merges" on it proves nothing. The adversarial variant adds 36 pairs of different entities, three of each kind, with
+merges" on it proves nothing. The adversarial variant adds 39 pairs of different entities, three of each kind, with
 their documents. The kinds are:
 
 - two people with one initial and surname, both written in full;
@@ -233,7 +233,10 @@ their documents. The kinds are:
 - two people whose given name and surname are each other's ("Ellis Morgan" and "Morgan Ellis");
 - two suppliers written "Trade of Place" and "Place Trade";
 - two stores whose two place words are swapped;
-- two products whose names are each other's words turned around, with different SKUs.
+- two products whose names are each other's words turned around, with different SKUs;
+- two suppliers whose three-word names are each other's words turned around ("Corrow Union Bank" and "Union Bank
+  Corrow"). The word-order key joins them, since no Identifying Attribute tells them apart; they are the planted
+  pairs the shipped resolver is expected to get wrong.
 
 The truth tables keep each pair as two entities and list the pairs in `generated/truth/collisions.jsonl`. The default
 seed's files stay byte-identical. Generating the variant is free, and `outfitters_wide_adversarial/protocol.lock` pins

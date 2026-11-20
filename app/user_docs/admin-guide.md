@@ -1245,11 +1245,7 @@ from forming in the first place:
 - **Join new names to the Node they belong to.** When extraction writes a name
   the graph has not seen, it joins the existing entity whose name is the same
   once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
-  trailing type word ("Store") are dropped. A name of three or more words also
-  joins when its words run in the same circular order and only the starting
-  word differs, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester
-  Grade-B"; swapped inner words ("Rubber Cork Grade-B") don't match, and
-  neither does a type whose ontology marks a person's name. It also joins on an **Identifying
+  trailing type word ("Store") are dropped. It also joins on an **Identifying
   Attribute** the ontology marks (below). A name that matches two entities
   becomes a review item, and so does a name match where the two entities give
   different values for the same Identifying Attribute.
@@ -1271,6 +1267,17 @@ from forming in the first place:
   cannot all be merged together, because of their collections or a keep-apart,
   each one joins the first group, in that same order, it can join with every
   member; the groups that result become review items against each other.
+
+A third setting, **Match names that only start from a different word**, also
+off by default, adds one rule to both: a name of three or more words matches
+one that differs only in which word it starts from, such as "Grade-B Ripstop
+Polyester" and "Ripstop Polyester Grade-B". Swapped inner words ("Rubber Cork
+Grade-B" against "Cork Rubber Grade-B") never match, and a type whose ontology
+marks a person's name never uses it. Different values of an Identifying
+Attribute still turn the match into a review item. On its own it does nothing.
+A person-shaped name in a type that doesn't mark a person's name can match its
+own words turned around ("Ana Lucia Duarte" and "Duarte Ana Lucia"); mark the
+type's name `identity: person_name` in the ontology to stop it.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:

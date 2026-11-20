@@ -52,7 +52,7 @@ def merges(pg_env):
 def _switches(*on: str):
     from app.switches import switch_value
 
-    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools"}
+    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools", "graph_word_order_key"}
     return patch(
         "app.switches.switch_value",
         side_effect=lambda name: name in on if name in managed else switch_value(name),
@@ -712,7 +712,7 @@ def test_reconcile_joins_a_name_whose_words_turn_around_unless_identifiers_diffe
         "Halden Rain Shell has SKU HRS-1. Rain Shell Halden has SKU RSH-2.",
     )
     with (
-        _switches("graph_auto_reconcile"),
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
         patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
     ):
         graph.ingest_batch(

@@ -345,6 +345,7 @@ def _clusters(
     *,
     initials: bool = True,
     claim_values: ClaimValues | None = None,
+    word_order: bool = False,
 ) -> _Clusters:
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     rules_by_key: dict[tuple[str, str, str], str] = {}
@@ -352,7 +353,9 @@ def _clusters(
     for fact_id in sorted(aliases_by_fact):
         type_ = type_by_fact[fact_id]
         for natural_key in sorted(aliases_by_fact[fact_id]):
-            keys = match_keys(natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_))
+            keys = match_keys(
+                natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_), word_order=word_order
+            )
             keys_by_alias[(type_, natural_key)] = keys
             for key in keys:
                 if key.automatic:
@@ -468,8 +471,10 @@ def resolution_roots(
     type_by_fact: Mapping[str, str],
     attrs_by_fact: Mapping[str, Mapping[str, Any]],
     identity: Mapping[str, TypeIdentity],
+    *,
+    word_order: bool = False,
 ) -> dict[str, str]:
-    return _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity).roots
+    return _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity, word_order=word_order).roots
 
 
 def _with_role(identity: TypeIdentity | None, role: str, attr: str) -> TypeIdentity:
@@ -730,7 +735,7 @@ def identity_suggestions(
     return out
 
 
-def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
+def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity], word_order: bool = False) -> dict[str, Any]:
     rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
     attrs_by_fact, claim_values = _fact_attrs(conn)
     kept_apart = _keep_apart_groups(conn)
@@ -739,7 +744,9 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
     for row in rows:
         aliases_by_fact[row["fact_id"]].append(row["natural_key"])
         type_by_fact[row["fact_id"]] = row["type"]
-    clusters = _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity, claim_values=claim_values)
+    clusters = _clusters(
+        aliases_by_fact, type_by_fact, attrs_by_fact, identity, claim_values=claim_values, word_order=word_order
+    )
     components: dict[str, list[str]] = defaultdict(list)
     for fact_id, root in clusters.roots.items():
         components[root].append(fact_id)

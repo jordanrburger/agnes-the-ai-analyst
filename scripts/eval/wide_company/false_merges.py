@@ -161,7 +161,9 @@ def word_order_material(node: Node) -> list[Key]:
 
 
 def word_order_rotation(node: Node) -> list[Key]:
-    keys = match_keys(f"{node.type}:{'-'.join(node.words)}", node.type, node.attrs, FIXTURE_IDENTITY.get(node.type))
+    keys = match_keys(
+        f"{node.type}:{'-'.join(node.words)}", node.type, node.attrs, FIXTURE_IDENTITY.get(node.type), word_order=True
+    )
     return [(node.type, key.kind, key.value) for key in keys if key.kind == WORDS]
 
 
@@ -277,7 +279,11 @@ def _clusters(nodes: Sequence[Node], rules: Sequence[str]) -> dict[str, str]:
 
 def _shipped_clusters(nodes: Sequence[Node]) -> dict[str, str]:
     return resolution_roots(
-        {n.id: [n.id] for n in nodes}, {n.id: n.type for n in nodes}, {n.id: n.attrs for n in nodes}, FIXTURE_IDENTITY
+        {n.id: [n.id] for n in nodes},
+        {n.id: n.type for n in nodes},
+        {n.id: n.attrs for n in nodes},
+        FIXTURE_IDENTITY,
+        word_order=True,
     )
 
 

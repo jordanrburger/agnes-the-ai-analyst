@@ -157,7 +157,12 @@ def identifiers_clash(left: Mapping[str, frozenset[str]], right: Mapping[str, fr
 
 
 def match_keys(
-    natural_key: str, type_: str, attrs: Mapping[str, Any] | None, identity: TypeIdentity | None
+    natural_key: str,
+    type_: str,
+    attrs: Mapping[str, Any] | None,
+    identity: TypeIdentity | None,
+    *,
+    word_order: bool = False,
 ) -> list[MatchKey]:
     _, sep, raw_slug = str(natural_key or "").partition(":")
     if not sep or not raw_slug:
@@ -203,7 +208,7 @@ def match_keys(
         if words[: len(value_words)] == value_words:
             add(_name_key(words[len(value_words) :] + value_words, type_, RULE_QUALIFIER))
 
-    if not identity.person_names:
+    if word_order and not identity.person_names:
         add(_word_order_key(words, type_))
 
     if identity.person_names:

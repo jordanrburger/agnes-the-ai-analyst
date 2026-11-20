@@ -13096,6 +13096,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Requires a Postgres-backed instance."
             ),
         },
+        "graph_word_order_key": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_word_order_key", False),
+            "hint": (
+                "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
+                "words also matches one that differs only in which word it starts from. Never for a type whose "
+                "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
         "session_topic_name_fit_check": {
             "kind": "bool",
             "default": _flag_default("features", "session_topic_name_fit_check", False),

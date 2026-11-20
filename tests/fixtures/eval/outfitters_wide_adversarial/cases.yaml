@@ -247,7 +247,7 @@
   shape_name: intersection
   covered_by_slice_1: false
   tier: medium
-  documents_needed: 9
+  documents_needed: 11
   asker: ada@outfitters.example
   question: How many staff hold the Lean Sourcing certification and have worked on a project that evaluated a supplier based
     in Tunisia?
@@ -312,17 +312,18 @@
   shape_name: range-join
   covered_by_slice_1: false
   tier: medium
-  documents_needed: 10
-  asker: lena@outfitters.example
-  question: How many products priced between $100.00 and $500.00 in FY2022 use a material supplied by Westerby Mills Ltd?
+  documents_needed: 13
+  asker: maya@outfitters.example
+  question: How many products priced between $50.00 and $300.00 in FY2024 use a material supplied by Ashgrove Leatherworks
+    Co?
   params:
-  - supplier:westerby-mills
-  - '2022'
-  - 100
-  - 500
+  - supplier:ashgrove-leatherworks
+  - '2024'
+  - 50
+  - 300
   answer:
     kind: count
-    value: 1
+    value: 3
 - id: wide/13-latest-or-range/medium
   shape: 13
   shape_name: latest-or-range
@@ -564,7 +565,7 @@
   shape_name: period-benchmark
   covered_by_slice_1: true
   tier: wide
-  documents_needed: 58
+  documents_needed: 59
   asker: cleo@outfitters.example
   question: What were total sales across the stores in the Northern region in FY2023?
   params:
@@ -597,7 +598,7 @@
   shape_name: filter-relationship
   covered_by_slice_1: true
   tier: wide
-  documents_needed: 75
+  documents_needed: 76
   asker: maya@outfitters.example
   question: How many suppliers currently rated Tier 1 supply Recycled Nylon 210D?
   params:
@@ -649,23 +650,24 @@
   shape_name: range-join
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 1130
+  documents_needed: 772
   asker: lena@outfitters.example
-  question: How many products priced between $50.00 and $300.00 in FY2023 use a material supplied by Lakemoor Coatings Inc?
+  question: How many products priced between $50.00 and $300.00 in FY2024 use a material supplied by Underwood Leatherworks
+    Ltd?
   params:
-  - supplier:lakemoor-coatings
-  - '2023'
+  - supplier:underwood-leatherworks
+  - '2024'
   - 50
   - 300
   answer:
     kind: count
-    value: 296
+    value: 202
 - id: wide/13-latest-or-range/wide
   shape: 13
   shape_name: latest-or-range
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 392
+  documents_needed: 390
   asker: ada@outfitters.example
   question: What is the most recent incident costing between $50,000.00 and $300,000.00 on a product that uses Closed-Cell
     Foam 420D or Silicone Coating Grade-A? Give the incident, the product and the date.

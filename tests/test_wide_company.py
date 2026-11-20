@@ -52,10 +52,15 @@ def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it
         "initials_unguarded": {"initial_surname", "initial_surname_one_by_initial_only"},
         "sku_digits": {"sku_digits"},
         "word_order_material": {"material_permutation"},
-        "word_order_rotation": {"reused_former_name", "rotated_product_name_other_sku"},
+        "word_order_rotation": {"reused_former_name", "rotated_product_name_other_sku", "rotated_organisation_name"},
         "alias supplier.former_name": {"reused_former_name"},
         "identifier product.sku": set(),
-        SHIPPED_RESOLVER: {"initial_surname_one_by_initial_only", "legal_form_only", "reused_former_name"},
+        SHIPPED_RESOLVER: {
+            "initial_surname_one_by_initial_only",
+            "legal_form_only",
+            "reused_former_name",
+            "rotated_organisation_name",
+        },
     }
     for rule, kinds in expected.items():
         merged = {kind for kind, hit in rows[rule]["planted"].items() if not hit.startswith("0 ")}

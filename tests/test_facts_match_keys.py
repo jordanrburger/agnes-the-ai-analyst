@@ -20,9 +20,10 @@ IDENTITY = identity_from_mapping(
 )
 
 
-def _values(natural_key: str, attrs: dict | None = None, kind: str = NAME) -> set[str]:
+def _values(natural_key: str, attrs: dict | None = None, kind: str = NAME, word_order: bool = False) -> set[str]:
     type_ = natural_key.split(":")[0]
-    return {k.value for k in match_keys(natural_key, type_, attrs, IDENTITY.get(type_)) if k.kind == kind}
+    keys = match_keys(natural_key, type_, attrs, IDENTITY.get(type_), word_order=word_order)
+    return {k.value for k in keys if k.kind == kind}
 
 
 def test_names_that_differ_only_in_legal_form_or_type_word_share_a_key():
@@ -67,11 +68,12 @@ def test_products_with_different_skus_never_share_a_node():
 
 
 def test_names_whose_words_turn_around_share_a_word_order_key_and_other_orders_do_not():
-    rotated = _values("material:grade-b-ripstop-polyester", kind=WORDS)
-    assert rotated and rotated == _values("material:ripstop-polyester-grade-b", kind=WORDS)
-    assert not rotated & _values("material:ripstop-grade-b-polyester", kind=WORDS)
-    assert not _values("supplier:pacific-union", kind=WORDS)
-    assert not _values("person:ellis-morgan-hale", {"name": "Ellis Morgan Hale"}, kind=WORDS)
+    rotated = _values("material:grade-b-ripstop-polyester", kind=WORDS, word_order=True)
+    assert rotated and rotated == _values("material:ripstop-polyester-grade-b", kind=WORDS, word_order=True)
+    assert not rotated & _values("material:ripstop-grade-b-polyester", kind=WORDS, word_order=True)
+    assert not _values("supplier:pacific-union", kind=WORDS, word_order=True)
+    assert not _values("person:ellis-morgan-hale", {"name": "Ellis Morgan Hale"}, kind=WORDS, word_order=True)
+    assert not _values("material:grade-b-ripstop-polyester", kind=WORDS)
     assert not _values("material:grade-b-ripstop-polyester") & _values("material:ripstop-polyester-grade-b")
 
 
