@@ -20,8 +20,17 @@ import {
 } from './model'
 import { AgentBadge, PersonFace } from './PeopleTable'
 import type { PeopleGroup } from './peopleView'
+import type { LayerGroup } from './useGroupsLayer'
+
+export const MAX_DOTS = 4
+
+export interface ChartLayer {
+  membership: ReadonlyMap<string, readonly LayerGroup[]>
+  hovered?: string
+}
 
 export interface ChartLens {
+  layer?: ChartLayer
   group?: PeopleGroup
   accessGroup?: string
   unit?: string
@@ -169,6 +178,16 @@ function chartNode(
   const counted = chartNote(node, open || node.children_count === 0)
   const note =
     fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
+  const layer = lens?.layer
+  const memberOf =
+    layer && node.kind === 'person' && node.email
+      ? (layer.membership.get(node.email.toLowerCase()) ?? [])
+      : []
+  const lit = layer
+    ? layer.hovered
+      ? memberOf.some((group) => group.id === layer.hovered)
+      : memberOf.length > 0
+    : undefined
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -198,7 +217,20 @@ function chartNode(
           ? 'warning'
           : undefined,
     heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
-    muted: on && !node.highlight_match,
+    muted: layer ? !lit : on && !node.highlight_match,
+    dots: memberOf.slice(0, MAX_DOTS).flatMap((group) =>
+      group.colour
+        ? [
+            {
+              id: group.id,
+              label: group.label,
+              main: group.colour.main,
+              mainDark: group.colour.mainDark,
+            },
+          ]
+        : [],
+    ),
+    dotsMore: Math.max(0, memberOf.length - MAX_DOTS),
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
