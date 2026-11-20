@@ -3093,7 +3093,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Certifying calls each input as the query owner and the daily check as the reference owner, with "
             "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
             "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Running a query fetches each input as the person or agent who runs it, with their own sign-in. "
             "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "running one answers `404 feature_disabled`, "
             "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),

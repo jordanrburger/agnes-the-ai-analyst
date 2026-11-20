@@ -1072,6 +1072,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "certified_query_run",
     "decisions_list",
     "decision_get",
     "decision_requests_list",
@@ -2323,6 +2324,7 @@ METRIC_GOVERNANCE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "certified_queries_list",
         "certified_query_get",
+        "certified_query_run",
         "certification_request_suggest",
         "certification_request_file",
         "certification_request_list",
@@ -4301,6 +4303,46 @@ def register_foundation_tools(
             body = r.json()
             body.pop("reference", None)
             return body
+
+    @tool(read_only=True)
+    async def certified_query_run(query_id: str, params: dict[str, Any] | None = None) -> dict:
+        """Run a certified query as yourself and get its rows, with its certification state.
+
+        Use this to get the number a certified query answers, never by copying
+        its SQL; a query whose `inputs` are not empty can only be run this way.
+        It runs on the server with your own access: your tables, your tool grants
+        and your own sign-in to each source its inputs read, and every run calls
+        the input tools again. The reply is `{id, slug, columns, rows, row_count,
+        truncated, row_scope, certification, check, inputs_meta, source}`; `source`
+        is always `server`. Say the number is certified only when
+        `certification.state` is `certified`, `check.health` is not `lapsed` and
+        `row_scope` is null. `row_scope` is present when an access policy
+        filtered the rows: the result is YOUR slice, not the certified
+        organization-wide figure, so state that qualification in your answer. `truncated: true` means the rows stop at
+        the instance's row limit. An input that cannot be read fully fails the
+        whole run with an `input_*` code and no rows; `input_needs_connection`
+        carries `connect_url`, where the person connects their account.
+
+        Args:
+            query_id: The query's id or slug as `certified_queries_list` reports it.
+            params: A value for each declared parameter, typed as `certified_query_get` lists it
+                (a date is "YYYY-MM-DD"); a parameter left out takes its default.
+
+        Mirrors ``POST /api/certified-queries/{id}/run`` and ``agnes certified-query run``.
+        """
+        from app.api.query import query_timeout_s
+        from app.instance_config import artifacts_limits
+
+        timeout = query_timeout_s() + artifacts_limits()["query_timeout_s"] + _QUERY_TOOL_GRACE_S
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/certified-queries/{_path_segment(query_id)}/run",
+                json={"params": params or {}},
+                headers=headers_fn(),
+                timeout=timeout,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "certified_query_run", hint="narrow it with its parameters")
 
     @tool(read_only=True)
     async def decisions_list(query: str = "", domain_id: str = "", limit: int = 50) -> dict:
