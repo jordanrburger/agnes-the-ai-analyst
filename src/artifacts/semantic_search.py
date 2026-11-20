@@ -66,6 +66,7 @@ class SearchOutcome:
     partial: bool = False
     refresh_index: bool = False
     stages: dict[str, float] = field(default_factory=dict)
+    stats: dict[str, float] = field(default_factory=dict)
 
 
 @contextmanager
@@ -77,6 +78,11 @@ def _timed(outcome: SearchOutcome, name: str) -> Iterator[None]:
     finally:
         outcome.stages[name] = (perf_counter() - wall) * 1000
         outcome.stages[f"{name}_cpu"] = (thread_time() - cpu) * 1000
+
+
+def rounded_count(count: int) -> int:
+    step = 10 ** max(0, len(str(count)) - 2)
+    return count // step * step
 
 
 def server_timing(stages: dict[str, float]) -> str:
@@ -181,6 +187,7 @@ def _reranked(
     except SearchModelError as exc:
         log.info("artifacts: re-ranking skipped: %s", exc)
         return None
+    outcome.stats["reread"] = len(head)
     order = sorted(range(len(head)), key=lambda i: -scores[i])
     return [head[i] for i in order] + fused[len(head) :]
 
@@ -275,7 +282,11 @@ def _semantic(
                 raise SearchModelError(str(exc)) from exc
             _budget_ms(deadline)
             with _timed(outcome, "score"):
-                sections_for = snapshot.scorer(vector).sections_for(list(lexical), home_only=not _pages_enabled())
+                scorer = snapshot.scorer(vector)
+                sections_for = scorer.sections_for(list(lexical), home_only=not _pages_enabled())
+            if scorer.usable:
+                outcome.stats["vectors_compared"] = rounded_count(len(snapshot.ids))
+                outcome.stats["compare_ms"] = round(outcome.stages["score"], 1)
 
             def counted_sections(pool: int, full: bool) -> dict[str, Any]:
                 if full:
@@ -308,6 +319,8 @@ def _semantic(
         outcome.mode = SEMANTIC
         outcome.reranked = reordered is not None
         outcome.total = len(fused)
+        outcome.stats["dimensions"] = config.dimensions
+        outcome.stats["candidates"] = len(fused)
         if not page_ids:
             return
         _budget_ms(deadline)

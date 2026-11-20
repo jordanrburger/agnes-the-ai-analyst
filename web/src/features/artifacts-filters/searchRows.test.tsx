@@ -1,5 +1,5 @@
 import { TooltipProvider } from '@keboola/design'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ArtifactCard, readerUrl, type RowContext } from './columns'
 import { SearchModeBadge } from './SearchModeBadge'
@@ -131,5 +131,12 @@ describe('search rows', () => {
     rerender(<SearchModeBadge mode="degraded" />)
     expect(container.querySelector('[data-search-mode="degraded"]')).not.toBeNull()
     expect(container.querySelector('[data-search-mode="semantic"]')).toBeNull()
+  })
+
+  it('leaves out the stages of a meaning search that did not run', () => {
+    render(<SearchModeBadge mode="semantic" stats={{ dimensions: 1024, candidates: 1 }} />)
+    expect(screen.queryByText(/compared|re-read/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.queryByText(/compared|re-read/)).toBeNull()
   })
 })

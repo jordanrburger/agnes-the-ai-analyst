@@ -532,6 +532,22 @@ class ArtifactListItem(ArtifactDetail):
     )
 
 
+class ArtifactSearchStats(_Out):
+    dimensions: int = Field(description="Numbers in the vector the search turned the query into.")
+    candidates: int = Field(description="Results the meaning and word ranking found together, before paging.")
+    reread: int | None = Field(
+        default=None, description="Results the re-ranking model reordered; absent when it did not run."
+    )
+    vectors_compared: int | None = Field(
+        default=None,
+        description=(
+            "Section vectors of the whole instance the query was compared with, rounded down to two significant "
+            "digits; absent when the instance ranks in its database and does not compare them all."
+        ),
+    )
+    compare_ms: float | None = Field(default=None, description="Time that comparison took, with vectors_compared.")
+
+
 class ArtifactListResponse(_Out):
     data: list[ArtifactListItem]
     total: int
@@ -552,6 +568,10 @@ class ArtifactListResponse(_Out):
             "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
             "ranking combined."
         ),
+    )
+    search_stats: ArtifactSearchStats | None = Field(
+        default=None,
+        description="Only with search_mode semantic: what this search did, for showing it to the reader.",
     )
     partial: bool | None = Field(
         default=None,

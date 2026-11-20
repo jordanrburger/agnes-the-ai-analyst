@@ -17522,8 +17522,10 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             listed = r.json()
-            if isinstance(listed, dict) and isinstance(listed.get("data"), list):
-                listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
+            if isinstance(listed, dict):
+                listed.pop("search_stats", None)
+                if isinstance(listed.get("data"), list):
+                    listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
             return listed
 
     @tool(read_only=True, title="Browse Artifact Facets")

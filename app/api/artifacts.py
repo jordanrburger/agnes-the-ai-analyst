@@ -719,7 +719,10 @@ def list_artifacts(
     meaning (each row may then carry ``best_section``
     ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
     paging covers at most 200 results and ``reranked`` says whether the
-    re-ranking model reordered them), ``degraded`` when it fell back to
+    re-ranking model reordered them and ``search_stats`` what the search did:
+    ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
+    ``vectors_compared`` rounded down to two significant digits and
+    ``compare_ms``), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
     and an admin's response carries a ``Server-Timing`` header with the time
@@ -848,6 +851,7 @@ def list_artifacts(
         body["partial"] = outcome.partial
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
+            body["search_stats"] = outcome.stats
         if is_admin:
             response.headers["Server-Timing"] = semantic_search.server_timing(
                 {

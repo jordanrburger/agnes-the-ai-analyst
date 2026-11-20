@@ -505,6 +505,13 @@ def _free_model_slots() -> int:
     return held
 
 
+@pytest.mark.parametrize(("exact", "shown"), [(0, 0), (37, 37), (123, 120), (25_499, 25_000), (199_999, 190_000)])
+def test_the_vector_count_is_rounded_down_to_two_significant_digits(exact, shown):
+    from src.artifacts.semantic_search import rounded_count
+
+    assert rounded_count(exact) == shown
+
+
 def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     state_backend, seeded_app_both, monkeypatch, model_server
 ):
@@ -537,6 +544,7 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     body = c.get("/api/artifacts", params={"q": "capybara zeppelin"}, headers=me).json()
     assert [r["path"] for r in seen] == ["/v1/embeddings"]
     assert body["search_mode"] == "degraded"
+    assert "search_stats" not in body
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert "<mark>" in body["data"][0]["search_snippet"]
     assert "best_section" not in body["data"][0]
@@ -964,6 +972,10 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
     assert body["search_mode"] == "semantic"
     assert [r["id"] for r in body["data"]][:2] == [near, far]
     assert body["data"][0]["best_section"]["heading"] is not None
+    stats = body["search_stats"]
+    assert stats["dimensions"] == 4 and stats["candidates"] >= 2
+    assert stats["vectors_compared"] >= 2 and stats["compare_ms"] >= 0
+    assert "reread" not in stats
 
 
 def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_both, array_sections):
