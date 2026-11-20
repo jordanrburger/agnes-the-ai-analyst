@@ -394,7 +394,7 @@ and also flag:
   streamed response turned into a buffered one;
 - a body parameter replaced by a raw `Request`, or a model return replaced by
   a returned `Response`, without the PR comparing the API contract before and
-  after as CONTRIBUTING lists it (statuses and error envelopes, content types,
+  after as [`docs/event-loop.md`](docs/event-loop.md#how-to-offload) lists it (statuses and error envelopes, content types,
   refusal order, response validation and filtering, headers, cookies, bodyless
   statuses, the OpenAPI operation).
 

@@ -48,10 +48,13 @@ This page is the how-to.
   steps (`app/marketplace_server/git_router.py`,
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
-  route. A route that returns a materialized body of megabytes encodes it in
-  the thread and returns a `Response` built there; a streamed response stays
-  streamed, with the blocking read or the encoding of each chunk offloaded
-  where the chunk is produced (`app/api/data_apps_proxy.py`).
+  route. A route that returns a materialized body large enough to take more
+  than 10 ms to encode builds it off the loop and returns a `Response`: in a
+  thread when the encoder releases the GIL or encodes in bounded steps, in a
+  subprocess when one call holds the GIL longer (a one-shot `json.dumps` of a
+  very large object does). A streamed response stays streamed, with the
+  blocking read or the encoding of each chunk offloaded where the chunk is
+  produced (`app/api/data_apps_proxy.py`).
 - Replacing FastAPI's own request parsing or response handling with your own
   (a raw `Request` instead of a body parameter, a returned `Response` instead
   of a model) is an API contract change, because FastAPI no longer does that
@@ -108,7 +111,10 @@ Postgres-only, so turn it on before the window you want to observe. A
 synchronous wait can show as loop lag while the route's loop CPU stays low,
 but lag is sampled every 250 ms, so a short wait between samples may not show
 at all. A route whose `loop_cpu_ms_sum` divided by its request count stays
-above 10 ms breaks rule 2 above.
+above 10 ms is worth investigating first, but the figure sums every stretch
+of the request on the loop (routing, dependencies, handler, response) and
+averages away rare long stalls; a violation is established by measuring one
+uninterrupted synchronous stretch on production-size input.
 
 ## Incidents
 

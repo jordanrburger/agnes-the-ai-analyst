@@ -246,13 +246,15 @@ dependency, middleware, a lifespan hook or a background coroutine:
    serializing a structure (the OpenAPI schema, `jsonable_encoder` or
    `json.dumps`, validating a payload), parsing, compressing or hashing
    (YAML, Markdown, ZIP, Parquet), a Python loop whose work grows with the
-   data. The PR states the measured time and the input size it was measured
-   on. Below about 1 ms an offload costs more than it saves (a thread hop is
-   roughly 0.05-0.1 ms); between 1 and 10 ms the work may stay.
+   data. The threshold applies to one uninterrupted synchronous stretch, and
+   the PR states the measured time and the input size it was measured on.
+   Work under 10 ms may stay; a thread hop costs roughly 0.05-0.1 ms, so
+   offloading very short work buys little.
 
-10 ms on the loop delays every concurrent request on the process by as much
-(ten concurrent requests: up to 100 ms each), and it leaves a tenfold margin
-below the 100 ms at which asyncio's debug mode reports a slow callback.
+10 ms on the loop delays every request ready on the process by up to as much
+(ten of them: up to 10 ms each, 100 request-ms in total), and it leaves a
+tenfold margin below the 100 ms at which asyncio's debug mode reports a slow
+callback.
 
 How to offload without breaking anything, what the move changes and must be
 listed in the PR description, how to find offenders and the incidents behind
