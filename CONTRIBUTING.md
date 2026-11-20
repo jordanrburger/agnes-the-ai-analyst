@@ -264,8 +264,9 @@ this rule: [`docs/event-loop.md`](docs/event-loop.md).
 syntactic check: it blocks a direct `*_repo()` call on the loop in an async
 route declared with `get`, `post`, `put`, `patch` or `delete` and a literal
 positional path, when the diff touches the first line of its declaration or
-decorator; other decorators, indirect repository access and body-only edits
-are outside it.
+decorator, following calls into route-local helpers; other decorators,
+repository access through a module-level helper and body-only edits are
+outside it.
 `tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
 of routes as plain `def`, and targeted regression tests cover a few more paths
 (`tests/test_blocking_routes_run_in_threadpool.py`,

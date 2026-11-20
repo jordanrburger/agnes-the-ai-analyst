@@ -32,7 +32,8 @@ This page is the how-to.
   existing endpoint is an API contract change (valid requests it accepted
   must still pass; JSON escaping can make them several times larger on the
   wire, `app/middleware/artifacts_body_limit.py`); where accepted bodies are
-  too large for the loop, move parsing and validation off it instead. An endpoint
+  too large for the loop, receive the chunks asynchronously and move the
+  join, decoding and validation off it instead. An endpoint
   that supports large uploads keeps its configured limit, enforces it as the
   bytes arrive (as `upload_asset` in `app/api/artifact_assets.py` does), and
   offloads writing and parsing the chunks (that handler still writes its spool
