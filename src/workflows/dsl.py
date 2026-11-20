@@ -69,6 +69,7 @@ STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 
 _STEP_BODY_KEYS = (
+    "title",
     "agent",
     "call",
     "action",
@@ -114,6 +115,7 @@ def workflow_json_schema() -> dict[str, Any]:
     step_body_properties: dict[str, Any] = {key: {} for key in _STEP_BODY_KEYS}
     step_body_properties.update(
         {
+            "title": {"type": "string"},
             "agent": _string(200),
             "call": _string(100),
             "action": _string(100),

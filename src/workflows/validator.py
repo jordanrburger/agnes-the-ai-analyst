@@ -80,6 +80,8 @@ _DATA_RECIPIENT_FIELDS = {
 DATA_DESTINATION_PREFIX = "data:"
 RECIPIENTS_MAX = 500
 
+STEP_TITLE_MAX = 80
+
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
         {"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
@@ -644,7 +646,7 @@ class _Walk:
             )
             return {}
         kind = next(iter(distinct))
-        allowed = _ALLOWED_KEYS[kind]
+        allowed = _ALLOWED_KEYS[kind] | {"title"}
         for key in body:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
@@ -658,8 +660,23 @@ class _Walk:
         finally:
             if conditional:
                 self.conditional_stack.pop()
+        self.title(body, out, path)
         self.remember_output_schema(name, kind, out)
         return out
+
+    def title(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
+        if "title" not in body:
+            return
+        value = body["title"]
+        text = value.strip() if isinstance(value, str) else ""
+        if not text or len(text) > STEP_TITLE_MAX:
+            self.error(
+                "step_title_invalid",
+                f"{path}.title",
+                f"a step title is 1 to {STEP_TITLE_MAX} characters of text",
+            )
+            return
+        out["title"] = text
 
     def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
         schema: dict[str, Any] | None = None

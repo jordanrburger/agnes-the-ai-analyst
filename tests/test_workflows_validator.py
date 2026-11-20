@@ -1154,3 +1154,45 @@ def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_o
     assert _codes(hook) == ["outside_write_needs_person"]
     hook["do"] = [_post("A new order arrived")]
     assert _codes(hook) == []
+
+
+def _title_every_step(steps: list, kinds: set) -> None:
+    for item in steps:
+        ((name, body),) = item.items()
+        kinds.update(k for k in ("agent", "call", "action", "by", "switch", "for") if k in body)
+        body["title"] = f"Step {name}"
+        if "switch" in body:
+            for case in body["switch"]:
+                if isinstance(case.get("do"), list):
+                    _title_every_step(case["do"], kinds)
+        if "for" in body:
+            _title_every_step(body["for"]["do"], kinds)
+
+
+def test_a_title_is_accepted_on_every_kind_and_kept_in_the_normalized_form():
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"max_iterations": 2, "in": "$assess.output.quotes", "do": [{"x": {"by": "$item"}}]}}}
+    )
+    kinds: set = set()
+    _title_every_step(raw["do"], kinds)
+    assert {"agent", "action", "by", "switch", "for"} <= kinds
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][0]["read"]["title"] == "Step read"
+    assert result.normalized["do"][3]["route"]["title"] == "Step route"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 81])
+def test_a_blank_or_long_title_is_refused(title):
+    raw = _base()
+    raw["do"][0]["read"]["title"] = title
+    assert _codes(raw) == ["step_title_invalid"]
+
+
+def test_a_definition_without_titles_keeps_its_digest():
+    plain = validate_definition(_base())
+    titled = _base()
+    titled["do"][0]["read"]["title"] = "Read comments"
+    assert "title" not in plain.normalized["do"][0]["read"]
+    assert validate_definition(titled).digest != plain.digest
