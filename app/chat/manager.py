@@ -8966,7 +8966,7 @@ class ChatManager:
                 # leaving it undrained for this turn would silently hand its
                 # real spend to whatever the user's NEXT turn hydrates.
                 await asyncio.to_thread(self._hydrate_frame_usage, live, frame)
-                frame["spend_usd"] = frame_spend_usd(frame)
+                turn_spend = frame_spend_usd(frame)
                 live.turn_last_assistant = {
                     "tokens_in": frame.get("tokens_in"),
                     "tokens_out": frame.get("tokens_out"),
@@ -8990,7 +8990,7 @@ class ChatManager:
                 ):
                     pass
                 elif (
-                    self._persist_bound_answer(live, frame, _executing_turn_id(live))
+                    self._persist_bound_answer(live, {**frame, "spend_usd": turn_spend}, _executing_turn_id(live))
                     is agent_job_turns.BoundWrite.UNBOUND
                 ):
                     await self._append_assistant(
@@ -9009,12 +9009,12 @@ class ChatManager:
                         llm_duration_ms=frame.get("llm_duration_ms"),
                         llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                         model=frame.get("model"),
-                        spend_usd=frame.get("spend_usd"),
+                        spend_usd=turn_spend,
                         # The turn that produced the answer, which is not the
                         # last delivered one when a message waits behind it.
                         turn_id=_executing_turn_id(live),
                     )
-                self._record_daily_spend(live.user_email, frame["spend_usd"])
+                self._record_daily_spend(live.user_email, turn_spend)
                 self._record_turn_usage(live, frame)
                 self._flush_pending_tool_audits(live)
                 # ...and close the turn's span with the same figures, so the
