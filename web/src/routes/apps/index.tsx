@@ -46,6 +46,16 @@ const DISABLED_MESSAGE = {
   ),
 }
 
+const NO_SERVICE_APPS_MESSAGE = {
+  title: 'No service apps',
+  message: (
+    <>
+      An admin runs a hosted app as a service account from the app’s Data identity section. The{' '}
+      <AppLink href="/documentation/service-accounts">Service accounts guide</AppLink> shows how.
+    </>
+  ),
+}
+
 const NO_APPS_MESSAGE = {
   title: 'No apps yet',
   message: (
@@ -93,6 +103,9 @@ function AppsIndexRoute() {
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
   const viewCount = (id: ViewId) => all?.filter((row) => inView(id, row, userId)).length
+  const shownViews = VIEW_IDS.filter(
+    (id) => id !== 'service' || view === 'service' || (viewCount('service') ?? 0) > 0,
+  )
 
   const menuFor = (row: DataAppRow): OverflowMenuItem[] => {
     const items: OverflowMenuItem[] = []
@@ -126,7 +139,7 @@ function AppsIndexRoute() {
       }}
       views={
         <ViewTabs
-          views={VIEW_IDS.map((id) => ({
+          views={shownViews.map((id) => ({
             id,
             label: VIEW_LABELS[id],
             count: viewCount(id),
@@ -197,7 +210,12 @@ function AppsIndexRoute() {
         rowKey: (r) => r.slug,
         messages: {
           loading: 'Loading apps…',
-          empty: page.data?.enabled === false ? DISABLED_MESSAGE : NO_APPS_MESSAGE,
+          empty:
+            page.data?.enabled === false
+              ? DISABLED_MESSAGE
+              : view === 'service'
+                ? NO_SERVICE_APPS_MESSAGE
+                : NO_APPS_MESSAGE,
           failed: page.error ? 'Failed to load: ' + page.error.message : undefined,
         },
       }}

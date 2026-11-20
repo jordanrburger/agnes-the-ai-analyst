@@ -1,6 +1,6 @@
 import type { DataAppRow } from './types'
 
-export const VIEW_IDS = ['all', 'mine', 'shared', 'hosted', 'linked'] as const
+export const VIEW_IDS = ['all', 'mine', 'shared', 'hosted', 'linked', 'service'] as const
 export type ViewId = (typeof VIEW_IDS)[number]
 
 export const SORT_IDS = ['deployed', 'name', 'created'] as const
@@ -21,6 +21,7 @@ export const VIEW_LABELS: Record<ViewId, string> = {
   shared: 'Sent to me',
   hosted: 'Hosted',
   linked: 'Linked',
+  service: 'Service apps',
 }
 
 export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
@@ -29,6 +30,7 @@ export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
   shared: 'Apps sent to you or to one of your groups.',
   hosted: 'Apps Agnes runs for you, next to your data.',
   linked: 'Apps that run somewhere else and are listed here with a link.',
+  service: 'Hosted apps an admin runs as a service account, such as a nightly sync.',
 }
 
 export const SORT_LABELS: Record<SortId, string> = {
@@ -63,6 +65,7 @@ export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
   }
   if (view === 'hosted') return row.kind === 'hosted'
   if (view === 'linked') return row.kind === 'linked'
+  if (view === 'service') return row.service_account != null
   return true
 }
 

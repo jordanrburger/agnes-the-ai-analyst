@@ -39,9 +39,10 @@ on your instance, apps have their own [Apps](/apps) page instead.
 
 An app that runs as a service account (see *Running an app as a service
 account* below) is still a hosted app, and it carries a second mark, **Service
-app**, with the name of the account it runs as. On the [Apps](/apps) page,
-**Filter → Type → Service app** shows only those apps and **Not a service app**
-hides them. `agnes app list` shows such an app as `hosted (service app)`.
+app**, with the name of the account it runs as. It is listed with your other
+apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
+see one, lists only those apps, and **Filter → Type → Not a service app** hides
+them. `agnes app list` shows such an app as `hosted (service app)`.
 
 ## Who can build one
 
