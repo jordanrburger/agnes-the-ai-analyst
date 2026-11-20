@@ -75,7 +75,7 @@ def _self_call_tls() -> ssl.SSLContext:
 
 
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls())
+    return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
 
 
 def _with_unmatched_reasons(fn):
