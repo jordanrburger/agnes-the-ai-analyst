@@ -42,6 +42,14 @@ someone.
 Membership can come from more than one place, and [Access](/admin/access)
 labels each member with its source:
 
+- **Followed from the directory**: a unit group is made from a unit of the
+  directory, and its members are the people who sit in that unit and, by
+  default, the units below it. They join and leave as the directory changes
+  and cannot be added or removed by hand. Access shows such a group as
+  *Directory* with its unit, for example "Sales and below". Create one with
+  `agnes admin group create <name> --from-unit "Company/Sales"`; see
+  [the directory guide](/documentation/admin-directory#unit-groups).
+
 - **Added by an admin**: on Access, on a person's own page reached from
   [People](/admin/users), or with the CLI. Only these memberships can be
   removed in {{ brand }}.

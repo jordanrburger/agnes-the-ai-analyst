@@ -1611,6 +1611,14 @@ With super admin mode on, adding or removing members of `Admin`, `Super Admin` a
 - /api/admin/groups/{group_id}/members
 - /api/admin/groups/{group_id}/members/{user_id}
 
+### `/api/admin/unit-groups` — Unit groups
+
+Only with the `unit_groups` switch on (and the People section, which the directory needs); otherwise every route answers `409 unit_groups_disabled`. A unit group is an access group whose members are the accounts of the people in one unit of the directory. The unit is a `unit_path`, the unit names from the top of the company down; `include_below` (default `true`) takes the unit and every unit below it, `false` that unit only. Members follow the directory on every import, sync, edit, departure and account pairing; a person whose status is `departed` is not a member from that moment, and a person without an account joins when their account pairs. CLI `agnes admin group create <name> --from-unit "Company/Sales" [--only-this-unit] [--dry-run]` and `agnes admin group repoint`; not an MCP tool. The group appears in `GET /api/admin/groups` and `GET /api/directory/groups` with `origin: directory` and its `unit_path` and `include_below`; manual member changes answer `409 unit_group_members_managed`, and delete, rename and grants work as for any group. Each join and leave is recorded as a `group_joined` or `group_left` entry of `GET /api/directory/changes` (admins only). An import that would empty a unit group, or take more than a quarter of its members (at least 2 people), is refused with the guard `unit_group_emptied` until it is applied with that value in `accept`.
+
+- /api/admin/unit-groups — `GET` lists the unit groups; `POST {name, description?, unit_path, include_below?}` creates one and fills it at once (`409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit).
+- /api/admin/unit-groups/preview — `POST {unit_path, include_below?}` writes nothing: `would_join`, a `sample` of at most 20 names and `without_account`.
+- /api/admin/unit-groups/{group_id} — `GET` one unit group; `PATCH {unit_path?, include_below?, dry_run?}` points it at another unit and recomputes the members (`joined`, `left`), or with `dry_run` answers the `preview` and writes nothing. `404 unit_group_not_found`.
+
 ### `/api/admin/super-admins` — Super admins
 
 Only with the `super_admin` switch on (`access.super_admin_enabled` plus at least one email in `access.super_admins`); otherwise adding and removing answer 403. CLI `agnes admin super-admin list|add|remove`; deliberately not an MCP tool.
@@ -5414,7 +5422,7 @@ row an earlier import from the same source stored; it is the shorthand for plann
 `added_count`, `kept_count`, `removed_count`, `removed_emails` (sorted, at most 200, `removed_truncated`) and `no_change`. Guards are always on
 and refuse with `409 import_guard_not_accepted` (the guards, each with an `accept` value, and the `plan_id`): `empty` (no row names a person with
 an email), `mass_removal` (more than 10 people and more than 20 percent of the source's people, or the source's `mass_removal_threshold`
-percent), `older_snapshot` (`generated_at` before the stored one) and `invalid_email`; `accept: [codes]` in the body imports anyway. With
+percent), `older_snapshot` (`generated_at` before the stored one), `invalid_email` and, with the `unit_groups` switch on, `unit_group_emptied` (the import would empty a unit group or take more than a quarter of its members, at least 2 people); `accept: [codes]` in the body imports anyway. With
 `dry_run: true` it plans only and answers `DirectoryImportDryRun`: `plan_id`, `guards`, `notices`, `would_add`, `would_remove`, `would_keep`,
 `unmatched_count`, `would_add_emails` and `would_remove_emails` (sorted, at most 200, with `would_add_truncated` and
 `would_remove_truncated`). The body also takes `mode` (`replace`, `upsert`, `delete`) and `csv`, `columns` and `unit_path_separator` instead

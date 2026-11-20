@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from src.people.text import fold, matches_all, terms
@@ -39,11 +39,13 @@ def unlisted_group_keys() -> list[str]:
     return [str(k).strip() for k in raw if str(k).strip()]
 
 
-def group_origin(group: Mapping[str, Any]) -> str:
+def group_origin(group: Mapping[str, Any], units: Mapping[str, Any] | None = None) -> str:
     from app.api.access import _derive_origin
     from app.auth.group_sources.group_labels import ENTRA_ADDED_BY, OKTA_ADDED_BY
     from app.auth.keboola_provisioning import MEMBERSHIP_ADDED_BY
 
+    if units is not None and str(group.get("id")) in units:
+        return "directory"
     name = str(group.get("name") or "")
     created_by = group.get("created_by")
     if created_by == OKTA_ADDED_BY or name.startswith("okta:"):
@@ -78,6 +80,14 @@ class GroupRules:
     excluded: frozenset[str]
     unlisted: frozenset[str]
     viewer: GroupViewer
+    units: Mapping[str, Any] = field(default_factory=dict)
+
+    def unit_fields(self, group_id: str) -> dict[str, Any]:
+        unit = self.units.get(group_id)
+        return {
+            "unit_path": list(unit["unit_path"]) if unit else None,
+            "include_below": bool(unit["include_below"]) if unit else None,
+        }
 
     def shown(self, group_id: str) -> bool:
         return (
@@ -110,7 +120,11 @@ def group_rules(viewer: GroupViewer) -> GroupRules:
         excluded |= protected_group_ids(rows)
     keys = unlisted_group_keys()
     unlisted = frozenset(gid for gid, g in groups.items() if gid in keys or g.get("name") in keys)
-    return GroupRules(groups=groups, excluded=frozenset(excluded), unlisted=unlisted, viewer=viewer)
+    from src.directory.unit_groups import definitions
+
+    return GroupRules(
+        groups=groups, excluded=frozenset(excluded), unlisted=unlisted, viewer=viewer, units=definitions()
+    )
 
 
 def person_groups(card: Mapping[str, Any], viewer: GroupViewer) -> list[dict[str, Any]]:
@@ -132,8 +146,9 @@ def person_groups(card: Mapping[str, Any], viewer: GroupViewer) -> list[dict[str
             {
                 "id": gid,
                 "label": group_label(group),
-                "origin": group_origin(group),
+                "origin": group_origin(group, rules.units),
                 "unlisted": gid in rules.unlisted,
+                **rules.unit_fields(gid),
             }
         )
     return sorted(out, key=lambda g: (fold(g["label"]), g["id"]))
@@ -145,10 +160,11 @@ def _row(group: Mapping[str, Any], rules: GroupRules, member_count: int) -> dict
         "id": gid,
         "name": str(group.get("name") or ""),
         "label": group_label(group),
-        "origin": group_origin(group),
+        "origin": group_origin(group, rules.units),
         "description": group_description(group),
         "member_count": member_count,
         "unlisted": gid in rules.unlisted and rules.viewer.admin,
+        **rules.unit_fields(gid),
     }
 
 
