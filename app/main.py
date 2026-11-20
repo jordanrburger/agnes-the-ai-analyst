@@ -4627,14 +4627,14 @@ def create_app() -> FastAPI:
         try:
             schema = app.openapi()
             body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
-        except Exception as exc:
+        except BaseException as exc:
             _retire_openapi_build(build)
-            build.set_exception(exc)
+            failure = RuntimeError("OpenAPI schema render failed")
+            failure.__cause__ = exc
+            build.set_exception(failure)
+            if not isinstance(exc, Exception):
+                raise
             return
-        except BaseException:
-            _retire_openapi_build(build)
-            build.set_exception(RuntimeError("OpenAPI schema render aborted"))
-            raise
         openapi_rendered = (schema, body)
         _retire_openapi_build(build)
         build.set_result(body)
