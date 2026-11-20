@@ -55,7 +55,7 @@ def _names(engine, table: str, column: str) -> set[str]:
         return {r[0] for r in conn.execute(sa.text(f"SELECT {column} FROM {table}"))}
 
 
-def test_the_seeded_ops_package_group_and_grant_are_removed_and_nothing_else(pg_engine):
+def test_the_seeded_ops_package_and_grant_are_removed_and_the_group_is_demoted(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
@@ -64,31 +64,10 @@ def test_the_seeded_ops_package_group_and_grant_are_removed_and_nothing_else(pg_
         _seed(conn)
     command.upgrade(cfg, _THIS)
     assert _names(pg_engine, "data_packages", "slug") == {"other"}
-    groups = _names(pg_engine, "user_groups", "name")
-    assert "Analysts" in groups
-    assert "Maintainer" not in groups
-    assert _names(pg_engine, "user_group_members", "user_id") == {"u2"}
-    assert _names(pg_engine, "resource_grants", "id") == {"rg-other"}
-    command.downgrade(cfg, _PREV)
-    command.upgrade(cfg, _THIS)
-
-
-def test_a_maintainer_group_with_other_grants_is_kept_and_stops_being_a_system_group(pg_engine):
-    from alembic import command
-
-    cfg = _cfg(str(pg_engine.url))
-    command.upgrade(cfg, _PREV)
-    with pg_engine.begin() as conn:
-        _seed(conn)
-        conn.execute(
-            sa.text(
-                "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, resource_id_data_package) "
-                "VALUES ('rg-extra', 'g-maint', 'data_package', 'pkg-other', 'pkg-other')"
-            )
-        )
-    command.upgrade(cfg, _THIS)
     with pg_engine.connect() as conn:
         is_system = conn.execute(sa.text("SELECT is_system FROM user_groups WHERE name = 'Maintainer'")).scalar()
     assert is_system is False
     assert _names(pg_engine, "user_group_members", "user_id") == {"u1", "u2"}
-    assert _names(pg_engine, "resource_grants", "id") == {"rg-other", "rg-extra"}
+    assert _names(pg_engine, "resource_grants", "id") == {"rg-other"}
+    command.downgrade(cfg, _PREV)
+    command.upgrade(cfg, _THIS)

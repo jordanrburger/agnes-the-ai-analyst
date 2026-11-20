@@ -1,4 +1,4 @@
-"""Remove the agnes-ops package and Maintainer group seeded by the retired maintainer_ops switch.
+"""Remove the agnes-ops package and demote the Maintainer group seeded by the retired maintainer_ops switch.
 
 Revision ID: 0620_remove_maintainer_ops
 Revises: 0618_directory_person_read_error
@@ -20,7 +20,6 @@ OPS_PACKAGE_SLUG = "agnes-ops"
 PACKAGE_SEED_ACTOR = "system_seed"
 MAINTAINER_GROUP = "Maintainer"
 GROUP_SEED_ACTOR = "system:seed"
-GROUP_REFERENCE_TABLES = ("resource_grants", "artifact_grants", "tool_grants")
 
 
 def _remove_ops_package(bind: sa.engine.Connection, tables: set[str]) -> None:
@@ -50,8 +49,8 @@ def _remove_ops_package(bind: sa.engine.Connection, tables: set[str]) -> None:
     bind.execute(sa.text("DELETE FROM data_packages WHERE id = :id"), params)
 
 
-def _remove_maintainer_group(bind: sa.engine.Connection, tables: set[str]) -> None:
-    if not {"user_groups", "user_group_members"} <= tables:
+def _demote_maintainer_group(bind: sa.engine.Connection, tables: set[str]) -> None:
+    if "user_groups" not in tables:
         return
     group_id = bind.execute(
         sa.text("SELECT id FROM user_groups WHERE name = :name AND is_system AND created_by = :actor"),
@@ -59,24 +58,14 @@ def _remove_maintainer_group(bind: sa.engine.Connection, tables: set[str]) -> No
     ).scalar()
     if group_id is None:
         return
-    params = {"id": group_id}
-    in_use = any(
-        bind.execute(sa.text(f"SELECT 1 FROM {table} WHERE group_id = :id LIMIT 1"), params).first() is not None
-        for table in GROUP_REFERENCE_TABLES
-        if table in tables
-    )
-    if in_use:
-        bind.execute(sa.text("UPDATE user_groups SET is_system = FALSE WHERE id = :id"), params)
-        return
-    bind.execute(sa.text("DELETE FROM user_group_members WHERE group_id = :id"), params)
-    bind.execute(sa.text("DELETE FROM user_groups WHERE id = :id"), params)
+    bind.execute(sa.text("UPDATE user_groups SET is_system = FALSE WHERE id = :id"), {"id": group_id})
 
 
 def upgrade() -> None:
     bind = op.get_bind()
     tables = set(sa.inspect(bind).get_table_names())
     _remove_ops_package(bind, tables)
-    _remove_maintainer_group(bind, tables)
+    _demote_maintainer_group(bind, tables)
 
 
 def downgrade() -> None:
