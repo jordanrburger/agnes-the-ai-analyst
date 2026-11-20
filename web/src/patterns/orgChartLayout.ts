@@ -8,6 +8,14 @@ export interface OrgChartGroup {
   detail?: string
 }
 
+export interface OrgChartDot {
+  id: string
+  label: string
+  main: string
+  mainDark: string
+  slot?: number
+}
+
 export interface OrgChartNode {
   id: string
   kind?: OrgChartKind
@@ -22,6 +30,9 @@ export interface OrgChartNode {
   muted?: boolean
   heat?: 1 | 2 | 3
   matchesBelow?: number
+  dots?: readonly OrgChartDot[]
+  dotsMore?: number
+  dotsLabel?: string
   tooltip?: string
   href?: string
   onOpen?: () => void

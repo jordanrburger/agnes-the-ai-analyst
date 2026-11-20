@@ -2229,6 +2229,26 @@ class TestPeopleGroups:
         revealed = self._lens(world, world.analyst, world.ids.finance, depth=0, reveal="true").json()
         assert revealed["highlight_revealed"] == 2
 
+    def test_the_group_lens_unites_several_groups_and_refuses_one_that_is_not_shown(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        solo = user_groups_repo().create(name="Solo", description="Solo", created_by="test")["id"]
+        user_group_members_repo().add_member("admin1", solo, source="admin", added_by="test")
+        total = lambda gids: world.client.get(  # noqa: E731
+            self.LINES,
+            params={"highlight": "access_group", "access_group": gids, "depth": 1},
+            headers=world.analyst,
+        )
+        assert total([world.ids.okta]).json()["highlight_total"] == 1
+        assert total([solo]).json()["highlight_total"] == 1
+        assert total([world.ids.okta, solo]).json()["highlight_total"] == 2
+        assert total([world.ids.finance, world.ids.okta]).json()["highlight_total"] == 2
+        assert total([world.ids.okta, world.ids.secret]).status_code == 404
+        assert total([f"g{i}" for i in range(9)]).json()["detail"]["error"] == "reporting_lines_access_group_too_many"
+
     def test_the_group_lens_refuses_unlisted_unknown_and_missing_groups(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         reference = world.client.get(f"{self.GROUPS}/nope", headers=world.analyst)

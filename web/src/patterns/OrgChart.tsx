@@ -55,6 +55,7 @@ import {
   type OrgChartLayout,
   type OrgChartNode,
   type OrgChartTree,
+  type OrgChartDot,
 } from './orgChartLayout'
 import {
   anchoredView,
@@ -75,7 +76,13 @@ import {
 import { useChartGestures } from './useChartGestures'
 import './OrgChart.css'
 
-export type { OrgChartGroup, OrgChartKind, OrgChartNode, OrgChartTree } from './orgChartLayout'
+export type {
+  OrgChartDot,
+  OrgChartGroup,
+  OrgChartKind,
+  OrgChartNode,
+  OrgChartTree,
+} from './orgChartLayout'
 
 export interface OrgChartTop {
   moreLabel: string
@@ -139,12 +146,56 @@ function unitVars(unit: string): CSSProperties {
   return { '--oc-main': color.main, '--oc-main-dark': color.mainDark } as CSSProperties
 }
 
+function dotVars(dot: OrgChartDot): CSSProperties {
+  return { '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties
+}
+
 const boxStyle = (box: ChartBox): CSSProperties => ({
   left: box.x,
   top: box.y,
   width: box.w,
   height: box.h,
 })
+
+export function OrgChartDots({
+  dots,
+  more,
+  label,
+}: {
+  dots: readonly OrgChartDot[]
+  more?: number
+  label?: string
+}) {
+  const placed = dots.some((dot) => dot.slot !== undefined)
+  const cells = placed
+    ? Array.from({ length: Math.max(...dots.map((dot) => dot.slot ?? 0)) + 1 }, (_, slot) =>
+        dots.find((dot) => dot.slot === slot),
+      )
+    : dots
+  return (
+    <span className="org-chart__dots">
+      {cells.map((dot, index) =>
+        dot ? (
+          <span
+            key={dot.id}
+            className="org-chart__dot"
+            aria-hidden
+            title={dot.label}
+            style={dotVars(dot)}
+          />
+        ) : (
+          <span key={`empty-${index}`} className="org-chart__dot" data-empty="" aria-hidden />
+        ),
+      )}
+      {more !== undefined && more > 0 && (
+        <span className="org-chart__dots-more" aria-hidden={label ? true : undefined}>
+          {`+${formatNumber(more)}`}
+        </span>
+      )}
+      {label && <span className="tw:sr-only">{label}</span>}
+    </span>
+  )
+}
 
 function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity }) {
   const shared = {
@@ -157,6 +208,12 @@ function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity 
       <span className="org-chart__title">
         <span className="org-chart__name">{node.title}</span>
         {node.badges}
+        {node.dots && node.dots.length > 0 && (
+          <>
+            {' '}
+            <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
+          </>
+        )}
       </span>
     ),
     sub: node.subtitle,
@@ -1232,4 +1289,8 @@ export function OrgChartControls({
       {display}
     </div>
   )
+}
+
+export function OrgChartReserve({ children }: { children: ReactNode }) {
+  return <div className="org-chart__reserve">{children}</div>
 }
