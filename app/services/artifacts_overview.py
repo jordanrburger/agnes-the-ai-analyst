@@ -21,6 +21,7 @@ WEEKS_SHOWN = 12
 
 _lock = threading.Lock()
 FLIGHT_WAIT_S = 60.0
+MAX_CACHED_SECTIONS = 256
 
 SectionKey = tuple[str, int, int, str, bool]
 
@@ -375,6 +376,17 @@ def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
     return None
 
 
+def _evict(ttl: float) -> None:
+    now = time.monotonic()
+    for key in [
+        key for key, outcome in _latest.items() if now - outcome.at >= (ttl if outcome.error is None else FAILURE_TTL_S)
+    ]:
+        del _latest[key]
+    if len(_latest) > MAX_CACHED_SECTIONS:
+        for key in sorted(_latest, key=lambda k: _latest[k].at)[: len(_latest) - MAX_CACHED_SECTIONS]:
+            del _latest[key]
+
+
 def _result(value: dict[str, Any] | None, error: BaseException | None) -> dict[str, Any]:
     if error is not None:
         raise error
@@ -415,6 +427,7 @@ def cached_section(section: str, window: int, page: int = 1, q: str = "", titles
         with _lock:
             if _generation == flight.generation and (flight.value is not None or flight.error is not None):
                 _latest[key] = _Outcome(flight.generation, flight.value, flight.error)
+                _evict(ttl)
             if _flights.get(key) is flight:
                 del _flights[key]
         flight.done.set()

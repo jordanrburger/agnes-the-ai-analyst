@@ -49,8 +49,6 @@ _OUTSIDE = (
     " AS guests FROM artifacts a LEFT JOIN users ou ON ou.id = a.owner_user_id WHERE {live}{search}),"
     " picked AS (SELECT * FROM out WHERE public_active OR guests)"
 )
-MAX_SEARCH_TERMS = 8
-MAX_TERM_CHARS = 100
 _PUBLISH_ACTIONS = ("artifact.create", "artifact.version.submit", "artifact.working_copy.publish")
 
 
@@ -65,7 +63,7 @@ def _outside_sql(search: str = "") -> str:
 def _search_terms(q: str | None, titles: bool) -> tuple[str, dict[str, Any]]:
     from src.repositories.artifacts_pg import _ACCENTED, _UNACCENTED, _escape_like, _fold
 
-    terms = [term[:MAX_TERM_CHARS] for term in (q or "").split()][:MAX_SEARCH_TERMS]
+    terms = (q or "").split()
     if not terms:
         return "", {}
     haystack = "COALESCE(ou.name, '') || ' ' || COALESCE(ou.email, '') || ' ' || a.id"
