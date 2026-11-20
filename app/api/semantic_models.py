@@ -923,8 +923,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     errored = 0
 
     for table in batch:
-        await run_in_threadpool(registry.mark_semantic_draft_pending, table["id"])
         before = await run_in_threadpool(_pending_count)
+        await run_in_threadpool(registry.mark_semantic_draft_pending, table["id"])
         try:
             outcome = await run_one_shot(
                 manager,

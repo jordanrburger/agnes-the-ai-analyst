@@ -1,5 +1,6 @@
 ### Fixed
-- **The hourly semantic auto-draft sweep no longer stalls other API requests.**
+- **The hourly semantic auto-draft sweep no longer stalls other API requests
+  while it selects tables.**
   `POST /api/admin/semantic-auto-draft-sweep` ran its table selection and
   per-table access checks on the server's event loop, so every other request on
   the same API process waited for several seconds once an hour on instances with
