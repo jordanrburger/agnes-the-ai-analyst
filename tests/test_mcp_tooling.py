@@ -968,6 +968,36 @@ class TestSurfaceToolFailureReasons:
         assert is_error is True
         assert text == "Error executing tool refuses: term_id '..' must be a glossary term id"
 
+    def test_a_not_found_failure_names_the_list_tool(self):
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def design_system_get(ref: str) -> str:
+            raise ValueError("404 Not Found — Design system not found. (design_system_not_found)")
+
+        @mcp.tool()
+        def report_get(report_id: str) -> str:
+            raise ValueError("404 Not Found — Report not found. (report_not_found)")
+
+        @mcp.tool()
+        def design_system_list() -> str:
+            raise ValueError("design_system_not_found")
+
+        _, text = self._failure_text(mcp, "design_system_get", {"ref": "Keboola"})
+        assert text.endswith(
+            "(design_system_not_found) Call design_system_list to see which ones exist "
+            "and use an id or name it returns."
+        )
+        _, text = self._failure_text(mcp, "report_get", {"report_id": "r1"})
+        assert text.endswith("(report_not_found)")
+        _, text = self._failure_text(mcp, "design_system_list", {})
+        assert text == "Error executing tool design_system_list: design_system_not_found"
+
     def test_an_unwrapped_server_would_hide_it(self):
         from mcp.server.mcpserver import MCPServer
 
