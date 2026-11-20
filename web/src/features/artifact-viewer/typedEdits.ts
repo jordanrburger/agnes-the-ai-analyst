@@ -11,6 +11,7 @@ import {
   parsePubEdit,
   parsePubEditBegin,
   parsePubEditOpen,
+  parsePubUndoChange,
   requestId,
   type PubEdit,
   type PubEditBegin,
@@ -24,6 +25,7 @@ export const ASK_AGNES = 'Ask Agnes to change this text.'
 const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
 const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
+const NOTHING_TO_UNDO = 'Nothing to undo here.'
 const OUTLINE_PAGE = 500
 const OUTLINE_PAGES = 20
 
@@ -32,6 +34,7 @@ export interface TypedEditsOptions {
   artifactId: string
   enabled: boolean
   beginEnabled?: boolean
+  undoEnabled?: boolean
   kind: WorkingCopy['kind'] | null
   copy: () => WorkingCopy | null
   head: () => number | null
@@ -89,6 +92,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   const client = useMemo(() => workingCopyApi(api, artifactId), [api, artifactId])
   const inFlight = useRef(false)
   const typedRevisions = useRef(new Set<number>())
+  const lastTyped = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
 
   const gate = useRef<FrameActions | null>(null)
@@ -166,6 +170,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       setBusy(true)
       try {
         await client.restore(revision - 1, revision)
+        if (lastTyped.current === revision) lastTyped.current = null
         opts.current.onUndone(revision)
       } catch (error) {
         const code = errorCode(error)
@@ -184,15 +189,26 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
     [client],
   )
 
+  const refusal = useCallback((error: unknown): string => {
+    if (error instanceof Refused) {
+      if (error.message === STALE) opts.current.onStale()
+      return error.message
+    }
+    const code = errorCode(error)
+    if (code === 'base_not_head') {
+      opts.current.onStale()
+      return STALE
+    }
+    if (code === 'text_not_found') {
+      opts.current.onOutdated()
+      return OUTDATED
+    }
+    return humanError(error)
+  }, [])
+
   const run = useCallback(
     async (edit: PubEdit) => {
-      const answer = (ok: boolean, message?: string) =>
-        opts.current.post({
-          type: 'pub-edit-result',
-          id: edit.id,
-          ok,
-          ...(message ? { message } : {}),
-        })
+      const answer = reply('pub-edit-result', edit.id, opts.current.post)
       if (inFlight.current) {
         answer(false, BUSY)
         return
@@ -203,40 +219,99 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
         const applied = await apply(edit)
         const revision = applied.working_copy_revision
         if (landedAsShown(applied, edit, opts.current.kind)) typedRevisions.current.add(revision)
+        lastTyped.current = revision
         answer(true)
         opts.current.onChanged(revision)
         toast('Changed', '', { action: { label: 'Undo', onClick: () => void undo(revision) } })
       } catch (error) {
-        if (error instanceof Refused) {
-          answer(false, error.message)
-          if (error.message === STALE) opts.current.onStale()
-          return
-        }
-        const code = errorCode(error)
-        if (code === 'base_not_head') {
-          answer(false, STALE)
-          opts.current.onStale()
-        } else if (code === 'text_not_found') {
-          answer(false, OUTDATED)
-          opts.current.onOutdated()
-        } else answer(false, humanError(error))
+        answer(false, refusal(error))
       } finally {
         inFlight.current = false
         setBusy(false)
       }
     },
-    [apply, undo],
+    [apply, undo, refusal],
   )
+
+  const undoChange = useCallback(
+    async (edit: PubEdit) => {
+      const answer = reply('pub-undo-result', edit.id, opts.current.post)
+      if (inFlight.current) {
+        answer(false, BUSY)
+        return
+      }
+      inFlight.current = true
+      setBusy(true)
+      try {
+        const { copy, head, kind } = opts.current
+        let applied: Applied
+        if (kind === 'markdown') {
+          const base = copy()?.base_version ?? head()
+          if (base === null) throw new Refused(STALE)
+          try {
+            applied = await submit({ op: 'replace_text', old: edit.old, new: edit.new }, base)
+          } catch (error) {
+            if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+            throw error
+          }
+        } else applied = await apply(edit)
+        const revision = applied.working_copy_revision
+        answer(true)
+        opts.current.onUndone(revision)
+        toast('Change undone', '', {
+          action: { label: 'Redo', onClick: () => void undo(revision) },
+        })
+      } catch (error) {
+        answer(false, refusal(error))
+      } finally {
+        inFlight.current = false
+        setBusy(false)
+      }
+    },
+    [apply, submit, undo, refusal],
+  )
+
+  const undoLast = useCallback(() => {
+    const revision = lastTyped.current
+    if (revision === null) {
+      toast.info(NOTHING_TO_UNDO)
+      return
+    }
+    void undo(revision)
+  }, [undo])
 
   const handle = useCallback(
     (event: MessageEvent) => {
       const msg = frameMessage(event, opts.current.frame())
-      if (
-        !msg ||
-        (msg.type !== 'pub-edit' && msg.type !== 'pub-edit-open' && msg.type !== 'pub-edit-begin')
-      )
-        return false
+      if (!msg || !FRAME_TYPES.has(msg.type)) return false
       const actions = gate.current!
+      if (msg.type === 'pub-undo-open' || msg.type === 'pub-undo-change') {
+        const { undoEnabled, kind } = opts.current
+        if (!undoEnabled || (kind !== 'html' && kind !== 'composed' && kind !== 'markdown'))
+          return true
+        const refuse = (id: string) =>
+          opts.current.post({ type: 'pub-undo-result', id, ok: false, message: CLICK_AGAIN })
+        if (msg.type === 'pub-undo-open') {
+          const request = parsePubEditOpen(msg, 'pub-undo-open')
+          if (request && !actions.open({ id: UNDO_KEY + request.id, old: request.old }))
+            refuse(request.id)
+          return true
+        }
+        const change = parsePubUndoChange(msg)
+        if (!change) return true
+        if (!actions.claim({ id: UNDO_KEY + change.id, old: change.old }) || !actions.allowed()) {
+          refuse(change.id)
+          return true
+        }
+        void undoChange(change)
+        return true
+      }
+      if (msg.type === 'pub-undo') {
+        const { enabled, kind } = opts.current
+        if (enabled && (kind === 'html' || kind === 'composed') && msg.page == null)
+          if (actions.allowed()) undoLast()
+        return true
+      }
       if (msg.type === 'pub-edit-begin') {
         const quote = opts.current.beginEnabled ? parsePubEditBegin(msg) : null
         if (quote && actions.allowed()) opts.current.onBegin?.(quote)
@@ -264,7 +339,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       void run(edit)
       return true
     },
-    [run],
+    [run, undoChange, undoLast],
   )
 
   const allowAction = useCallback(() => gate.current!.allowed('ask'), [])
@@ -273,6 +348,20 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
 
   return { handle, allowAction, busy, typed }
 }
+
+const FRAME_TYPES = new Set([
+  'pub-edit',
+  'pub-edit-open',
+  'pub-edit-begin',
+  'pub-undo-open',
+  'pub-undo-change',
+  'pub-undo',
+])
+const UNDO_KEY = 'undo:'
+
+const reply =
+  (type: string, id: string, post: TypedEditsOptions['post']) => (ok: boolean, message?: string) =>
+    post({ type, id, ok, ...(message ? { message } : {}) })
 
 const quoted = (text: string) => {
   const flat = text.split(/\s+/).filter(Boolean).join(' ')

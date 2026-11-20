@@ -9,6 +9,7 @@ export interface EditorHost {
   agnesHeld: boolean
   agnesBusy?: boolean
   commentsOpen?: boolean
+  changes?: string | null
   onHandle: (handle: EditorHandle | null) => void
   onAgnes?: (prompt: string | null, passage: AgnesPassage | null) => void
   onComments?: () => void
@@ -19,6 +20,8 @@ export interface EditorHost {
 
 export interface EditorCaret extends QuoteSelector {
   edge?: 'start' | 'end'
+  key?: string
+  format?: 'bold' | 'italic'
   scrollTop?: number
 }
 

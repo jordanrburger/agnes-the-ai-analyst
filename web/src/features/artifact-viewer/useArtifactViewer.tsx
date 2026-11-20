@@ -128,6 +128,9 @@ import type { AskAnswer } from '../ask-dock/useAskThread'
 import { ChangePill, LeaveComment, cantChange } from './agnesExtras'
 import {
   AnswerEdits,
+  changeWords,
+  changesOf,
+  refetchForTurn,
   headOf,
   readersSee,
   useWorkingCopy,
@@ -830,8 +833,7 @@ export function useArtifactViewer(
       ) : null,
     onTurnDone: ({ turnId }) => {
       if (!manage) return
-      void wc.query.refetch().then((result) => {
-        const turn = result.data?.turns.find((t) => t.turn_id === turnId)
+      void refetchForTurn(wc.query.refetch, turnId).then((turn) => {
         if (!turn) return
         setDiffShown(true)
         setPicked(null)
@@ -922,16 +924,26 @@ export function useArtifactViewer(
     picked === null &&
     !comparing &&
     (wc.copy ? wc.copy.kind === 'markdown' : showing === head && wc.kept?.kind !== 'html')
+  const undoOn =
+    agnesEdits &&
+    !!wc.copy &&
+    diffShown &&
+    !onPage &&
+    picked === null &&
+    !comparing &&
+    !trashed &&
+    !embedTarget
   const frameExtra = {
     beginEdit: beginOn,
+    undo: undoOn,
+    readonly: bootstrap.switches?.artifact_agnes_panel === true && !manage && !trashed,
     held: frameHeld && htmlKind && !embedTarget,
-    editHint: !hintSeen && (beginOn || (agnesEdits && htmlKind && !onPage && !narrow)),
+    editHint: !hintSeen && (beginOn || (agnesEdits && htmlKind && !onPage)),
     edit:
       agnesEdits &&
       htmlKind &&
       !onPage &&
       !comparing &&
-      !narrow &&
       picked === null &&
       (!!wc.copy || showing === head),
     quick: quickOn ? Object.keys(QUICK_PROMPTS) : [],
@@ -941,6 +953,7 @@ export function useArtifactViewer(
     artifactId: id,
     enabled: frameExtra.edit,
     beginEnabled: beginOn,
+    undoEnabled: undoOn,
     kind: headKind,
     copy: () => wc.kept,
     head: () => head,
@@ -952,6 +965,8 @@ export function useArtifactViewer(
         prefix: quote.prefix,
         suffix: quote.suffix,
         edge: quote.edge,
+        key: quote.key,
+        format: quote.format,
         scrollTop: scrolled.current,
       }),
     onStale: () => {
@@ -1776,6 +1791,9 @@ export function useArtifactViewer(
               agnesHeld: editorHeld,
               agnesBusy: agnes.busy,
               commentsOpen: panel === 'comments',
+              changes: wc.kept
+                ? changeWords(changesOf(wc.kept).text, changesOf(wc.kept).formatting)
+                : null,
               onHandle: setHandle,
               onAgnes: askAgnes,
               onComments: () => setPanel('comments'),
@@ -2084,7 +2102,11 @@ export function useArtifactViewer(
                 published:
                   onPage || published === null || copyShown
                     ? null
-                    : { version: published, onShow: () => pick(null) },
+                    : {
+                        version: published,
+                        by: publisher(published)?.who ?? null,
+                        onShow: () => pick(null),
+                      },
                 onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
                 changes: changesShut || onPage ? null : changes,
                 highlight: highlight,
@@ -2214,6 +2236,7 @@ export function useArtifactViewer(
               <ChangePill
                 shown={diffShown}
                 count={changeCount}
+                formatting={changesOf(wc.copy).formatting}
                 readers={readersSee(wc.copy)}
                 liveData={(a.data_mode ?? 'none') !== 'none'}
                 onToggle={() => setDiffShown((v) => !v)}

@@ -169,6 +169,11 @@ class WorkingCopyTurn(BaseModel):
     clean: bool
 
 
+class WorkingCopyChanges(BaseModel):
+    text: int = 0
+    formatting: int = 0
+
+
 class WorkingCopyRead(BaseModel):
     id: str
     artifact_id: str
@@ -184,6 +189,7 @@ class WorkingCopyRead(BaseModel):
     revisions: list[WorkingCopyRevision]
     turns: list[WorkingCopyTurn] = []
     has_changes: bool = True
+    changes: WorkingCopyChanges = WorkingCopyChanges()
 
 
 class WorkingCopyPublishRequest(BaseModel):
@@ -579,7 +585,8 @@ def get_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any
     from), `head_version` (the newest version now),
     `head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version
     readers see now), `stale` (true when `base_version` and `head_version` differ), `has_changes` (false when its
-    content is again what it started from, as after undoing every change), `kind` (`html`,
+    content is again what it started from, as after undoing every change), `changes` (`text` and `formatting`:
+    how many text changes and formatting-only changes, such as bold or a heading, differ from the start), `kind` (`html`,
     `composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
     `chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without
     manage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while

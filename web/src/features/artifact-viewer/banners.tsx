@@ -10,7 +10,7 @@ export interface BannerInput {
   head: number | null
   showingNote?: string | null
   onBackToCurrent: () => void
-  published?: { version: number; onShow: () => void } | null
+  published?: { version: number; by?: string | null; onShow: () => void } | null
   changes: Changes | null
   highlight: boolean
   onHighlight: (on: boolean) => void
@@ -157,7 +157,9 @@ function versionItem(input: BannerInput): NoteItem | null {
     return {
       id: 'published',
       tone: 'neutral',
-      title: `v${input.published.version} has been published`,
+      title: input.published.by
+        ? `${input.published.by} published v${input.published.version}`
+        : `v${input.published.version} has been published`,
       detail: `You are reading v${input.showing}.`,
       action: { label: 'Show it', onClick: input.published.onShow },
     }

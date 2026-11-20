@@ -223,6 +223,8 @@ export interface PubEditBegin {
   prefix: string
   suffix: string
   edge: 'start' | 'end'
+  key?: string
+  format?: 'bold' | 'italic'
 }
 
 function countOf(value: unknown): number | null {
@@ -267,8 +269,11 @@ export interface PubEditOpen {
   old: string
 }
 
-export function parsePubEditOpen(msg: FrameMessage): PubEditOpen | null {
-  if (msg.type !== 'pub-edit-open' || msg.page != null) return null
+export function parsePubEditOpen(
+  msg: FrameMessage,
+  type: 'pub-edit-open' | 'pub-undo-open' = 'pub-edit-open',
+): PubEditOpen | null {
+  if (msg.type !== type || msg.page != null) return null
   if (typeof msg.id !== 'string' || !EDIT_ID_RE.test(msg.id)) return null
   if (!editText(msg.old, EDIT_OLD_MAX)) return null
   return { id: msg.id, old: msg.old }
@@ -279,11 +284,37 @@ export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
   const exact = msg.exact
   if (typeof exact !== 'string' || !exact.trim() || exact.length > BEGIN_EXACT_MAX) return null
   if (hasControl(exact.replace(/[\t\n]/g, ' '))) return null
+  const key =
+    typeof msg.key === 'string' && [...msg.key].length === 1 && !hasControl(msg.key)
+      ? msg.key
+      : undefined
+  const format = msg.format === 'bold' || msg.format === 'italic' ? msg.format : undefined
   return {
     exact,
     prefix: contextOf(msg.prefix, 'end'),
     suffix: contextOf(msg.suffix, 'start'),
     edge: msg.edge === 'end' ? 'end' : 'start',
+    ...(key ? { key } : {}),
+    ...(format ? { format } : {}),
+  }
+}
+
+export function parsePubUndoChange(msg: FrameMessage): PubEdit | null {
+  if (msg.type !== 'pub-undo-change' || msg.page != null) return null
+  if (typeof msg.id !== 'string' || !EDIT_ID_RE.test(msg.id)) return null
+  if (!editText(msg.new, EDIT_OLD_MAX) || !editText(msg.old, EDIT_NEW_MAX)) return null
+  if (msg.old === msg.new) return null
+  const occurrence = countOf(msg.occurrence)
+  const count = countOf(msg.count)
+  if (occurrence === null || count === null || occurrence > count) return null
+  return {
+    id: msg.id,
+    old: msg.new,
+    new: msg.old,
+    prefix: contextOf(msg.prefix, 'end'),
+    suffix: contextOf(msg.suffix, 'start'),
+    occurrence,
+    count,
   }
 }
 

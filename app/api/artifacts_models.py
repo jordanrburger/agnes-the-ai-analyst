@@ -1336,6 +1336,10 @@ class ArtifactCommentThread(_Imported):
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
+    anchor_stale: bool | None = Field(
+        default=None,
+        description="Passage threads only: true when the quoted text is no longer found exactly once in the version readers see.",
+    )
     artifact_title: str | None = None
     url: str | None = None
 

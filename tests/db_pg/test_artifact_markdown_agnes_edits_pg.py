@@ -93,6 +93,7 @@ def test_an_edit_on_a_markdown_page_lands_in_the_draft_and_publish_makes_the_ver
     copy = _copies().get(actor=OWNER, artifact_id=aid, content=True)
     assert (copy["kind"], copy["stale"], copy["readers_see_version"]) == ("markdown", False, 1)
     assert copy["content"]["markdown"] == MARKDOWN.replace("12 percent", "14 percent")
+    assert copy["changes"] == {"text": 1, "formatting": 0}
     assert [(turn["before_revision"], turn["after_revision"], turn["clean"]) for turn in copy["turns"]] == [
         (1, 2, True)
     ]
@@ -104,6 +105,7 @@ def test_an_edit_on_a_markdown_page_lands_in_the_draft_and_publish_makes_the_ver
 
     assert published["published_version"] == 2
     assert _service().read_source(aid, 2)[1] == MARKDOWN.replace("12 percent", "14 percent")
+    assert _service().repo.get_version(aid, 2)["note"] == "Edited with Agnes: 12 \u2192 14"
     with pytest.raises(ArtifactError) as gone:
         _copies().get(actor=OWNER, artifact_id=aid)
     assert gone.value.code == "working_copy_not_found"
@@ -285,3 +287,20 @@ def test_publishing_from_the_editor_clears_the_edit_log(env):
 
     assert published.status_code == 200, published.text
     assert artifact_working_copies_repo().list_edits(copy["id"]) == []
+
+
+def test_the_comment_list_marks_a_passage_whose_text_changed_since_the_comment(env):
+    c, tok, _ = env
+    aid = _artifact(c, tok)
+    made = c.post(
+        f"/api/artifacts/{aid}/comments",
+        json={"body": "why?", "selector": {"exact": "grew 12 percent"}, "version": 1},
+        headers=tok,
+    )
+    assert made.status_code == 201, made.text
+    before = c.get(f"/api/artifacts/{aid}/comments", headers=tok).json()["data"][0]
+    _edit(aid)
+    _copies().publish(actor=OWNER, artifact_id=aid, expected_revision=2)
+    after = c.get(f"/api/artifacts/{aid}/comments", headers=tok).json()["data"][0]
+
+    assert (before["anchor_stale"], after["anchor_stale"]) == (False, True)

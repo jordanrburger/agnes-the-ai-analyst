@@ -179,12 +179,25 @@ class HtmlWorkingCopies:
         view["turns"] = turn_spans(view["revisions"])
         shas = {r["revision"]: r["content_sha256"] for r in view["revisions"]}
         view["has_changes"] = 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
+        view["changes"] = self._counted(copy)
         if content:
             row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)
             if row is None:
                 raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
             view["content"] = {"html": row["html"], "companion": row["companion"], "parts": row["parts"]}
         return view
+
+    @staticmethod
+    def _counted(copy: dict) -> dict[str, int]:
+        from src.artifacts.visual_diff import removed_words
+
+        repo = _repo()
+        start = repo.revision(copy["id"], 0)
+        current = repo.revision(copy["id"], int(copy["revision"]))
+        if start is None or current is None:
+            return {"text": 0, "formatting": 0}
+        found = removed_words(current["html"], start["html"])
+        return {"text": sum(len(items) for items in found.values()), "formatting": 0}
 
     def preview_source(
         self, actor: Any, working_copy_id: str, revision: int, vs_revision: int | None = None
@@ -568,17 +581,15 @@ class HtmlWorkingCopies:
 
     @staticmethod
     def _note(repo: Any, copy: dict, current: dict) -> str:
+        from src.artifacts.version_notes import authored_by_agnes, edit_note
         from src.artifacts.visual_diff import removed_words
 
+        revisions = repo.list_revisions(copy["id"])
         start = repo.revision(copy["id"], 0)
         if start is None:
-            return "Edited with Agnes"
+            return edit_note([], 0, agnes=authored_by_agnes(revisions))
         changes = [change for items in removed_words(current["html"], start["html"]).values() for change in items]
-        if len(changes) == 1 and changes[0]["old"] and changes[0]["new"]:
-            return f"Edited with Agnes: {_quote(changes[0]['old'], 40)} \u2192 {_quote(changes[0]['new'], 40)}"
-        if changes:
-            return f"Edited with Agnes: {_count(len(changes), 'change')}"
-        return "Edited with Agnes"
+        return edit_note(changes, 0, agnes=authored_by_agnes(revisions))
 
     def _loaded(self, copy: dict, row: dict) -> Any:
         import json

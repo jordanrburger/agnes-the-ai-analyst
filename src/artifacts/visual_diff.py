@@ -20,8 +20,9 @@ from __future__ import annotations
 import difflib
 import re
 from html.parser import HTMLParser
+from typing import Any
 
-__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "normalize", "removed_words"]
+__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "markdown_changes", "normalize", "removed_words"]
 
 #: Elements whose text makes up one comparable block.
 BLOCK_TAGS = frozenset(
@@ -159,6 +160,27 @@ def _changes_in_block(before: str, after: str) -> list[dict[str, str]]:
     ]
 
 
+MIN_PAIR_RATIO = 0.5
+
+
+def _pair_blocks(old_blocks: list[str], new_blocks: list[str]) -> list[tuple[int, int]]:
+    pairs: list[tuple[int, int]] = []
+    floor = 0
+    for new_index, new_text in enumerate(new_blocks):
+        best_ratio = MIN_PAIR_RATIO
+        best_old = -1
+        new_words = new_text.split(" ")
+        for old_index in range(floor, len(old_blocks)):
+            ratio = difflib.SequenceMatcher(a=old_blocks[old_index].split(" "), b=new_words, autojunk=False).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_old = old_index
+        if best_old >= 0:
+            pairs.append((best_old, new_index))
+            floor = best_old + 1
+    return pairs
+
+
 def removed_words(this_html: str, other_html: str) -> dict[str, list[dict[str, str]]]:
     """Word changes from OTHER to THIS, keyed like :func:`changed_keys`.
 
@@ -185,9 +207,57 @@ def removed_words(this_html: str, other_html: str) -> dict[str, list[dict[str, s
         if op == "delete":
             attach(b1, [_whole(" … ".join(other_blocks[a1:a2]))])
         elif op == "replace":
-            paired = min(a2 - a1, b2 - b1)
-            for offset in range(paired):
-                attach(b1 + offset, _changes_in_block(other_blocks[a1 + offset], this_blocks[b1 + offset]))
-            if a2 - a1 > paired:
-                attach(b2 - 1, [_whole(" … ".join(other_blocks[a1 + paired : a2]))])
+            if a2 - a1 == b2 - b1:
+                pairs = [(offset, offset) for offset in range(a2 - a1)]
+            else:
+                pairs = _pair_blocks(other_blocks[a1:a2], this_blocks[b1:b2])
+            for old_index, new_index in pairs:
+                attach(b1 + new_index, _changes_in_block(other_blocks[a1 + old_index], this_blocks[b1 + new_index]))
+            matched = {old_index for old_index, _ in pairs}
+            leftover = [other_blocks[a1 + i] for i in range(a2 - a1) if i not in matched]
+            if leftover:
+                attach(b2 - 1, [_whole(" … ".join(leftover))])
     return {key: changes[:MAX_CHANGES_PER_BLOCK] for key, changes in removed.items()}
+
+
+_MARKDOWN_MARKERS = re.compile(
+    r"(\*\*|__|~~|`|\*|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+)"
+)
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+
+
+def _plain_line(line: str) -> str:
+    flat = _MARKDOWN_LINK.sub(r"\1", line)
+    return normalize(_MARKDOWN_MARKERS.sub("", flat))
+
+
+def markdown_changes(before: str, after: str) -> dict[str, Any]:
+    old_lines = [line for line in (before or "").splitlines() if line.strip()]
+    new_lines = [line for line in (after or "").splitlines() if line.strip()]
+    text: list[dict[str, str]] = []
+    formatting = 0
+    matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+    for op, a1, a2, b1, b2 in matcher.get_opcodes():
+        if op == "equal":
+            continue
+        old_block = old_lines[a1:a2]
+        new_block = new_lines[b1:b2]
+        if len(old_block) == len(new_block):
+            pairs = [(i, i) for i in range(len(old_block))]
+        else:
+            pairs = _pair_blocks([_plain_line(x) for x in old_block], [_plain_line(x) for x in new_block])
+        matched_old = {i for i, _ in pairs}
+        matched_new = {j for _, j in pairs}
+        for i, j in pairs:
+            old_plain, new_plain = _plain_line(old_block[i]), _plain_line(new_block[j])
+            if old_plain == new_plain:
+                formatting += 1
+            else:
+                text.extend(_changes_in_block(old_plain, new_plain))
+        for i in range(len(old_block)):
+            if i not in matched_old:
+                text.append(_whole(_plain_line(old_block[i])))
+        for j in range(len(new_block)):
+            if j not in matched_new:
+                text.append({"old": "", "new": _plain_line(new_block[j])[:MAX_REMOVED_CHARS], "before": ""})
+    return {"text": text, "formatting": formatting}

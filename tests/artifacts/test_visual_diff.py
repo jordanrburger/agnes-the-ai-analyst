@@ -86,6 +86,25 @@ def test_garbage_input_never_raises():
             "<p>a</p><p>b</p><p>cut at end</p>",
             {"b": [{"old": "cut at end", "new": "", "before": ""}]},
         ),
+        (
+            "<p>Revenue grew ten percent and more.</p>",
+            "<p>Revenue grew ten percent</p>",
+            {
+                "Revenue grew ten percent and more.": [
+                    {"old": "", "new": "and more.", "before": "Revenue grew ten percent"}
+                ]
+            },
+        ),
+        (
+            "<p>Hello there world</p>",
+            "<p>Hello there</p>",
+            {"Hello there world": [{"old": "", "new": "world", "before": "Hello there"}]},
+        ),
+        (
+            "<p>Brand new block</p><p>Revenue is 4% now</p>",
+            "<p>Revenue is 3% now</p>",
+            {"Revenue is 4% now": [{"old": "3%", "new": "4%", "before": "Revenue is"}]},
+        ),
         ("<p>same</p>", "<p>same</p>", {}),
         (
             "<p>same " + "n" * 2100 + "</p>",
@@ -97,6 +116,9 @@ def test_garbage_input_never_raises():
         "replaced-words",
         "deleted-block",
         "deleted-at-end",
+        "trailing-words-in-a-block",
+        "trailing-word-after-anchor",
+        "new-block-before-an-edited-one",
         "unchanged",
         "oversize-block-falls-back-whole",
     ],

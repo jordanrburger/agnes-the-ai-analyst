@@ -4,7 +4,13 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { AskAnswer } from '../ask-dock/useAskThread'
-import { AnswerEdits, WorkingCopyTools, workingCopyApi, type WorkingCopy } from './workingCopy'
+import {
+  AnswerEdits,
+  WorkingCopyTools,
+  refetchForTurn,
+  workingCopyApi,
+  type WorkingCopy,
+} from './workingCopy'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -18,6 +24,7 @@ const copy: WorkingCopy = {
   readers_see_version: 4,
   stale: false,
   has_changes: true,
+  changes: { text: 1, formatting: 0 },
   revision: 2,
   revisions: [],
   turns: [
@@ -182,4 +189,12 @@ it('holds Publish and Discard while a typed edit is still saving', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(calls).toEqual([])
+})
+
+it('finds the newest answer’s change when the working copy catches up after the turn ends', async () => {
+  const replies = [{ ...copy, turns: [] }, { ...copy, turns: [] }, copy]
+  const refetch = vi.fn(async () => ({ data: replies.shift() ?? copy }))
+  const turn = await refetchForTurn(refetch, 't1', async () => undefined)
+  expect(turn?.turn_id).toBe('t1')
+  expect(refetch).toHaveBeenCalledTimes(3)
 })

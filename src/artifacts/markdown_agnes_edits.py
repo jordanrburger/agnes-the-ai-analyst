@@ -17,6 +17,7 @@ from src.artifacts.html_working_copies import (
     WorkingCopyStale,
 )
 from src.artifacts.text_edit_companion import patch_companion
+from src.artifacts.visual_diff import markdown_changes
 from src.artifacts.working_copy_turns import MD_EDIT_CAP, turn_spans
 
 KIND = "markdown"
@@ -142,7 +143,10 @@ class MarkdownAgnesEdits:
         view = self._view(copy, self.html._head(artifact_id))
         view["revisions"] = [self._edit_view(row) for row in _repo().list_edits(copy["id"])]
         view["turns"] = turn_spans(view["revisions"], cap=MD_EDIT_CAP)
-        view["has_changes"] = self.markdown_at(copy, 0) != str(copy["markdown"])
+        base = self.markdown_at(copy, 0)
+        view["has_changes"] = base != str(copy["markdown"])
+        counted = markdown_changes(base or "", str(copy["markdown"]))
+        view["changes"] = {"text": len(counted["text"]), "formatting": counted["formatting"]}
         if content:
             text = self.markdown_at(copy, copy["revision"] if revision is None else revision)
             if text is None:

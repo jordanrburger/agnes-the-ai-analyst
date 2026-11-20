@@ -24,6 +24,7 @@ export function LeaveComment({ onClick }: { onClick: () => void }) {
 export function ChangePill({
   shown,
   count,
+  formatting = 0,
   readers,
   liveData,
   onToggle,
@@ -31,6 +32,7 @@ export function ChangePill({
 }: {
   shown: boolean
   count: number | null
+  formatting?: number
   readers: number
   liveData: boolean
   onToggle: () => void
@@ -40,7 +42,18 @@ export function ChangePill({
   return (
     <div className="change-pill" role="group" aria-label="Unpublished changes">
       {shown && count !== null && (
-        <span role="status">{count === 0 ? 'No text changes' : pluralize(count, 'change')}</span>
+        <span role="status">
+          {[
+            count === 0 && !formatting
+              ? 'No text changes'
+              : count
+                ? pluralize(count, 'change')
+                : null,
+            formatting ? pluralize(formatting, 'formatting change') : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
       )}
       {shown && !!count && (
         <>

@@ -67,6 +67,7 @@
     "@media (prefers-reduced-motion:no-preference){[data-agnes-edit].pub-edit-pending{animation:pub-edit-wait 1.2s ease-in-out infinite}}" +
     "@keyframes pub-edit-wait{50%{opacity:.35}}" +
     ".pub-edit-hover,.pub-edit-hover *{cursor:text!important}" +
+    "[data-pub-chip][data-pub-pop] button:focus-visible{outline:2px solid rgb(var(--pub-paper))!important;outline-offset:2px}" +
     "[data-pub-hover]{position:absolute;z-index:2147483646;pointer-events:none;box-sizing:border-box;border-radius:3px;" +
     "background:rgba(var(--pub-edit),.06);box-shadow:0 0 0 1px rgba(var(--pub-edit),.4)}" +
     "@media (prefers-color-scheme: dark){:root{--pub-hl-edge:var(--pub-hl);--pub-edit:147,197,253}mark[" + ATTR + "]{background:rgba(var(--pub-hl),.16);" +
@@ -459,6 +460,8 @@
   var held = false;
   var editHint = false;
   var editing = null;
+  var readOnly = false;
+  var mayUndo = false;
 
   function chipWanted() {
     return mayComment || mayLink || !!askLabel || quickKeys.length > 0;
@@ -594,7 +597,7 @@
     if (editAt) {
       bar.appendChild(chipAction(chipButton("Edit text", "Edit the selected text"), function () {
         hideChip();
-        if (within(editAt.node)) { startEdit(editAt.node, editAt.offset); }
+        if (within(editAt.node)) { beginFrom(editAt.node, editAt.offset); }
       }));
     }
     if (askLabel || quickKeys.length) {
@@ -639,7 +642,7 @@
       if (!quote) { return; }
       reported = true;
       post(quote);
-      if (VIEWER && chipWanted()) { showChip(quote); }
+      if (VIEWER && (chipWanted() || editable())) { showChip(quote); }
     }, 0);
   });
   document.addEventListener("keyup", function (event) {
@@ -668,6 +671,7 @@
         reported = true;
         quote.pending = true;
         post(quote);
+        if (VIEWER && lastPointer === "touch" && !editing) { showChip(quote); }
       } else if (reported) {
         reported = false;
         hideChip();
@@ -805,13 +809,19 @@
       mayEdit = VIEWER && data.edit === true;
       mayBegin = VIEWER && !mayEdit && data.beginEdit === true;
       editHint = data.editHint === true;
+      readOnly = VIEWER && data.readonly === true;
+      mayUndo = VIEWER && data.undo === true;
       setHeld(VIEWER && data.held === true);
       if (!mayEdit && editing && !editing.pending) { revertEdit(""); }
-      if (!editable()) { cancelStart(); clearHover(); }
+      if (!editable()) { clearHover(); }
+      if (pop && ((pop.kind === "undo" && !mayUndo) || (pop.kind === "reader" && !readOnly))) { hidePop(); }
       if (!chipWanted()) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-edit-result" && event.source === window.parent && event.origin === ORIGIN) {
       settleEdit(data);
+    }
+    if (data.type === "pub-undo-result" && event.source === window.parent && event.origin === ORIGIN) {
+      settleUndo(data);
     }
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
@@ -1015,7 +1025,8 @@
   var EDIT_WAIT_MS = 30000;
   var BEGIN_GAP_MS = 2000;
   var NOTE_MS = 5000;
-  var START_DELAY_MS = 280;
+  var READER_NOTE_MS = 8000;
+  var DIFF_MARKS = "span.agnes-diff-word[data-agnes-chrome],del.agnes-diff-del[data-agnes-chrome]";
   var LONG_PRESS_MS = 500;
   var PRESS_SLOP = 10;
   var HTML_SPACE = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
@@ -1036,7 +1047,9 @@
   var hover = null;
   var hoverFrame = 0;
   var hintShown = false;
-  var startTimer = null;
+  var pop = null;
+  var undoing = null;
+  var readerNoted = false;
   var press = null;
   var lastPointer = "mouse";
 
@@ -1144,7 +1157,7 @@
   }
 
   function selectedRun(selection) {
-    if (!mayEdit || held || editing || !selection || selection.rangeCount === 0) { return null; }
+    if (!editable() || editing || !selection || selection.rangeCount === 0) { return null; }
     var range = selection.getRangeAt(0);
     var node = range.startContainer;
     if (!node || node.nodeType !== 3) { return null; }
@@ -1251,8 +1264,8 @@
     if (next === held) { return; }
     held = next;
     if (held) {
-      cancelStart();
       press = null;
+      hidePop();
       clearHover();
       hideChip();
       if (editing && !editing.pending) { commitEdit(); }
@@ -1297,8 +1310,7 @@
     hover = { first: found.run.first, parent: found.run.parent, box: box };
     if (editHint && !hintShown) {
       hintShown = true;
-      showNote(rect, "Click any text to edit", false);
-      editNote.style.cssText = noteStyle(false) + "position:fixed;top:8px;right:8px;";
+      showNote(rect, lastPointer === "touch" ? "Press and hold to edit" : "Click to edit", false);
       editNoteTimer = window.setTimeout(hideNote, NOTE_MS);
       post({ type: "pub-edit-hint-shown" });
     }
@@ -1505,7 +1517,7 @@
     return true;
   }
 
-  function beginInEditor(node, offset) {
+  function beginInEditor(node, offset, extra) {
     var now = Date.now();
     if (now - beginAt < BEGIN_GAP_MS) { return false; }
     if (!eligible(node)) { return false; }
@@ -1518,21 +1530,296 @@
     var at = offsetOf(flat, node, atEnd ? offset - exact.length : offset);
     if (at < 0) { return false; }
     beginAt = now;
-    post(onPage({
+    var message = {
       type: "pub-edit-begin", exact: exact, edge: atEnd ? "end" : "start",
       prefix: flat.text.slice(Math.max(0, at - CTX), at),
       suffix: flat.text.slice(at + exact.length, at + exact.length + CTX)
+    };
+    if (extra && extra.key) { message.key = extra.key; }
+    post(onPage(message));
+    return true;
+  }
+
+  function beginFormat(format) {
+    var now = Date.now();
+    if (now - beginAt < BEGIN_GAP_MS) { return false; }
+    var quote = readQuote();
+    if (!quote || quote.exact.length > 200) { return false; }
+    var selection = window.getSelection();
+    var node = selection && selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
+    if (!node || node.nodeType !== 3 || !eligible(node)) { return false; }
+    beginAt = now;
+    hideChip();
+    post(onPage({
+      type: "pub-edit-begin", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, edge: "start", format: format
     }));
     return true;
   }
 
-  function beginFrom(node, offset) {
+  function beginFrom(node, offset, key) {
     if (!editable() || editing) { return false; }
-    return mayEdit ? startEdit(node, offset) : beginInEditor(node, offset);
+    if (!mayEdit) { return beginInEditor(node, offset, { key: key || "" }); }
+    if (!startEdit(node, offset)) { return false; }
+    if (key) { document.execCommand("insertText", false, key); }
+    return true;
   }
 
-  function cancelStart() {
-    if (startTimer !== null) { window.clearTimeout(startTimer); startTimer = null; }
+  function pointRect(x, y) {
+    return { left: x, right: x, top: y - 2, bottom: y + 14, width: 0, height: 16 };
+  }
+
+  function caretRect(node, offset) {
+    try {
+      var range = document.createRange();
+      range.setStart(node, offset);
+      range.collapse(true);
+      var rects = range.getClientRects();
+      if (rects.length) { return rects[0]; }
+      var parent = node.parentElement;
+      return parent ? parent.getBoundingClientRect() : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function popButton(label, primary) {
+    var button = chipButton(label, label);
+    button.style.padding = "4px 10px";
+    button.style.fontSize = "12px";
+    button.style.background = primary ? "rgb(var(--pub-paper))" : "transparent";
+    button.style.color = primary ? "rgb(var(--pub-ink))" : "rgb(var(--pub-paper))";
+    button.style.boxShadow = primary ? "none" : "inset 0 0 0 1px rgba(var(--pub-paper),.45)";
+    return button;
+  }
+
+  function hidePop() {
+    if (!pop) { return; }
+    var gone = pop;
+    pop = null;
+    if (gone.timer !== null) { window.clearTimeout(gone.timer); }
+    if (gone.el.parentNode) { gone.el.parentNode.removeChild(gone.el); }
+  }
+
+  function showPop(kind, rect, text, actions, label, ms, focus) {
+    hidePop();
+    hideNote();
+    hideChip();
+    if (!rect) { return; }
+    var el = document.createElement("span");
+    el.setAttribute("data-pub-chip", "");
+    el.setAttribute("data-pub-pop", "");
+    el.setAttribute("data-agnes-chrome", "");
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", label);
+    el.style.cssText = noteStyle(false) + "display:flex;flex-wrap:wrap;align-items:center;gap:8px;visibility:hidden;";
+    if (text) {
+      var message = document.createElement("span");
+      message.style.cssText = "all:initial;font:inherit;color:inherit;";
+      message.textContent = text;
+      el.appendChild(message);
+    }
+    var buttons = actions.map(function (action, i) {
+      var button = chipAction(popButton(action.label, i === 0), action.run);
+      el.appendChild(button);
+      return button;
+    });
+    if (buttons.length && lastPointer !== "touch") {
+      var hint = document.createElement("span");
+      hint.style.cssText = "all:initial;font:inherit;font-size:11px;color:inherit;opacity:.6;";
+      hint.textContent = "Esc";
+      el.appendChild(hint);
+    }
+    document.documentElement.appendChild(el);
+    var width = el.offsetWidth || 260;
+    var height = el.offsetHeight || 36;
+    var vw = document.documentElement.clientWidth;
+    var below = rect.bottom + 8 + height <= window.innerHeight || rect.top - height - 8 < 0;
+    el.style.top = ((below ? rect.bottom + 8 : rect.top - height - 8) + window.scrollY) + "px";
+    el.style.left = (Math.max(8, Math.min(rect.left, vw - width - 8)) + window.scrollX) + "px";
+    el.style.visibility = "visible";
+    pop = { kind: kind, el: el, timer: ms ? window.setTimeout(hidePop, ms) : null };
+    if (focus && buttons[0]) {
+      try { buttons[0].focus({ preventScroll: true }); } catch (err) { buttons[0].focus(); }
+    }
+    if (text) { announce(text); }
+  }
+
+  function quoteAround(node, offset) {
+    var value = node.nodeValue || "";
+    var start = 0;
+    var end = value.length;
+    if (end > EDIT_MAX) {
+      start = Math.max(0, offset - Math.floor(EDIT_MAX / 2));
+      end = Math.min(value.length, start + EDIT_MAX);
+    }
+    var piece = value.slice(start, end);
+    var lead = piece.length - piece.replace(/^\s+/, "").length;
+    var exact = piece.replace(/^\s+|\s+$/g, "");
+    if (!exact) { return null; }
+    var flat = flatten();
+    var at = offsetOf(flat, node, start + lead);
+    if (at < 0) { return { exact: exact, prefix: "", suffix: "" }; }
+    return {
+      exact: exact,
+      prefix: flat.text.slice(Math.max(0, at - CTX), at),
+      suffix: flat.text.slice(at + exact.length, at + exact.length + CTX)
+    };
+  }
+
+  function readerNote(node, offset, rect) {
+    if (!readOnly || readerNoted || presenting()) { return false; }
+    readerNoted = true;
+    var quote = mayComment ? quoteAround(node, offset) : null;
+    var actions = quote ? [{ label: "Comment", run: function () {
+      hidePop();
+      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+    } }] : [];
+    showPop("reader", rect, quote ? "You can view and comment. Only editors change this page." :
+      "Only editors change this page.", actions, "View only", READER_NOTE_MS, false);
+    return true;
+  }
+
+  function changeAt(target) {
+    var el = target && target.nodeType === 1 && target.closest ? target.closest(DIFF_MARKS) : null;
+    if (!el || closestEl(el, "mark[" + ATTR + "]") || linkOf(el)) { return null; }
+    return el;
+  }
+
+  function textIn(node, last) {
+    var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+    var found = null;
+    var next;
+    while ((next = walker.nextNode())) {
+      found = next;
+      if (!last) { break; }
+    }
+    return found;
+  }
+
+  function besideText(del) {
+    var prev = del.previousSibling;
+    var next = del.nextSibling;
+    if (prev && prev.nodeType === 3) { return prev; }
+    if (prev && isWrapper(prev)) { return textIn(prev, true); }
+    if (next && next.nodeType === 3) { return next; }
+    if (next && isWrapper(next)) { return textIn(next, false); }
+    return null;
+  }
+
+  function reverseOf(el) {
+    var del = null;
+    var span = null;
+    var isDiffWord = function (node) {
+      return !!node && node.nodeType === 1 && node.matches("span.agnes-diff-word[data-agnes-chrome]");
+    };
+    if (el.nodeName === "DEL") {
+      del = el;
+      if (!del.classList.contains("agnes-diff-gap")) {
+        if (!isDiffWord(del.nextSibling)) { return null; }
+        span = del.nextSibling;
+      }
+    } else {
+      span = el;
+      var before = span.previousSibling;
+      if (before && before.nodeType === 1 && before.matches("del.agnes-diff-del[data-agnes-chrome]") &&
+          !before.classList.contains("agnes-diff-gap")) { del = before; }
+    }
+    if (span && !isWrapper(span)) { return null; }
+    var anchor = span ? textIn(span, false) : besideText(del);
+    if (!anchor || !within(anchor)) { return null; }
+    var run = runOf(anchor);
+    var target = span || del;
+    var parts = { before: "", after: "", found: false };
+    var visit = function (node) {
+      if (node === target) { parts.found = true; return; }
+      if (node.nodeType === 3) {
+        if (parts.found) { parts.after += node.nodeValue || ""; } else { parts.before += node.nodeValue || ""; }
+        return;
+      }
+      if (isGap(node)) { return; }
+      for (var child = node.firstChild; child; child = child.nextSibling) { visit(child); }
+    };
+    runNodes(run).forEach(visit);
+    if (!parts.found) { return null; }
+    var shown = span ? span.textContent || "" : "";
+    var old = del ? del.textContent || "" : "";
+    var head = parts.before;
+    var tail = parts.after;
+    var restored;
+    if (span) {
+      if (!old && /\s$/.test(head) && /^\s/.test(tail)) { tail = tail.replace(/^\s+/, ""); }
+      restored = head + old + tail;
+    } else {
+      var lead = head.trim() && !/\s$/.test(head) ? " " : "";
+      var gap = !head.trim() && tail && !/^\s/.test(tail) ? " " : "";
+      restored = head + lead + old + gap + tail;
+    }
+    var current = trimmedOf(head + shown + parts.after);
+    restored = trimmedOf(restored);
+    if (!current || current.length > EDIT_MAX || /[\r\n]/.test(current)) { return null; }
+    if (!restored || restored.length > NEW_MAX || restored === current) { return null; }
+    var place = tally(run, current);
+    if (!place.occurrence) { return null; }
+    var context = contextOf(runTexts(run));
+    return {
+      current: current, restored: restored, anchor: anchor, prefix: context.prefix, suffix: context.suffix,
+      occurrence: place.occurrence, count: place.count
+    };
+  }
+
+  function openUndo(el, rect) {
+    var change = reverseOf(el);
+    if (!change) {
+      showPop("undo", rect, "Use Undo in the Agnes panel to undo this change.", [], "Change", NOTE_MS, false);
+      return;
+    }
+    var id = editId();
+    post(onPage({ type: "pub-undo-open", id: id, old: change.current }));
+    var actions = [{ label: "Undo this change", run: function () { sendUndo(id, change, rect); } }];
+    if (mayEdit) {
+      actions.push({ label: "Edit text", run: function () {
+        hidePop();
+        if (within(change.anchor)) { startEdit(change.anchor, 0); }
+      } });
+    }
+    showPop("undo", rect, "", actions, "Change", 0, true);
+  }
+
+  function sendUndo(id, change, rect) {
+    if (undoing) { return; }
+    hidePop();
+    showNote(rect, "Undoing…", false);
+    announce("Undoing…");
+    undoing = { id: id, rect: rect, timer: window.setTimeout(function () {
+      if (undoing && undoing.id === id) {
+        undoing = null;
+        showNote(rect, "Couldn’t undo the change. Try again.", true);
+      }
+    }, EDIT_WAIT_MS) };
+    post(onPage({
+      type: "pub-undo-change", id: id, old: change.restored, new: change.current, prefix: change.prefix,
+      suffix: change.suffix, occurrence: change.occurrence, count: change.count
+    }));
+  }
+
+  function settleUndo(data) {
+    var state = undoing;
+    if (!state || data.id !== state.id) { return; }
+    undoing = null;
+    window.clearTimeout(state.timer);
+    if (data.ok === true) {
+      hideNote();
+      announce("Change undone.");
+      return;
+    }
+    var message = typeof data.message === "string" && data.message ? data.message.slice(0, 200) : "Couldn’t undo the change.";
+    showNote(state.rect, message, true);
+    announce(message);
+  }
+
+  function formKey(target) {
+    return !!target && target.nodeType === 1 && target !== document.body && target !== document.documentElement &&
+      !!closestEl(target, INTERACTIVE);
   }
 
   function caretFor(event, x, y) {
@@ -1570,31 +1857,71 @@
       if (caret && beginFrom(caret.node, caret.offset)) { event.preventDefault(); }
     }, true);
 
+    document.addEventListener("pointerdown", function (event) {
+      if (pop && !(event.target && pop.el.contains(event.target))) { hidePop(); }
+    }, true);
+    document.addEventListener("keydown", function (event) {
+      if (!pop || event.key !== "Escape") { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      hidePop();
+    }, true);
+
     document.addEventListener("click", function (event) {
-      if (!event.isTrusted || lastPointer === "touch") { return; }
-      if (event.detail > 1) { cancelStart(); return; }
-      if (!editable() || editing || event.defaultPrevented) { return; }
+      if (!event.isTrusted || event.defaultPrevented || event.detail > 1) { return; }
       if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+      if (editing || presenting()) { return; }
+      var change = mayUndo && !held ? changeAt(event.target) : null;
+      if (change) {
+        event.preventDefault();
+        openUndo(change, change.getBoundingClientRect());
+        return;
+      }
+      if (lastPointer === "touch" && !readOnly) { return; }
       var selection = window.getSelection();
       if (selection && !selection.isCollapsed) { return; }
       var caret = caretFor(event, event.clientX, event.clientY);
       if (!caret || !eligible(caret.node)) { return; }
-      cancelStart();
-      startTimer = window.setTimeout(function () {
-        startTimer = null;
-        var now = window.getSelection();
-        if (now && !now.isCollapsed) { return; }
-        beginFrom(caret.node, caret.offset);
-      }, START_DELAY_MS);
+      if (editable()) {
+        if (lastPointer !== "touch") { beginFrom(caret.node, caret.offset); }
+        return;
+      }
+      readerNote(caret.node, caret.offset, pointRect(event.clientX, event.clientY));
     });
-    document.addEventListener("dblclick", cancelStart);
 
     document.addEventListener("keydown", function (event) {
-      if (!event.isTrusted || (event.key !== "Enter" && event.key !== "F2")) { return; }
-      if (!editable() || editing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
-      var target = event.target;
-      if (target && target.nodeType === 1 && target !== document.body && target !== document.documentElement &&
-          closestEl(target, INTERACTIVE)) { return; }
+      if (!event.isTrusted || event.isComposing || editing) { return; }
+      var mod = event.metaKey || event.ctrlKey;
+      var lower = String(event.key || "").toLowerCase();
+      if (mod && !event.altKey && !event.shiftKey && lower === "z") {
+        if (!mayEdit || held || presenting() || formKey(event.target)) { return; }
+        event.preventDefault();
+        post(onPage({ type: "pub-undo" }));
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && (lower === "b" || lower === "i")) {
+        if (!mayBegin || !editable() || formKey(event.target)) { return; }
+        if (beginFormat(lower === "b" ? "bold" : "italic")) { event.preventDefault(); }
+        return;
+      }
+      var printable = !mod && !event.altKey && typeof event.key === "string" && event.key.length === 1 && event.key !== " ";
+      if (printable) {
+        if (formKey(event.target)) { return; }
+        var sel = window.getSelection();
+        if (!sel || !sel.isCollapsed || sel.rangeCount === 0) { return; }
+        var at = sel.focusNode;
+        var off = sel.focusOffset;
+        if (!at || at.nodeType !== 3 || !eligible(at)) { return; }
+        if (editable()) {
+          if (beginFrom(at, off, event.key)) { event.preventDefault(); }
+        } else if (readerNote(at, off, caretRect(at, off))) {
+          event.preventDefault();
+        }
+        return;
+      }
+      if (event.key !== "Enter" && event.key !== "F2") { return; }
+      if (!editable() || event.altKey || mod || event.shiftKey) { return; }
+      if (formKey(event.target)) { return; }
       var selection = window.getSelection();
       if (!selection || selection.rangeCount === 0) { return; }
       var node = selection.focusNode;
@@ -1610,8 +1937,8 @@
     });
 
     document.addEventListener("mousemove", function (event) {
-      if (hoverFrame || !mayEdit || held || editing || lastPointer === "touch" || presenting()) {
-        if (!mayEdit || held || editing) { clearHover(); }
+      if (hoverFrame || !editable() || editing || lastPointer === "touch") {
+        if (!editable() || editing) { clearHover(); }
         return;
       }
       var x = event.clientX;
@@ -1619,7 +1946,7 @@
       var target = event.target;
       hoverFrame = window.requestAnimationFrame(function () {
         hoverFrame = 0;
-        if (!mayEdit || held || editing) { return; }
+        if (!editable() || editing) { return; }
         var caret = caretFor({ target: target }, x, y);
         var found = caret ? eligible(caret.node) : null;
         if (found) { showHover(found); } else { clearHover(); }

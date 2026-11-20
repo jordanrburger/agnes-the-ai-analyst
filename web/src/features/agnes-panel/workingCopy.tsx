@@ -86,6 +86,19 @@ export const readersSee = (copy: WorkingCopy) => copy.readers_see_version ?? hea
 export const nextVersion = (copy: WorkingCopy) => headOf(copy) + 1
 export const movedOn = (copy: WorkingCopy) => copy.stale || headOf(copy) > copy.base_version
 
+export function changesOf(copy: WorkingCopy | null): { text: number; formatting: number } {
+  const changes = copy?.changes
+  return { text: changes?.text ?? 0, formatting: changes?.formatting ?? 0 }
+}
+
+export function changeWords(text: number | null, formatting: number): string | null {
+  const parts = [
+    text ? pluralize(text, 'change') : null,
+    formatting ? pluralize(formatting, 'formatting change') : null,
+  ].filter(Boolean)
+  return parts.length ? parts.join(' and ') : null
+}
+
 const HAS_PAGES = 'This page has unpublished draft pages. Publish from the editor.'
 
 export function copyError(error: unknown): string {
@@ -222,13 +235,14 @@ export function useWorkingCopyTools({
     </div>
   )
   const by = publisher?.(head) ?? null
+  const counted = changeWords(changeCount, changesOf(copy).formatting)
   const dialogs = (
     <>
       <ConfirmAction
         open={confirm === 'publish'}
         tone="primary"
         title={`Publish v${next}?`}
-        body={`Readers will see v${next} with your changes.${changeCount ? ` ${pluralize(changeCount, 'change', 'changes')} since v${copy.base_version}.` : ''}`}
+        body={`Readers will see v${next} with your changes.${counted ? ` ${counted} since v${copy.base_version}.` : ''}`}
         confirmLabel={publishLabel}
         busyLabel="Publishing…"
         busy={publish.isPending}
@@ -240,7 +254,7 @@ export function useWorkingCopyTools({
       <ConfirmAction
         open={confirm === 'discard'}
         title="Discard unpublished changes?"
-        body={`${changeCount ? `${pluralize(changeCount, 'unpublished change', 'unpublished changes')} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} Readers keep seeing v${readersSee(copy)}.`}
+        body={`${counted ? `${counted} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} Readers keep seeing v${readersSee(copy)}.`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
@@ -315,6 +329,23 @@ export function WorkingCopyTools(props: WorkingCopyToolsProps & { copy: WorkingC
       {tools.dialogs}
     </>
   )
+}
+
+const TURN_RETRY_MS = [600, 1500, 3000]
+
+export async function refetchForTurn(
+  refetch: () => Promise<{ data?: WorkingCopy | null }>,
+  turnId: string | null,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<WorkingCopyTurn | null> {
+  for (let attempt = 0; attempt <= TURN_RETRY_MS.length; attempt++) {
+    if (attempt > 0) await wait(TURN_RETRY_MS[attempt - 1] ?? 0)
+    const result = await refetch()
+    if (!turnId) return null
+    const turn = result.data?.turns.find((t) => t.turn_id === turnId)
+    if (turn) return turn
+  }
+  return null
 }
 
 export function undoneBy(copy: WorkingCopy, turn: WorkingCopyTurn): boolean {
@@ -404,7 +435,7 @@ export function AnswerEdits({
       <span className="ask-answer__note">Changed</span>
       <Button
         type="button"
-        variant="invisible"
+        variant="secondary"
         size="small"
         isLoading={restore.isPending}
         disabled={reason !== undefined}

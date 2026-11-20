@@ -29024,6 +29024,7 @@ export interface components {
         };
         ArtifactCommentThread: {
             addressed_in_version?: number | null;
+            anchor_stale?: boolean | null;
             artifact_id?: string | null;
             artifact_title?: string | null;
             author_name?: string | null;
@@ -51430,6 +51431,10 @@ export interface components {
             code: string;
             message: string;
         };
+        WorkingCopyChanges: {
+            formatting: number;
+            text: number;
+        };
         WorkingCopyCreate: {
             artifact_id?: string | null;
             mode?: ("document" | "slides") | null;
@@ -51547,6 +51552,7 @@ export interface components {
         WorkingCopyRead: {
             artifact_id: string;
             base_version: number;
+            changes: components["schemas"]["WorkingCopyChanges"];
             created_at?: string | null;
             has_changes: boolean;
             head_pinned: boolean;

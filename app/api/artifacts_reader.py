@@ -1146,6 +1146,7 @@ def _thread_payload(
     resolutions: dict[str, dict] | None = None,
     imported_first: bool = False,
     viewer_guest_id: str | None = None,
+    staleness: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
     ``mine`` says which ones the caller wrote and ``author_key`` is a
@@ -1169,6 +1170,9 @@ def _thread_payload(
                 "anchor": {"revision": thread["version_number"], **(thread.get("selector") or {})},
                 "resolution": resolutions.get(str(thread["id"])),
             }
+        if staleness is not None and thread.get("selector"):
+            seen = staleness.get(str(thread["id"]))
+            extra = {**extra, "anchor_stale": seen is not None and seen.get("state") != "found"}
         out.append(
             {
                 **extra,
@@ -5335,7 +5339,10 @@ def list_comments(
     status, ``scope`` (``all`` / ``own``) and ``may_comment``.
 
     With ``page_id`` and ``revision`` every passage thread also carries its
-    immutable ``anchor`` and a ``resolution`` computed against that revision."""
+    immutable ``anchor`` and a ``resolution`` computed against that revision.
+    Every passage thread carries ``anchor_stale``: true when its quoted passage
+    is no longer found exactly once in the version readers see (or in
+    ``revision``), so the page can say the text changed since the comment."""
     _require_page_switch(ctx, page_id)
     out = _service().list_comments(
         actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind, page_id=page_id
@@ -5343,6 +5350,9 @@ def list_comments(
     resolutions = None
     if page_id is not None:
         resolutions = _service().anchor_resolutions(ctx.artifact_id, page_id, revision, out["data"])
+    staleness = resolutions
+    if staleness is None and ctx.artifact.get("head_version") is not None:
+        staleness = _service().anchor_resolutions(ctx.artifact_id, None, ctx.artifact["head_version"], out["data"])
     names = _author_names(ctx.artifact_id, out["data"], signed_in=ctx.actor is not None)
     response = JSONResponse(
         {
@@ -5364,6 +5374,7 @@ def list_comments(
                 (ctx.actor or {}).get("id"),
                 ctx.artifact_id,
                 resolutions=resolutions,
+                staleness=staleness,
                 imported_first=original_dates.imported_first(ctx.artifact),
                 viewer_guest_id=ctx.guest.guest_id if ctx.guest is not None else None,
             ),

@@ -240,7 +240,7 @@ def test_a_retry_never_reports_a_publish_of_another_copy_as_its_own(env):
     assert (first.status_code, first.json()["published_version"], first.json()["replayed"]) == (200, 2, False)
     assert (retry.status_code, retry.json()["published_version"], retry.json()["replayed"]) == (200, 2, True)
     assert (lost.status_code, bare.status_code) == (404, 404)
-    assert _service().repo.get_version(aid, 2)["note"] == "Edited with Agnes: 4.1M \u2192 4.3M"
+    assert _service().repo.get_version(aid, 2)["note"] == "Edited: 4.1M \u2192 4.3M"
 
 
 def test_a_prompt_free_working_copy_edit_is_for_a_manager_on_the_bound_artifact_only(env):

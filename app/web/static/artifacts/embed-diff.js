@@ -179,7 +179,8 @@
     var needle = change.before ? change.before + (change.new ? " " + change.new : "") : change.new;
     if (!needle) return false;
     var found = textMap(el);
-    var at = found.text.indexOf(needle);
+    var tail = found.text.length - needle.length;
+    var at = tail >= 0 && found.text.slice(tail) === needle ? tail : found.text.indexOf(needle);
     if (at < 0) return false;
     var range = document.createRange();
     if (!change.new) {

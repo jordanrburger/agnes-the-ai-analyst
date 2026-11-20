@@ -73,6 +73,7 @@ import { HANDOFF_WAIT_MS, hardNavigate } from './navigation'
 import { EditorSidePanel, panelToggles } from './EditorSidePanel'
 import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
+import { LineKeys } from './lineKeys'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { addFiles as addDroppedFiles } from './addFiles'
 import { beginPending, hasPending, settlePending } from './pendingUpload'
@@ -295,6 +296,7 @@ export function LiveEditor({
         getArtifactId: () => artifactIdRef.current,
       }),
       SlashMenu,
+      LineKeys,
     ],
     [],
   )
@@ -1235,7 +1237,7 @@ export function LiveEditor({
 
   const discardText = copy.parent_working_copy_id
     ? 'This draft page is deleted. The rest of the document is not affected.'
-    : discardBody(draftList.length)
+    : `${host?.changes ? `${host.changes} will be lost. ` : ''}${discardBody(draftList.length)}`
 
   const discard = useMutation({
     mutationFn: async () => {
@@ -1758,9 +1760,19 @@ export function LiveEditor({
     caretPlaced.current = true
     const scroller = scrollerRef.current
     if (scroller && caret?.scrollTop !== undefined) scroller.scrollTop = caret.scrollTop
+    const range = caret?.format ? locateQuote(editor.state.doc, caret) : null
+    if (range && caret?.format) {
+      const chain = editor
+        .chain()
+        .setTextSelection(range)
+        .focus(undefined, { scrollIntoView: false })
+      void (caret.format === 'bold' ? chain.setBold() : chain.setItalic()).run()
+      return
+    }
     const at = caret ? caretAt(editor.state.doc, caret) : null
     if (at === null) editor.commands.focus('start', { scrollIntoView: false })
     else editor.chain().setTextSelection(at).focus(undefined, { scrollIntoView: false }).run()
+    if (at !== null && caret?.key) editor.commands.insertContent(caret.key)
   }, [caret, editor, ready, frozen, conflict, embedded])
   const exitRef = useRef(async () => undefined as void)
   exitRef.current = async () => {

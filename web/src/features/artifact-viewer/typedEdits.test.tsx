@@ -132,3 +132,49 @@ it('ignores a change without a user gesture, with an unannounced id, or from ano
   await Promise.resolve()
   expect(calls).toEqual([])
 })
+
+const undoOpen = { type: 'pub-undo-open', id: 'u1abc', old: 'EMEA grew 9%' }
+const undoChange = {
+  type: 'pub-undo-change',
+  id: 'u1abc',
+  old: 'EMEA grew 8%',
+  new: 'EMEA grew 9%',
+  prefix: '',
+  suffix: '',
+  occurrence: 2,
+  count: 2,
+}
+
+it('undoes one change by writing the old text back into the exact span that shows it now', async () => {
+  const calls = serve((path) =>
+    path.endsWith('/outline')
+      ? outline([
+          { id: 's1_a', text: 'EMEA grew 9%' },
+          { id: 's2_b', text: 'EMEA grew 8%' },
+          { id: 's3_c', text: 'EMEA grew 9%' },
+        ])
+      : json({ working_copy_revision: 5, receipt: { text_changes: 1 } }),
+  )
+  const onUndone = vi.fn()
+  const { post, send } = setup({ undoEnabled: true, onUndone })
+  send(undoOpen)
+  send(undoChange)
+  await waitFor(() => expect(onUndone).toHaveBeenCalledWith(5))
+  expect(calls[1]?.body).toMatchObject({
+    to: 'working_copy',
+    ops: [{ op: 'replace_text', span: 's3_c', new: 'EMEA grew 8%' }],
+  })
+  expect(post).toHaveBeenCalledWith({ type: 'pub-undo-result', id: 'u1abc', ok: true })
+})
+
+it('ignores an undo-one-change request without a user gesture', async () => {
+  const calls = serve(() => json({ working_copy_revision: 5 }))
+  const { send } = setup({ undoEnabled: true })
+  send(undoOpen)
+  activation.isActive = false
+  send(undoChange)
+  activation.isActive = true
+  send(undoChange)
+  await Promise.resolve()
+  expect(calls).toEqual([])
+})
