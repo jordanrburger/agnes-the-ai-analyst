@@ -39,6 +39,7 @@ function AdminArtifactsRoute() {
     <DetailPage<AttentionSection>
       query={query}
       header={() => ({
+        eyebrow: 'Activity center',
         title: 'Artifacts',
         subtitle:
           'How artifacts are used, exposed and rendered on this instance. Owners, sizes, states and counts only, never content; a title shows only where Artifact handover would show it.',

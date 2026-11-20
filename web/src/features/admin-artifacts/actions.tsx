@@ -35,53 +35,60 @@ function ReasonField({
   )
 }
 
-export function PublicLinkOff({ api, row }: { api: ApiClient; row: OutsideArtifact }) {
+export function PublicLinkOff({
+  api,
+  row,
+  onClose,
+}: {
+  api: ApiClient
+  row: OutsideArtifact | null
+  onClose: () => void
+}) {
   const client = useQueryClient()
   const fieldId = useId()
-  const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const turnOff = useMutation({
-    mutationFn: () => adminArtifactsApi(api).publicLinkOff(row.artifact_id, reason.trim()),
+    mutationFn: (target: OutsideArtifact) =>
+      adminArtifactsApi(api).publicLinkOff(target.artifact_id, reason.trim()),
     meta: { success: 'Public link turned off. The owner was told why.', errorShownInline: true },
     onSuccess: () => {
-      setOpen(false)
       setReason('')
+      onClose()
       void client.invalidateQueries({ queryKey: ['admin-artifacts'] })
     },
   })
   const close = () => {
     turnOff.reset()
-    setOpen(false)
+    onClose()
   }
-  const owner = row.owner_name || row.owner_email || row.owner_user_id
+  const owner = row ? row.owner_name || row.owner_email || row.owner_user_id : ''
   return (
-    <>
-      <Button type="button" variant="secondary" size="small" onClick={() => setOpen(true)}>
-        Turn off public link
-      </Button>
-      <ConfirmAction
-        open={open}
-        title="Turn off this public link?"
-        body={`${row.title}, owned by ${owner}, was read ${formatNumber(row.read_events_in_window)} times in this window. The link stops working for everyone who has it. Sharing with groups, people and guests stays as it is, and the owner can turn a new link on. Whoever already saw the data has seen it.`}
-        confirmLabel="Turn off public link"
-        busyLabel="Turning off…"
-        busy={turnOff.isPending}
-        confirmDisabled={!reason.trim()}
-        confirmDisabledReason="Say why; the owner sees it."
-        initialFocusId={fieldId}
-        error={turnOff.isError ? humanError(turnOff.error) : undefined}
-        onCancel={close}
-        onConfirm={() => turnOff.mutate()}
-      >
-        <ReasonField
-          id={fieldId}
-          label="Reason (the owner sees it)"
-          value={reason}
-          onChange={setReason}
-          disabled={turnOff.isPending}
-        />
-      </ConfirmAction>
-    </>
+    <ConfirmAction
+      open={row !== null}
+      title="Turn off this public link?"
+      body={
+        row
+          ? `${row.title}, owned by ${owner}, was read ${formatNumber(row.read_events_in_window)} times in this window. The link and its link words stop working for everyone who has them. Sharing with groups, people and guests stays as it is, and the owner can turn a new public link on. Whoever already saw the data has seen it.`
+          : undefined
+      }
+      confirmLabel="Turn off public link"
+      busyLabel="Turning off…"
+      busy={turnOff.isPending}
+      confirmDisabled={!reason.trim()}
+      confirmDisabledReason="Say why; the owner sees it."
+      initialFocusId={fieldId}
+      error={turnOff.isError ? humanError(turnOff.error) : undefined}
+      onCancel={close}
+      onConfirm={() => row && turnOff.mutate(row)}
+    >
+      <ReasonField
+        id={fieldId}
+        label="Reason (the owner sees it)"
+        value={reason}
+        onChange={setReason}
+        disabled={turnOff.isPending}
+      />
+    </ConfirmAction>
   )
 }
 

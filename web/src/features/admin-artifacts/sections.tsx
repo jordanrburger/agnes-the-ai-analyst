@@ -1,9 +1,12 @@
 import { Button } from '@keboola/design'
+import { Link2Off } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   Chart,
+  FactStrip,
+  IconButton,
   IndexBody,
   InfoTip,
   KpiTiles,
@@ -11,6 +14,7 @@ import {
   StateView,
   StatusMark,
   TimeRange,
+  TitleCell,
   Timestamp,
   UrlTabs,
   formatBytes,
@@ -19,9 +23,11 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  type StripFact,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
 import { SectionCard } from '../../patterns/SectionCard'
+import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import {
   SECTIONS,
   WINDOWS,
@@ -120,6 +126,87 @@ function AsOf({ at, extra }: { at: string; extra?: ReactNode }) {
   )
 }
 
+function fact(
+  definitions: Record<string, string> | undefined,
+  key: string,
+  label: string,
+  value: ReactNode,
+): StripFact {
+  const definition = definitions?.[key]
+  return definition ? { label, value, hint: definition } : { label, value }
+}
+
+interface Labelled {
+  tone: StatusTone
+  label: string
+}
+
+const REVIEW_STATES: Record<string, Labelled> = {
+  pending: { tone: 'waiting', label: 'Waiting for the check' },
+  approved: { tone: 'ready', label: 'Approved' },
+  flagged: { tone: 'needs-you', label: 'Flagged' },
+  needs_admin: { tone: 'needs-you', label: 'Held for an admin' },
+  error: { tone: 'failed', label: 'Check failed' },
+}
+
+const JOB_STATES: Record<string, Labelled> = {
+  queued: { tone: 'running', label: 'Queued' },
+  running: { tone: 'running', label: STATUS_WORDS.running },
+  done: { tone: 'ready', label: FINISHED_WORD },
+  succeeded: { tone: 'ready', label: FINISHED_WORD },
+  failed: { tone: 'failed', label: STATUS_WORDS.failed },
+  queue_timeout: { tone: 'failed', label: 'Timed out waiting' },
+  interrupted: { tone: 'failed', label: 'Interrupted' },
+  cancelled: { tone: 'stopped', label: STATUS_WORDS.stopped },
+}
+
+function labelled(map: Record<string, Labelled>, state: string): Labelled {
+  return map[state] ?? { tone: 'stopped', label: state }
+}
+
+interface StateCount {
+  state: string
+  count: number
+}
+
+function stateRows(counts: Record<string, number>): StateCount[] {
+  return Object.entries(counts).map(([state, count]) => ({ state, count }))
+}
+
+function StateTable({
+  rows,
+  map,
+  noun,
+  empty,
+}: {
+  rows: StateCount[]
+  map: Record<string, Labelled>
+  noun: string
+  empty: string
+}) {
+  const columns: Column<StateCount>[] = [
+    {
+      id: 'state',
+      header: 'State',
+      cell: (row) => {
+        const word = labelled(map, row.state)
+        return <StatusMark tone={word.tone} label={word.label} />
+      },
+    },
+    { id: 'count', header: noun, cell: (row) => formatNumber(row.count) },
+  ]
+  return (
+    <IndexBody<StateCount>
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.state}
+      state={rows.length ? 'ready' : 'empty'}
+      tableClassName="ds-table"
+      messages={{ loading: `Loading ${noun.toLowerCase()}…`, empty }}
+    />
+  )
+}
+
 export function TryAgain({ onRetry }: { onRetry: () => void }) {
   return (
     <Button type="button" variant="secondary" onClick={onRetry}>
@@ -173,15 +260,15 @@ function AttentionPanel({ ctx }: { ctx: OverviewContext }) {
                   href={row.link}
                   title={row.label}
                   sub={row.definition}
-                  mark={
-                    failed ? (
-                      <StatusMark tone="unavailable" compact label="Could not be checked" />
-                    ) : open ? (
-                      <StatusMark tone="needs-you" compact />
-                    ) : undefined
-                  }
+                  mark={open ? <StatusMark tone="needs-you" compact /> : undefined}
                   meta={
-                    failed ? 'Could not be checked' : open ? formatNumber(row.count ?? 0) : 'None'
+                    failed ? (
+                      <StatusMark tone="unavailable" label="Could not be checked" />
+                    ) : open ? (
+                      formatNumber(row.count ?? 0)
+                    ) : (
+                      'None'
+                    )
                   }
                   muted={!open && !failed}
                 />
@@ -261,9 +348,9 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
       {(data: UsageSection) => {
         const d = data.definitions
         const t = data.tiles
+        const days = `last ${data.window_days} days`
         const tiles: KpiTile[] = [
           tile(d, 'artifacts', 'Artifacts', formatNumber(t.artifacts), 'trashed included'),
-          tile(d, 'trashed', 'Trashed', formatNumber(t.trashed), 'in the bin'),
           tile(d, 'versions', 'Versions', formatNumber(t.versions), 'artifact and page versions'),
           tile(
             d,
@@ -273,39 +360,39 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
             'not the whole bucket',
           ),
           tile(d, 'owners', 'Owners', formatNumber(t.owners), 'people and service accounts'),
-          tile(
-            d,
-            'created_in_window',
-            'Created',
-            formatNumber(t.created_in_window),
-            `last ${data.window_days} days`,
-          ),
-          tile(
+        ]
+        const facts: StripFact[] = [
+          fact(d, 'created_in_window', `Created, ${days}`, formatNumber(t.created_in_window)),
+          fact(
             d,
             'versions_in_window',
-            'Versions published',
+            `Versions published, ${days}`,
             formatNumber(t.versions_in_window),
-            `last ${data.window_days} days`,
           ),
-          tile(
+          fact(d, 'trashed', 'Trashed', formatNumber(t.trashed)),
+          fact(d, 'by_kind', 'Documents', formatNumber(data.by_kind.document)),
+          fact(d, 'by_kind', 'Sheets', formatNumber(data.by_kind.sheet)),
+          fact(d, 'by_kind', 'Spaces', formatNumber(data.by_kind.space)),
+          fact(
             d,
             'personal_agent',
-            'Personal artifact agent',
+            'Personal artifact agent on',
             formatNumber(data.personal_agent.enabled_people),
-            `on · ${formatNumber(data.personal_agent.people_with_run)} with a run in the window`,
           ),
-          tile(
+          fact(
             d,
-            'by_kind',
-            'Documents',
-            formatNumber(data.by_kind.document),
-            `${formatNumber(data.by_kind.sheet)} sheets · ${formatNumber(data.by_kind.space)} Spaces`,
+            'personal_agent',
+            `People with an agent run, ${days}`,
+            formatNumber(data.personal_agent.people_with_run),
           ),
         ]
         return (
           <>
             <AsOf at={data.as_of} />
-            <KpiTiles label="Artifact usage" tiles={tiles} columns={3} />
+            <KpiTiles label="Artifact usage" tiles={tiles} columns={4} />
+            <SectionCard id="artifacts-usage-details" title="Window and kinds" titleAs="h3">
+              <FactStrip label="Artifact usage details" facts={facts} />
+            </SectionCard>
             <SectionCard id="artifacts-weekly" title="Per week" titleAs="h3" meta="Last 12 weeks">
               <Chart
                 label="Artifacts created and versions published per week, last 12 weeks"
@@ -341,7 +428,7 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
               meta={defined(
                 d,
                 'surface_coverage_pct',
-                `Coverage ${data.surface_coverage_pct == null ? NOT_MEASURED : `${formatNumber(data.surface_coverage_pct)}%`} · last ${data.window_days} days`,
+                `Coverage ${data.surface_coverage_pct == null ? NOT_MEASURED : `${formatNumber(data.surface_coverage_pct)}%`} · ${days}`,
               )}
               description={d.surfaces}
             >
@@ -364,11 +451,28 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
   )
 }
 
-function TitleCell({ title, hidden }: { title: string; hidden: boolean }) {
+function ArtifactName({ id, title, hidden }: { id: string; title: string; hidden: boolean }) {
   return hidden ? (
     <span className="tw:text-muted-foreground">{title}</span>
   ) : (
-    <strong>{title}</strong>
+    <TitleCell href={`/artifacts/${encodeURIComponent(id)}`} title={title} />
+  )
+}
+
+function OwnerName({
+  name,
+  email,
+  id,
+}: {
+  name?: string | null
+  email?: string | null
+  id: string
+}) {
+  return (
+    <span className="tw:flex tw:flex-col">
+      <span>{name || email || id}</span>
+      {name && email && <small className="tw:text-muted-foreground">{email}</small>}
+    </span>
   )
 }
 
@@ -377,12 +481,16 @@ function outsideColumns(): Column<OutsideArtifact>[] {
     {
       id: 'title',
       header: 'Artifact',
-      cell: (row) => <TitleCell title={row.title} hidden={row.title_hidden} />,
+      cell: (row) => (
+        <ArtifactName id={row.artifact_id} title={row.title} hidden={row.title_hidden} />
+      ),
     },
     {
       id: 'owner',
       header: 'Owner',
-      cell: (row) => row.owner_name || row.owner_email || row.owner_user_id,
+      cell: (row) => (
+        <OwnerName name={row.owner_name} email={row.owner_email} id={row.owner_user_id} />
+      ),
     },
     {
       id: 'level',
@@ -420,6 +528,7 @@ function outsideColumns(): Column<OutsideArtifact>[] {
 
 function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
   const query = useSection(ctx.api, 'exposure', ctx.window)
+  const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
   return (
     <Loaded query={query} name="exposure">
       {(data: ExposureSection) => {
@@ -441,20 +550,19 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
             'public_link',
             'Public link',
             formatNumber(link.total),
-            `${formatNumber(link.without_password)} without a password · ${formatNumber(link.with_live_data)} with live data`,
+            `${formatNumber(link.without_password)} without a password`,
           ),
-          tile(
-            d,
-            'with_guests',
-            'With guests',
-            formatNumber(t.with_guests),
-            `${formatNumber(t.active_guests)} active guests`,
-          ),
+        ]
+        const facts: StripFact[] = [
+          fact(d, 'public_link', 'Public links with a password', formatNumber(link.with_password)),
+          fact(d, 'public_link', 'Public links with live data', formatNumber(link.with_live_data)),
+          fact(d, 'with_guests', 'Artifacts with guests', formatNumber(t.with_guests)),
+          fact(d, 'active_guests', 'Active guests', formatNumber(t.active_guests)),
         ]
         return (
           <>
             <AsOf at={data.as_of} />
-            <KpiTiles label="Artifact exposure" tiles={tiles} columns={3} />
+            <KpiTiles label="Artifact exposure" tiles={tiles} columns={4} />
             <SectionCard
               id="artifacts-outside"
               title="Open outside the company"
@@ -462,6 +570,7 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
               meta={`Top ${data.outside.length} of ${formatNumber(data.outside_total)} by reads in the last ${data.window_days} days`}
               description={d.last_requested_change}
             >
+              <FactStrip label="Outside access" facts={facts} />
               <IndexBody<OutsideArtifact>
                 columns={outsideColumns()}
                 rows={data.outside}
@@ -473,11 +582,40 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                   empty: 'No artifact has a working public link or an active guest.',
                 }}
                 rowActions={{
-                  label: (row) => `Actions for ${row.title}`,
+                  label: (row) => `More for ${row.title}`,
                   quick: (row) =>
-                    row.level === 'public_link' ? <PublicLinkOff api={ctx.api} row={row} /> : null,
+                    row.level === 'public_link' ? (
+                      <IconButton
+                        label="Turn off public link"
+                        variant="invisible"
+                        size="icon-sm"
+                        onClick={() => setTurningOff(row)}
+                      >
+                        <Link2Off />
+                      </IconButton>
+                    ) : null,
+                  menu: (row) => [
+                    ...(row.title_hidden
+                      ? []
+                      : [
+                          {
+                            label: 'Open artifact',
+                            href: `/artifacts/${encodeURIComponent(row.artifact_id)}`,
+                          },
+                        ]),
+                    ...(row.level === 'public_link'
+                      ? [
+                          {
+                            label: 'Turn off public link',
+                            danger: true,
+                            onSelect: () => setTurningOff(row),
+                          },
+                        ]
+                      : []),
+                  ],
                 }}
               />
+              <PublicLinkOff api={ctx.api} row={turningOff} onClose={() => setTurningOff(null)} />
             </SectionCard>
           </>
         )
@@ -490,7 +628,7 @@ const IDENTITY_COLUMNS: Column<DataIdentity>[] = [
   {
     id: 'name',
     header: 'Data identity',
-    cell: (row) => row.name || row.email || row.user_id,
+    cell: (row) => <OwnerName name={row.name} email={row.email} id={row.user_id} />,
   },
   {
     id: 'active',
@@ -503,14 +641,6 @@ const IDENTITY_COLUMNS: Column<DataIdentity>[] = [
   { id: 'success', header: 'Since last success', cell: (row) => age(row.last_success_age_s) },
 ]
 
-const REVIEW_WORDS: Record<string, string> = {
-  pending: 'Waiting for the check',
-  approved: 'Approved',
-  flagged: 'Flagged',
-  needs_admin: 'Held for an admin',
-  error: 'Check failed',
-}
-
 function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
   const query = useSection(ctx.api, 'live_data', ctx.window)
   return (
@@ -518,7 +648,6 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
       {(data: LiveDataSection) => {
         const d = data.definitions
         const t = data.tiles
-        const review = Object.entries(data.code_review.by_state)
         const tiles: KpiTile[] = [
           tile(d, 'none', 'No live data', formatNumber(t.none), 'static artifacts'),
           tile(d, 'shared', 'Shared data', formatNumber(t.shared), 'one account for every reader'),
@@ -529,7 +658,7 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
             'Latest refresh failed',
             formatNumber(t.latest_attempt_failed),
             t.oldest_failing_success_age_s == null
-              ? 'no history in phase 1'
+              ? 'history not recorded yet'
               : `oldest success ${age(t.oldest_failing_success_age_s)} ago`,
           ),
         ]
@@ -571,24 +700,11 @@ function LiveDataPanel({ ctx }: { ctx: OverviewContext }) {
               }
               description={d.code_review}
             >
-              <KpiTiles
-                label="Versions by code review state"
-                tiles={
-                  review.length
-                    ? review.map(([state, versions]) => ({
-                        label: REVIEW_WORDS[state] ?? state,
-                        value: formatNumber(versions),
-                        footnote: 'versions',
-                      }))
-                    : [
-                        {
-                          label: 'Versions checked',
-                          value: '0',
-                          footnote: 'no viewer-data version',
-                        },
-                      ]
-                }
-                columns={4}
+              <StateTable
+                rows={stateRows(data.code_review.by_state)}
+                map={REVIEW_STATES}
+                noun="Versions"
+                empty="No version has viewer data to check."
               />
             </SectionCard>
           </>
@@ -602,7 +718,9 @@ const TOP_COLUMNS: Column<TopRead>[] = [
   {
     id: 'title',
     header: 'Artifact',
-    cell: (row) => <TitleCell title={row.title} hidden={row.title_hidden} />,
+    cell: (row) => (
+      <ArtifactName id={row.artifact_id} title={row.title} hidden={row.title_hidden} />
+    ),
   },
   { id: 'reads', header: 'Reads', cell: (row) => formatNumber(row.read_events) },
   {
@@ -610,6 +728,16 @@ const TOP_COLUMNS: Column<TopRead>[] = [
     header: 'Anonymous reads',
     cell: (row) => formatNumber(row.anonymous_read_events),
   },
+]
+
+interface SourceRow {
+  source: string
+  visits: number
+}
+
+const SOURCE_COLUMNS: Column<SourceRow>[] = [
+  { id: 'source', header: 'Source', cell: (row) => row.source },
+  { id: 'visits', header: 'Visits', cell: (row) => formatNumber(row.visits) },
 ]
 
 function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
@@ -649,15 +777,15 @@ function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
             formatNumber(data.published_never_read),
             `created in the last ${data.window_days} days`,
           ),
+        ]
+        const facts: StripFact[] = [
+          { label: 'Watches', value: formatNumber(data.watches) },
+          { label: 'Follows', value: formatNumber(data.follows) },
+          { label: 'Webhooks', value: formatNumber(data.webhooks) },
+          { label: `Comments, last ${data.window_days} days`, value: formatNumber(data.comments) },
           {
-            label: 'Watches and follows',
-            value: formatNumber(data.watches),
-            footnote: `${formatNumber(data.follows)} follows · ${formatNumber(data.webhooks)} webhooks`,
-          },
-          {
-            label: 'Comments and decisions',
-            value: formatNumber(data.comments),
-            footnote: `${formatNumber(data.decisions)} decisions in the window`,
+            label: `Decisions, last ${data.window_days} days`,
+            value: formatNumber(data.decisions),
           },
         ]
         return (
@@ -681,7 +809,14 @@ function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
                 </>
               }
             />
-            <KpiTiles label="Artifact reading" tiles={tiles} columns={3} />
+            <KpiTiles label="Artifact reading" tiles={tiles} columns={4} />
+            <SectionCard
+              id="artifacts-follow-up"
+              title="Watches, follows and discussion"
+              titleAs="h3"
+            >
+              <FactStrip label="Watches, follows and discussion" facts={facts} />
+            </SectionCard>
             <SectionCard
               id="artifacts-reads-weekly"
               title="Reads per week"
@@ -720,19 +855,19 @@ function ReadingPanel({ ctx }: { ctx: OverviewContext }) {
                 }}
               />
             </SectionCard>
-            {data.utm_sources.length > 0 && (
-              <SectionCard id="artifacts-utm" title="Where visits came from" titleAs="h3">
-                <KpiTiles
-                  label="Visits by source"
-                  tiles={data.utm_sources.map((row) => ({
-                    label: row.source,
-                    value: formatNumber(row.visits),
-                    footnote: 'visits',
-                  }))}
-                  columns={4}
-                />
-              </SectionCard>
-            )}
+            <SectionCard id="artifacts-utm" title="Where visits came from" titleAs="h3">
+              <IndexBody<SourceRow>
+                columns={SOURCE_COLUMNS}
+                rows={data.utm_sources}
+                rowKey={(row) => row.source}
+                state={data.utm_sources.length ? 'ready' : 'empty'}
+                tableClassName="ds-table"
+                messages={{
+                  loading: 'Loading visit sources…',
+                  empty: 'No visit in this window came through a tracked link.',
+                }}
+              />
+            </SectionCard>
           </>
         )
       }}
@@ -747,7 +882,6 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
       {(data: ServicesSection) => {
         const d = data.definitions
         const q = data.queue
-        const jobs = Object.entries(data.render_jobs.by_status)
         const probe = data.store_probe
         const tiles: KpiTile[] = [
           tile(
@@ -776,25 +910,30 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
               ? 'backfill is off'
               : `about ${age(q.backfill_eta_s)} at ${formatNumber(q.backfill_per_hour)} an hour`,
           ),
-          tile(d, 'render_times', 'Render times', NOT_MEASURED, 'not measured in Agnes yet'),
+        ]
+        const facts: StripFact[] = [
           {
             label: 'Artifact store',
             value:
-              probe == null ? 'Could not be checked' : probe.ok ? 'Reachable' : 'Not reachable',
-            footnote: probe?.error ?? 'last check',
+              probe == null ? (
+                <StatusMark tone="unavailable" label="Could not be checked" />
+              ) : probe.ok ? (
+                'Reachable'
+              ) : (
+                <StatusMark tone="failed" label="Not reachable" />
+              ),
           },
-          tile(
+          fact(
             d,
             'blobs_pending_delete',
-            'Files to delete',
+            'Files waiting for deletion',
             formatNumber(data.blobs_pending_delete),
-            'queued for deletion',
           ),
         ]
         return (
           <>
-            <AsOf at={data.as_of} />
-            <KpiTiles label="Artifact services" tiles={tiles} columns={3} />
+            <AsOf at={data.as_of} extra={` · ${d.render_times}`} />
+            <KpiTiles label="Artifact services" tiles={tiles} columns={4} />
             <SectionCard
               id="artifacts-previews"
               title="Failed previews"
@@ -802,11 +941,7 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
               description="Queue failed previews of current versions again, at most 500 at a time."
               actions={<RetryPreviews api={ctx.api} failed={data.failed_now} />}
             >
-              <p className="tw:text-sm tw:text-muted-foreground">
-                {data.failed_now
-                  ? `${formatNumber(data.failed_now)} current versions have a failed preview.`
-                  : 'No current version has a failed preview.'}
-              </p>
+              <FactStrip label="Storage" facts={facts} />
             </SectionCard>
             <SectionCard
               id="artifacts-render-jobs"
@@ -815,24 +950,11 @@ function ServicesPanel({ ctx }: { ctx: OverviewContext }) {
               meta={`Kept for ${formatNumber(data.render_jobs.retained_minutes)} minutes`}
               description={d.render_jobs}
             >
-              <KpiTiles
-                label="Render jobs by status"
-                tiles={
-                  jobs.length
-                    ? jobs.map(([status, jobsCount]) => ({
-                        label: status,
-                        value: formatNumber(jobsCount),
-                        footnote: 'jobs',
-                      }))
-                    : [
-                        {
-                          label: 'Render jobs',
-                          value: '0',
-                          footnote: `none in the last ${formatNumber(data.render_jobs.retained_minutes)} minutes`,
-                        },
-                      ]
-                }
-                columns={4}
+              <StateTable
+                rows={stateRows(data.render_jobs.by_status)}
+                map={JOB_STATES}
+                noun="Jobs"
+                empty={`No render job in the last ${formatNumber(data.render_jobs.retained_minutes)} minutes.`}
               />
             </SectionCard>
           </>
