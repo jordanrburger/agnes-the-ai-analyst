@@ -67,7 +67,15 @@ const CATALOGUE: EditorCatalogue = {
       yaml_only: [{ key: 'retry', label: 'Retry' }],
     },
   },
-  insertable: [{ kind: 'agent', label: 'Agent' }],
+  insertable: [
+    {
+      kind: 'agent',
+      label: 'Agent',
+      category: 'An agent does a task',
+      icon: 'agent',
+      description: 'An agent works on a task.',
+    },
+  ],
 }
 
 const DEFINITION = {
@@ -122,7 +130,8 @@ describe('A read-only step panel', () => {
     expect(value('Title')).toHaveTextContent('Draft summary')
     expect(value('Agent')).toHaveTextContent('Writer (default)')
     expect(value('Task')).toHaveTextContent('Draft it')
-    expect(value('Tools')).toHaveTextContent('Read Linear comments')
+    expect(within(panel).getByText(/Read Linear comments/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('checkbox')).toBeNull()
     expect(value('Budget (USD)')).toHaveTextContent('9')
     expect(value('Retry')).toHaveTextContent('{"attempts":2}')
     expect(within(panel).queryByText('The agent that does this step.')).toBeNull()
