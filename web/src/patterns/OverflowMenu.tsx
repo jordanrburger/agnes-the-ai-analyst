@@ -1,10 +1,11 @@
 import { DropdownMenu } from '@keboola/design'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
-import { Fragment, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react'
 
 export interface OverflowMenuItem {
   label: string
+  description?: string
   href?: string
   onSelect?: () => void
   danger?: boolean
@@ -37,6 +38,9 @@ function Item({
   onDone: () => void
 }) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
+  const labelId = useId()
+  const descriptionId = useId()
+  const described = Boolean(item.description) && !(item.disabled && item.disabledReason)
   if (item.items && item.items.length > 0) {
     return (
       <DropdownMenu.Sub>
@@ -70,6 +74,8 @@ function Item({
       className={className}
       disabled={item.disabled}
       title={item.disabled ? item.disabledReason : undefined}
+      aria-labelledby={described ? labelId : undefined}
+      aria-describedby={described ? descriptionId : undefined}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
@@ -82,11 +88,11 @@ function Item({
           {item.label}
           <span className="pattern-menu__reason">{item.disabledReason}</span>
         </span>
-      ) : item.label.includes('\n') ? (
+      ) : described ? (
         <span className="pattern-menu__labelled">
-          {item.label.slice(0, item.label.indexOf('\n'))}
-          <span className="pattern-menu__reason">
-            {item.label.slice(item.label.indexOf('\n') + 1)}
+          <span id={labelId}>{item.label}</span>
+          <span id={descriptionId} className="pattern-menu__description">
+            {item.description}
           </span>
         </span>
       ) : (

@@ -681,7 +681,8 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   gap: 2px;
 }
 
-.pattern-menu__reason {
+.pattern-menu__reason,
+.pattern-menu__description {
   font-size: var(--fs-12, 12px);
   line-height: var(--lhr-12);
   color: var(--ds-text-muted);
