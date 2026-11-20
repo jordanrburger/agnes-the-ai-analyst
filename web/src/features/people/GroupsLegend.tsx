@@ -125,10 +125,10 @@ export function GroupsLegend({
                 <CollapsibleList
                   label="Overlaps"
                   initialCount={OVERLAPS_SHOWN}
-                  items={layer.overlaps.map((overlap) => ({
-                    id: overlap.key,
-                    summary: `${overlap.first} ∩ ${overlap.second} · ${formatNumber(overlap.count)}`,
-                  }))}
+                  items={layer.overlaps.map((overlap) => {
+                    const text = `${overlap.first} ∩ ${overlap.second} · ${formatNumber(overlap.count)}`
+                    return { id: overlap.key, summary: <span title={text}>{text}</span> }
+                  })}
                 />
               )}
             </section>

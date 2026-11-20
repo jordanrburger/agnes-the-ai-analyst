@@ -415,6 +415,8 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const [editor, setEditor] = useState<ViewEditor>(null)
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
+  const [besideMain, setBesideMain] = useState<HTMLDivElement | null>(null)
+  const besideWidth = useElementWidth(besideMain)
   const phone = useNarrow()
   const docked =
     Boolean(aside?.open) && !host && !phone && (frame === null || width >= ASIDE_DOCK_MIN)
@@ -509,7 +511,13 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
       {notice}
       {beside ? (
         <div className="index-beside">
-          <div className="index-beside__main">{body}</div>
+          <div ref={setBesideMain} className="index-beside__main">
+            <IndexLayoutContext.Provider
+              value={{ docked, narrow, compact: docked || narrow, width: besideWidth }}
+            >
+              {body}
+            </IndexLayoutContext.Provider>
+          </div>
           <div className="index-beside__aside">{beside}</div>
         </div>
       ) : (
