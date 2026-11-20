@@ -239,6 +239,88 @@ describe('CodeWorkspace', () => {
     ).toBeTruthy()
   })
 
+  it('keeps the edits of files that did not conflict when Reload drops the conflicting one', async () => {
+    const head = 'e'.repeat(40)
+    const tree = {
+      ...TREE,
+      entries: [
+        { path: 'a.js', size: 5, binary: false, status: null },
+        { path: 'b.js', size: 5, binary: false, status: null },
+      ],
+    }
+    const bases: string[] = []
+    const puts: string[][] = []
+    let conflicted = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      const request = input instanceof Request ? input : new Request(url, init)
+      if (url.pathname.endsWith('/code/tree'))
+        return json(conflicted ? { ...tree, sha: head } : tree)
+      if (url.pathname.endsWith('/code/file')) {
+        const path = url.searchParams.get('path') ?? ''
+        return json({
+          path,
+          sha: url.searchParams.get('ref') ?? 'f1',
+          size: 5,
+          binary: false,
+          too_large: false,
+          text: `${path} v1\n`,
+        })
+      }
+      if (url.pathname.endsWith('/code/changes'))
+        return json({
+          base_sha: 'b1',
+          head_sha: head,
+          files: [
+            {
+              path: 'b.js',
+              status: 'M',
+              added: 1,
+              removed: 0,
+              binary: false,
+              old_path: null,
+              authors: [],
+              agent: false,
+            },
+          ],
+          commits: [],
+          undeployed_main: [],
+          behind: null,
+        })
+      if (url.pathname.endsWith('/code/commit')) {
+        const form = await request.formData()
+        const manifest = JSON.parse(String(form.get('manifest'))) as {
+          base: string
+          ops: { path: string }[]
+        }
+        bases.push(manifest.base)
+        puts.push(manifest.ops.map((op) => op.path))
+        if (!conflicted) {
+          conflicted = true
+          return json({ detail: 'stale_base', paths: ['b.js'] }, 409)
+        }
+        return json({ sha: 'c'.repeat(40), reload: 'none' })
+      }
+      return json({}, 404)
+    })
+    mount('code', true)
+    const editorA = await screen.findByRole('textbox', { name: 'Code of a.js' })
+    fireEvent.change(editorA, { target: { value: 'a mine\n' } })
+    await userEvent.click(screen.getByText('b.js'))
+    const editorB = await screen.findByRole('textbox', { name: 'Code of b.js' })
+    fireEvent.change(editorB, { target: { value: 'b mine\n' } })
+    await userEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload' }))
+    await userEvent.click(screen.getByText('a.js'))
+    expect(
+      ((await screen.findByRole('textbox', { name: 'Code of a.js' })) as HTMLTextAreaElement).value,
+    ).toBe('a mine\n')
+    await userEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1]).toEqual(['a.js'])
+    expect(bases[1]).toBe(head)
+  })
+
   it('saves a CRLF file with CRLF line endings and no added final newline', async () => {
     stubServer(TREE, 'let x = 1\r\nlet y = 2')
     const commits = recordCommits()

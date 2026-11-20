@@ -26,6 +26,7 @@ import {
   type CommitResult,
 } from './api'
 import { dataAppDetailApi } from '../data-app-detail/api'
+import { forSave, toLf, usesCrlf } from './lineEndings'
 import { DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY } from '../data-app-detail/keys'
 import {
   compareOptions,
@@ -134,14 +135,6 @@ interface Buffer {
 interface PendingUpdate extends UpdateConflicts {
   base: string
   main: string
-}
-
-function usesCrlf(text: string): boolean {
-  return text.includes('\r\n') && !/(^|[^\r])\n/.test(text)
-}
-
-function withCrlf(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n')
 }
 
 function isStaleUpdate(error: unknown): boolean {
@@ -436,12 +429,11 @@ export function useCodeSession({
         const opened = file.data && file.data.path === path ? file.data : undefined
         const prior = current[path]
         const crlf = prior?.crlf ?? usesCrlf(opened?.text ?? '')
-        const restored = crlf ? withCrlf(text) : text
         const next = { ...current }
-        if (opened && opened.text === restored) delete next[path]
+        if (opened && toLf(opened.text ?? '') === text) delete next[path]
         else
           next[path] = {
-            text: restored,
+            text,
             sha: prior?.sha ?? opened?.sha ?? '',
             crlf,
             order: prior?.order ?? (editOrder.current += 1),
@@ -479,7 +471,12 @@ export function useCodeSession({
         const parts: Record<string, Blob> = {}
         const ops = paths.map((path, index) => {
           const part = `p${index}`
-          parts[part] = new Blob([snapshot[path]?.text ?? ''], { type: 'text/plain' })
+          parts[part] = new Blob(
+            [forSave(snapshot[path]?.text ?? '', snapshot[path]?.crlf ?? false)],
+            {
+              type: 'text/plain',
+            },
+          )
           return { op: 'put' as const, path, part }
         })
         return { manifest: { message: null, ops }, parts, base: oldest?.sha }
@@ -667,6 +664,7 @@ export function useCodeSession({
 
   const reloadFromServer = useCallback(() => {
     const paths = conflict?.paths ?? []
+    const kept = Object.entries(drafts).filter(([path]) => !paths.includes(path))
     setDrafts((current) => {
       const next = { ...current }
       for (const path of paths) delete next[path]
@@ -675,7 +673,29 @@ export function useCodeSession({
     setConflict(null)
     setEditorVersion((version) => version + 1)
     void queryClient.invalidateQueries({ queryKey: CODE_KEY_ROOT(activeSlug) })
-  }, [activeSlug, conflict, queryClient])
+    if (kept.length === 0) return
+    void (async () => {
+      try {
+        const head = (await client.tree(activeSlug, {})).sha
+        const moved = new Map<string, Set<string>>()
+        for (const sha of new Set(kept.map(([, draft]) => draft.sha).filter(Boolean))) {
+          const changed = (await client.changes(activeSlug, { base: sha, head })).files
+          moved.set(sha, new Set(changed.flatMap((f) => [f.path, f.old_path ?? ''])))
+        }
+        setDrafts((current) => {
+          const next = { ...current }
+          for (const [path] of kept) {
+            const draft = next[path]
+            if (draft && draft.sha && !moved.get(draft.sha)?.has(path))
+              next[path] = { ...draft, sha: head }
+          }
+          return next
+        })
+      } catch {
+        return
+      }
+    })()
+  }, [activeSlug, client, conflict, drafts, queryClient])
 
   const gone = onDraft && isMine && isNotFound(mineTree.error)
   const viewGone =

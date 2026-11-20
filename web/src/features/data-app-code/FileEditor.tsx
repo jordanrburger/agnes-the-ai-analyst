@@ -6,6 +6,7 @@ import { humanError } from '../../api/errorMessages'
 import type { AskContext } from '../../patterns/askContext'
 import { CompareSelect } from './CompareSelect'
 import { languageFor } from './languageFor'
+import { toLf } from './lineEndings'
 import { askId, askLabel, pickedLines, type PickedLines } from './selectionLines'
 import type { CodeSession } from './useCodeSession'
 
@@ -53,7 +54,7 @@ export function FileEditor({
   const host = useRef<HTMLDivElement | null>(null)
   const picked = useEditorSelection(
     host,
-    session.buffers[openPath] ?? file.data?.text ?? '',
+    session.buffers[openPath] ?? toLf(file.data?.text ?? ''),
     Boolean(onAsk) && session.viewing.kind === 'mine',
   )
   if (!openPath)
@@ -89,7 +90,7 @@ export function FileEditor({
   const status = session.tree.data?.entries.find((entry) => entry.path === openPath)?.status
   const canCompare = status === 'M'
   const unsaved = openPath in session.buffers
-  const text = session.buffers[openPath] ?? opened.text ?? ''
+  const text = session.buffers[openPath] ?? toLf(opened.text ?? '')
   const canRevert =
     session.editable &&
     canCompare &&
@@ -181,7 +182,9 @@ export function FileEditor({
         key={`${openPath}:${session.editorVersion}`}
         value={text}
         previousValue={
-          session.showDiff && canCompare && baseFile.data ? (baseFile.data.text ?? '') : undefined
+          session.showDiff && canCompare && baseFile.data
+            ? toLf(baseFile.data.text ?? '')
+            : undefined
         }
         mode={languageFor(openPath)}
         {...(session.editable
