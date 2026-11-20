@@ -104,6 +104,7 @@ export function StepPanel({
   structure,
   bindings,
   readOnly = false,
+  overlay = false,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -119,6 +120,7 @@ export function StepPanel({
   structure?: StructurePanel
   bindings?: BindingTools
   readOnly?: boolean
+  overlay?: boolean
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -162,7 +164,9 @@ export function StepPanel({
   const sectionId = sectionIdOf(target)
   return (
     <SidePanel
-      docked
+      docked={!overlay}
+      modeless={overlay}
+      size={overlay ? 'narrow' : undefined}
       open
       onOpenChange={(open) => {
         if (!open) onClose()

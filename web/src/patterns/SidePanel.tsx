@@ -161,8 +161,9 @@ export interface SidePanelProps {
   leadEnd?: ReactNode
   /** Drops the header's hairline, so a first block can sit right under it. Only with `lead`. */
   flush?: boolean
-  size?: 'default' | 'wide'
+  size?: 'narrow' | 'default' | 'wide'
   headless?: boolean
+  modeless?: boolean
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
   dirty?: boolean
@@ -192,11 +193,13 @@ export function tooltipHoldsEscape(event: KeyboardEvent, panel: Element | null):
 }
 
 const PANEL_STYLE = {
+  narrow: { width: 'min(26rem, 100vw)' },
   default: { width: 'min(37.5rem, 100vw)' },
   wide: { width: 'min(46rem, 100vw)' },
 } as const
 
 const CONTAINED_WIDTH = {
+  narrow: 'min(26rem, 100%)',
   default: 'min(37.5rem, 100%)',
   wide: 'min(46rem, 100%)',
 } as const
@@ -230,10 +233,12 @@ function SheetPanel({
   bodyRef,
   onBodyScroll,
   dirty,
+  modeless: asked = false,
 }: SidePanelProps) {
   const host = usePaneHost()
   const inline = useContext(InlineSidePanelContext)
-  const guard = useDiscardGuard({ open: open && !inline, dirty })
+  const modeless = asked && host !== null
+  const guard = useDiscardGuard({ open: open && !inline && !modeless, dirty })
   const onOpenChange = (next: boolean) =>
     next ? requestOpenChange(true) : guard.dismiss(() => requestOpenChange(false))
   const escapeHeld = lockEscape || guard.asking
@@ -306,7 +311,7 @@ function SheetPanel({
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>
-        {contained && open && host.element && !narrowPane
+        {contained && open && host.element && !narrowPane && !modeless
           ? createPortal(
               <div
                 data-pane-scrim
@@ -321,7 +326,7 @@ function SheetPanel({
           ref={contentRef}
           data-side-panel
           side="right"
-          onInputCapture={guard.touch}
+          onInputCapture={modeless ? undefined : guard.touch}
           onSubmitCapture={guard.settle}
           container={contained ? (host.element ?? undefined) : spaPortalContainer()}
           hideOverlay={contained}
@@ -345,7 +350,9 @@ function SheetPanel({
             if (contained) event.preventDefault()
           }}
           onEscapeKeyDown={(event) => {
+            const focus = document.activeElement
             if (escapeHeld) event.preventDefault()
+            else if (modeless && !(focus && host?.element?.contains(focus))) event.preventDefault()
             else if (event === tooltipEscapeRef.current) tooltipEscapeRef.current = null
           }}
           onOpenAutoFocus={(event) => {

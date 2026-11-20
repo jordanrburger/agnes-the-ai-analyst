@@ -143,7 +143,7 @@ describe('Workflow detail', () => {
     expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Diagram step Read' }))
-    const panel = await screen.findByRole('region', { name: 'Read' })
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
     const task = await within(panel).findByRole('textbox', { name: /Task/ })
     expect(task).toHaveValue('Read the new comments and mark the real problems')
     await userEvent.type(task, '!')
@@ -153,6 +153,11 @@ describe('Workflow detail', () => {
     expect(screen.getByLabelText('Run shown')).toHaveAccessibleDescription(
       'Save or cancel your changes to show a run.',
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Diagram step Notify' }))
+    expect(await screen.findByRole('dialog', { name: 'Notify' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Read' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByText('Changes to version 2')).toBeInTheDocument()
   })
 
   it('says there is nothing to draw before the first save, and checks no changes', async () => {
@@ -200,14 +205,14 @@ describe('Workflow detail', () => {
       },
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Read' }))
-    const panel = await screen.findByRole('region', { name: 'Read' })
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
     await userEvent.type(await within(panel).findByRole('textbox', { name: /Task/ }), '!')
     const save = () => screen.getByRole('button', { name: 'Save as a new version' })
     await waitFor(() => expect(save()).not.toHaveAttribute('aria-disabled', 'true'), {
       timeout: 3000,
     })
     fireEvent.click(save())
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: 'Save as a new version' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save as a new version' }))
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/versions`)).toHaveLength(1),
@@ -215,7 +220,9 @@ describe('Workflow detail', () => {
     expect(await bodyOf('POST', `/api/workflows/${WF_ID}/versions`)).toMatchObject({
       base_version: 2,
     })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Save as a new version' })).toBeNull(),
+    )
     expect(await screen.findByRole('heading', { name: 'Workflow diagram' })).toBeInTheDocument()
     expect(screen.queryByText('Changes to version 2')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
@@ -239,7 +246,7 @@ describe('Workflow detail', () => {
       ),
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Diagram step Read' }))
-    const panel = await screen.findByRole('region', { name: 'Read' })
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
     expect(
       await within(panel).findByText('Read the new comments and mark the real problems'),
     ).toBeInTheDocument()

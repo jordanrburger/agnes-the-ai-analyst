@@ -22,6 +22,7 @@ import {
   type NoteItem,
 } from '../../../patterns'
 import { useFormSections } from '../../../patterns/FormPage'
+import { PaneHostContext } from '../../../patterns/PaneHost'
 import { toast } from '../../../patterns/toast'
 import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
@@ -51,6 +52,9 @@ const DIRTY_ID = 'workflow-diagram-editor'
 const WIDE_MIN = 900
 const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
+const PANEL_COVER = 416
+const PANEL_GAP = 16
+const CANVAS_MIN = 520
 
 function foldAt(width: number): EditBarFold {
   if (width === 0 || width >= FULL_ROW_MIN) return 'none'
@@ -85,6 +89,7 @@ export interface DiagramEditorView {
   dialogs: ReactNode
   restart: (start: EditorStart) => void
   onDesignerMessage: DesignerBridge['onMessage']
+  clearRight: number
 }
 
 export function useDiagramEditor({
@@ -130,7 +135,24 @@ export function useDiagramEditor({
   const fold = foldAt(width)
   const stacked = width > 0 && width < WIDE_MIN
   const panelBox = useRef<HTMLDivElement | null>(null)
+  const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
+  const host = useMemo(() => ({ element: paneHost }), [paneHost])
+  const [clearRight, setClearRight] = useState(0)
   const opened = target ? targetKey(target) : null
+  const overlaid = !stacked && opened !== null
+  useEffect(() => {
+    if (!overlaid || !paneHost) {
+      setClearRight(0)
+      return
+    }
+    const measure = () =>
+      setClearRight(
+        window.innerWidth - paneHost.getBoundingClientRect().right + PANEL_COVER + PANEL_GAP,
+      )
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [overlaid, paneHost, width])
   useEffect(() => {
     if (!stacked || opened === null) return
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
@@ -420,46 +442,61 @@ export function useDiagramEditor({
       <StateView state="loading" message="Preparing the workflow for editing…" />
     )
   } else {
-    body = (
-      <div className={stacked ? 'tw:flex tw:flex-col tw:gap-4' : 'tw:flex tw:items-start tw:gap-4'}>
-        <div className="tw:min-w-0 tw:flex-1">
-          <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
-            <FlowDiagram
-              label="Workflow diagram"
-              nodes={model.nodes}
-              edges={model.edges}
-              lanes={WORKFLOW_LANES}
-              selectedId={selectedNode}
-              onOpen={open}
-              insertMenu={live ? structure.insertMenu : undefined}
-              cardMenu={live ? structure.cardMenu : undefined}
-              problems={live ? marks : undefined}
-              highlighted={live ? highlighted : undefined}
-            />
-          </Suspense>
-        </div>
-        {target ? (
-          <div ref={panelBox} className={stacked ? 'tw:min-w-0' : 'tw:w-96 tw:shrink-0'}>
-            <StepPanel
-              key={targetKey(target)}
-              target={target}
-              editor={{ preview: panelPreview, revision: editor.revision, apply: editor.apply }}
-              catalogue={catalogue}
-              contracts={contracts}
-              placed={placed}
-              forms={forms}
-              structure={live ? structure.panel(target) : undefined}
-              catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
-              onRetryCatalogue={() => void dsl.refetch()}
-              onClose={() => setTarget(null)}
-              onEditAsYaml={live ? yaml.editAsYaml : undefined}
-              designer={live ? designer : undefined}
-              bindings={live ? bindingEditor.tools : undefined}
-              readOnly={!live}
-            />
+    const diagram = (
+      <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+        <FlowDiagram
+          label="Workflow diagram"
+          nodes={model.nodes}
+          edges={model.edges}
+          lanes={WORKFLOW_LANES}
+          selectedId={selectedNode}
+          onOpen={open}
+          insertMenu={live ? structure.insertMenu : undefined}
+          cardMenu={live ? structure.cardMenu : undefined}
+          problems={live ? marks : undefined}
+          highlighted={live ? highlighted : undefined}
+          coveredRight={overlaid ? PANEL_COVER : 0}
+          onBackgroundClick={overlaid ? () => select(null) : undefined}
+          minHeight={stacked ? 0 : CANVAS_MIN}
+        />
+      </Suspense>
+    )
+    const panel = target ? (
+      <StepPanel
+        key={targetKey(target)}
+        overlay={!stacked}
+        target={target}
+        editor={{ preview: panelPreview, revision: editor.revision, apply: editor.apply }}
+        catalogue={catalogue}
+        contracts={contracts}
+        placed={placed}
+        forms={forms}
+        structure={live ? structure.panel(target) : undefined}
+        catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
+        onRetryCatalogue={() => void dsl.refetch()}
+        onClose={() => setTarget(null)}
+        onEditAsYaml={live ? yaml.editAsYaml : undefined}
+        designer={live ? designer : undefined}
+        bindings={live ? bindingEditor.tools : undefined}
+        readOnly={!live}
+      />
+    ) : null
+    body = stacked ? (
+      <div className="tw:flex tw:flex-col tw:gap-4">
+        <div className="tw:min-w-0">{diagram}</div>
+        {panel ? (
+          <div ref={panelBox} className="tw:min-w-0">
+            {panel}
           </div>
         ) : null}
       </div>
+    ) : (
+      <PaneHostContext.Provider value={host}>
+        <div ref={setPaneHost} className="tw:relative tw:min-w-0 tw:overflow-hidden">
+          {diagram}
+          {paneHost ? panel : null}
+        </div>
+      </PaneHostContext.Provider>
     )
   }
 
@@ -563,5 +600,6 @@ export function useDiagramEditor({
     dialogs,
     restart,
     onDesignerMessage: bridge.onMessage,
+    clearRight,
   }
 }

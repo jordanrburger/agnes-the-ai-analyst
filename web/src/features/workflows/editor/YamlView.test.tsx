@@ -79,7 +79,7 @@ async function editAsYaml(diagramYaml: string, validate: Handler) {
     },
   })
   fireEvent.click(await screen.findByRole('button', { name: 'Open n:~trigger' }))
-  const panel = await screen.findByRole('region', { name: 'Workflow' })
+  const panel = await screen.findByRole('dialog', { name: 'Workflow' })
   await userEvent.type(await within(panel).findByRole('textbox', { name: /Goal/ }), '!')
   await screen.findByText('Changes to version 2')
   fireEvent.click(await screen.findByRole('button', { name: 'Edit as YAML' }))

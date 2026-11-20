@@ -584,6 +584,9 @@ export interface FlowDiagramProps {
   cardMenu?: (id: string) => readonly OverflowMenuItem[]
   problems?: Readonly<Record<string, FlowProblem>>
   highlighted?: ReadonlySet<string>
+  coveredRight?: number
+  onBackgroundClick?: () => void
+  minHeight?: number
 }
 
 interface Overlay {
@@ -807,6 +810,8 @@ function Canvas({
   cardMenu,
   problems,
   highlighted,
+  coveredRight = 0,
+  onBackgroundClick,
   narrow,
   layout,
   height,
@@ -827,6 +832,8 @@ function Canvas({
   | 'cardMenu'
   | 'problems'
   | 'highlighted'
+  | 'coveredRight'
+  | 'onBackgroundClick'
 > & {
   height: number
   width: number
@@ -881,7 +888,7 @@ function Canvas({
       reading,
     ],
   )
-  const { fitView, setViewport } = useReactFlow()
+  const { fitView, setViewport, getViewport } = useReactFlow()
   const overflowing = narrow && overflowsNarrow(width, layout.width)
   const focusCurrent =
     focusSelected === true ||
@@ -917,6 +924,20 @@ function Canvas({
         duration: 0,
       })
   }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
+  useEffect(() => {
+    if (coveredRight <= 0 || !selectedId || focusCurrent) return
+    const box = absoluteBox(layout, selectedId)
+    if (!box) return
+    const view = getViewport()
+    const left = box.x * view.zoom + view.x
+    const right = left + box.width * view.zoom
+    const edge = width - coveredRight - REVEAL_GAP
+    let shift = right > edge ? edge - right : 0
+    if (left + shift < REVEAL_GAP) shift = REVEAL_GAP - left
+    if (shift === 0) return
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
+  }, [coveredRight, selectedId, focusCurrent, layout, width, getViewport, setViewport])
   return (
     <ReactFlow
       nodes={flow.nodes}
@@ -950,12 +971,19 @@ function Canvas({
         const id = node.type === 'head' ? (node as FlowHead).data.spec.id : node.id
         if (specs.get(id)?.openable) onOpen?.(id)
       }}
+      onPaneClick={onBackgroundClick}
       aria-label={label}
     >
-      <Controls showInteractive={false} position="bottom-right" />
+      <Controls
+        showInteractive={false}
+        position="bottom-right"
+        style={coveredRight > 0 ? { right: coveredRight } : undefined}
+      />
     </ReactFlow>
   )
 }
+
+const REVEAL_GAP = 24
 
 const FRAME_VARS = {
   '--flow-lane-label-w': `${LANE_LABEL_W}px`,
@@ -978,6 +1006,16 @@ interface RowMemo {
 
 function rowFor(memo: RowMemo | null, key: string): number | null {
   return memo && memo.key === key ? memo.width : null
+}
+
+function absoluteBox(layout: FlowLayout, id: string): { x: number; width: number } | null {
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+  const node = byId.get(id)
+  if (!node) return null
+  let x = node.x
+  for (let parent = node.parent; parent !== undefined; parent = byId.get(parent)?.parent)
+    x += byId.get(parent)?.x ?? 0
+  return { x, width: node.width }
 }
 
 function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
@@ -1015,6 +1053,9 @@ function Diagram({
   cardMenu,
   problems,
   highlighted,
+  coveredRight,
+  onBackgroundClick,
+  minHeight = 0,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
@@ -1089,7 +1130,7 @@ function Diagram({
   } else {
     const { layout } = drawn
     const current = drawn.key === key ? { nodes, edges, lanes } : drawn
-    const height = frameHeight(layout, width, narrow)
+    const height = Math.max(minHeight, frameHeight(layout, width, narrow))
     content = (
       <Frame height={height}>
         <Canvas
@@ -1108,6 +1149,8 @@ function Diagram({
           cardMenu={cardMenu}
           problems={problems}
           highlighted={highlighted}
+          coveredRight={coveredRight}
+          onBackgroundClick={onBackgroundClick}
           layout={layout}
           height={height}
           width={width}

@@ -30,6 +30,7 @@ export function DesignerBubble({
   onMinimize,
   onClose,
   onMessage,
+  clearRight = 0,
 }: {
   artifactId: string
   view: DesignerView
@@ -38,6 +39,7 @@ export function DesignerBubble({
   onMinimize: () => void
   onClose: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
+  clearRight?: number
 }) {
   const panelId = useId()
   const titleId = useId()
@@ -105,7 +107,7 @@ export function DesignerBubble({
         position: 'fixed',
         zIndex: 40,
         bottom: phone && open ? 0 : 24,
-        right: phone && open ? 0 : 24,
+        right: phone && open ? 0 : Math.max(24, clearRight),
         left: phone && open ? 0 : undefined,
       }}
     >

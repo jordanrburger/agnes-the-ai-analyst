@@ -257,6 +257,7 @@ export function DiagramTab({
       onMinimize={minimizeDesigner}
       onClose={closeDesigner}
       onMessage={surface.onDesignerMessage}
+      clearRight={surface.clearRight}
     />
   ) : null
   if (wanted === null) {

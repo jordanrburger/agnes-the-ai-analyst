@@ -1,8 +1,10 @@
 ### Added
 - **Edit a workflow directly in its diagram.** A workflow's Diagram tab is
-  now its editor: a click on any step opens its details beside the diagram,
-  and whoever may save a version changes the fields there, adds a step with
-  **+** (grouped by what it does, with one line each, the actions grouped by
+  now its editor: a click on any step slides its details in over the diagram,
+  which keeps its size, with the step moved into view beside the panel. Another
+  step switches the panel; ✕, Escape or a click on an empty part of the diagram
+  closes it. Whoever may save a version changes the fields there, adds a step
+  with **+** (grouped by what it does, with one line each, the actions grouped by
   service and the ones needing an approval marked), moves or deletes steps,
   changes decisions, parallel branches and repeats, and picks values and
   bindings instead of typing references. A bar with Undo, Redo, Show as YAML,
