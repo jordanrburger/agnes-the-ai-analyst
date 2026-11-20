@@ -1073,12 +1073,15 @@ split per instance:
 | `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
 | anything in `ai.vertex.request_labels` | the static value set there; `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` cannot be set there |
 
-**Every call to Vertex AI has a workload.** A call to Vertex, Claude or Gemini, brokered or
-server-side, runs inside a bound `LlmCallContext` whose `workload` is a name from `WORKLOADS` in
-`src/observability/llm_context.py`. A call with no context goes out without `agnes_workload`, and
-in a Vertex project that several instances share that is spend nobody can attribute to a part of
-the application. A new kind of work adds its name to `WORKLOADS` and to the list under *LLM call
-ledger* in the same change; a call site never invents a name of its own.
+**Every call to Vertex AI has a workload from the vocabulary.** The label's value is the call's
+workload: the chat broker passes the workload of the completion it forwards (`chat` when it has no
+context of its own), and every other caller, server-side Claude clients and Gemini through the
+Vertex SDK, takes it from the bound `LlmCallContext`. A call made with neither goes out without
+`agnes_workload`, and in a Vertex project that several instances share that is spend nobody can
+attribute to a part of the application. The name is one from `WORKLOADS` in
+`src/observability/llm_context.py`; a new kind of work adds its name there and to the list under
+*LLM call ledger* in the same change. One path carries no labels at all yet: completions the broker
+sends to Vertex over the OpenAI-compatible wire (`app/api/broker_openai.py`).
 
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
