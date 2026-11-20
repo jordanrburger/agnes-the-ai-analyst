@@ -132,7 +132,8 @@ A separate, THIRD path exists for knobs that are UI-owned but still need a
 day-1 value from Terraform: the **first-boot instance.yaml seed** (see
 [Config ownership map](#config-ownership-map) below). `home_route`, `theme`,
 `studio_enabled` and (D1 residual, 2026-08) `data_source.type`
-are the canonical examples — the module writes them into
+are the canonical examples, and `instance_slug` and `llm_vertex` (the
+instance's slug and where its LLM calls go) follow them — the module writes them into
 `/data/state/instance.yaml` the very first time a VM boots and never again,
 so `/admin/server-config` is the sole owner from day 2 onward. This is
 deliberately NOT the env-var tier: it never touches `.env` and a later
@@ -280,6 +281,8 @@ change stick" has one place to check. Four owner shapes:
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
 | `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` or `POST /auth/llm/provision` (after day 1); `prod_instance.instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
+| `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.*` likewise; `chat.vertex_background_model`; `chat.enabled` (only `true`) | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` or `POST /auth/llm/provision` (after day 1); `prod_instance.llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`, and an `AGNES_CHAT_ENABLED` pin still wins for `chat.enabled` |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
 | `tls_mode` / Caddy TLS | bootstrap-env | the module's `tls_mode` variable + re-apply | Terraform-driven compose overlay selection — **unchanged, out of scope for D1** |
