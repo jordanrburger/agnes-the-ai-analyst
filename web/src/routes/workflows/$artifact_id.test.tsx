@@ -153,6 +153,19 @@ describe('Workflow detail', () => {
     expect(screen.getByText('Save or cancel your changes to show a run.')).toBeInTheDocument()
   })
 
+  it('says there is nothing to draw before the first save, and checks no changes', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({ ...SHOW, active_version: null, versions: [], version: null }),
+    })
+    expect(
+      await screen.findByText(
+        'This workflow has no saved version yet, so there is nothing to draw.',
+      ),
+    ).toBeInTheDocument()
+    expect(requestsTo('POST', PREVIEW)).toHaveLength(0)
+  })
+
   it('gives a reader the same panels with nothing to change, and says why', async () => {
     renderAt(
       PAGE,

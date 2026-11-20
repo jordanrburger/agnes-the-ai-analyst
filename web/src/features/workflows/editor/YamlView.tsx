@@ -29,7 +29,7 @@ export function useYamlHandover({
   editor: Pick<WorkflowEditor, 'base' | 'from' | 'preview' | 'checking' | 'failure' | 'flush'>
   onEditAsYaml?: (start: Required<EditStart>) => void
 }): YamlControls {
-  const saved = useVersionYaml(api, show, editor.from)
+  const saved = useVersionYaml(api, show, editor.from > 0 ? editor.from : null)
   const [handing, setHanding] = useState(false)
   const { base, from, preview, checking, failure, flush } = editor
   const text = preview?.yaml ?? null
