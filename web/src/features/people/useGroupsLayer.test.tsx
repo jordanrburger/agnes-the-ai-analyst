@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { GroupsControls } from './GroupsControls'
 import { EMPTY_VISIT, nextVisit, type GroupsLayer, type LayerVisit } from './useGroupsLayer'
@@ -44,7 +44,6 @@ function layerWithAllOff(): GroupsLayer {
     ],
     coloured: [],
     membership: new Map(),
-    overlaps: [],
     rows: [],
     loading: false,
     failed: false,
@@ -65,6 +64,7 @@ describe('the groups in Display', () => {
         <GroupsControls layer={layer} />
       </QueryClientProvider>,
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Choose groups' }))
     const row = screen.getByRole('switch', { name: /^Platform guild/ })
     expect(row).not.toBeChecked()
     expect(screen.queryByText(/You are in no groups yet/)).toBeNull()

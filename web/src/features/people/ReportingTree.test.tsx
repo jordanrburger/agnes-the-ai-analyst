@@ -340,7 +340,6 @@ function layerOf(): GroupsLayer {
       ['ana@x.test', [guild, leads]],
       ['ben@x.test', [guild]],
     ]),
-    overlaps: [{ key: 'g1|g2', first: 'Platform guild', second: 'CS leads', count: 1 }],
     rows: [],
     loading: false,
     failed: false,

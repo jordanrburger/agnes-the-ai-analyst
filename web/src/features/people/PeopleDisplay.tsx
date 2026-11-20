@@ -31,7 +31,7 @@ const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, HighlightOption> = {
   },
   groups: {
     label: 'Groups',
-    help: 'Colour people by the groups they belong to and see where groups overlap.',
+    help: 'Colour people by the groups they belong to.',
   },
   questions: {
     label: 'Agent questions',
@@ -198,7 +198,7 @@ function LightUpSection({
           <Fragment key={option}>
             <Switch
               checked={hl === option}
-              description={HIGHLIGHT_OPTIONS[option].help}
+              description={hl === option ? HIGHLIGHT_OPTIONS[option].help : undefined}
               onCheckedChange={(on: boolean) =>
                 onChange({ hl: on ? option : undefined, groups: undefined })
               }

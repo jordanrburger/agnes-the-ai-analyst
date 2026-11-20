@@ -247,6 +247,7 @@ describe('the People Display', () => {
     mount('/people?view=list&hl=groups&groups=g1')
     await screen.findByText('Ana Group')
     await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose groups' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Add a group…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add a group' })
     await userEvent.click(within(dialog).getByRole('searchbox'))
@@ -255,15 +256,18 @@ describe('the People Display', () => {
     expect(screen.getByRole('group', { name: 'Groups to colour' })).toBeTruthy()
   })
 
-  it('unfolds the groups under the Groups switch', async () => {
+  it('folds the groups under the Groups switch and opens them on request', async () => {
     mount('/people?view=list&hl=groups&groups=g1%2Cg2')
     await screen.findByText('Ana Group')
     await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    expect(await screen.findByText('2 groups coloured')).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Groups to colour' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Choose groups' }))
     const groups = await screen.findByRole('group', { name: 'Groups to colour' })
     expect(within(groups).getByRole('switch', { name: /^Platform guild/ })).toBeChecked()
     expect(within(groups).getByRole('switch', { name: /^CS leads/ })).toBeChecked()
     expect(within(groups).getByRole('button', { name: 'Add a group…' })).toBeTruthy()
-    expect(within(groups).getByText('Platform guild ∩ CS leads · 1')).toBeTruthy()
+    expect(screen.queryByText(/∩/)).toBeNull()
     await userEvent.click(screen.getByRole('switch', { name: /^Groups/ }))
     await waitFor(() =>
       expect(screen.queryByRole('group', { name: 'Groups to colour' })).toBeNull(),
@@ -345,6 +349,7 @@ describe('the List highlighted', () => {
     expect(await screen.findByText('Cy Group')).toBeTruthy()
     expect(screen.getByText('1+')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose groups' }))
     expect(await screen.findByText(/first 1 of 3,214 members/)).toBeTruthy()
   })
 

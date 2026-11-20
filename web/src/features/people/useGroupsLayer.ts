@@ -39,13 +39,6 @@ export interface LayerGroup {
   retry: () => void
 }
 
-export interface GroupOverlap {
-  key: string
-  first: string
-  second: string
-  count: number
-}
-
 export interface GroupsLayer {
   active: boolean
   own: boolean
@@ -53,7 +46,6 @@ export interface GroupsLayer {
   groups: LayerGroup[]
   coloured: string[]
   membership: ReadonlyMap<string, readonly LayerGroup[]>
-  overlaps: GroupOverlap[]
   rows: PeopleGroupMember[]
   loading: boolean
   failed: boolean
@@ -137,28 +129,6 @@ export function nextVisit(
     slots,
     memory: new Map([...visit.memory, ...slots]),
   }
-}
-
-export function overlapsOf(groups: readonly LayerGroup[]): GroupOverlap[] {
-  const pairs: GroupOverlap[] = []
-  groups.forEach((first, index) => {
-    groups.slice(index + 1).forEach((second) => {
-      const [small, large] =
-        first.members.size <= second.members.size ? [first, second] : [second, first]
-      let count = 0
-      small.members.forEach((email) => {
-        if (large.members.has(email)) count += 1
-      })
-      if (count > 0)
-        pairs.push({
-          key: `${first.id}|${second.id}`,
-          first: first.label ?? '',
-          second: second.label ?? '',
-          count,
-        })
-    })
-  })
-  return pairs.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
 }
 
 interface Loaded {
@@ -274,10 +244,6 @@ export function useGroupsLayer({
     })
     return [...seen.values()]
   }, [lit, loaded, listed])
-  const overlaps = useMemo(
-    () => overlapsOf(lit.filter((group) => !group.loading && !group.failed)),
-    [lit],
-  )
   const failing = lit.filter((group) => group.failed)
   const full = coloured.length >= MAX_COLOURED_GROUPS
   const toggle = (id: string, on: boolean) => {
@@ -305,7 +271,6 @@ export function useGroupsLayer({
     groups,
     coloured,
     membership,
-    overlaps,
     rows,
     loading: deciding || lit.some((group) => group.loading),
     failed: failing.length > 0,

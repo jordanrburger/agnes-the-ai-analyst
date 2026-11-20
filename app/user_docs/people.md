@@ -191,11 +191,10 @@ the Org chart each person's card shows a dot per coloured group they belong to
 (up to four, then **+N**; hover a dot for the group's name), each colour always
 in the same place on the card, and cards outside every coloured group fade.
 While Groups is on, cards drop their unit colour, so a colour on a card always
-means a group. In **Display**, under the **Groups** switch, each group has its
-own switch with its colour and member count, and **Add a group…** adds one with a
-search; under them, **Overlaps** lists the people the coloured groups share,
-such as "Platform guild ∩ CS leads · 1": the first three, then **Show N more**
-for the rest. A slim key under
+means a group. In **Display**, under the **Groups** switch, one line says how
+many groups are coloured; **Choose groups** opens the list, where each group has
+its own switch with its colour and member count, and **Add a group…** adds one
+with a search. A slim key under
 the toolbar, on both tabs, names each coloured group with its colour and member
 count; on the Org chart, hover a group in it (or move to it with Tab) to light up
 only its members. A group you switch off stays in Display, and the other groups
