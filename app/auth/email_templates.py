@@ -189,11 +189,10 @@ def _initials(name: str) -> str:
     return "".join(part[0] for part in parts[:2]).upper() or "?"
 
 
-def _tinted(inner: str, padding: str = "16px 18px", align: str = "") -> str:
-    align_attr = f' align="{align}"' if align else ""
+def _tinted(inner: str, padding: str = "16px 18px", extra_style: str = "") -> str:
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr>'
-        f'<td class="x-tint"{align_attr} style="background-color:{_TINT};border-radius:12px;padding:{padding};">'
+        f'<td class="x-tint" style="background-color:{_TINT};border-radius:12px;padding:{padding};{extra_style}">'
         f"{inner}</td></tr></table>"
     )
 
@@ -271,7 +270,7 @@ def _code_html(block: Code) -> str:
         f'<span class="x-ink" style="font-family:{_MONO_STACK};font-size:30px;font-weight:600;letter-spacing:8px;'
         f'color:{_INK};">{_esc(block.value)}</span>',
         "18px",
-        "center",
+        "text-align:center;",
     )
 
 
