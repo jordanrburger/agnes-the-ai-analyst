@@ -30325,6 +30325,7 @@ export interface components {
             space_locked_count?: number | null;
             space_member_count?: number | null;
             space_preview?: string[] | null;
+            space_preview_items?: components["schemas"]["ArtifactSpacePreviewItem"][] | null;
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             status?: string | null;
             thumb?: components["schemas"]["ArtifactThumb"] | null;
@@ -30671,6 +30672,11 @@ export interface components {
             artifact_id: string;
             kind: "artifact";
             query_name: string;
+        };
+        ArtifactSpacePreviewItem: {
+            id: string;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
+            title: string;
         };
         ArtifactSpaceRef: {
             id: string;

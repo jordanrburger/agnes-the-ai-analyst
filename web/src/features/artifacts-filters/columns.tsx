@@ -87,6 +87,8 @@ export interface RowContext {
   unpublished?: ReadonlySet<string>
   searchMode?: boolean
   pageLinks?: boolean
+  thumbFor?: (id: string) => string | null
+  memberThumb?: (id: string) => string | null
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -1347,6 +1349,7 @@ function CoverCard({
   return (
     <div
       {...press}
+      data-card-id={row.id}
       className="artifact-card"
       data-selecting={ctx.checked.size > 0 ? '' : undefined}
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
@@ -1366,10 +1369,13 @@ function SpaceCard({
   ctx: RowContext
   press: PressProps
 }) {
-  const titles = row.space_preview ?? []
+  const items = row.space_preview_items
+  const titles = items ? items.map((item) => item.title) : (row.space_preview ?? [])
+  const pictures = items?.map((item) => ctx.memberThumb?.(item.id) ?? null)
   return (
     <div
       {...press}
+      data-card-id={row.id}
       className="artifact-card"
       data-selecting={ctx.checked.size > 0 ? '' : undefined}
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
@@ -1377,7 +1383,8 @@ function SpaceCard({
       <SpaceFolderCard
         seed={row.id}
         titles={titles}
-        cover={coverImageUrl(row)}
+        pictures={pictures}
+        cover={ctx.thumbFor?.(row.id) ?? coverImageUrl(row)}
         badges={seen(ctx, 'marks') ? <CardBadges row={row} ctx={ctx} /> : null}
         select={<SelectCell row={row} ctx={ctx} />}
         actions={<WatchButton row={row} ctx={ctx} />}
@@ -1489,7 +1496,7 @@ export function ArtifactCard({
   ].filter((part): part is string => part !== null)
   const selecting = ctx.checked.size > 0 && !preview
   return (
-    <div {...press} className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+    <div {...press} data-card-id={row.id} className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
       {preview && <ClassicGridPreview row={row} ctx={ctx} preview={preview} />}
       <TitleLine
         row={row}

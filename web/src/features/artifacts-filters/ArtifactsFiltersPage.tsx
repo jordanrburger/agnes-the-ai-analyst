@@ -91,7 +91,7 @@ import {
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
 import { ArtifactPreview, canPreview } from './ArtifactPreview'
-import { GRID_CARD_WIDTH, useThumbs } from './thumbs'
+import { GRID_CARD_WIDTH, SMALL_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -1355,8 +1355,39 @@ export function ArtifactsFiltersPage({
     true,
   )
   const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
+  const thumbsOn = shownLayout === 'grid' && instanceSettings?.static_previews === true
+  const seenCards = useSeenCards(thumbsOn)
+  const refreshList = () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) })
+  const thumbFor = useThumbs(
+    client,
+    JSON.stringify(KEYS.list(query)),
+    list.data?.pages.map((page) => page.data) ?? [],
+    GRID_CARD_WIDTH,
+    thumbsOn,
+    refreshList,
+    seenCards,
+  )
+  const memberThumb = useThumbs(
+    client,
+    JSON.stringify([...KEYS.list(query), 'space-members']),
+    list.data?.pages.map((page) =>
+      page.data.flatMap((row) =>
+        (row.space_preview_items ?? []).map((item) => ({ ...item, at: row.id })),
+      ),
+    ) ?? [],
+    SMALL_CARD_WIDTH,
+    thumbsOn,
+    refreshList,
+    seenCards,
+  )
   const ctx: RowContext = {
     me,
+    thumbFor,
+    memberThumb,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
     onTopic:
@@ -1553,18 +1584,6 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const ordered = spacesFirst
-    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
-    : rows
-  const drawn = ordered.slice(0, shownCount)
-  const thumbFor = useThumbs(
-    client,
-    JSON.stringify(KEYS.list(query)),
-    list.data?.pages.map((page) => page.data) ?? [],
-    GRID_CARD_WIDTH,
-    shownLayout === 'grid' && instanceSettings?.static_previews === true,
-    () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) }),
-  )
   const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
@@ -1747,6 +1766,7 @@ export function ArtifactsFiltersPage({
                   api={api}
                   staticOnly={instanceSettings?.static_previews === true}
                   thumb={thumbFor(row.id)}
+                  memberThumb={memberThumb}
                 />
               )
             }

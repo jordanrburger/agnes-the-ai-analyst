@@ -1704,6 +1704,8 @@ def test_space_preview_names_only_members_the_caller_can_open_in_space_order(mon
     api._add_space_fields(object(), rows, svc)
     assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
     assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+    assert [item["id"] for item in rows[0]["space_preview_items"]] == ["b", "a", "e"]
+    assert all(item["thumb"] is None for item in rows[0]["space_preview_items"])
 
 
 def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):

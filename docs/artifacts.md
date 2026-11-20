@@ -2895,11 +2895,20 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   bytes. Only a copy whose source, source digest and head version still match
   the artifact is counted, hashed into the ETag or sent. No session
   answers `401` with `no-store`; `404` while artifacts or the switch are off;
-  `400` for a width not configured or more than 50 ids. The web app asks for one
-  bundle per page of up to 50 cards at one width (card width times the screen
-  density: 480 for the grid on a dense screen, 240 for small lists), shows the
+  `400` for a width not configured or more than 50 ids. The web app cuts each
+  list page's cards that have a copy into fixed chunks of 8 in list order, one
+  bundle per chunk and width (card width times the screen density: 480 for the
+  grid on a dense screen, 240 for small lists and a Space card's member
+  sheets), so the same cards always ask for the same URL. The Artifacts grid
+  asks for a chunk only once one of its cards has been on screen or within one
+  row (320 px) below it, so the first view loads only what it shows; a list
+  without `IntersectionObserver` asks for every chunk. It shows the
   placeholder at once and the WebP when it arrives, and revalidates when a
-  hash in the list changes and on window focus. A reload revalidates each
+  hash in the list changes and on window focus. A Space card that has a
+  card copy (`thumb`) takes its own cover from these bundles and no longer
+  downloads it from the cover route; a Space without one still uses the cover
+  route. Its member sheets' pictures (`space_preview_items[].thumb`, set under
+  the same rules as a row's `thumb`) come only from the bundles. A reload revalidates each
   bundle with `304` and downloads no image bytes; a hard reload or an emptied
   browser cache downloads them again.
 - **Cover route.** `GET /api/artifacts/{id}/cover?w=<width>` serves the stored
