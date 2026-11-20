@@ -300,7 +300,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Stable per-instance identifier (`generated_for.instance_id` in `GET /api/library`) — an explicit value wins when set; otherwise a persisted id under `${STATE_DIR}/.instance_id`, generated once and reused forever | `AGNES_INSTANCE_ID` | `instance.id` | persisted, auto-generated | `get_instance_id()` |
-| Instance slug: the short machine name of the instance (lower-case letters, digits and hyphens, starting with a letter, at most 63 characters). Vertex AI calls carry it as the `agnes_instance` label while the `vertex_request_labels` switch is on; it depends on neither product events nor the ops export. `POST /auth/llm/provision` sets it from `instance_slug`. An invalid value is refused on save and ignored when read | — | `instance.slug` | `""` (unset: `product_events.instance_slug`, else the public host) | `get_instance_slug()`, every call |
+| Instance slug: the short machine name of the instance (lower-case letters, digits and hyphens, starting with a letter, at most 63 characters). Vertex AI calls carry it as the `agnes_instance` label; it depends on neither product events nor the ops export. `POST /auth/llm/provision` sets it from `instance_slug`. An invalid value is refused on save and ignored when read | — | `instance.slug` | `""` (unset: `product_events.instance_slug`, else the public host) | `get_instance_slug()`, every call |
 | Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |
@@ -322,7 +322,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | IdP directory sync: a scheduled sweep of the identity provider whose Group Source the instance already uses (Entra with `User.Read.All`, Okta with `okta.users.read`, Google with `admin.directory.user.readonly`): it lists everyone, adds people who never signed in, follows renames and departures, pairs people by the provider's id, then email, then alias, and fills what an import or admin edit leaves empty, into the sources `sync:entra`, `sync:okta` and `sync:google`. Takes effect only while the rollout switch `features.people` is on. While it is off, `GET /api/admin/directory/sync` and `POST /api/admin/directory/sync/run` answer `409 directory_sync_off`, the MCP tools answer the same and nothing is read; with `people` off they answer `409 people_disabled`. Read on every call | — | `directory.sync.enabled` | `false` | `get_value("directory", "sync", "enabled")` in `src/directory/sync.py::directory_sync_enabled` |
 | Days a person the provider reports as having left stays in the chart, counts and search before they drop out of them (their records are kept). `0` drops them on the next sweep. Read on every call | — | `directory.sync.departure_grace_days` | `30` | `get_value("directory", "sync", "departure_grace_days")` in `src/directory/sync.py::departure_grace_days` |
 | Per identity provider (`entra`, `okta`, `google`) of the directory sweep: `kind` (`idp:entra`, `idp:okta` or `idp:google`), an optional `base_url` (https only, an optional path prefix, checked at save time and again by the outbound SSRF guard, which is unchanged) for a sovereign cloud, a custom domain or a test double, `login_url` (Entra, when sign-in is on another host than `base_url`), `interval_minutes` between sweeps (`60`, `360` for Google, 5 to 10080) and `rank` among the providers. A provider with a Group Source and no entry sweeps with the defaults. Read on every call | — | `directory.sources.<provider>` | `{}` | `source_settings()` in `src/directory/sync.py` |
-| Per SCIM source (any name that is not an identity provider): `kind` (`scim`), `rate_limit_per_minute` (600) and `rank`. A SCIM source has no secret in the vault; its bearer token is issued with `POST /api/admin/directory/sources/{source}/scim-token`. Added with `POST /api/admin/directory/sources`, read on every call | — | `directory.sources.<name>` | `{}` | `hr_settings()` in `src/directory/sources/hr.py` |
+| Per SCIM source (any name that is not an identity provider): `kind` (`scim`) and `rate_limit_per_minute` (600); its place in the source order is set with `PATCH /api/admin/directory/sources/{source}`, not here. A SCIM source has no secret in the vault; its bearer token is issued with `POST /api/admin/directory/sources/{source}/scim-token`. Added with `POST /api/admin/directory/sources`, read on every call | — | `directory.sources.<name>` | `{}` | `hr_settings()` in `src/directory/sources/hr.py` |
 | Working hours (Monday to Friday in the addressee's time zone) after which an unanswered agent question to the agent's owner goes to the agent's backup, then up the owner's manager line, while `features.people` is on. Editable in Instance settings, read on every call | — | `people.handover_after_hours` | `4` | `get_value("people", "handover_after_hours")` in `src/agent_tasks/handover.py` |
 | Groups (names or ids) whose members the People section leaves out while `features.people` is on: they are not listed by `GET /api/directory/people`, not counted by `GET /api/directory/units`, and `GET /api/directory/person` about them answers `404 directory_person_not_found` to everyone else; their own card carries `hidden_from_listing: true`. For external guests, for example. Editable in Instance settings, read on every call | — | `people.hidden_groups` | `[]` | `get_value("people", "hidden_groups")` in `src/people/hidden.py` |
 | Groups (ids or exact Group Keys) that the People section does not show while `features.people` is on: they are not listed by `GET /api/directory/groups`, not shown as chips on a person, and `GET /api/directory/groups/{group_id}` answers `404 people_group_not_found` for them; an admin with admin rights active still sees them marked `unlisted`. Their members stay listed, unlike `people.hidden_groups`. Editable in Instance settings, read on every call | — | `people.unlisted_groups` | `[]` | `get_value("people", "unlisted_groups")` in `src/people/groups.py` |
@@ -366,7 +366,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
-| Tell a browser tab left open across an upgrade that a new version is live, with Reload. Off: the tab keeps the version it loaded. See [`feature-flags.md`](feature-flags.md) | — | `features.new_version_notice` | `false` | `get_new_version_notice_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
@@ -410,10 +409,11 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
 | Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
-| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
+| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
+| Named provider chat's Claude calls use as its LLM gateway (with `chat.llm.provider: gateway`): the name of an `openai_compat` entry in `ai.providers` that sets `anthropic_base_url`; chat then uses that address and the provider's own key, and `chat.llm.gateway.base_url` and the chat gateway key are not used. Read on every call | — | `chat.llm.gateway.provider` | unset | `app/chat/llm_gateway.py::resolve()` |
 | Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-5-5`; blank uses the latest Haiku while the switch `chat.vertex_background_default` is on (the default); off keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
@@ -675,7 +675,13 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
+**Unsent form answer retention.** `artifacts.limits.draft_retention_days` (Server config, 1 to 365, default 30) is how many days a reader's unsent answers to an artifact form stay on the server after their last change; the daily `artifacts-reserved-expire` job deletes older ones. Read on every run.
+
+**Form answer receipt retention.** `artifacts.limits.response_receipt_retention_days` (Server config, 1 to 3650, default 90; a value outside that range in `instance.yaml` is held to it) is how many days the receipt of a saved form answer stays. Within it a resent answer with the same ref is recognised and saved once, and the fields it carried count as sent; after it a resent ref creates a new answer and those fields count as unsent again. The daily `artifacts-reserved-expire` job deletes older receipts (Postgres only). Read on every run.
+
 **Composed artifact limits.** `artifacts.limits.max_composed_part_bytes` (64 KiB to 100 MiB, default 5 MiB) caps one part of a composed artifact version (its design, behaviour, content or one dataset) and `artifacts.limits.max_composed_total_bytes` (1 MiB to 100 MiB, default 30 MiB) all its parts together; both are editable in Server config and read on every publish, and the compiled page is still held to `max_html_bytes`.
+
+**MCP tool fetch limits.** `artifacts.limits.max_fetch_pages`, `max_fetch_rows`, `max_fetch_bytes`, `max_fetch_run_bytes`, `max_fetch_calls_per_day` and `max_fetch_page_concurrency` (Server config, read on every run) bound the MCP tool fetches of an artifact's live data and, with the same values, the inputs of a certified query when it is certified and in its daily check; one run of either may take as long as `artifacts.limits.query_timeout_s`. The daily call budget is counted per artifact and per certified query (`certified_query:<id>`), each against `max_fetch_calls_per_day`. A certified query run stops with an `input_*` error instead of using an input that hit any of these limits.
 
 **Artifact size limit and a reverse proxy.** `artifacts.limits.max_html_bytes` (Server config, 1 MiB to 100 MiB, default 30 MiB) is read on every request. A request to `/api/artifacts*` or `/api/mcp*` carries serialized bytes, with JSON escaping and the envelope, so a reverse proxy in front of Agnes needs a request body limit above up to 6 x the value + 1 MiB (the bundled Caddyfile sets none). Agnes refuses a larger body with `413` before parsing it (a chunked body is read until a chunk takes it over the cap); that check bounds request body bytes, not process memory, and it reads the setting separately from the publish check, so a save in between can let one request see the old value at one step. A publish near the limit needs several times its size in memory while it is built, indexed and stored; the artifact code review sends a bounded excerpt to the model but scans the whole page, and an agent reading a page in 200,000-character chunks loads the whole page on every chunk (measured: about 1.5 GB peak server memory for a 29 MB page and 2.2 GB for a 50 MB page while one reader reads it to the end), so size memory for it before raising the limit. Asset uploads and working copies have their own caps.
 
@@ -756,6 +762,20 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
 | `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
+| `render.previews.sizes` | `[480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
+
+The preview service ([`architecture.md` → Preview service](architecture.md#preview-service))
+photographs artifact versions without a picture of their own. It uses the
+`render.browser_*` limits above and runs while the `artifact_static_previews`
+switch is on; reader: `app.render.settings.preview_settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.previews.enabled` | `true` | Off stops new screenshots at once and cancels waiting ones. |
+| `render.previews.timeout_seconds` | `45` | Hard limit for one screenshot (10 to 110); past it the try is a problem. |
+| `render.previews.recycle_after_renders` | `200` | Screenshots before the preview container is started fresh (1 to 10000). |
+| `render.previews.recycle_after_minutes` | `60` | Minutes before the preview container is started fresh (1 to 1440). |
+| `render.previews.backfill_per_hour` | `120` | Older artifacts queued per hour (0 to 3600, 0 stops it); new versions are not limited. |
 
 ### AI model routing
 
@@ -771,7 +791,7 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
@@ -838,11 +858,11 @@ agent's pinned Claude model) at high effort. This does not use `ai.routes` or en
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` or `openai` named provider lists, or a model that is not Claude from a `vertex` one, runs them all on that provider as one fixed model, while `copilot_model_providers` and `llm_model_routing` are on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
+| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` or `openai` named provider lists, or a model that is not Claude from a `vertex` one, runs them all on that provider as one fixed model, while `llm_model_routing` is on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
 | The same for agent API runs and delegated work | `chat.copilot.work.model` | `claude-opus-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
-| Models a person may choose for a web conversation while `copilot_model_choice` is on: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
+| Models a person may choose for a web conversation: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
 | Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
-| Light model and effort. A tier's model is a Claude model or, while `copilot_model_providers` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
+| Light model and effort. A tier's model is a Claude model or, while `llm_model_routing` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `1.00` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
@@ -891,6 +911,22 @@ its absence is a clean fallback, not an error.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
+| Session sensitivity config (`None` = off; also off while `session_analysis` is off) | `session_analysis.sensitivity.enabled` | `false` | `get_session_sensitivity_config()` |
+| Who rates sessions: `builtin` (the instance's model) or `http` (the organization's own provider, [contract](session-sensitivity-provider-contract.md)) | `session_analysis.sensitivity.provider` | `builtin` | `get_session_sensitivity_config()` |
+| HTTP provider address; its host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Its bearer token is the vault row `session_analysis/sensitivity/provider_token` | `session_analysis.sensitivity.http.url` | — | `get_session_sensitivity_config()` |
+| HTTP provider timeout per attempt, seconds (1 to 600); never longer than what is left before the rating run's call deadline, nine minutes into the run | `session_analysis.sensitivity.http.timeout_s` | `120` | `get_session_sensitivity_config()` |
+| HTTP provider retries on 429, 5xx and network errors (0 to 10) | `session_analysis.sensitivity.http.retries` | `5` | `get_session_sensitivity_config()` |
+| What a `yes` on a category does: `restrict`, `erase`, `record` (store only) or `off` (not required); merged over the shipped `personal: erase`, `pii_high: erase`, `mnpi: restrict`. A `yes` on a category with no action restricts. The retired `categories.<name>.action` is read as a fallback | `session_analysis.sensitivity.actions.<category>` | see left | `get_session_sensitivity_config()` |
+| Days an `erase` session is kept after it ended before its content is erased (1 to 3650; the retired `not_saved_hold_days` is read when unset; the sweep keeps running while rating is off if an erase is still waiting) | `session_analysis.sensitivity.erase_hold_days` | `7` | `get_session_sensitivity_hold_days()` |
+| A session's participants (the person who ran an analyst session, a chat's participants) still read it in admin viewers, downloads and, except the conversation's creator who always reads it there, the agent API when it is restricted or erase-pending; off, only a super admin does | `session_analysis.sensitivity.owner_reads_restricted` | `true` | `get_session_sensitivity_config()` |
+| Unrated characters that make a session due; also the built-in provider's chunk size (1000 to 200000) | `session_analysis.sensitivity.triggers.seal_chars` | `8000` | `get_session_sensitivity_config()` |
+| Minutes after which a shorter unrated tail is rated (1 to 10080) | `session_analysis.sensitivity.triggers.tail_after_minutes` | `60` | `get_session_sensitivity_config()` |
+| Minutes of quiet after which a session counts as ended (1 to 10080) | `session_analysis.sensitivity.triggers.quiet_minutes` | `30` | `get_session_sensitivity_config()` |
+| Smallest unrated tail rated on the time trigger (0 to 200000) | `session_analysis.sensitivity.triggers.min_tail_chars` | `500` | `get_session_sensitivity_config()` |
+| Failed ratings in a row before a session gets an error mark (1 to 1000) | `session_analysis.sensitivity.error_after_attempts` | `24` | `get_session_sensitivity_config()` |
+| Provider calls a rating run makes at once: built-in chunk calls of all due sessions, or HTTP provider requests (1 to 64); the model's or provider's rate limits bound how many help | `session_analysis.sensitivity.concurrency` | `8` | `get_session_sensitivity_config()` |
+| Built-in questions version; raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range (1 to 1000000) | `session_analysis.sensitivity.builtin.questions_version` | `1` | `get_session_sensitivity_config()` |
+| Built-in provider per category (`mnpi`, `personal`, `pii_high` or a new one): `question`, `threshold` (0 to 100) and `aggregate` (`max`, or `share` of text in pieces scoring 50 or more) | `session_analysis.sensitivity.builtin.categories.<category>.question\|threshold\|aggregate` | `mnpi` 70 max, `personal` 30 share, `pii_high` 90 max | `get_session_sensitivity_config()` |
 
 Nested under, and a separate gate from, `session_analysis.enabled` above,
 and on by default whenever that is on; set it to `false` to keep facets
@@ -1153,6 +1189,53 @@ the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
 value outside the range or one that is not a whole number means 512. The
 receiver refreshes it together with its pending-total read (at most every two
 seconds), so a save in `/admin/server-config` applies without a restart.
+
+### Identity claims read limits: `session_telemetry.claims_statement_timeout_s`, `session_telemetry.claims_read_timeout_s`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+
+`GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
+telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
+latest stored telemetry batches newest first, first today's partition (and any
+later one), then one earlier day at a time, and stops once it has the requested
+number. Batches are found through the identity's latest 100 sessions; each
+found batch is then decoded for every session of the identity it carries. The
+limits apply to the identity and batch queries: each query gets at most the
+first limit, or what is left of the second, shared by all of them, whichever is
+smaller, and the wait for a free connection slot is bounded the same way; a
+query or wait cut off this way makes the request answer
+`503 identity_claims_timeout`. Neither the pool's own connection checkout nor the
+audit write after a successful read is covered. An unset value, a value outside the
+range or one that is not a whole number means the default. The maximum is 25 s because
+the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
+`/admin/server-config` applies without a restart.
+
+The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
+0369 skips building it when the heaps of the `telemetry_batches` day partitions
+add up to more than 1 GiB (TOAST and indexes not counted) and logs the
+`CREATE INDEX` statement to run once off-peak. Without the index every day read
+is a sequential scan of that day's partition, which on a busy instance can run
+into these limits: build the index rather than raising the limits. Check with
+`select indexrelid::regclass, indisvalid from pg_index where indrelid =
+'telemetry_batches'::regclass`.
+
+The build statement, `create index if not exists
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null` (the one migration 0369 logs when it skips the
+build), indexes every partition in one go and blocks telemetry inserts while it
+runs, so run it in a maintenance window. If the index is listed but not valid,
+rebuild it in a maintenance window in one transaction: `begin; drop index
+ix_telemetry_batches_session_refs; create index
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null; commit;` (a failure rolls both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+the window has to allow for both. Building it while telemetry keeps arriving is possible with
+PostgreSQL's per-partition procedure
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
+but it needs care with lock waits and with the day partitions ingest creates
+and retention drops while it runs.
 
 ---
 

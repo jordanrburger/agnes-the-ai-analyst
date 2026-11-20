@@ -354,13 +354,23 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             ),
             {"s": source, "e": external_id},
         )
-        person = row["person_id"]
+        person = row["person_id"] if row else None
         return Applied("applied", person_id=person, touched={person} if person else set())
     merged = _merged(user, row)
     if not merged["email"]:
         flag_unmatched(conn, source, external_id, {**merged, "email": ""}, NO_EMAIL, [])
         return Applied("unmatched", reason=NO_EMAIL)
     person_id = _holder(conn, provider, external_id)
+    if person_id is not None and not linked:
+        linked = bool(
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM directory_unmatched WHERE source = :s AND external_id = :e "
+                    "AND person_id IS NOT NULL LIMIT 1"
+                ),
+                {"s": source, "e": external_id},
+            ).first()
+        )
     created = False
     renamed_from = None
     touched: set[str] = set()
@@ -382,23 +392,22 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             person_id = _person_for_email(conn, merged["email"])
             created = True
         add_identity(conn, person_id, provider, external_id, source)
-    else:
-        current = primary_email(conn, person_id)
-        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
-            others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
-            if others and not linked:
-                flag_unmatched(conn, source, external_id, merged, "email_taken", sorted(others | {person_id}))
-                return Applied("unmatched", reason="email_taken")
-            if not others:
-                add_identity(conn, person_id, "alias", merged["email"], source)
-            merged["email"] = current
-        if merged["email"] != current:
-            others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
-            if others:
-                flag_unmatched(conn, source, external_id, merged, EMAIL_TAKEN, sorted(others | {person_id}))
-                return Applied("unmatched", reason=EMAIL_TAKEN)
-            renamed_from = rename_email(conn, person_id, merged["email"])
-            touched |= people_referring_to(conn, renamed_from)
+    current = primary_email(conn, person_id)
+    if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
+        others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
+        if others and not linked:
+            flag_unmatched(conn, source, external_id, merged, EMAIL_TAKEN, sorted(others | {person_id}))
+            return Applied("unmatched", reason=EMAIL_TAKEN)
+        if not others:
+            add_identity(conn, person_id, "alias", merged["email"], source)
+        merged["email"] = current
+    if merged["email"] != current:
+        others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
+        if others:
+            flag_unmatched(conn, source, external_id, merged, EMAIL_TAKEN, sorted(others | {person_id}))
+            return Applied("unmatched", reason=EMAIL_TAKEN)
+        renamed_from = rename_email(conn, person_id, merged["email"])
+        touched |= people_referring_to(conn, renamed_from)
     primary = primary_email(conn, person_id)
     taken = email_holders(conn, [a for a in merged["aliases"] if a and "@" in a and a != primary])
     for alias in merged["aliases"]:
@@ -416,6 +425,16 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         sa.text("DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND lower(email) <> :email"),
         {"s": source, "e": external_id, "email": primary},
     )
+    owner = conn.execute(
+        sa.text(
+            "SELECT external_id FROM directory_sync_rows WHERE source = :s AND email = :email "
+            "AND external_id IS NOT NULL AND lower(external_id) <> lower(:e) AND person_id = :p"
+        ),
+        {"s": source, "email": primary, "e": external_id, "p": person_id},
+    ).scalar()
+    if owner is not None and _holder(conn, provider, owner) == person_id:
+        touched.add(person_id)
+        return Applied("applied", person_id=person_id, created=created, renamed_from=renamed_from, touched=touched)
     conn.execute(
         sa.text(
             """INSERT INTO directory_sync_rows
@@ -487,7 +506,9 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
                  FROM directory_source_rows r
                  WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
                s AS (
-                 SELECT person_id, bool_and(gone) AS gone FROM held GROUP BY person_id)
+                 SELECT p.id AS person_id, COALESCE(bool_and(h.gone), false) AS gone
+                 FROM directory_people p LEFT JOIN held h ON h.person_id = p.id
+                 WHERE p.id = ANY(:ids) GROUP BY p.id)
                UPDATE directory_people p SET
                  status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
                  departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END

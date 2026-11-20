@@ -16,7 +16,7 @@ def _tools():
 
 def test_directory_unit_takes_unit_and_the_correction_tool_takes_email():
     tools = _tools()
-    assert list(tools["directory_unit"].input_schema["properties"]) == ["unit"]
+    assert list(tools["directory_unit"].input_schema["properties"]) == ["unit", "responsibilities"]
     assert tools["directory_unit"].input_schema["required"] == ["unit"]
     assert "email" in tools["directory_correction_report"].input_schema["properties"]
     assert "about_email" not in tools["directory_correction_report"].input_schema["properties"]

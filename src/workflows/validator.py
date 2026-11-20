@@ -220,12 +220,41 @@ def _children(body: dict[str, Any]):
 
 
 CONNECTION_SOURCE = "connection"
-UNCHECKED_SOURCES = {web_sources.SOURCE_KIND: "web pages", CONNECTION_SOURCE: "a connection's tools"}
+PHONE_SOURCE = "phone_call"
+TRIGGER_SOURCES = {"webhook": "webhook", "event": "jira_event"}
+OUTSIDE_AGNES_READS = frozenset({web_sources.FETCH, "email.find_replies"})
+OUTSIDE_SOURCES = {
+    web_sources.SOURCE_KIND: "web pages",
+    CONNECTION_SOURCE: "answers of a connection's tools",
+    "linear_project": "Linear issues and comments",
+    "email_reply": "email replies",
+    PHONE_SOURCE: "what people said on a phone call",
+    "webhook": "the webhook payload that started the run",
+    "jira_event": "the Jira event that started the run",
+}
 
 
-def source_kind(name: str) -> str | None:
+def outside_source(name: str) -> str | None:
     contract = contract_registry.get_contract(name)
-    return contract.source_label if contract is not None and contract.effect == "read" else None
+    if contract is None:
+        return None
+    if contract.name == PHONE_CONTRACT:
+        return PHONE_SOURCE
+    if contract.effect != "read" or (contract.provider == "agnes" and contract.name not in OUTSIDE_AGNES_READS):
+        return None
+    return contract.source_label
+
+
+def outside_kinds() -> frozenset[str]:
+    found = {kind for name in contract_registry.REGISTRY if (kind := outside_source(name)) is not None}
+    return frozenset({*found, web_sources.SOURCE_KIND, CONNECTION_SOURCE, *TRIGGER_SOURCES.values()})
+
+
+def calls_phone(definition: dict[str, Any]) -> bool:
+    return any(
+        isinstance(body, dict) and (body.get("call") or body.get("action")) == PHONE_CONTRACT
+        for _name, body in iter_steps(list(definition.get("do") or []))
+    )
 
 
 def has_person_stage(approval: Any) -> bool:
@@ -294,6 +323,9 @@ class _Walk:
         self.person_approvers: set[str] = set()
         self.write_approvals: list[tuple[str, str, Any]] = []
         self.nested_unguarded: list[str] = []
+        self.nested_outside: set[str] = set()
+        self.trigger_source: str | None = None
+        self.reads_run_input = False
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -317,6 +349,8 @@ class _Walk:
                     f"{ref.text}: $run has only {', '.join(RUN_VARIABLES)}",
                 )
                 return False
+            if ref.path[0] == "input":
+                self.reads_run_input = True
             return True
         if ref.root in scope:
             return True
@@ -440,8 +474,10 @@ class _Walk:
                 )
             return {"schedule": text}
         if "webhook" in raw:
+            self.trigger_source = TRIGGER_SOURCES["webhook"]
             return {"webhook": True}
         if "event" in raw:
+            self.trigger_source = TRIGGER_SOURCES["event"]
             event = raw["event"]
             from src.workflows import jira_events
 
@@ -1093,28 +1129,31 @@ class _Walk:
                 self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
 
     def check_web_writes(self) -> None:
-        kinds = {source_kind(tool) for tool, _input in self.read_sources}
+        kinds = {outside_source(tool) for tool, _input in (*self.read_sources, *self.write_calls)}
         if self.web_steps:
             kinds.add(web_sources.SOURCE_KIND)
+        if self.trigger_source is not None and self.reads_run_input:
+            kinds.add(self.trigger_source)
         kinds |= {source.get("kind") or CONNECTION_SOURCE for source in self.nested_sources}
-        read = ", ".join(sorted(UNCHECKED_SOURCES[kind] for kind in kinds if kind in UNCHECKED_SOURCES))
+        kinds |= self.nested_outside
+        read = ", ".join(sorted(OUTSIDE_SOURCES.get(kind, kind) for kind in kinds & outside_kinds() if kind))
         if not read:
             return
         code = "web_write_needs_person" if web_sources.SOURCE_KIND in kinds else "outside_write_needs_person"
+        why = (
+            f"this workflow reads content from outside ({read}). Someone outside your organization can write that "
+            "content, and it could tell an agent what to do, so a person must approve each write: use approval: "
+            "person (an agent's approval, or 'agent or person', is not enough)"
+        )
         for where, tool, approval in self.write_approvals:
             if not has_person_stage(approval):
-                self.error(
-                    code,
-                    where,
-                    f"{tool} writes outside in a workflow that reads outside content ({read}): it needs approval: "
-                    "person (a person's approval, not an agent's or 'agent or person')",
-                )
+                self.error(code, where, f"{tool} writes outside, and {why}")
         if self.nested_unguarded:
             self.error(
                 code,
                 "do",
-                f"a nested workflow writes outside without a person's approval, and outside content ({read}) is "
-                f"read here: {', '.join(sorted(set(self.nested_unguarded)))}",
+                f"a nested workflow writes outside without a person's approval, and {why}: "
+                f"{', '.join(sorted(set(self.nested_unguarded)))}",
             )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
@@ -1453,6 +1492,8 @@ class _Walk:
             from src.workflows.actions.disclosure import read_sources_of
 
             self.nested_sources.extend(read_sources_of(resolved.definition))
+            if calls_phone(resolved.definition):
+                self.nested_outside.add(PHONE_SOURCE)
             self.nested_unguarded.extend(unguarded_writes(resolved.definition))
             for grand_ref, grand_digest in nested_references(resolved.definition):
                 expand(grand_ref, grand_digest, (*chain, child_ref), depth + 1)

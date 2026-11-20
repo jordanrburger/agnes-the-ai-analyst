@@ -61,6 +61,7 @@ from src.mcp_tooling import (
     resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +200,9 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
 
 
 def _markdown_label(text: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
+    from src.artifacts.share_markdown import markdown_label
+
+    return markdown_label(text)
 
 
 def _path_segment(value: object) -> str:
@@ -291,6 +294,12 @@ def _plain_error(detail: Any) -> str | None:
         return None
     words = code.replace("_", " ")
     return f"{words[:1].upper()}{words[1:]}. ({code})"
+
+
+def _with_share_markdown(row: Any) -> Any:
+    from src.artifacts.share_markdown import with_share_markdown
+
+    return with_share_markdown(row)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -1254,6 +1263,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_dismiss",
     "admin_session_taxonomy",
     "admin_session_analysis_status",
+    "session_ratings",
+    "admin_session_sensitivity_backfill_estimate",
     "admin_session_analysis_history",
     "documentation_api",
     # The user guide shipped with the instance (app/user_docs/). Triple-surface
@@ -1761,6 +1772,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_form_submit",
     "workflow_form_runs",
     "workflow_cancel_run",
+    "workflow_rerun",
     "workflow_reconcile",
     "workflow_runs",
     "workflow_runs_summary",
@@ -1803,6 +1815,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_channel_test",
     "artifact_watch_add",
     "artifact_watch_list",
+    "artifact_watch_update",
     "artifact_watch_remove",
     "artifact_follow_list",
     "artifact_follow_add",
@@ -2125,9 +2138,6 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
-ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", "issue_connector_get"})
-
-
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "report_cant_answer",
@@ -2270,7 +2280,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
-WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
+WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run", "workflow_rerun"})
 
 WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
     {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
@@ -2291,13 +2301,13 @@ ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
-)
-
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
-
-PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
-    {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
+    {
+        "assigned_issues_list",
+        "resolve_assigned_issue",
+        "assigned_issue_awaiting_reporter",
+        "issue_reassign",
+        "issue_mark_duplicate",
+    }
 )
 
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2351,6 +2361,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
 PEOPLE_TOOL_NAMES = frozenset(
     {
         "directory_search",
@@ -2424,7 +2435,6 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
-    (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
         | {
@@ -2736,6 +2746,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         skill_read_on = False
     if not skill_read_on:
         hidden.add("skill_read")
+    try:
+        from app.instance_config import get_session_sensitivity_config
+
+        sensitivity_on = get_session_sensitivity_config() is not None
+    except Exception:
+        sensitivity_on = False
+    if not sensitivity_on:
+        hidden |= SESSION_SENSITIVITY_TOOL_NAMES
     try:
         from src.workflows import exposure
 
@@ -3051,38 +3069,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         responder_queues_on = False
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
-    try:
-        from src.issue_participants import participants_on
-
-        participants_switch_on = participants_on()
-    except Exception:  # noqa: BLE001
-        participants_switch_on = False
-    if not participants_switch_on:
-        hidden |= PARTICIPANT_TOOL_NAMES
-    try:
-        from src.issue_duplicates import duplicates_on
-
-        duplicates_switch_on = responder_queues_on and duplicates_on()
-    except Exception:  # noqa: BLE001
-        duplicates_switch_on = False
-    if not duplicates_switch_on:
-        hidden.add("issue_mark_duplicate")
-    try:
-        from src.issue_awaiting import awaiting_on
-
-        awaiting_switch_on = awaiting_on()
-    except Exception:  # noqa: BLE001
-        awaiting_switch_on = False
-    if not awaiting_switch_on:
-        hidden |= AWAITING_REPORTER_TOOL_NAMES
-    try:
-        from src.issue_answer_hold import answer_first_on
-
-        answer_first_switch_on = answer_first_on()
-    except Exception:  # noqa: BLE001
-        answer_first_switch_on = False
-    if not answer_first_switch_on:
-        hidden.add("issue_escalate")
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -3550,7 +3536,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+
+        Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
+        word adds a pass over the corpus, and on a very large collection a long
+        sentence can run out of time and come back with few or no results; then
+        retry with fewer, more specific words (names, identifiers, rare terms).
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -3662,7 +3653,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -3687,8 +3678,9 @@ def register_foundation_tools(
         Collections leg of this fan-out is not gated by Stack membership
         either — see ``collections_search``'s note.
 
-        The chunk leg carries the same three surprises as
-        ``collections_search``: matching is whole
+        The chunk leg carries the same surprises as
+        ``collections_search``, including its time limit: send 2 to 4 distinctive
+        keywords, not a whole sentence. Matching is whole
         word, and there is no wildcard. An empty result is not evidence that
         you lack access — it carries ``searched_collections``,
         ``searched_tables`` and a ``hint`` saying which of the two it is;
@@ -4278,11 +4270,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_query_get(query_id: str) -> dict:
-        """Read one certified query: its SQL template, parameters and certification state.
+        """Read one certified query: its SQL template, parameters, inputs and certification state.
 
         Adapt the SQL by binding its `$name` parameters; use it only as
         certified when `certification.state` is `certified`. The reference
-        result is not returned here.
+        result is not returned here. `inputs` lists the MCP tool calls the SQL
+        reads by name, each with its source, tool, arguments (a `"$name"`
+        argument takes that parameter's value) and the typed columns its rows
+        become; it is empty when the query reads registered tables only.
 
         Args:
             query_id: The query's id or slug as `certified_queries_list` reports it.
@@ -7712,7 +7707,7 @@ def register_foundation_tools(
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_neighbors",
             next_step=(
                 "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
@@ -7826,7 +7821,7 @@ def register_foundation_tools(
         except GraphQueryTimeout as exc:
             raise ValueError(str(exc)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_edges",
             next_step=(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
@@ -9523,6 +9518,57 @@ def register_foundation_tools(
         return r.json()
 
     @tool(read_only=True)
+    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+        """List how sensitive your own sessions were rated, newest first.
+
+        Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
+        ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
+        ``categories`` (``{name: {score, decision}}``) and ``versions``;
+        ``total`` counts all of them. Only the caller's own sessions, never
+        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
+        ``agnes sessions ratings``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            limit: Rows per page, 1 to 200.
+            offset: Rows to skip.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/me/sessions/ratings",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=True)
+    async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:
+        """Estimate a sensitivity backfill: how many sessions that ended in a window it would rate (super admin).
+
+        Returns ``sessions``, ``chunks_estimate``, ``provider`` and
+        ``estimated_usd`` (the built-in provider only, otherwise null).
+        Spends nothing and starts nothing; the backfill itself runs only
+        from the web page or ``agnes admin sensitivity-backfill``. Reads
+        ``POST /api/admin/session-analysis/sensitivity/backfill/estimate``.
+        Listed only while the ``session_sensitivity`` switch is on.
+
+        Args:
+            window_from: Start of the window, an ISO date or time.
+            window_to: End of the window, an ISO date or time, at most 366 days after the start.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/session-analysis/sensitivity/backfill/estimate",
+                json={"from": window_from, "to": window_to},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return r.json()
+
+    @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:
         """List advisory skill-lint findings across the store (admin only).
 
@@ -9733,16 +9779,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_unit(unit: str) -> dict:
+    async def directory_unit(unit: str, responsibilities: str = "") -> dict:
         """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is, each with ``status``: ``active``, ``deactivated`` or ``not_reported`` with ``not_reported_by`` and ``not_reported_since``; while the People section is off they are listed under ``members`` instead, without ``status``). With the People section on it also carries the unit's home, everyone in the unit or below it: ``lead`` (derived: the person placed in the unit whose manager is outside it; ``person`` is null with ``candidates`` on a tie), ``agent_count`` and ``agents``, ``responsibilities`` (``responsibility_count`` counts all), ``operations`` (agent questions to them in the last 7 days, ``median_answer_seconds``), ``coverage`` (gaps: ``agent_no_backup``, ``owner_deactivated`` for admins, ``no_backup``, ``only_holder``) and ``owned`` (what they own that you may open, ``owned_hidden_count`` the artifacts and data apps you may not). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
 
         Args:
             unit: The unit's name as the directory spells it (``Data Platform``), or its path with `` / `` between the levels (``Engineering / Operations``) when several branches share the name (``directory_unit_ambiguous`` lists the paths).
+            responsibilities: Words to find in the unit's Responsibilities across all of them; ``responsibility_count`` then counts the matches. Empty for the first 100.
 
         Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
         """
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": unit}, timeout=30)
+            params = {"name": unit}
+            if responsibilities.strip():
+                params["responsibilities"] = responsibilities.strip()
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -10388,18 +10438,21 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_changes(since: str = "", limit: int = 100) -> dict:
+    async def directory_changes(since: str = "", limit: int = 100, cursor: str = "") -> dict:
         """What changed in the directory: who joined, left, moved unit, changed manager or title, newest first, each with ``before``, ``after`` and ``source``. For an admin whose admin rights are active it also lists agents whose owner was deactivated in the period (``agent_orphaned``). Use it for "what changed this week" or "who joined recently"; it starts when the change log was introduced. It describes the organization and grants nothing.
 
         Args:
             since: An ISO date or time; the last 7 days when empty.
             limit: How many changes at most, 1 to 500.
+            cursor: ``next_cursor`` of the previous page, with the same ``since``; the answer carries ``data``, ``has_more`` and ``next_cursor``.
 
         Mirrors ``GET /api/directory/changes`` and ``agnes directory changes``. ``people_disabled`` while the People section is off.
         """
         params: dict[str, str | int] = {"limit": limit}
         if since.strip():
             params["since"] = since.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/changes", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
@@ -11237,7 +11290,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Identity Claims")
     async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
-        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
+        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only). Batches are found through the identity's latest 100 sessions; when its database queries run past `session_telemetry.claims_statement_timeout_s` each or `claims_read_timeout_s` together it answers 503 `identity_claims_timeout`.
 
         Mirrors ``GET /api/admin/telemetry/identities/{identity_id}/claims`` and ``agnes admin telemetry claims``.
         """
@@ -12468,7 +12521,6 @@ def register_foundation_tools(
         last feed read).
 
         Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/issue-connectors", headers=headers_fn(), timeout=30)
@@ -12483,7 +12535,6 @@ def register_foundation_tools(
             connector_id: The connector's id (``icn_...``).
 
         Mirrors ``GET /api/admin/issue-connectors/{connector_id}`` and ``agnes admin issue connector show``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -12628,7 +12679,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -12662,7 +12713,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -12683,7 +12734,7 @@ def register_foundation_tools(
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
-        with ``issue_comment``, as the reporter does. Needs participants on (``404 not_found`` otherwise).
+        with ``issue_comment``, as the reporter does.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -16367,6 +16418,8 @@ def register_foundation_tools(
             raise ValueError(str(exc)) from exc
         if kind == "id":
             return token
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("id") or token)
         try:
             async with _self_call_client() as c:
                 r = await c.get(
@@ -16384,7 +16437,21 @@ def register_foundation_tools(
             raise ValueError(f"no artifact you can read behind {ref}")
         return token
 
-    def _artifact_ref_as_given(ref: str) -> str:
+    async def _by_link_words(ref: str, words: str) -> dict:
+        from app.auth.public_url import shareable_origin
+        from src.artifacts.refs import link_origin
+
+        if link_origin(ref) != link_origin(shareable_origin() or ""):
+            raise ValueError(f"{ref} is a readable link of another Agnes instance")
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/by-code/{_path_segment(words)}", headers=headers_fn(), timeout=30
+            )
+        _raise_for_status_with_detail(r)
+        body = r.json()
+        return body if isinstance(body, dict) else {}
+
+    async def _artifact_ref_as_given(ref: str) -> str:
         """An artifact id, share id or link -> the token it names, UNresolved.
 
         For ``artifact_read`` / ``artifact_query`` only: their routes take the
@@ -16395,9 +16462,12 @@ def register_foundation_tools(
         from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
         try:
-            return parse_artifact_ref(ref)[1]
+            kind, token = parse_artifact_ref(ref)
         except ArtifactRefError as exc:
             raise ValueError(str(exc)) from exc
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("share_id") or token)
+        return token
 
     @tool(read_only=False)
     async def artifact_create(
@@ -16539,7 +16609,10 @@ def register_foundation_tools(
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", ...}``. ``url`` is the stable link to hand out.
+        "review_url", "share_url", "share_markdown", ...}``. ``share_url`` is the
+        readable link to hand a person (``https://<agnes>/a/<four-words>``) and
+        ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
+        is the reader link, the fallback when ``share_url`` is null.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -16575,7 +16648,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             from src.artifacts.agent_access import fence_properties
 
-            return fence_properties(r.json())
+            return _with_share_markdown(fence_properties(r.json()))
 
     @tool(read_only=True)
     async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
@@ -16783,7 +16856,10 @@ def register_foundation_tools(
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
         "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
+        "review_url", "share_url", "share_markdown", "head_summary", "head_keywords", ...}``. ``share_url`` is the
+        readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
+        version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
+        ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
@@ -16795,7 +16871,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            return _with_share_markdown(r.json())
 
     @tool(read_only=True)
     async def artifact_list(
@@ -16876,7 +16952,7 @@ def register_foundation_tools(
                     import is off. Omit for all.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
-        "head_version", "url", "owner_name", "via_group_ids", "my_tags",
+        "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
@@ -16930,7 +17006,10 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            listed = r.json()
+            if isinstance(listed, dict) and isinstance(listed.get("data"), list):
+                listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
+            return listed
 
     @tool(read_only=True, title="Browse Artifact Facets")
     async def artifact_facets(
@@ -17460,7 +17539,8 @@ def register_foundation_tools(
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
         and end before and after) where the chat offers an Undo, and ``group_ends``
-        plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
+        plus per-person ``ends_at``/``ended`` where an end is set, and ``share_url`` / ``share_markdown``
+        (the readable link, plain and titled) once the artifact has a published version. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -17564,7 +17644,21 @@ def register_foundation_tools(
                 )
             _raise_for_status_with_detail(r)
             result = r.json()
-        return _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+            try:
+                link = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                row = link.json() if link.status_code == 200 else {}
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_share: could not read the readable link of %s", artifact_id, exc_info=True)
+                row = {}
+        shared = _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+        if isinstance(shared, dict) and isinstance(row, dict) and row.get("share_url"):
+            shared["share_url"] = row["share_url"]
+            shared["share_markdown"] = _with_share_markdown({"title": row.get("title"), "share_url": row["share_url"]})[
+                "share_markdown"
+            ]
+        return shared
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -17666,7 +17760,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         params: dict = {"representation": representation, "offset": offset, "limit": limit}
         if version is not None:
             params["version"] = version
@@ -17754,7 +17848,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
             if filters is None and time_range is None and not params:
@@ -19105,7 +19199,7 @@ def register_foundation_tools(
 
         body: dict[str, Any] = {"full_page": bool(full_page)}
         if artifact_id:
-            body["artifact_id"] = _artifact_ref_as_given(artifact_id)
+            body["artifact_id"] = await _artifact_ref_as_given(artifact_id)
         if version is not None:
             body["version"] = version
         if url:
@@ -19563,6 +19657,37 @@ def register_foundation_tools(
                 )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch")
+    async def artifact_watch_update(
+        artifact_id: str,
+        watch_id: str,
+        events: list[Literal["version", "comment", "read", "expiry"]],
+    ) -> dict:
+        """Change which kinds of change one of your watches delivers, keeping the watch and anything already queued.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id (``artifact_watch_list``).
+            events:         Change kinds to deliver from now on — ``version``,
+                             ``comment``, ``read``, ``expiry``. Kinds the watch
+                             already has stay allowed; adding ``read`` or
+                             ``expiry`` needs you to manage the artifact
+                             (owner or Editor).
+
+        Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                json={"events": events},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -21548,6 +21673,24 @@ def register_foundation_tools(
         Mirrors ``POST /api/workflow-runs/{id}/cancel`` and ``agnes workflow cancel``.
         """
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
+
+    @tool(read_only=False, title="Run A Failed Workflow Run Again")
+    async def workflow_rerun(run_id: str) -> dict:
+        """Run a failed live workflow run again from its failed step. The workflow's owner or an active deputy may, once per run.
+
+        Args:
+            run_id: The failed run's id (a run that is not nested in another).
+
+        A new live run takes over every step that succeeded in the failed one, fork branches and loop rounds
+        included, without running or approving it again, and runs the rest; ``dedupe_by`` still applies.
+        ``$run.started_at`` and ``$run.previous_success`` keep the failed run's values. Refused with 409 while the
+        failed run still has an action, job, call or step in flight (``source_in_flight``), after it was already
+        run again (``already_rerun``, with its ``run_id``), for a run that did not fail (``not_failed``), when it
+        stopped inside a rework block or a nested workflow (``failed_in_rework``, ``failed_in_nested``) and when
+        the workflow was activated again since (``version_changed``). Returns the new run and ``takes_over``.
+        Mirrors ``POST /api/workflow-runs/{id}/rerun`` and ``agnes workflow rerun``.
+        """
+        return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/rerun", json={})
 
     @tool(read_only=False, title="Set A Workflow Action Outcome")
     async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:

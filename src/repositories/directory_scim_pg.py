@@ -14,6 +14,14 @@ class DuplicateUserName(Exception):
     pass
 
 
+class StaleResource(Exception):
+    pass
+
+
+class ResourceGone(Exception):
+    pass
+
+
 def _row(found: Any) -> dict[str, Any]:
     row = dict(found)
     if isinstance(row.get("raw"), str):

@@ -1,10 +1,5 @@
-import { Button, ToolCallApproval } from '@keboola/design'
-import {
-  ASK_AGAIN_LABEL,
-  askAgainMessage,
-  TIMED_OUT_LABEL,
-  TIMED_OUT_MESSAGE,
-} from './timedOutApproval'
+import { ChatInlineNotice } from '../../patterns'
+import { ASK_AGAIN_LABEL, ASK_AGAIN_WAITS, askAgainMessage, timedOutCopy } from './timedOutApproval'
 
 export const TimedOutApprovalCard = ({
   title,
@@ -17,26 +12,18 @@ export const TimedOutApprovalCard = ({
   disabled?: boolean
   disabledReason?: string
 }) => (
-  <div className="tailwindcss-preflight">
-    <ToolCallApproval
-      status="cancelled"
-      statusLabel={TIMED_OUT_LABEL}
-      statusMessage={TIMED_OUT_MESSAGE}
-      title={title}
-    >
-      {onSend && (
-        <div>
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={disabled}
-            disabledReason={disabled ? disabledReason : undefined}
-            onClick={() => onSend(askAgainMessage(title))}
-          >
-            {ASK_AGAIN_LABEL}
-          </Button>
-        </div>
-      )}
-    </ToolCallApproval>
-  </div>
+  <ChatInlineNotice
+    tone="warn"
+    action={
+      onSend
+        ? {
+            label: ASK_AGAIN_LABEL,
+            onClick: () => onSend(askAgainMessage(title)),
+            disabledReason: disabled ? (disabledReason ?? ASK_AGAIN_WAITS) : undefined,
+          }
+        : undefined
+    }
+  >
+    {timedOutCopy(title)}
+  </ChatInlineNotice>
 )

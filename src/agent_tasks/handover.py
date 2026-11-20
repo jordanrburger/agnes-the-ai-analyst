@@ -65,6 +65,7 @@ def _manager_of(base_email: str, chain: set[str], hidden: dict[str, str]) -> tup
     from src.user_identity import normalize_email
 
     email = normalize_email(base_email)
+    subject = email
     seen = {email}
     for _ in range(MAX_MANAGER_STEPS):
         attributes = directory_repo().attributes_by_email([email]).get(email) or {}
@@ -73,15 +74,18 @@ def _manager_of(base_email: str, chain: set[str], hidden: dict[str, str]) -> tup
             return None
         seen.add(manager_email)
         account = users_repo().get_by_email_ci(manager_email)
+        concealed = is_hidden({"email": manager_email, "user_id": account["id"] if account else None}, hidden)
         if (
             _active(account)
             and account is not None
             and is_person(account)
             and str(account["id"]) not in chain
-            and not is_hidden({"email": manager_email, "user_id": account["id"]}, hidden)
+            and not concealed
         ):
-            return account, email
+            return account, subject
         email = manager_email
+        if not concealed:
+            subject = manager_email
     return None
 
 

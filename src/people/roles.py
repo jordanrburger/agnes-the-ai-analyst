@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.directory import resolve as directory_resolve
-from src.directory.names import display_name
+from src.directory.names import display_name, with_directory_names
 from src.people import place
 from src.people.hidden import hidden_people, is_hidden
 from src.people.text import PATH_JOIN, split_path
@@ -37,6 +37,7 @@ def _checked(address: str, email: str, hidden: dict[str, str]) -> dict[str, Any]
     ref = place.person_ref(email, account["id"], display_name(account.get("name"), None))
     if is_hidden(ref, hidden):
         raise RoleRefused("role_unresolved", f"{address}: nobody active holds this role.")
+    with_directory_names([ref])
     return ref
 
 
@@ -62,6 +63,9 @@ def _manager(address: str, rest: str, hidden: dict[str, str]) -> dict[str, Any]:
     email = normalize_email(rest)
     if not email or "@" not in email:
         raise RoleRefused("role_unknown", f"{address}: name a person's email after `manager:`.")
+    subject = users_repo().get_by_email_ci(email)
+    if is_hidden({"email": email, "user_id": subject["id"] if subject else None}, hidden):
+        raise RoleRefused("role_unresolved", f"{address}: the directory lists no manager for {email}.")
     attributes = directory_repo().attributes_by_email([email]).get(email) or {}
     manager = normalize_email(attributes.get("manager_email"))
     if not manager:

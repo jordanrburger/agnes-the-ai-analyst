@@ -247,7 +247,7 @@ def test_resolve_prints_the_person_and_why_and_a_refusal_exits_nonzero(monkeypat
 def test_changes_prints_one_line_per_change_and_turns_7d_into_a_time(monkeypatch):
     body = {
         "since": "2026-11-09T00:00:00Z",
-        "changes": [
+        "data": [
             {
                 "email": "bo@example.com",
                 "name": "Bo",

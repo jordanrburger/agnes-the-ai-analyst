@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { formatExact } from '../../patterns/timeFormat'
 import {
   dayOfEnd,
+  endPresets,
   endChange,
   endFromDay,
   END_REMINDER_HOURS,
@@ -124,5 +125,16 @@ describe('access end reminder window', () => {
     expect(hasEnded(hours(-5), now)).toBe(true)
     expect(hasEnded(hours(5), now)).toBe(false)
     expect(hasEnded(undefined, now)).toBe(false)
+  })
+})
+
+describe('endPresets', () => {
+  const days = (today: Date, last: Date | null = null) =>
+    endPresets(today, last).map((preset) => preset.day.getDate())
+
+  it('skips Friday when it is tomorrow or a week out, and drops days past the limit', () => {
+    expect(days(new Date(2026, 10, 20))).toEqual([21, 27, 20])
+    expect(days(new Date(2026, 10, 19))).toEqual([20, 26, 19])
+    expect(days(new Date(2026, 10, 16), new Date(2026, 10, 23))).toEqual([17, 20, 23])
   })
 })

@@ -6668,6 +6668,14 @@
             "title": "Status",
             "type": "string"
           },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentHandoffChainStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "stoppable": {
             "title": "Stoppable",
             "type": "boolean"
@@ -6706,12 +6714,70 @@
         "title": "AgentHandoffChainAgent",
         "type": "object"
       },
+      "AgentHandoffChainStep": {
+        "description": "Where one handoff in a chain stands, by the agent it was handed to.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Id"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "AgentHandoffChainStep",
+        "type": "object"
+      },
       "AgentHandoffPermission": {
         "description": "Whether this reader allowed one agent to hand work to another.",
         "properties": {
           "from_agent": {
             "title": "From Agent",
             "type": "string"
+          },
+          "from_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Agent Id"
+          },
+          "from_agent_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Agent Owner"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
           },
           "other_owner": {
             "anyOf": [
@@ -6731,6 +6797,17 @@
           "to_agent": {
             "title": "To Agent",
             "type": "string"
+          },
+          "to_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Id"
           }
         },
         "required": [
@@ -9187,6 +9264,17 @@
             "title": "Complete",
             "type": "boolean"
           },
+          "content_hidden_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden After"
+          },
           "history": {
             "enum": [
               "exact",
@@ -10965,6 +11053,18 @@
       },
       "AiProviderRow": {
         "properties": {
+          "formats": {
+            "default": [],
+            "items": {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -12805,6 +12905,18 @@
             "title": "Share Id",
             "type": "string"
           },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link on the main host; null before the first published version.",
+            "title": "Share Url"
+          },
           "status": {
             "anyOf": [
               {
@@ -13995,10 +14107,11 @@
       "ArtifactCover": {
         "properties": {
           "cover_source": {
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "enum": [
               "author",
               "extracted",
+              "rendered",
               "generated"
             ],
             "title": "Cover Source",
@@ -15018,6 +15131,18 @@
             ],
             "title": "Share Id"
           },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link `<main host>/a/<four words>`; null before the first published version.",
+            "title": "Share Url"
+          },
           "source_type": {
             "anyOf": [
               {
@@ -15231,6 +15356,17 @@
             },
             "title": "Columns",
             "type": "array"
+          },
+          "key_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Column"
           },
           "max_pages": {
             "title": "Max Pages",
@@ -16265,6 +16401,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -16273,7 +16410,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "title": "Cover Source"
           },
           "cover_url": {
@@ -16925,6 +17062,18 @@
               }
             ],
             "title": "Share Id"
+          },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link `<main host>/a/<four words>`; null before the first published version.",
+            "title": "Share Url"
           },
           "source_type": {
             "anyOf": [
@@ -19733,6 +19882,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -19741,7 +19891,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
             "title": "Cover Source"
           },
           "cover_url": {
@@ -20547,6 +20697,18 @@
             ],
             "title": "Share Id"
           },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link `<main host>/a/<four words>`; null before the first published version.",
+            "title": "Share Url"
+          },
           "shared_directly": {
             "anyOf": [
               {
@@ -20630,6 +20792,17 @@
               }
             ],
             "title": "Status"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactThumb"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Delivery copies of the stored cover the caller may see; null without one or while the artifact_static_previews switch is off."
           },
           "title": {
             "anyOf": [
@@ -21629,6 +21802,18 @@
               }
             ],
             "title": "Share Id"
+          },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link `<main host>/a/<four words>`; null before the first published version.",
+            "title": "Share Url"
           },
           "source_type": {
             "anyOf": [
@@ -23571,6 +23756,78 @@
         "title": "ArtifactTagsUpdateResponse",
         "type": "object"
       },
+      "ArtifactThumb": {
+        "description": "Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``.",
+        "properties": {
+          "placeholder": {
+            "description": "A tiny blurred WebP as a data URL, shown until the bundle arrives.",
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "sha": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The sha256 of each width's WebP, keyed by the width as a string.",
+            "title": "Sha",
+            "type": "object"
+          },
+          "widths": {
+            "description": "Widths in pixels that have a delivery copy, largest first.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Widths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widths",
+          "sha",
+          "placeholder"
+        ],
+        "title": "ArtifactThumb",
+        "type": "object"
+      },
+      "ArtifactThumbImage": {
+        "properties": {
+          "sha": {
+            "description": "The sha256 of the WebP, the same value as the list row's thumb.sha entry.",
+            "title": "Sha",
+            "type": "string"
+          },
+          "webp": {
+            "description": "The WebP bytes, base64-encoded.",
+            "title": "Webp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "webp"
+        ],
+        "title": "ArtifactThumbImage",
+        "type": "object"
+      },
+      "ArtifactUnavailableReason": {
+        "properties": {
+          "kind": {
+            "const": "artifact_unavailable",
+            "title": "Kind",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "share"
+        ],
+        "title": "ArtifactUnavailableReason",
+        "type": "object"
+      },
       "ArtifactUsageResponse": {
         "properties": {
           "bucket": {
@@ -25295,6 +25552,18 @@
             ],
             "title": "Review Url"
           },
+          "share_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Readable link `<main host>/a/<four words>`; null before the first published version.",
+            "title": "Share Url"
+          },
           "source_bytes": {
             "anyOf": [
               {
@@ -25665,9 +25934,17 @@
             "type": "string"
           },
           "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "title": "People",
-            "type": "integer"
+            "description": "People it is shared with directly; null when the caller cannot manage it.",
+            "title": "People"
           }
         },
         "required": [
@@ -27894,6 +28171,90 @@
           "estimated_usd"
         ],
         "title": "BackfillEstimate",
+        "type": "object"
+      },
+      "BackfillEstimateOut": {
+        "properties": {
+          "chunks_estimate": {
+            "title": "Chunks Estimate",
+            "type": "integer"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions",
+          "chunks_estimate",
+          "provider"
+        ],
+        "title": "BackfillEstimateOut",
+        "type": "object"
+      },
+      "BackfillResult": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "enum": [
+              "enqueued",
+              "already_queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BackfillResult",
+        "type": "object"
+      },
+      "BackfillWindow": {
+        "properties": {
+          "from": {
+            "description": "Rate sessions whose conversation ended at or after this time.",
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "description": "Rate sessions whose conversation ended at or before this time.",
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "BackfillWindow",
         "type": "object"
       },
       "Backlink": {
@@ -31602,6 +31963,30 @@
         "title": "CategoryRow",
         "type": "object"
       },
+      "CategoryScore": {
+        "properties": {
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "CategoryScore",
+        "type": "object"
+      },
       "CertificationRequest": {
         "properties": {
           "certified_query_id": {
@@ -32413,7 +32798,7 @@
                 "type": "null"
               }
             ],
-            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query and it has no inputs, because such a query is not checked automatically.",
             "title": "Next Sweep At"
           },
           "reason": {
@@ -32482,6 +32867,15 @@
       },
       "CertifiedQueryCreateBody": {
         "properties": {
+          "inputs": {
+            "description": "MCP tool calls the SQL reads by name, each an Artifact fetch spec whose string arguments may bind a declared parameter as \"$name\". Needs the certified_query_mcp_inputs switch.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Inputs",
+            "type": "array"
+          },
           "metric_id": {
             "anyOf": [
               {
@@ -32581,6 +32975,15 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "inputs": {
+            "description": "The declared MCP inputs the SQL reads by name; empty when none.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Inputs",
+            "type": "array"
           },
           "linked_metric_ids": {
             "items": {
@@ -32888,6 +33291,21 @@
       },
       "CertifiedQueryUpdateBody": {
         "properties": {
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
           "metric_id": {
             "anyOf": [
               {
@@ -33149,6 +33567,17 @@
           "to_agent": {
             "title": "To Agent",
             "type": "string"
+          },
+          "to_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Id"
           }
         },
         "required": [
@@ -36282,6 +36711,17 @@
             "default": false,
             "title": "Follows Main",
             "type": "boolean"
+          },
+          "gateway_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Provider"
           },
           "llm_provider": {
             "title": "Llm Provider",
@@ -48131,6 +48571,7 @@
         "type": "object"
       },
       "CreateTelemetryTokenRequest": {
+        "additionalProperties": false,
         "properties": {
           "device": {
             "maxLength": 60,
@@ -48472,6 +48913,11 @@
       },
       "CreateUserRequest": {
         "properties": {
+          "confirm_outside_domain": {
+            "default": false,
+            "title": "Confirm Outside Domain",
+            "type": "boolean"
+          },
           "email": {
             "maxLength": 320,
             "minLength": 1,
@@ -55771,6 +56217,30 @@
             ],
             "title": "Origin Ref"
           },
+          "passed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed At"
+          },
+          "passed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners while business-owner routing is on.",
+            "title": "Passed By"
+          },
           "pending_decision_id": {
             "anyOf": [
               {
@@ -58159,12 +58629,27 @@
       },
       "DirectoryChanges": {
         "properties": {
-          "changes": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/DirectoryChangeOut"
             },
-            "title": "Changes",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "since": {
             "format": "date-time",
@@ -58174,7 +58659,8 @@
         },
         "required": [
           "since",
-          "changes"
+          "data",
+          "has_more"
         ],
         "title": "DirectoryChanges",
         "type": "object"
@@ -60730,6 +61216,17 @@
               }
             ],
             "description": "With the People section on: the unit's derived lead, the person placed in the unit whose manager is outside it (the one with most reports inside it when several; `person` is null and `candidates` lists them on a tie). Null when nobody qualifies."
+          },
+          "lead_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitLeadAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: for a unit an agent leads, that lead agent; such a unit has no people, and its `sub_units` are the agent-led units directly below it."
           },
           "member_count": {
             "description": "Everyone in this unit or below it, the same count the Units tree shows.",
@@ -63937,6 +64434,9 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NotSharedReason"
+              },
+              {
+                "$ref": "#/components/schemas/ArtifactUnavailableReason"
               },
               {
                 "$ref": "#/components/schemas/BridgeReason"
@@ -76134,6 +76634,109 @@
         "title": "HealthVerdict",
         "type": "object"
       },
+      "HeldSession": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "default": {},
+            "title": "Categories",
+            "type": "object"
+          },
+          "classified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classified At"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "override_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override At"
+          },
+          "override_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override By"
+          },
+          "override_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Decision"
+          },
+          "owner_restricted": {
+            "default": false,
+            "title": "Owner Restricted",
+            "type": "boolean"
+          },
+          "purged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "decision"
+        ],
+        "title": "HeldSession",
+        "type": "object"
+      },
       "HelpRecordDecision": {
         "properties": {
           "capability_id": {
@@ -80891,7 +81494,7 @@
       },
       "IssueDetail": {
         "additionalProperties": true,
-        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participant_history`` (every add and removal) is set only for the report's responders and admins.",
         "properties": {
           "answer_hold": {
             "anyOf": [
@@ -80902,7 +81505,7 @@
                 "type": "null"
               }
             ],
-            "description": "The report's automated-answer hold, while automated answers are on; null without one."
+            "description": "The report's automated-answer hold; null without one."
           },
           "awaiting_reporter": {
             "anyOf": [
@@ -80917,7 +81520,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.",
+            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the support tracker holds it, or it is resolved.",
             "title": "Awaiting Reporter"
           },
           "body": {
@@ -81872,17 +82475,6 @@
             ],
             "title": "Responder Queue"
           },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
-          },
           "truncated": {
             "anyOf": [
               {
@@ -82549,17 +83141,6 @@
               }
             ],
             "title": "Responder Queue"
-          },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
           },
           "truncated": {
             "anyOf": [
@@ -88357,6 +88938,34 @@
         "title": "LookLock",
         "type": "object"
       },
+      "MCPCatalogEndpointParam": {
+        "properties": {
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "placeholder",
+          "help"
+        ],
+        "title": "MCPCatalogEndpointParam",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -88405,6 +89014,14 @@
           "endpoint": {
             "title": "Endpoint",
             "type": "string"
+          },
+          "endpoint_params": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEndpointParam"
+            },
+            "title": "Endpoint Params",
+            "type": "array"
           },
           "has_icon": {
             "title": "Has Icon",
@@ -94509,6 +95126,54 @@
         "title": "MemoryOverviewResponse",
         "type": "object"
       },
+      "MemoryPassedToOwnersIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersIn",
+        "type": "object"
+      },
+      "MemoryPassedToOwnersOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "by": {
+            "description": "The curator who passed it on.",
+            "title": "By",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersOut",
+        "type": "object"
+      },
       "MemoryPromotion": {
         "properties": {
           "mark": {
@@ -95225,6 +95890,17 @@
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
           },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+          },
           "policy_decision": {
             "anyOf": [
               {
@@ -95714,6 +96390,17 @@
             ],
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
+          },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
           },
           "policy_decision": {
             "anyOf": [
@@ -96205,6 +96892,17 @@
       },
       "MemoryReviewPageData": {
         "properties": {
+          "business_owner_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Owner Routing"
+          },
           "curated_domain_ids": {
             "anyOf": [
               {
@@ -96244,6 +96942,17 @@
               }
             ],
             "title": "Data Requests"
+          },
+          "decision_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Owner"
           },
           "metric_notes": {
             "anyOf": [
@@ -106432,6 +107141,57 @@
         "title": "OutlineSpan",
         "type": "object"
       },
+      "OverrideBody": {
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "normal",
+                  "restrict",
+                  "erase"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          }
+        },
+        "title": "OverrideBody",
+        "type": "object"
+      },
+      "OverrideResult": {
+        "properties": {
+          "override_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Decision"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "OverrideResult",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -107503,6 +108263,112 @@
           "owner"
         ],
         "title": "OwnerBody",
+        "type": "object"
+      },
+      "OwnerDigestItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "An open knowledge question you were asked, a memory proposal you may decide, or a Decision Request for a domain you hold decision rights on.",
+            "enum": [
+              "question",
+              "proposal",
+              "decision_request"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "A curator asked the Decision Owners to decide it.",
+            "title": "Passed On",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "How many people asked or support it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator's reason, when passed on.",
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was first asked or proposed.",
+            "title": "Since"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where to open it.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "item_id",
+          "title",
+          "people",
+          "url",
+          "passed_on"
+        ],
+        "title": "OwnerDigestItemOut",
+        "type": "object"
+      },
+      "OwnerDigestOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerDigestItemOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "Always false: the whole list is returned.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Always null: the whole list is returned.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OwnerDigestOut",
         "type": "object"
       },
       "OwnerOption": {
@@ -116373,6 +117239,12 @@
             ],
             "title": "Asked At"
           },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
           "distinct_users": {
             "anyOf": [
               {
@@ -116400,7 +117272,8 @@
                   "answered",
                   "not_me",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "escalated"
                 ],
                 "type": "string"
               },
@@ -116408,7 +117281,7 @@
                 "type": "null"
               }
             ],
-            "description": "Empty while the ask waits for you.",
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
             "title": "Outcome"
           },
           "outcome_at": {
@@ -116435,7 +117308,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator` or `admin`.",
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
             "title": "Reason"
           },
           "subject": {
@@ -116452,6 +117325,134 @@
           "outcome_at"
         ],
         "title": "QuestionAskOut",
+        "type": "object"
+      },
+      "QuestionAskPassOnIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "QuestionAskPassOnIn",
+        "type": "object"
+      },
+      "QuestionAskPassedOut": {
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "asked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked At"
+          },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
+          "decision_request_id": {
+            "description": "The Decision Request the domain's Decision Owners decide.",
+            "title": "Decision Request Id",
+            "type": "string"
+          },
+          "distinct_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many people asked the question; empty once settled.",
+            "title": "Distinct Users"
+          },
+          "lookalikes": {
+            "description": "Other open questions worded alike. Name the ones that are the same question in `merge_question_ids` when you answer and they are merged first, so one answer closes them all.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAskLookalikeOut"
+            },
+            "title": "Lookalikes",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired",
+                  "escalated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
+            "title": "Outcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
+            "title": "Reason"
+          },
+          "subject": {
+            "description": "The question as people asked it.",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question_id",
+          "subject",
+          "asked_at",
+          "outcome_at",
+          "decision_request_id"
+        ],
+        "title": "QuestionAskPassedOut",
         "type": "object"
       },
       "QuestionAsksHealthOut": {
@@ -116472,6 +117473,12 @@
             "default": 0,
             "description": "Inbox asks dismissed in the last 7 days.",
             "title": "Dismissed",
+            "type": "integer"
+          },
+          "escalated": {
+            "default": 0,
+            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days, while `memory_business_owner_routing` is on.",
+            "title": "Escalated",
             "type": "integer"
           },
           "expired": {
@@ -117103,6 +118110,112 @@
           "vote"
         ],
         "title": "RateRequest",
+        "type": "object"
+      },
+      "RatingOut": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CategoryScore"
+            },
+            "default": {},
+            "title": "Categories",
+            "type": "object"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "status",
+          "decision"
+        ],
+        "title": "RatingOut",
+        "type": "object"
+      },
+      "RatingsPage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RatingOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "rows"
+        ],
+        "title": "RatingsPage",
         "type": "object"
       },
       "ReachActor": {
@@ -122640,6 +123753,275 @@
         "title": "RereadEvidenceOut",
         "type": "object"
       },
+      "RerunOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "takes_over": {
+            "description": "The steps of the failed run that succeeded: the new run takes their outputs and does not run or approve them again.",
+            "items": {
+              "$ref": "#/components/schemas/RerunStepOut"
+            },
+            "title": "Takes Over",
+            "type": "array"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RerunOut",
+        "type": "object"
+      },
+      "RerunProblemOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "RerunProblemOut",
+        "type": "object"
+      },
+      "RerunStateOut": {
+        "properties": {
+          "allowed": {
+            "description": "Whether you may run it again: the workflow's owner or an active deputy.",
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerunProblemOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot be run again now; null when it can (or already was)."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run that already ran this one again, if any.",
+            "title": "Run Id"
+          },
+          "takes_over": {
+            "description": "Ids of this run's steps that succeeded: a rerun takes their outputs and does not run or approve them again.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Takes Over",
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "RerunStateOut",
+        "type": "object"
+      },
+      "RerunStepOut": {
+        "properties": {
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "step_path": {
+            "title": "Step Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_path",
+          "branch",
+          "iteration"
+        ],
+        "title": "RerunStepOut",
+        "type": "object"
+      },
       "RescopeSurfaceResponse": {
         "properties": {
           "email": {
@@ -122883,7 +124265,7 @@
           },
           "sensitive": {
             "default": false,
-            "description": "Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).",
+            "description": "Its reports skip the answer-first hold and go straight to it.",
             "title": "Sensitive",
             "type": "boolean"
           }
@@ -123476,6 +124858,55 @@
           "pending"
         ],
         "title": "RestartState",
+        "type": "object"
+      },
+      "RestrictedSessionBody": {
+        "properties": {
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          },
+          "source": {
+            "default": "analyst",
+            "enum": [
+              "analyst",
+              "chat"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "restricted"
+        ],
+        "title": "RestrictedSessionBody",
+        "type": "object"
+      },
+      "RestrictedSessionResponse": {
+        "properties": {
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "default": "analyst",
+            "enum": [
+              "analyst",
+              "chat"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "restricted"
+        ],
+        "title": "RestrictedSessionResponse",
         "type": "object"
       },
       "ResumeAgentResponse": {
@@ -125381,6 +126812,17 @@
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
           },
+          "rerun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerunStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a failed live run: whether it can be run again from its failed step."
+          },
           "version_test": {
             "default": false,
             "description": "True for a test run of a saved version that was not active when it started.",
@@ -125546,6 +126988,18 @@
               }
             ],
             "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -126060,6 +127514,18 @@
               }
             ],
             "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -129354,6 +130820,46 @@
             "title": "Processed",
             "type": "boolean"
           },
+          "rated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated At"
+          },
+          "restrictable": {
+            "default": false,
+            "title": "Restrictable",
+            "type": "boolean"
+          },
+          "restricted_by_you": {
+            "default": false,
+            "title": "Restricted By You",
+            "type": "boolean"
+          },
+          "scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CategoryScore"
+            },
+            "default": {},
+            "title": "Scores",
+            "type": "object"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
+          },
           "session_file": {
             "title": "Session File",
             "type": "string"
@@ -129464,6 +130970,11 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "sensitivity_enabled": {
+            "default": false,
+            "title": "Sensitivity Enabled",
+            "type": "boolean"
           },
           "total": {
             "title": "Total",
@@ -133265,6 +134776,103 @@
         "title": "SenderCounts",
         "type": "object"
       },
+      "SensitivityProviderKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SensitivityProviderKeyBody",
+        "type": "object"
+      },
+      "SensitivityProviderKeyStatus": {
+        "description": "Whether the HTTP provider's bearer token is saved, and whether `session_analysis.sensitivity.provider` is\n`http`. Never the token itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "SensitivityProviderKeyStatus",
+        "type": "object"
+      },
+      "SensitivityReport": {
+        "properties": {
+          "can_override": {
+            "title": "Can Override",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "held": {
+            "items": {
+              "$ref": "#/components/schemas/HeldSession"
+            },
+            "title": "Held",
+            "type": "array"
+          },
+          "overridden": {
+            "title": "Overridden",
+            "type": "integer"
+          },
+          "purged": {
+            "title": "Purged",
+            "type": "integer"
+          },
+          "thresholds_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thresholds Version"
+          },
+          "unclassified": {
+            "title": "Unclassified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "can_override",
+          "days",
+          "counts",
+          "overridden",
+          "purged",
+          "unclassified",
+          "held"
+        ],
+        "title": "SensitivityReport",
+        "type": "object"
+      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -135238,6 +136846,11 @@
             ],
             "title": "Oldest Waiting At"
           },
+          "sensitivity_enabled": {
+            "default": false,
+            "title": "Sensitivity Enabled",
+            "type": "boolean"
+          },
           "skipped_unchanged_7d": {
             "anyOf": [
               {
@@ -137190,6 +138803,11 @@
             ],
             "title": "Client"
           },
+          "content_hidden": {
+            "default": false,
+            "title": "Content Hidden",
+            "type": "boolean"
+          },
           "cost_basis": {
             "anyOf": [
               {
@@ -137389,6 +139007,17 @@
               }
             ],
             "title": "Primary Model"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
           },
           "session_dir": {
             "default": "",
@@ -144965,6 +146594,7 @@
                 "enum": [
                   "author",
                   "extracted",
+                  "rendered",
                   "generated"
                 ],
                 "type": "string"
@@ -145027,6 +146657,16 @@
               }
             ],
             "title": "Summary"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactThumb"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "title": "Title",
@@ -149372,11 +151012,6 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
-          "cancel_enabled": {
-            "default": false,
-            "title": "Cancel Enabled",
-            "type": "boolean"
-          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -154934,6 +156569,17 @@
       },
       "TranscriptResponse": {
         "properties": {
+          "content_hidden_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden After"
+          },
           "counts": {
             "$ref": "#/components/schemas/TranscriptCounts"
           },
@@ -157244,6 +158890,24 @@
         "title": "UnitLead",
         "type": "object"
       },
+      "UnitLeadAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "UnitLeadAgent",
+        "type": "object"
+      },
       "UnitNode": {
         "properties": {
           "accountable": {
@@ -158710,7 +160374,7 @@
                 "type": "null"
               }
             ],
-            "description": "Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
+            "description": "Minutes a held report waits for the answer before it is routed.",
             "title": "Answer Timeout Minutes"
           },
           "answers_first": {
@@ -158722,7 +160386,7 @@
                 "type": "null"
               }
             ],
-            "description": "Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.",
+            "description": "Answer each report before it is routed; one connector per instance.",
             "title": "Answers First"
           },
           "comment_cap_per_min": {
@@ -160302,6 +161966,14 @@
             "title": "Error Rate",
             "type": "array"
           },
+          "mcp_clients": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mcp Clients",
+            "type": "array"
+          },
           "query_telemetry": {
             "additionalProperties": true,
             "title": "Query Telemetry",
@@ -160344,7 +162016,8 @@
           "dau_series",
           "dau_avg",
           "slow_actions",
-          "query_telemetry"
+          "query_telemetry",
+          "mcp_clients"
         ],
         "title": "UsageSummaryResponse",
         "type": "object"
@@ -164910,6 +166583,30 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WatchUpdate": {
+        "properties": {
+          "events": {
+            "description": "Change kinds to deliver from now on \u2014 version, comment, read, expiry. Kinds the watch already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
+            "items": {
+              "enum": [
+                "version",
+                "comment",
+                "read",
+                "expiry"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WatchUpdate",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -166855,6 +168552,92 @@
         "title": "WorkflowJobGrantOut",
         "type": "object"
       },
+      "WorkflowJobGrantShown": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The app's name; null when it cannot be read.",
+            "title": "App Name"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "description": "The admin who granted the job.",
+            "title": "Granted By",
+            "type": "string"
+          },
+          "granted_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Email"
+          },
+          "granted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Name"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "service_account_id": {
+            "description": "The service account the job runs as.",
+            "title": "Service Account Id",
+            "type": "string"
+          },
+          "service_account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Account Name"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_slug",
+          "job_name",
+          "service_account_id",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "WorkflowJobGrantShown",
+        "type": "object"
+      },
       "WorkflowListItem": {
         "properties": {
           "active_version": {
@@ -167281,7 +169064,7 @@
             "type": "boolean"
           },
           "instance_operations": {
-            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
             "items": {
               "type": "string"
             },
@@ -167291,15 +169074,13 @@
           "job_grant": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/WorkflowJobGrantShown"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The one service app job an instance workflow may start; null when none.",
-            "title": "Job Grant"
+            "description": "The one service app job an instance workflow may start; null when none."
           },
           "needs_reactivation": {
             "default": false,
@@ -170193,7 +171974,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -173291,7 +175072,7 @@
     },
     "/api/admin/ai/chat-gateway/key": {
       "delete": {
-        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key.",
         "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
         "parameters": [
           {
@@ -173338,7 +175119,7 @@
         ]
       },
       "get": {
-        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway.",
         "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
         "parameters": [
           {
@@ -173392,7 +175173,7 @@
         ]
       },
       "put": {
-        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes.",
         "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
         "parameters": [
           {
@@ -180372,7 +182153,7 @@
         ]
       },
       "post": {
-        "description": "Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "description": "Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `409 directory_person_has_record` (the person already has a record from that source), `409 directory_user_name_taken` (another SCIM user of the source has that user name), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
         "operationId": "link_directory_person_api_admin_directory_people__person__link_post",
         "parameters": [
           {
@@ -185878,7 +187659,7 @@
         ]
       },
       "patch": {
-        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
+        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first.",
         "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
         "parameters": [
           {
@@ -186547,7 +188328,7 @@
     },
     "/api/admin/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the\nswitch on (`404 not_found`).",
+        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`.",
         "operationId": "mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -196878,7 +198659,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently\nopened history, never kept forever: its window is 1 to 3650 days, 90 by default),\n``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run, and\n``session_analysis_orphans``, which always runs and deletes the facets,\nmemory signals and proposal evidence of a store session whose source is\ngone, once that analysis is 7 days old. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently\nopened history, never kept forever: its window is 1 to 3650 days, 90 by default),\n``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only) and\n``session_not_saved`` (content of sessions session analysis decided not saved, after\n``session_analysis.sensitivity.erase_hold_days``).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run, and\n``session_analysis_orphans``, which always runs and deletes the facets,\nmemory signals and proposal evidence of a store session whose source is\ngone, once that analysis is 7 days old. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -202127,6 +203908,528 @@
           }
         },
         "summary": "Run Now",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity": {
+      "get": {
+        "operationId": "sensitivity_report_api_admin_session_analysis_sensitivity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensitivityReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sensitivity Report",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/backfill": {
+      "post": {
+        "description": "Queue rating of the sessions whose conversation ended in the window.",
+        "operationId": "backfill_api_admin_session_analysis_sensitivity_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillWindow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/backfill/estimate": {
+      "post": {
+        "description": "How many sessions that ended in the window a backfill would rate, and what it would cost. Spends nothing.",
+        "operationId": "backfill_estimate_api_admin_session_analysis_sensitivity_backfill_estimate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillWindow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillEstimateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Estimate",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/provider-key": {
+      "delete": {
+        "description": "Remove the HTTP provider's bearer token. Ratings through the HTTP provider fail until a token is set\nagain. Only while the session_sensitivity switch is on.",
+        "operationId": "remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Provider Key",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      },
+      "get": {
+        "description": "Whether the sensitivity HTTP provider has its bearer token saved. Only while the session_sensitivity\nswitch is on.",
+        "operationId": "provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensitivityProviderKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Provider Key Status",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      },
+      "put": {
+        "description": "Store the bearer token the sensitivity HTTP provider is called with. The provider reads it on its next\ncall. Only while the session_sensitivity switch is on.",
+        "operationId": "set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SensitivityProviderKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Provider Key",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/ratings": {
+      "get": {
+        "description": "Every stored rating with its scores, newest first. Super admins only, in super admin mode.",
+        "operationId": "all_ratings_api_admin_session_analysis_sensitivity_ratings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "All Ratings",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": {
+      "put": {
+        "operationId": "set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverrideResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Override",
         "tags": [
           "admin-session-analysis"
         ]
@@ -213559,7 +215862,7 @@
     },
     "/api/admin/telemetry/identities/{identity_id}/claims": {
       "get": {
-        "description": "What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off.",
+        "description": "What a client identity's latest stored telemetry batches said, found through its latest 100 sessions and decoded for every session of the identity they carry: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off, and 503 `identity_claims_timeout` when its identity and batch queries run past `session_telemetry.claims_statement_timeout_s` each or `session_telemetry.claims_read_timeout_s` together (decoding and the audit write are not covered).",
         "operationId": "identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get",
         "parameters": [
           {
@@ -218671,7 +220974,8 @@
                     "created",
                     "opens",
                     "title",
-                    "relevance"
+                    "relevance",
+                    "spaces_first"
                   ],
                   "type": "string"
                 },
@@ -219201,6 +221505,71 @@
           }
         },
         "summary": "Decide Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/by-code/{words}": {
+      "get": {
+        "description": "``{id, share_id, title, status, head_version, url, share_url}`` for the\nartifact a readable link (``https://<main host>/a/<words>``) points at,\nonly when the caller may read it. Draws from the same slowdown as the\nlink itself; a slowed-down caller gets ``429`` with ``Retry-After``.",
+        "operationId": "resolve_link_words_api_artifacts_by_code__words__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "words",
+            "required": true,
+            "schema": {
+              "title": "Words",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactByShareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Link Words",
         "tags": [
           "artifacts"
         ]
@@ -219891,6 +222260,93 @@
           }
         },
         "summary": "List My Tags",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/thumbs": {
+      "get": {
+        "description": "One bundle of small cover thumbnails for a page of artifact cards.\n\nReturns ``{\"<artifact id>\": {\"sha\", \"webp\"}}`` for each requested artifact the caller may read that has a\nstored delivery copy of width ``w``; anything else is left out silently. Ids are deduplicated and sorted, at\nmost 50. Read access is checked again on every request. Cached privately and revalidated on every use\n(``Cache-Control: private, no-cache`` with a weak ``ETag``): an unchanged bundle answers ``304`` without\nimage bytes. ``401`` (``no-store``) without a session, ``404`` while artifacts or the\n``artifact_static_previews`` switch are off.",
+        "operationId": "get_thumbs_api_artifacts_thumbs_get",
+        "parameters": [
+          {
+            "description": "Width of the delivery copies, one of render.previews.sizes.",
+            "in": "query",
+            "name": "w",
+            "required": true,
+            "schema": {
+              "description": "Width of the delivery copies, one of render.previews.sizes.",
+              "title": "W",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated artifact ids, at most 50.",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated artifact ids, at most 50.",
+              "maxLength": 4000,
+              "title": "Ids",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/ArtifactThumbImage"
+                  },
+                  "title": "Response Get Thumbs Api Artifacts Thumbs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The bundle the browser holds is still current."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thumbs",
         "tags": [
           "artifacts"
         ]
@@ -223723,7 +226179,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {
@@ -223736,7 +226192,7 @@
             }
           },
           {
-            "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+            "description": "480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width (the widths in render.previews.sizes); any other value serves the 1200 one.",
             "in": "query",
             "name": "w",
             "required": false,
@@ -223749,7 +226205,7 @@
                   "type": "null"
                 }
               ],
-              "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+              "description": "480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width (the widths in render.previews.sizes); any other value serves the 1200 one.",
               "title": "W"
             }
           },
@@ -225756,6 +228212,85 @@
           }
         },
         "summary": "Set Look Lock",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/markdown": {
+      "get": {
+        "description": "Download one live version as Markdown from the app, without a reader-host sign-in.\n\nThe author's own Markdown when it was kept, else a conversion; the head version when\n``version`` is omitted. Same body, filename and hourly export counter as the reader\nhost's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security\ncheck is refused to readers, as everywhere else.",
+        "operationId": "export_markdown_api_artifacts__artifact_id__markdown_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Markdown",
         "tags": [
           "artifacts"
         ]
@@ -230566,6 +233101,88 @@
         "tags": [
           "artifacts"
         ]
+      },
+      "patch": {
+        "description": "Change which kinds of change one of your watches delivers. The watch\nkeeps its id and anything already queued for its channel's next digest.\nKinds the watch already has stay allowed; a kind it gains passes the same\ncheck as a new watch (read and expiry only while you can manage the\nartifact).",
+        "operationId": "update_watch_api_artifacts__artifact_id__watches__watch_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watch_id",
+            "required": true,
+            "schema": {
+              "title": "Watch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Watch",
+        "tags": [
+          "artifacts"
+        ]
       }
     },
     "/api/artifacts/{artifact_id}/webhooks": {
@@ -232829,7 +235446,7 @@
         ]
       },
       "post": {
-        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used.",
+        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used, in the SQL or as a\n`\"$name\"` argument of an input. Each input is checked as the caller: a read-only\npassthrough tool of a source with per-person sign-in that the caller may call.",
         "operationId": "create_certified_query_api_certified_queries_post",
         "parameters": [
           {
@@ -233014,7 +235631,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.",
+        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters, the inputs or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.\nSending `inputs` checks every input again as the caller.",
         "operationId": "update_certified_query_api_certified_queries__query_id__patch",
         "parameters": [
           {
@@ -233089,7 +235706,7 @@
     },
     "/api/certified-queries/{query_id}/certification": {
       "put": {
-        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.\nA query with inputs first calls each input's tool as the owner, with the owner's own\nsign-in; an input that fails or returns only part of its rows answers 422 with an\n`input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.",
         "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
         "parameters": [
           {
@@ -236197,7 +238814,7 @@
     },
     "/api/chat/skills": {
       "get": {
-        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\nor by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nThe marketplace source is offered only when something actually delivers it\n(``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the\nmechanism per provider). With the flag off, those rows are omitted rather\nthan advertised \u2014 a menu entry the agent has never been given resolves to\n\"Unknown command\" when the user picks it.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker, and the Copilot engine, where Agnes expands the command\nitself), ``/<command>`` where it could only flatten the plugin into project\nfiles (kai-agent). ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
+        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\nor by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker, and the Copilot engine, where Agnes expands the command\nitself), ``/<command>`` where it could only flatten the plugin into project\nfiles (kai-agent). ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
         "operationId": "list_skills_api_chat_skills_get",
         "parameters": [
           {
@@ -245628,7 +248245,7 @@
     },
     "/api/directory/changes": {
       "get": {
-        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_changes_api_directory_changes_get",
         "parameters": [
           {
@@ -245660,6 +248277,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {
@@ -247239,6 +249874,19 @@
             }
           },
           {
+            "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+            "in": "query",
+            "name": "responsibilities",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+              "maxLength": 200,
+              "title": "Responsibilities",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -247762,7 +250410,7 @@
     },
     "/api/graph/aggregate": {
       "post": {
-        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
+        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document`` unless\n``graph.exact_answers_document_mode`` is on and the visibility mode is\n``any_evidence``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
         "operationId": "facts_aggregate_api_graph_aggregate_post",
         "parameters": [
           {
@@ -248979,7 +251627,7 @@
     },
     "/api/issue-connector/v1/answer": {
       "post": {
-        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the\n`issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),\n`409 already_answered`, `409 message_id_taken`.",
+        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`.\n`404 unknown_thread`, `409 not_held` (with the hold's `outcome`), `409 already_answered`, `409 message_id_taken`.",
         "operationId": "answer_connector_report_api_issue_connector_v1_answer_post",
         "parameters": [
           {
@@ -249855,7 +252503,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Needs participants on\n(`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -250074,7 +252722,7 @@
     },
     "/api/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
+        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
         "operationId": "mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -250149,7 +252797,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
+        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket.\nA reply on a closed ticket is stored and moves the report to a follow-up ticket.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -250224,7 +252872,7 @@
     },
     "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` once the support tracker has closed the report,\nthe same refusal ``add_comment`` gives.",
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket,\nthe same refusal ``add_comment`` gives.",
         "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
         "parameters": [
           {
@@ -250321,7 +252969,7 @@
     },
     "/api/issues/{issue_id}/duplicate": {
       "post": {
-        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not\nwith the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and\nduplicates on (`404 not_found`).",
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,\n`409 not_triaged`, `409 report_resolved`. Needs responder queues on (`404 not_found`).",
         "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
         "parameters": [
           {
@@ -250396,7 +253044,7 @@
     },
     "/api/issues/{issue_id}/escalate": {
       "post": {
-        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.",
+        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` for a report the caller cannot ask about.",
         "operationId": "escalate_issue_api_issues__issue_id__escalate_post",
         "parameters": [
           {
@@ -250461,7 +253109,7 @@
     },
     "/api/issues/{issue_id}/participant-search": {
       "get": {
-        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
+        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`).",
         "operationId": "search_participant_candidates_api_issues__issue_id__participant_search_get",
         "parameters": [
           {
@@ -250547,7 +253195,7 @@
     },
     "/api/issues/{issue_id}/participants": {
       "post": {
-        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`. Needs participants on (`404 not_found` otherwise).",
+        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`.",
         "operationId": "add_participant_api_issues__issue_id__participants_post",
         "parameters": [
           {
@@ -250622,7 +253270,7 @@
     },
     "/api/issues/{issue_id}/participants/{participant}": {
       "delete": {
-        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see. Needs\nparticipants on (`404 not_found` otherwise).",
+        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see.",
         "operationId": "remove_participant_api_issues__issue_id__participants__participant__delete",
         "parameters": [
           {
@@ -250689,7 +253337,7 @@
     },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team\nwhere nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. A report linked to a ticket that is not with the support\ntracker answers `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the\nsupport tracker is a relink: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page\nthat needs a right, moved to a team where nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {
@@ -262227,6 +264875,86 @@
         ]
       }
     },
+    "/api/me/sessions/ratings": {
+      "get": {
+        "description": "The caller's own rated sessions with their scores, decisions, rating date, provider and versions.",
+        "operationId": "own_ratings_api_me_sessions_ratings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Ratings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/setup-code": {
       "post": {
         "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
@@ -263400,7 +266128,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. While business-owner routing is on\n(`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision\nrights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,\ndecision rights (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -265034,6 +267762,62 @@
         ]
       }
     },
+    "/api/memory/owner-digest": {
+      "get": {
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerDigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Owner Digest",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/pipeline": {
       "get": {
         "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
@@ -265528,6 +268312,81 @@
           }
         },
         "summary": "Cosign Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while business-owner routing\n(`memory_business_owner_routing`) is off.",
+        "operationId": "pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass Memory Proposal To Owners",
         "tags": [
           "memory"
         ]
@@ -266094,6 +268953,81 @@
         ]
       }
     },
+    "/api/memory/question-asks/{ask_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAskPassOnIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskPassedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass My Question Ask To Owners",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/question-asks/{ask_id}/dismissal": {
       "post": {
         "description": "Dismiss the question as not a real question or not worth keeping. It closes for everyone, as an admin's\ndismissal does, and an admin can reopen it.",
@@ -266236,7 +269170,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {
@@ -274039,7 +276973,7 @@
     },
     "/api/store/entities/dryrun": {
       "post": {
-        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\nPer-submitter dry-run quota + identical-bundle verdict caching are\ndeferred (tracked on #317) \u2014 the auth gate plus HTTP-level rate\nlimiting bound abuse until they land.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
+        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
         "operationId": "dryrun_entity_api_store_entities_dryrun_post",
         "parameters": [
           {
@@ -277317,6 +280251,81 @@
           }
         },
         "summary": "Mark Session Private",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/restricted-sessions/{session_id}": {
+      "put": {
+        "description": "Restrict one of the caller's own analyst sessions or a chat they take part in, or remove that restriction.\n\nA restricted session stays stored but only its participants and a super admin\ncan read it, and the analysis built from it leaves the shared aggregates. The\nrestriction only adds to the rating's decision: it never lowers a decision\na rating or a super admin made. ``source`` is ``analyst`` (default) or\n``chat``; a chat's restriction is add-only, so releasing one answers 409.\nAnswers 404 when the session is not the caller's own analyst\nsession or a chat the caller takes part in.",
+        "operationId": "mark_session_restricted_api_upload_restricted_sessions__session_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestrictedSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestrictedSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Session Restricted",
         "tags": [
           "upload"
         ]
@@ -280670,7 +283679,7 @@
     },
     "/api/v1/agent-settings-changes/current": {
       "get": {
-        "description": "Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`.",
+        "description": "Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`.",
         "operationId": "current_agent_settings_api_v1_agent_settings_changes_current_get",
         "parameters": [
           {
@@ -307907,7 +310916,7 @@
     },
     "/api/webhooks/sharepoint/{connection_id}": {
       "post": {
-        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
+        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``/``499``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
         "operationId": "receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post",
         "parameters": [
           {
@@ -308570,6 +311579,71 @@
           }
         },
         "summary": "Reconcile Invocation",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/rerun": {
+      "post": {
+        "description": "Run a failed live run again from its failed step: a new live run takes over every step that succeeded, without approving it again, and runs the rest. The workflow's owner or an active deputy; once per run.",
+        "operationId": "rerun_failed_run_api_workflow_runs__run_id__rerun_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rerun Failed Run",
         "tags": [
           "workflows"
         ]
@@ -312394,6 +315468,24 @@
             }
           },
           {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -312779,7 +315871,7 @@
     },
     "/auth/llm/provision": {
       "post": {
-        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, and, when `instance_slug` is sent,\n`instance.slug` and `features.vertex_request_labels`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels`, and, when\n`instance_slug` is sent, `instance.slug`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
         "operationId": "llm_provision_auth_llm_provision_post",
         "requestBody": {
           "content": {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -66,7 +67,7 @@ do:
   - notify:
       call: slack.post_message
       input: {channel: $bindings.channel, text: "hello"}
-      approval: none
+      approval: person
 """
 
 CHILD_READS_LINEAR = """
@@ -99,7 +100,7 @@ do:
   - notify:
       call: slack.post_message
       input: {channel: $bindings.channel, text: "hello"}
-      approval: none
+      approval: person
 """
 
 
@@ -145,6 +146,26 @@ def _drive(root: str) -> None:
 
             if workflow_runs_repo().get(root)["state"] in ("succeeded", "failed", "blocked"):
                 return
+
+
+def _approve_open(world, root: str) -> int:
+    import sqlalchemy as sa
+
+    from src.repositories import workflow_approvals_repo
+
+    with world.engine.connect() as conn:
+        ids = (
+            conn.execute(
+                sa.text("SELECT id FROM workflow_approvals WHERE root_run_id = :r AND state = 'pending'"), {"r": root}
+            )
+            .scalars()
+            .all()
+        )
+    for approval_id in ids:
+        workflow_approvals_repo().decide(
+            approval_id, approve=True, decided_by_user_id=OWNER, via="person", now=datetime.now(UTC)
+        )
+    return len(ids)
 
 
 def _calls(monkeypatch) -> list[tuple]:
@@ -261,6 +282,9 @@ def test_an_acknowledged_linear_source_reaches_a_bound_slack_channel_through_a_r
     root = _run(activation)["id"]
     tools = _router(monkeypatch)
     _drive(root)
+    assert connected.SLACK_POST_MESSAGE not in tools
+    assert _approve_open(world, root) == 1
+    _drive(root)
 
     from src.repositories import workflow_runs_repo
 
@@ -276,6 +300,9 @@ def test_a_nested_linear_source_reaches_a_bound_slack_channel_only_when_acknowle
     assert any(a["source"]["value"] == "Desk" for a in activation["acknowledgements"])
     root = _run(activation)["id"]
     tools = _router(monkeypatch)
+    _drive(root)
+    assert connected.SLACK_POST_MESSAGE not in tools
+    assert _approve_open(world, root) == 1
     _drive(root)
 
     from src.repositories import workflow_runs_repo

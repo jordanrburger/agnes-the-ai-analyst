@@ -1,0 +1,152 @@
+import { keepPreviousData, useQueries } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
+
+export type Thumb = components['schemas']['ArtifactThumb']
+type Item = { id: string; thumb?: Thumb | null }
+
+export const BUNDLE_SIZE = 50
+export const GRID_CARD_WIDTH = 300
+export const SMALL_CARD_WIDTH = 120
+
+export function pickWidth(widths: number[], cssWidth: number, density: number): number | null {
+  const sorted = [...new Set(widths)].sort((a, b) => a - b)
+  if (sorted.length === 0) return null
+  const need = cssWidth * density
+  return sorted.find((width) => width >= need) ?? sorted[sorted.length - 1] ?? null
+}
+
+export type BundleChunk = { width: number; ids: string[]; shas: string }
+
+export function bundleChunks(pages: Item[][], cssWidth: number, density: number): BundleChunk[] {
+  const chunks: BundleChunk[] = []
+  for (const page of pages) {
+    const seen = new Set<string>()
+    const byWidth = new Map<number, { id: string; sha: string }[]>()
+    for (const item of page) {
+      if (!item.thumb || seen.has(item.id)) continue
+      const width = pickWidth(item.thumb.widths, cssWidth, density)
+      const sha = width ? item.thumb.sha[String(width)] : undefined
+      if (!width || !sha) continue
+      seen.add(item.id)
+      byWidth.set(width, [...(byWidth.get(width) ?? []), { id: item.id, sha }])
+    }
+    for (const width of [...byWidth.keys()].sort((a, b) => b - a)) {
+      const members = byWidth.get(width) ?? []
+      for (let start = 0; start < members.length; start += BUNDLE_SIZE) {
+        const part = members.slice(start, start + BUNDLE_SIZE)
+        const ids = part.map((m) => m.id).sort()
+        const shaOf = new Map(part.map((m) => [m.id, m.sha]))
+        chunks.push({ width, ids, shas: ids.map((id) => shaOf.get(id)).join(',') })
+      }
+    }
+  }
+  return chunks
+}
+
+export type ThumbChange = { key: string; id: string }
+
+export function bundleChanges(
+  owner: string,
+  chunk: BundleChunk,
+  bundle: Record<string, { sha: string }>,
+): { changes: ThumbChange[]; omitted: string[]; present: string[] } {
+  const listed = chunk.shas.split(',')
+  const changes: ThumbChange[] = []
+  const omitted: string[] = []
+  const present: string[] = []
+  chunk.ids.forEach((id, index) => {
+    const got = bundle[id]
+    const base = JSON.stringify([owner, id, chunk.width, listed[index] ?? ''])
+    if (!got) {
+      omitted.push(id)
+      changes.push({ key: `${base}gone`, id })
+      return
+    }
+    present.push(id)
+    if (got.sha !== listed[index]) changes.push({ key: `${base}newer:${got.sha}`, id })
+  })
+  return { changes, omitted, present }
+}
+
+export function settleChanges(
+  reported: Map<string, string>,
+  changes: ThumbChange[],
+  present: Set<string>,
+  listed: Set<string>,
+): boolean {
+  const current = new Set(changes.map((change) => change.key))
+  for (const [key, id] of [...reported])
+    if (!current.has(key) && (present.has(id) || !listed.has(id))) reported.delete(key)
+  let fresh = false
+  for (const change of changes)
+    if (!reported.has(change.key)) {
+      reported.set(change.key, change.id)
+      fresh = true
+    }
+  return fresh
+}
+
+export function useThumbs(
+  client: ApiClient,
+  owner: string,
+  pages: Item[][],
+  cssWidth: number,
+  enabled: boolean,
+  onChanged: () => void,
+): (id: string) => string | null {
+  const density = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
+  const chunks = enabled ? bundleChunks(pages, cssWidth, density) : []
+  const results = useQueries({
+    queries: chunks.map((chunk) => ({
+      queryKey: ['artifact-thumbs', chunk.width, chunk.ids.join(','), chunk.shas] as const,
+      queryFn: () =>
+        unwrap(
+          client.GET('/api/artifacts/thumbs', {
+            params: { query: { w: chunk.width, ids: chunk.ids.join(',') } },
+          }),
+        ),
+      staleTime: 0,
+      refetchOnWindowFocus: true,
+      retry: false,
+      placeholderData: keepPreviousData,
+    })),
+  })
+  const images = new Map<string, string>()
+  const omitted = new Set<string>()
+  const present = new Set<string>()
+  const changes: ThumbChange[] = []
+  results.forEach((result, index) => {
+    const chunk = chunks[index]
+    const bundle = result.data ?? {}
+    for (const [id, item] of Object.entries(bundle))
+      images.set(id, `data:image/webp;base64,${item.webp}`)
+    if (!chunk || !result.isSuccess || result.isPlaceholderData) return
+    const found = bundleChanges(owner, chunk, bundle)
+    for (const id of found.omitted) omitted.add(id)
+    for (const id of found.present) present.add(id)
+    changes.push(...found.changes)
+  })
+  const listed = new Set(chunks.flatMap((chunk) => chunk.ids))
+  const reported = useRef(new Map<string, string>())
+  const signature = JSON.stringify([
+    changes.map((change) => change.key).sort(),
+    [...present].sort(),
+    [...listed].sort(),
+  ])
+  const state = useRef({ changes, present, listed, onChanged })
+  state.current = { changes, present, listed, onChanged }
+  useEffect(() => {
+    const now = state.current
+    if (settleChanges(reported.current, now.changes, now.present, now.listed)) now.onChanged()
+  }, [signature])
+  const placeholders = new Map<string, string>()
+  for (const page of pages)
+    for (const item of page) if (item.thumb) placeholders.set(item.id, item.thumb.placeholder)
+  return (id) => {
+    if (!enabled || !placeholders.has(id) || omitted.has(id)) return null
+    return images.get(id) ?? placeholders.get(id) ?? null
+  }
+}

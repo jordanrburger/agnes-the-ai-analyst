@@ -93,12 +93,23 @@ def _state(row: dict[str, Any], name: str) -> tuple[bool, Any]:
     return (name in row["present_fields"], _value(row, name))
 
 
+def _representation(row: dict[str, Any], name: str) -> Any:
+    if name != "unit":
+        return None
+    path = row.get("unit_path")
+    if isinstance(path, str):
+        path = json.loads(path)
+    return (row.get("unit") or None, [str(p) for p in path] if path else None)
+
+
 def _diff(before: dict[str, Any] | None, after: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for name in SYNC_FIELDS:
         old = _state(before, name) if before else (False, None)
         new = _state(after, name) if after else (False, None)
-        if old == new:
+        old_form = _representation(before, name) if before else None
+        new_form = _representation(after, name) if after else None
+        if old == new and old_form == new_form:
             continue
         entry: dict[str, Any] = {"before": old[1], "after": new[1]}
         if old[1] == new[1]:

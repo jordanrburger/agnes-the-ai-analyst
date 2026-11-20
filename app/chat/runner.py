@@ -473,6 +473,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "session_ratings",
         "skill_read",
         "skills",
         "source_credentials_status",
@@ -1283,6 +1284,9 @@ def plan_too_long_message(length: int) -> str:
     )
 
 
+APPROVAL_COMMAND_MAX_CHARS = 2000
+
+
 def _plan_summary(plan: str) -> str:
     """The one-line preview of a plan, for the card's ``command`` field.
 
@@ -1482,6 +1486,10 @@ def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
         return copy.timeout
     ending = _TIMEOUT_REPLY_ENDINGS.get(reply, _TIMEOUT_REPLY_ENDINGS[TIMEOUT_REPLY_SENTENCE])
     return f"{copy.timeout_retry} {ending}"
+
+
+def mcp_timeout_message(reply: str, seconds: int) -> str:
+    return timeout_message(_MCP_COPY, reply).format(prefix="", seconds=seconds)
 
 
 def _timeout_hook_output(message: str, reply: str) -> dict:
@@ -2111,7 +2119,8 @@ class ApprovalGate:
             "type": "approval_request",
             "request_id": request_id,
             "tool": req.tool_name,
-            "command": req.command[:2000],
+            "command": req.command[:APPROVAL_COMMAND_MAX_CHARS],
+            "command_cut": len(req.command) > APPROVAL_COMMAND_MAX_CHARS,
             "reason": req.reason,
             "timeout_seconds": int(self.timeout_seconds),
             # Present only for a plan — clients branch on the FIELD, not on
@@ -2137,7 +2146,7 @@ class ApprovalGate:
             if self._policy_shadowed is not None
             else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
+        for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -2324,6 +2333,25 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
+QUESTION_SKIPPED_ANSWER = "(skipped: the user chose not to answer this question)"
+
+
+def answers_with_skipped(questions, answers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in questions if isinstance(questions, list) else []:
+        text = item.get("question") if isinstance(item, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        out[text] = answers.get(text[:_MAX_QUESTION_KEY_CHARS], QUESTION_SKIPPED_ANSWER)
+    asked = {key[:_MAX_QUESTION_KEY_CHARS] for key in out}
+    for key, value in answers.items():
+        if len(out) >= _MAX_QUESTION_ANSWERS:
+            break
+        if key not in asked:
+            out[key] = value
+    return out
+
+
 def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
@@ -2494,7 +2522,7 @@ class QuestionGate:
                     "answers": outcome,
                 }
             )
-            return ("answered", outcome)
+            return ("answered", answers_with_skipped(questions, outcome))
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
         if self.stop_signal is not None:
             # A dismissal is a click, so it clears the count like an answer;

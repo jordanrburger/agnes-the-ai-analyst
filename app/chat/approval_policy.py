@@ -31,13 +31,13 @@ def _creates_private_artifact(arguments: dict) -> bool:
 
 def _updates_own_private_artifact(arguments: dict, user: dict) -> bool:
     from app.artifacts import access
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError
 
     ref = arguments.get("artifact_id")
     if not isinstance(ref, str) or not ref.strip():
         return False
     try:
-        _kind, token = parse_artifact_ref(ref)
+        token = access.ref_token(ref, user)
     except ArtifactRefError:
         return False
     artifact = access.resolve_agent_artifact(token)

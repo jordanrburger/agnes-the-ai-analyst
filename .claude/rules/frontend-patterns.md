@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; a `select` option with `unavailable` shows disabled with that reason; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -170,8 +170,8 @@ A page need is met by the first of these that works:
 
 A local component that re-implements what a pattern does (its own table,
 dialog, status, filter bar, row or empty state) is none of these and is never
-right. An approved new pattern lands in `web/src/patterns/` in its own PR;
-a new pattern or an extension comes with its own story and a row in the
+right. Ship an approved new pattern in `web/src/patterns/` with its first consumer.
+A new pattern or an extension comes with its own story and a row in the
 catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at

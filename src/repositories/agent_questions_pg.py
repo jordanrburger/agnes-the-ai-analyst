@@ -248,7 +248,7 @@ def set_handover_on(
     res = conn.execute(
         sa.text(
             "UPDATE agent_questions SET addressee_user_id = :u, handover_at = :at, "
-            "addressee_message_id = COALESCE(:m, addressee_message_id) WHERE id = :id AND state = 'open'"
+            "addressee_message_id = :m WHERE id = :id AND state = 'open'"
         ),
         {"u": addressee_user_id, "at": handover_at, "m": addressee_message_id, "id": question_id},
     )
@@ -289,7 +289,8 @@ def shift_deadlines_on(conn: Connection, agent_id: str, *, paused_at: datetime, 
     rows = (
         conn.execute(
             sa.text(
-                "SELECT id, timezone, remind_at, reminded_at, expires_at FROM agent_questions "
+                "SELECT id, timezone, addressee_user_id, remind_at, reminded_at, expires_at, handover_at "
+                "FROM agent_questions "
                 "WHERE agent_id = :a AND state = 'open' FOR UPDATE"
             ),
             {"a": agent_id},
@@ -303,9 +304,15 @@ def shift_deadlines_on(conn: Connection, agent_id: str, *, paused_at: datetime, 
         remind_at = row["remind_at"]
         if row["reminded_at"] is None:
             remind_at = add_working_time(now, working_time(paused_at, row["remind_at"], zone), zone)
+        handover_at = row["handover_at"]
+        if handover_at is not None:
+            from src.agent_tasks.questions import addressee_timezone
+
+            handover_zone = zone_of(addressee_timezone(str(row["addressee_user_id"])))
+            handover_at = add_working_time(now, working_time(paused_at, handover_at, handover_zone), handover_zone)
         conn.execute(
-            sa.text("UPDATE agent_questions SET remind_at = :r, expires_at = :e WHERE id = :id"),
-            {"r": remind_at, "e": expires_at, "id": row["id"]},
+            sa.text("UPDATE agent_questions SET remind_at = :r, expires_at = :e, handover_at = :h WHERE id = :id"),
+            {"r": remind_at, "e": expires_at, "h": handover_at, "id": row["id"]},
         )
     return len(rows)
 
@@ -434,22 +441,29 @@ class AgentQuestionsPgRepository:
         wanted = None if user_ids is None else sorted({u for u in user_ids if u})
         if wanted is not None and not wanted:
             return {"by_user": {}, "median_answer_seconds": None}
-        scope = "" if wanted is None else "AND addressee_user_id = ANY(:ids)"
+        scope = "" if wanted is None else "AND r.user_id = ANY(:ids)"
         params: dict[str, Any] = {"since": since}
         if wanted is not None:
             params["ids"] = wanted
+        recipients = (
+            "WITH recipients AS ("
+            "SELECT id AS question_id, addressee_user_id AS user_id FROM agent_questions WHERE asked_at >= :since "
+            "UNION SELECT h.question_id, h.user_id FROM agent_question_hops h "
+            "JOIN agent_questions q ON q.id = h.question_id WHERE q.asked_at >= :since) "
+        )
         with self._engine.connect() as conn:
             counts = conn.execute(
                 sa.text(
-                    "SELECT addressee_user_id, count(*) FROM agent_questions "
-                    f"WHERE asked_at >= :since {scope} GROUP BY addressee_user_id"
+                    f"{recipients}SELECT r.user_id, count(*) FROM recipients r WHERE true {scope} GROUP BY r.user_id"
                 ),
                 params,
             ).all()
             median = conn.execute(
                 sa.text(
-                    "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM answered_at - asked_at)) "
-                    f"FROM agent_questions WHERE asked_at >= :since AND answered_at IS NOT NULL {scope}"
+                    f"{recipients}SELECT percentile_cont(0.5) WITHIN GROUP "
+                    "(ORDER BY extract(epoch FROM q.answered_at - q.asked_at)) "
+                    "FROM agent_questions q WHERE q.asked_at >= :since AND q.answered_at IS NOT NULL "
+                    f"AND EXISTS (SELECT 1 FROM recipients r WHERE r.question_id = q.id {scope})"
                 ),
                 params,
             ).scalar()

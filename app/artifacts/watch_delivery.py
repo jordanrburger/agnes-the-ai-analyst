@@ -236,7 +236,7 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
                 "watch_id": change.get("watch_id"),
                 "artifact_id": pid,
                 "title": pub.get("title"),
-                "url": (svc.reader_urls(pub).get("url") if svc is not None else None),
+                "url": _preferred_url(svc, pub),
                 "kinds": change["kinds"],
                 "head_version": head,
                 "previous_version": previous,
@@ -570,3 +570,10 @@ def relay_agent_result_outcome(payload: dict) -> str:
         _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
         return RELAY_RETRY
     return RELAY_DELIVERED
+
+
+def _preferred_url(svc: Any, pub: dict) -> str | None:
+    if svc is None:
+        return None
+    urls = svc.reader_urls(pub)
+    return urls.get("share_url") or urls.get("url")

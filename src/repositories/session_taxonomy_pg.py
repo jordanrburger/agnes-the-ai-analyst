@@ -24,6 +24,7 @@ from src.session_analysis.naming import (
 )
 from src.session_analysis.signals import ORGANISATION_KINDS
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
+from src.session_telemetry.clients import STORED_CLIENTS
 
 PLACEMENTS = ("placed", "unplaced", "probe")
 _REBUILD_ATTEMPTS = 5
@@ -44,9 +45,51 @@ CURRENT_SIGNAL_SQL = (
     "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
 )
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
+_STORED = ", ".join(f"'{client}'" for client in STORED_CLIENTS)
+
+
+_EFFECTIVE_SQL = (
+    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restrict' "
+    "ELSE coalesce(sc.override_decision, sc.decision) END"
+)
+
+
+_CHECKED_SQL = "sc.rated_at IS NOT NULL AND sc.content_seen_at IS NOT NULL AND sc.error_mark IS NOT TRUE"
+
+
+def _sensitivity_gate_active() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() is not None
+
+
+def not_held_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    cleared = (
+        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
+    )
+    channel = (
+        f"({alias}.source = 'chat' AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = {alias}.thread_id "
+        "AND ch.channel_thread_id IS NOT NULL))"
+    )
+    return (
+        f"({alias}.source NOT IN ('analyst', 'chat') OR {channel} "
+        f"OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
+    )
 
 
 def not_private_sql(alias: str) -> str:
+    return not_held_sql(alias) + " AND " + not_private_only_sql(alias)
+
+
+def session_content_visible_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    return f"({alias}.source IS NULL OR {not_held_sql(alias)})"
+
+
+def not_private_only_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
@@ -54,10 +97,10 @@ def not_private_sql(alias: str) -> str:
         f"(SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' AND pf.thread_id = {alias}.thread_id) "
         "IS NOT NULL THEN pc.user_id = (SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' "
         f"AND pf.thread_id = {alias}.thread_id) "
-        "WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ('claude_code', 'codex') "
+        f"WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ({_STORED}) "
         f"AND ps.client_session_id = {alias}.thread_id AND ps.owner_user_id IS NOT NULL) "
         "THEN pc.user_id IN (SELECT ps.owner_user_id FROM client_sessions ps "
-        f"WHERE ps.client IN ('claude_code', 'codex') AND ps.client_session_id = {alias}.thread_id) "
+        f"WHERE ps.client IN ({_STORED}) AND ps.client_session_id = {alias}.thread_id) "
         "ELSE true END)"
     )
 

@@ -21,6 +21,7 @@ import { peopleApi, personKey } from './api'
 import { GroupChips } from './GroupChips'
 import { NOT_IN_DIRECTORY } from './peopleView'
 import {
+  lensNote,
   needsWord,
   personHref,
   matchedCapability,
@@ -144,7 +145,7 @@ function PersonPreview({ row }: { row: PeopleSearchRow }) {
 }
 
 function agentMeta(row: PeopleSearchRow, links: PeopleLinks): ReactNode {
-  const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
+  const facts = [row.agent?.role, row.agent?.trust, lensNote(row)].filter(Boolean).join(' · ')
   const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
   const chip = lead ? (
     <>
@@ -192,7 +193,9 @@ function NameCell({ row, links }: { row: PeopleSearchRow; links: PeopleLinks }) 
       mark={<PersonPreview row={row} />}
       title={rowName(row)}
       href={href}
-      meta={[row.title, personStatusLabel(row)].filter(Boolean).join(' · ') || undefined}
+      meta={
+        [row.title, personStatusLabel(row), lensNote(row)].filter(Boolean).join(' · ') || undefined
+      }
     />
   )
 }

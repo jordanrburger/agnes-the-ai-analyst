@@ -79,7 +79,7 @@ stands out.
   over all listed people.
 - Hidden people (`people.hidden_groups`) stay out of every count.
 - No comments in code; one changelog fragment; the People user docs page, the
-  endpoint docs, GLOSSARY ("Needs fixing") and a frontend decision D83 in the
+  endpoint docs, GLOSSARY ("Needs fixing") and a frontend decision D84 in the
   same PR.
 
 ## Approaches considered
@@ -158,8 +158,8 @@ reporting-lines --highlight --unit --reveal --reveal-offset`; MCP
 
 - User docs `app/user_docs/people.md` rewritten for two tabs, views, Unit,
   lenses, the person panel and export; endpoint and MCP descriptions updated;
-  GLOSSARY "Needs fixing"; D83 in `.claude/rules/frontend-decisions.md`
-  (supersedes D79's three tabs and the focus view of D82); the patterns
+  GLOSSARY "Needs fixing"; D84 in `.claude/rules/frontend-decisions.md`
+  (supersedes D79's three tabs and the focus view of D83); the patterns
   catalogue row for `OrgChart`; one changelog fragment.
 - Tests (basic coverage of a new feature, rule 13): the tree lenses (match
   sets, My unit equal to the list's count, `highlight_below`, reveal paging,

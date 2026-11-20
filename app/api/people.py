@@ -140,15 +140,16 @@ def get_changes(
         default=None, description="Only changes at or after this time; the last 7 days when left out."
     ),
     limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`."""
+    """What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`."""
     start = since or datetime.now(UTC) - timedelta(days=7)
     if start.tzinfo is None:
         start = start.replace(tzinfo=UTC)
-    rows = people_changes.changes(start, limit, admin=is_admin_session(user))
-    return {"since": start, "changes": rows}
+    rows, next_cursor = people_changes.changes(start, limit, admin=is_admin_session(user), cursor=cursor)
+    return {"since": start, "data": rows, "has_more": next_cursor is not None, "next_cursor": next_cursor}
 
 
 def _group_not_found() -> HTTPException:

@@ -102,17 +102,12 @@ def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmC
 
 
 def instance_credentials() -> LlmCredentials:
-    from app.chat.llm_main import PROVIDER, chat_llm_route, running_route
+    from app.chat.llm_main import chat_llm_route
     from app.instance_config import get_value
 
     llm = get_value("chat", "llm", default={})
     llm = llm if isinstance(llm, dict) else {}
-    following = str(llm.get("provider") or "").strip().lower() == PROVIDER
-    running = running_route()
-    if running is not None and (following or running.follows_main):
-        route = running
-    else:
-        route = chat_llm_route(llm, get_value("ai", default={}) if following else {})
+    route = chat_llm_route(llm, get_value("ai", default={}))
     return resolve_credentials(
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,

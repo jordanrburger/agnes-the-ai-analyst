@@ -12,6 +12,7 @@ import {
   Trash2,
   BarChart3,
   Bell,
+  Code,
   Coins,
   Database,
   FileText,
@@ -52,6 +53,7 @@ import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
 import { JobsSection } from './jobs'
+import { PushAccessSection } from './pushAccess'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -486,7 +488,7 @@ function IdentityForm({
                   <>
                     {copy.long}
                     {!viewer && app.visibility !== 'private' && (
-                      <strong style={{ display: 'block' }}>{OWNER_SHARED_WARNING}</strong>
+                      <strong className="tw:block">{OWNER_SHARED_WARNING}</strong>
                     )}
                   </>
                 )
@@ -579,9 +581,9 @@ function LogsSection({
     ? 'Failed to load logs: ' + errMessage(logs.error)
     : logs.data.logs || '(no logs yet)'
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2.5">
       {!failed && logs.data.logs && (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs
           </ClipboardButton>
@@ -1203,7 +1205,7 @@ interface AsideContext {
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1.5">
       <span
         style={{
           fontSize: 11,
@@ -1269,7 +1271,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {ctx.canManage && ctx.openShare && (
@@ -1422,6 +1424,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         meta: 'Values the app reads; secrets are encrypted and write-only',
         collapsible: 'closed',
         body: <EnvironmentSection api={ctx.api} app={app} />,
+      })
+    }
+    if (!app.is_draft && app.repo_mode === 'internal') {
+      sections.push({
+        id: 'code',
+        icon: <Code aria-hidden size={16} />,
+        title: 'Code',
+        meta: 'Push the app’s code to its git repository',
+        collapsible: app.deployed_sha ? 'closed' : 'open',
+        body: <PushAccessSection api={ctx.api} app={app} />,
       })
     }
     sections.push({

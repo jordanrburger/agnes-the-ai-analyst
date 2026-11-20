@@ -97,6 +97,7 @@ export function ReportingTree({
   viewer,
   isAdmin,
   onLevels,
+  onResetDisplay,
   onFrom,
   onFocus,
   onFind,
@@ -119,6 +120,7 @@ export function ReportingTree({
   viewer: string | undefined
   isAdmin: boolean
   onLevels: (levels: number) => void
+  onResetDisplay?: () => void
   onFrom: (email: string | undefined) => void
   onFocus: (email: string | undefined) => void
   onFind: (email: string) => void
@@ -428,6 +430,7 @@ export function ReportingTree({
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
         onLevels={onLevels}
+        onResetDisplay={onResetDisplay}
       />
       {notice}
       <OrgChart

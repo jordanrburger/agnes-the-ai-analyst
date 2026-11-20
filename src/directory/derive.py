@@ -182,7 +182,7 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         fields = json.loads(r[2]) if isinstance(r[2], str) else r[2] or {}
         found[r[0]].imports.append({"source": r[1], "fields": fields, "present_fields": set(r[3] or ())})
     ranks: dict[str, int | None] = {}
-    for r in (
+    for sync_row in (
         conn.execute(
             sa.text(
                 "SELECT person_id, source, unit, unit_path, manager_email, title, name, stale_since "
@@ -193,7 +193,7 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         .mappings()
         .all()
     ):
-        held = row_of(r)
+        held = row_of(sync_row)
         if held["source"] not in ranks:
             ranks[held["source"]] = sync_rank(held["source"])
         held["source_rank"] = ranks[held["source"]]

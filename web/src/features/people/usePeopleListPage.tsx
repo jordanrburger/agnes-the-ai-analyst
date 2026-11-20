@@ -8,7 +8,7 @@ import {
   type IndexPageSingle,
 } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
-import { peopleApi, peopleKey, searchAll, unitsKey } from './api'
+import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
 import {
   ACCOUNTS_ONLY,
   AccountsOnlyNote,
@@ -60,9 +60,9 @@ export function usePeopleListPage({
     includeAgents: agentsShown(search) || search.group === 'agents' || search.group === 'coverage',
   }
   const everyone = useQuery({
-    queryKey: [...peopleKey({ q: search.q }), 'outside'],
+    queryKey: [...peopleKey({ q: search.q }), 'outside', SEARCH_EVERY_BOUND],
     enabled: enabled && outside,
-    queryFn: () => searchAll({ q: search.q }),
+    queryFn: () => searchAll({ q: search.q }, SEARCH_EVERY_BOUND),
   })
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
@@ -82,6 +82,7 @@ export function usePeopleListPage({
     [list.data, everyone.data, outside],
   )
   const source = outside ? everyone : list
+  const cut = outside && (everyone.data?.more ?? 0) > 0
   const nobody =
     directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
   const facets = peopleFacets(units.data?.units ?? [], search)
@@ -159,8 +160,8 @@ export function usePeopleListPage({
       isError: source.isError,
       error: source.error,
       refetch: () => void source.refetch(),
-      total: nobody ? undefined : outside ? rows?.length : first?.total,
-      truncated: !outside && list.hasNextPage,
+      total: nobody ? undefined : outside ? (cut ? undefined : rows?.length) : first?.total,
+      truncated: outside ? cut : list.hasNextPage,
       more:
         !outside && list.hasNextPage
           ? {

@@ -3,7 +3,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { KeyHints } from '../../patterns'
 import { ClarifyOptions } from './ClarifyOptions'
 import { ClarifyOwnAnswer } from './ClarifyOwnAnswer'
-import { clarifyHints, clarifySubmitLabel } from './clarifyCopy'
+import { clarifyHints, clarifySubmitLabel, questionEyebrow } from './clarifyCopy'
 import { cardArmed, focusCard } from './quickFocus'
 import { clarifyAction, quickKey, startsOwnAnswer } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
@@ -102,14 +102,9 @@ export const QuickClarifyCard = ({
       >
         <Card bordered padding="medium">
           <div className="tw:flex tw:flex-col tw:gap-4">
-            <div className="tw:flex tw:items-center tw:gap-2">
-              <p className="tw:m-0 tw:flex-1 tw:text-sm tw:font-medium">{title}</p>
-              {steps.length > 1 && (
-                <span className="tw:text-xs tw:text-muted-foreground">
-                  {current} of {steps.length}
-                </span>
-              )}
-            </div>
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              {questionEyebrow(title, current, steps.length)}
+            </p>
             <div className="tw:flex tw:flex-col tw:gap-1">
               <p className="tw:m-0 tw:text-base tw:font-semibold">{step.question}</p>
               {step.header && (
@@ -134,7 +129,7 @@ export const QuickClarifyCard = ({
               onConfirm={advance}
             />
             <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-card tw:pb-1 tw:pt-2">
-              <div className="tw:flex-1">
+              <div className="chat-decision-hints tw:flex-1">
                 <KeyHints align="start" hints={clarifyHints(step.options.length, last)} />
               </div>
               {current > 1 && (

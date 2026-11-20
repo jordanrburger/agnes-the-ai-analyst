@@ -1,3 +1,4 @@
+import { notConnectedTarget } from './toolText'
 import type { MessagePart, ToolPart } from './model'
 
 export type Segment =
@@ -17,7 +18,20 @@ const SILENT_TOOLS: ReadonlySet<string> = new Set([
   'agnes_data_app_credentials',
 ])
 
-export const isSilentTool = (tool: string) => SILENT_TOOLS.has(bareTool(tool))
+const READINESS_TOOLS: ReadonlySet<string> = new Set([
+  'server_info',
+  'whoami',
+  'get_me',
+  'crm_whoami',
+  'linear_whoami',
+  'gh_get_me',
+  'github_get_me',
+])
+
+const isReadinessTool = (tool: string) => READINESS_TOOLS.has(bareTool(tool))
+
+export const isSilentTool = (tool: string) =>
+  SILENT_TOOLS.has(bareTool(tool)) || isReadinessTool(tool)
 
 type Draft = Segment | { kind: 'gap'; key: string }
 
@@ -32,6 +46,12 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
         ]
       }
       if (part.type === 'tool') {
+        if (
+          isReadinessTool(part.tool) &&
+          part.state !== 'output-error' &&
+          notConnectedTarget(part.result) === null
+        )
+          return last?.kind === 'text' ? [...out, { kind: 'gap', key: `gap-${index}` }] : out
         if (isSilentTool(part.tool)) return [...out, { kind: 'gap', key: `gap-${index}` }]
         if (last?.kind === 'steps')
           return [...out.slice(0, -1), { ...last, parts: [...last.parts, part] }]

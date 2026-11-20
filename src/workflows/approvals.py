@@ -799,12 +799,12 @@ def person_binding_label(ctx: StepContext, binding: str) -> str:
 
 def person_user_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
-    from src.workflows.role_bindings import role_holder_email
+    from src.workflows.role_bindings import role_holder_user_id
 
     value = binding_value(ctx.bindings, binding, ("person",))
     role = binding_value(ctx.bindings, binding, ("role",))
     if role is not None:
-        value = role_holder_email(ctx, binding, role)
+        return role_holder_user_id(ctx, binding, role)
     if value is None:
         return None
     repo = users_repo()

@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { ListRow, Note, ReorderList, SidePanelSection, type ReorderItem } from '../../patterns'
+import { toast } from '../../patterns/toast'
 import { AGENT_RESPONSIBILITIES_MAX, type AgentResponsibility } from '../people/model'
 import { ResponsibilityDialog } from './ResponsibilityDialog'
 import { provenance, responsibilitiesRefusal, useResponsibilitiesSave } from './responsibilitiesApi'
@@ -52,7 +53,15 @@ export function ResponsibilitiesSection({
   const save = useResponsibilitiesSave(agentId)
   const texts = items.map((item) => item.text)
   const submit = (next: string[], said: string) =>
-    save.mutate({ texts: next, before: texts, said }, { onSuccess: () => setEditing(null) })
+    save.mutate(
+      { texts: next, before: texts, said },
+      {
+        onSuccess: () => setEditing(null),
+        onError: (failure) => {
+          if (editing === null) toast.error(responsibilitiesRefusal(failure))
+        },
+      },
+    )
   const close = () => {
     save.reset()
     setEditing(null)

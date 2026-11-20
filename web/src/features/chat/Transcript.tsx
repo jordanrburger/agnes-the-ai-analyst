@@ -18,6 +18,7 @@ import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
+import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
 import { RunCardSlot } from './RunCardSlot'
@@ -62,6 +63,7 @@ export interface TranscriptProps {
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
+  onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
   onRunDetails?: (runId: string) => void
@@ -135,6 +137,7 @@ export const Transcript = ({
   fileChips,
   citations,
   paneErrored,
+  onOpenApp,
   pinToHome,
   runCards = [],
   onRunDetails,
@@ -307,9 +310,11 @@ export const Transcript = ({
           settingsChanges={settingsChanges}
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
+          chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}
+          onOpenApp={onOpenApp}
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}

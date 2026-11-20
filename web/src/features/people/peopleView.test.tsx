@@ -130,6 +130,9 @@ describe('old People URLs', () => {
       '/people?view=chart&focus=a%40x.test',
     )
     expect(to({ layout: 'list' })).toBe('/people?view=list')
+    expect(to({ layout: 'list', focus: 'ana@x.test' })).toBe(
+      '/people?view=chart&focus=ana%40x.test',
+    )
   })
 
   it('send the focus layout to the chart even without a view', () => {

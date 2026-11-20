@@ -147,6 +147,7 @@ class DataAppsRepository:
         include_trashed: bool = False,
         trashed_only: bool = False,
         limit: int = 1000,
+        offset: int = 0,
     ) -> builtins.list[dict[str, Any]]:
         if trashed_only:
             return []
@@ -171,9 +172,9 @@ class DataAppsRepository:
         if not include_drafts:
             clauses.append("is_draft = FALSE")
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        params.extend([limit, offset])
         rows = self.conn.execute(
-            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC LIMIT ?", params
+            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC, id LIMIT ? OFFSET ?", params
         ).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 

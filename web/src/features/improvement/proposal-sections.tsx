@@ -49,6 +49,7 @@ export interface ProposalHandlers {
   skillApply?: boolean
   curatedDomainIds?: readonly string[]
   cosign?: (domainId: string) => void
+  passToOwners?: () => void
   readable?: boolean
   approveLabel?: string
   holdApprove?: boolean
@@ -147,6 +148,14 @@ export function proposalHeader(
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
   if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
+  if (
+    open &&
+    proposal.target_kind === 'memory' &&
+    proposal.can_decide &&
+    !proposal.passed_to_owners &&
+    handlers.passToOwners
+  )
+    menu.push({ label: 'Ask the Decision Owners…', onSelect: handlers.passToOwners })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposalTitle(proposal, handlers.readable),
@@ -213,6 +222,12 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
             into memory or the semantic layer.
           </Note>
         ))}
+      {isOpen(proposal) && proposal.passed_to_owners && (
+        <Note tone="neutral" heading="Waiting for the Decision Owners">
+          A curator asked the people who decide for this area to decide it: “
+          {proposal.passed_to_owners.reason}”. It is not approved automatically while it waits.
+        </Note>
+      )}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
