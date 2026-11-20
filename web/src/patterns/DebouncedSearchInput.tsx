@@ -16,6 +16,7 @@ export interface DebouncedSearchInputProps {
   placeholder: string
   inputRef?: Ref<HTMLInputElement>
   suggestions?: SearchSuggestions
+  maxLength?: number
   onCommit: (next: string) => void
 }
 
@@ -25,6 +26,7 @@ export function DebouncedSearchInput({
   placeholder,
   inputRef,
   suggestions,
+  maxLength,
   onCommit,
 }: DebouncedSearchInputProps) {
   const [draft, setDraft] = useState(q ?? '')
@@ -56,9 +58,10 @@ export function DebouncedSearchInput({
       aria-activedescendant={suggestions?.open ? suggestions.activeId : undefined}
       onKeyDown={suggestions?.onKeyDown}
       placeholder={placeholder}
-      aria-keyshortcuts="/"
+      aria-keyshortcuts={inputRef ? '/' : undefined}
       autoComplete="off"
       value={draft}
+      maxLength={maxLength}
       disableDebounce
       allowClear
       onValueChange={setDraft}

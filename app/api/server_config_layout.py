@@ -1083,6 +1083,21 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A visit also needs real input to send the webhook.",
     },
+    "artifacts.admin_overview.retry_cap": {
+        "label": "Failed previews retried per call",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How many failed previews one Retry failed previews action queues again.",
+    },
+    "artifacts.admin_overview.cache_seconds": {
+        "label": "Reuse an overview section for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long Admin > Activity > Artifacts reuses a computed section before it reads the database again.",
+    },
     "artifacts.engagement.max_new_visits_per_hour": {
         "label": "New visits per artifact per hour",
         "area": "integrations",
@@ -3942,16 +3957,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.maintainer_ops": {
-        "label": "Maintainer operating numbers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Gives the Maintainer group operating numbers (spend, errors, "
-        "sessions, activity, memory loop), with no account or message columns. On a one-person "
-        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",

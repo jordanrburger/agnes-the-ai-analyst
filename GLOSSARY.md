@@ -610,6 +610,26 @@ _Avoid_: External user, visitor (an anonymous public-link reader), external memb
 An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
 _Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
 
+**Data identity**:
+The account whose data access a shared-data Artifact uses for every reader, usually a service account whose audience groups cover the readers. Set through the Artifact's data settings; an Artifact handover leaves it unchanged.
+_Avoid_: Data owner, run-as user, backing account (in user-facing text)
+
+**Recorded version storage**:
+The bytes of all stored Artifact and page versions as Agnes records them, the number Artifact usage and the admin Artifacts overview report. Not the whole object-store bucket: assets, data snapshots and previews are not counted.
+_Avoid_: Bucket size, storage used, disk usage
+
+**Publish surface**:
+Where a version was published from: the credential channel (Web session, MCP, CLI and API token, Scheduler) times the author (a person, an agent, or the personal artifact agent); a Web session splits further into web editor, chat file and web, other. A version no audit row maps to is Unknown, and the admin overview shows the share that maps as coverage.
+_Avoid_: Client, source, channel (alone)
+
+**Hidden artifact**:
+How an admin list shows an Artifact whose title the admin may not see: owner, kind, size and dates, no title. A title shows only where Artifact handover would show it (the admin can read the Artifact, or its owner is deactivated).
+_Avoid_: Private artifact (that is a sharing level), redacted artifact
+
+**Attention condition**:
+A named check on the admin Artifacts overview that counts Artifacts or jobs needing an admin (a stalled preview queue, public links without a password, failed previews and the like). One that cannot be computed reads "could not be checked", never 0; the same conditions show in Needs fixing on the admin overview.
+_Avoid_: Alert, warning, issue
+
 **Ownership offer**:
 An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
 _Avoid_: Transfer request, ownership request (that would be the other person asking), gift
@@ -1585,12 +1605,8 @@ _Avoid_: Permission, entitlement, allow-list entry
 A curated plugin in a person's stack that the served marketplace does not deliver to them, because no Grant for any of their groups reaches it, or the plugin is disabled, removed or not synced. Shown as *Subscribed, not delivered* with the reason. Adding a plugin no Grant reaches is refused, so one is left from before that check or from a Grant that went away.
 _Avoid_: Orphan subscription, phantom install
 
-**Maintainer**:
-Keboola-side staff, a person or a service account, who read an instance's Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no per-person tables. A Maintainer is not an Operator: the Operator is whoever runs the host.
-_Avoid_: Support user, staff, ops user
-
 **Ops Tables**:
-The tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. No one reads them through chat or an agent.
+The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
 _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 
 **Membership Mode**:
@@ -1654,7 +1670,7 @@ How one of a shared agent's connections signs in when someone other than its own
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 **Operator**:
-Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
+Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes.
 _Avoid_: Vendor, host admin, sysadmin
 
 **Access policy writer**:
@@ -2432,8 +2448,8 @@ The HTTPS destination an operator configures for product events, such as a Keboo
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
 **Ops Export**:
-The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, with a setting of its own (`ops_export.include_product_events`, on by default, an explicit off is kept): while the Ops Export and Product Events are on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
-_Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It runs under the `ops_export` switch. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, with a setting of its own (`ops_export.include_product_events`, on by default, an explicit off is kept): while the Ops Export and Product Events are on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
+_Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events)
 
 **Storage Project ID**:
 The numeric id of the Keboola project that holds the Ops Export bucket (`ops_export.project_id`, `agnes admin ops-export setup --project-id`). It is required when the Storage token is a personal access token (`kbc_pat_...`), which is sent as a Bearer token together with this id, and unused for a bucket-scoped token. Fixed once the export is provisioned.

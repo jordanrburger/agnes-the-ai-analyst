@@ -59,6 +59,7 @@ _REASONS: dict[str, str] = {
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
+    "artifact_public_link_admin_off": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
     "workflow_consent_request": "A workflow asks you to lend your agent or connection",

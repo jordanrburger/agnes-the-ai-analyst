@@ -75,17 +75,6 @@ def test_query_internal_co_token_returns_200_zero_rows(query_co_app):
     }
 
 
-@pytest.mark.parametrize("dry_run", [False, True])
-def test_query_co_token_is_refused_an_aggregate_ops_table(query_co_app, dry_run):
-    client, token, _co_id = query_co_app
-    r = client.post(
-        "/api/query",
-        json={"sql": "SELECT * FROM agnes_ops_llm_daily", "limit": 10, "dry_run": dry_run},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert r.status_code == 403, r.text
-
-
 def test_gate_lets_a_principal_reach_internal_tables_without_a_stack_check(e2e_env, monkeypatch):
     from fastapi import HTTPException
 
