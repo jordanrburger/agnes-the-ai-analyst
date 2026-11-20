@@ -1,4 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
@@ -25,8 +25,6 @@ import {
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
-import { toast } from '../../patterns/toast'
-import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
@@ -504,7 +502,6 @@ export function HomeBlocks({
   askHref = '/library',
   editing = false,
   onLayout,
-  userId = '',
   onTrack,
   onAsk,
   brand = 'Agnes',
@@ -517,7 +514,6 @@ export function HomeBlocks({
   askHref?: string
   editing?: boolean
   onLayout?: (layout: HomeLayout, message?: string) => void
-  userId?: string
   onTrack?: (text: string) => void
   onAsk?: (text: string) => void
   brand?: string
@@ -528,15 +524,6 @@ export function HomeBlocks({
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const noData = useNoData(client, home)
   const meetingGroup = dayGroups(summary, layout)[0]
-  const urgent = useUrgentDay(
-    userId,
-    urgentSections({
-      needs: home.needs.group.state === 'ready' ? home.needs.group.items : [],
-      meetings: meetingGroup?.state === 'ready' ? meetingGroup.items : [],
-      now,
-    }),
-    now,
-  )
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
   const [latch, setLatch] = useState<boolean | null>(null)
@@ -593,49 +580,7 @@ export function HomeBlocks({
     pickup: artifacts.isPending,
   }
   const own = sectionOrder(layout).filter((key) => blocks[key])
-  const lifted = movedOrder(own, urgent.moved)
-  const flagged = new Map<HomeSection, MovedUp>(
-    urgent.moved
-      .filter(
-        (m) => lifted.indexOf(m.section) >= 0 && lifted.indexOf(m.section) < own.indexOf(m.section),
-      )
-      .map((m) => [m.section, m]),
-  )
-  const keep = (key: HomeSection) => {
-    urgent.setKept(true)
-    toast('Keeping your order today', '', {
-      id: 'home-urgent',
-      action: { label: 'Undo', onClick: () => urgent.setKept(false) },
-    })
-    requestAnimationFrame(() => {
-      const heading = document.querySelector<HTMLElement>(
-        `.landing-arrange__item[data-key="${key}"] :is(h2, h3)`,
-      )
-      if (!heading) return
-      heading.tabIndex = -1
-      heading.focus({ preventScroll: true })
-    })
-  }
-  const flag = (key: HomeSection) => {
-    const moved = flagged.get(key)
-    if (!moved) return undefined
-    const why = movedSentence(sectionLabel(key), moved.reason, editing)
-    return editing ? (
-      <>
-        <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>{why}</span>
-      </>
-    ) : (
-      <>
-        <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>{why}</span>
-        <ButtonInline color="link" onClick={() => keep(key)}>
-          Keep my usual order
-        </ButtonInline>
-      </>
-    )
-  }
-  const items = (editing ? own : lifted).flatMap((key) => {
+  const items = own.flatMap((key) => {
     const node = blocks[key]
     if (!node) return []
     return [
@@ -644,7 +589,6 @@ export function HomeBlocks({
         label: sectionLabel(key),
         width: sectionWidth(layout, key),
         node,
-        note: flag(key),
         loading: loading[key],
         tools:
           key === 'today' && onLayout ? (
