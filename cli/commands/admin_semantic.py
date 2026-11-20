@@ -424,13 +424,22 @@ def add_source(
     ),
     repo_url: str | None = typer.Option(None, "--repo-url", help="git: repository URL"),
     ref: str | None = typer.Option(None, "--ref", help="git: branch/tag (default: repo default)"),
-    glob: str | None = typer.Option(None, "--glob", help="git: glob for document files (default: **/*.yaml)"),
+    glob: str | None = typer.Option(
+        None,
+        "--glob",
+        help="git: glob for document files (default: **/*.yaml; **/model.bim for powerbi_tmsl, **/*.tmdl for powerbi_tmdl)",
+    ),
     token_env: str | None = typer.Option(
         None,
         "--token-env",
         help="git: env var holding the clone token (advanced; `source set-secret` stores one in the vault)",
     ),
     file: str | None = typer.Option(None, "--file", help="upload: local document to read into config.documents"),
+    directory: str | None = typer.Option(
+        None,
+        "--dir",
+        help="upload (powerbi_tmdl): local Power BI project folder; every .tmdl file under it is read into config.files",
+    ),
     disabled: bool = typer.Option(False, "--disabled", help="Create disabled (excluded from sync)"),
 ):
     """Register a source to sync semantic models from."""
@@ -447,14 +456,27 @@ def add_source(
         if token_env:
             config["token_env"] = token_env
     elif kind == "upload":
-        if not file:
-            typer.echo("--file is required for --kind upload", err=True)
+        if not file and not directory:
+            typer.echo("--file or --dir is required for --kind upload", err=True)
             raise typer.Exit(2)
-        p = Path(file)
-        if not p.exists():
-            typer.echo(f"Path not found: {file}", err=True)
-            raise typer.Exit(1)
-        config = {"documents": [read_user_file(p)]}
+        if directory:
+            root = Path(directory)
+            if not root.is_dir():
+                typer.echo(f"Folder not found: {directory}", err=True)
+                raise typer.Exit(1)
+            files = {
+                p.relative_to(root).as_posix(): read_user_file(p) for p in sorted(root.rglob("*.tmdl")) if p.is_file()
+            }
+            if not files:
+                typer.echo(f"No .tmdl files under {directory}", err=True)
+                raise typer.Exit(1)
+            config = {"files": files}
+        else:
+            p = Path(file)
+            if not p.exists():
+                typer.echo(f"Path not found: {file}", err=True)
+                raise typer.Exit(1)
+            config = {"documents": [read_user_file(p)]}
     elif kind == "connection":
         config = {}
     else:

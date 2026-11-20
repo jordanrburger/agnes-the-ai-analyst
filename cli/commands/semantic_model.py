@@ -277,7 +277,7 @@ def validate_document(
 
     from src.semantic.document_validation import validate_document as _validate
 
-    result = _validate(read_user_text(p))
+    result = _validate(read_user_text(p), accept_all_versions=True)
     if result.ok:
         typer.echo(f"OK — spec version {result.spec_version}")
         return
