@@ -610,6 +610,26 @@ _Avoid_: External user, visitor (an anonymous public-link reader), external memb
 An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
 _Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
 
+**Data identity**:
+The account whose data access a shared-data Artifact uses for every reader, usually a service account whose audience groups cover the readers. Set through the Artifact's data settings; an Artifact handover leaves it unchanged.
+_Avoid_: Data owner, run-as user, backing account (in user-facing text)
+
+**Recorded version storage**:
+The bytes of all stored Artifact and page versions as Agnes records them, the number Artifact usage and the admin Artifacts overview report. Not the whole object-store bucket: assets, data snapshots and previews are not counted.
+_Avoid_: Bucket size, storage used, disk usage
+
+**Publish surface**:
+Where a version was published from: the credential channel (Web session, MCP, CLI and API token, Scheduler) times the author (a person, an agent, or the personal artifact agent); a Web session splits further into web editor, chat file and web, other. A version no audit row maps to is Unknown, and the admin overview shows the share that maps as coverage.
+_Avoid_: Client, source, channel (alone)
+
+**Hidden artifact**:
+How an admin list shows an Artifact whose title the admin may not see: owner, kind, size and dates, no title. A title shows only where Artifact handover would show it (the admin can read the Artifact, or its owner is deactivated).
+_Avoid_: Private artifact (that is a sharing level), redacted artifact
+
+**Attention condition**:
+A named check on the admin Artifacts overview that counts Artifacts or jobs needing an admin (a stalled preview queue, public links without a password, failed previews and the like). One that cannot be computed reads "could not be checked", never 0; the same conditions show in Needs fixing on the admin overview.
+_Avoid_: Alert, warning, issue
+
 **Ownership offer**:
 An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
 _Avoid_: Transfer request, ownership request (that would be the other person asking), gift

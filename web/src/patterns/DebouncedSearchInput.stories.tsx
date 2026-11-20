@@ -25,3 +25,8 @@ export const Default: Story = {
   args: { onCommit: () => {} },
   render: (args) => <Demo {...args} />,
 }
+
+export const WithMaxLength: Story = {
+  args: { onCommit: () => {}, maxLength: 20, label: 'Search with a 20-character limit' },
+  render: (args) => <Demo {...args} />,
+}

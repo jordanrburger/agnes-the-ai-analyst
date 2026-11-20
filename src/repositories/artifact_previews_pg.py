@@ -351,6 +351,31 @@ class ArtifactPreviewsPgRepository:
                 ).rowcount
             )
 
+    def retry_failed(self, *, limit: int) -> dict[str, int]:
+        eligible = (
+            "FROM artifact_previews pv JOIN artifacts a ON a.id = pv.artifact_id "
+            "JOIN artifact_versions hv ON hv.artifact_id = a.id AND hv.number = pv.version_number "
+            "WHERE pv.status = 'failed' AND pv.version_number = a.head_version "
+            "AND a.status <> 'trashed' AND a.import_state IS NULL AND hv.state = 'live' "
+            "AND COALESCE(a.data_mode, 'none') IN ('none', 'shared') "
+            "AND NOT (a.password_hash IS NOT NULL AND a.visibility = 'public')"
+        )
+        with self._engine.begin() as conn:
+            requeued = conn.execute(
+                sa.text(
+                    "UPDATE artifact_previews SET status = 'queued', outcome = NULL, attempts = 0, "
+                    "lease_token = NULL, lease_until = NULL, run_after = NULL, queued_at = now(), "
+                    "started_at = NULL, finished_at = NULL "
+                    "WHERE (artifact_id, version_number) IN ("
+                    f"SELECT pv.artifact_id, pv.version_number {eligible} "
+                    "ORDER BY pv.finished_at NULLS FIRST, pv.artifact_id "
+                    "FOR UPDATE OF pv SKIP LOCKED LIMIT :l) AND status = 'failed'"
+                ),
+                {"l": int(limit)},
+            ).rowcount
+            remaining = conn.execute(sa.text(f"SELECT count(*) {eligible}")).scalar_one()
+        return {"requeued": int(requeued or 0), "remaining": int(remaining or 0)}
+
     def queue_stats(self) -> dict[str, Any]:
         with self._engine.connect() as conn:
             row = conn.execute(
