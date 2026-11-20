@@ -43,8 +43,14 @@ function reveal(anchor: string): void {
 const RECIPIENTS = 'agnes.recipients'
 const NARROW_EDIT =
   'Editing in the diagram needs a wider screen. Use the designer chat or the Definition tab instead.'
-const HELD_VERSION = 'Save or cancel your changes to show another version.'
-const HELD_RUN = 'Save or cancel your changes to show a run.'
+
+function HeldHint({ id }: { id: string }) {
+  return (
+    <p id={id} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+      Save or cancel your changes first.
+    </p>
+  )
+}
 
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
@@ -287,11 +293,6 @@ export function DiagramTab({
             aria-describedby={dirty ? heldId : undefined}
             onValueChange={(value) => choose(Number(value), true)}
           />
-          {dirty && (
-            <span id={heldId} className="tw:text-sm tw:text-muted-foreground">
-              {HELD_VERSION}
-            </span>
-          )}
         </div>
       )}
       {newer && (
@@ -379,6 +380,7 @@ export function DiagramTab({
         <div ref={surface.frame}>
           <SectionCard id="workflow-diagram" {...header}>
             {surface.lead}
+            {dirty && <HeldHint id={heldId} />}
             {overlay ? (
               <RunOverlayDiagram
                 key={wanted}
@@ -393,7 +395,7 @@ export function DiagramTab({
                 onChoose={setChosenRun}
                 idle={surface.body}
                 pickNewest={!editHere}
-                locked={dirty ? HELD_RUN : undefined}
+                lockedBy={dirty ? heldId : undefined}
               />
             ) : (
               surface.body

@@ -35,14 +35,24 @@ function described(items: readonly OverflowMenuItem[], base?: string): string | 
   return [base, width].filter(Boolean).join(' ') || undefined
 }
 
-function ItemText({ item }: { item: OverflowMenuItem }) {
+function lineOf(item: OverflowMenuItem): { reason: boolean; text: string } | undefined {
   const reason = item.disabled ? item.disabledReason : undefined
-  const line = reason ?? item.description
+  const text = reason ?? item.description
+  return text ? { reason: reason !== undefined, text } : undefined
+}
+
+function ItemText({ item, lineId }: { item: OverflowMenuItem; lineId: string }) {
+  const line = lineOf(item)
   if (!line) return <>{item.label}</>
   return (
     <span className="pattern-menu__labelled">
-      {item.label}
-      <span className={reason ? 'pattern-menu__reason' : 'pattern-menu__description'}>{line}</span>
+      <span id={`${lineId}-label`}>{item.label}</span>
+      <span
+        id={lineId}
+        className={line.reason ? 'pattern-menu__reason' : 'pattern-menu__description'}
+      >
+        {line.text}
+      </span>
     </span>
   )
 }
@@ -110,11 +120,20 @@ function Item({
   onDone: () => void
 }) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
+  const lineId = useId()
+  const hasLine = lineOf(item) !== undefined
+  const describedBy = hasLine ? lineId : undefined
+  const labelledBy = hasLine ? `${lineId}-label` : undefined
   if (item.items && item.items.length > 0) {
     return (
       <DropdownMenu.Sub>
-        <DropdownMenu.SubTrigger disabled={item.disabled} icon={item.icon}>
-          <ItemText item={item} />
+        <DropdownMenu.SubTrigger
+          disabled={item.disabled}
+          icon={item.icon}
+          aria-labelledby={labelledBy}
+          aria-describedby={describedBy}
+        >
+          <ItemText item={item} lineId={lineId} />
         </DropdownMenu.SubTrigger>
         <DropdownMenu.SubContent className={described(item.items, 'pattern-menu__sub')}>
           <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
@@ -139,7 +158,8 @@ function Item({
     <DropdownMenu.Item
       className={className}
       disabled={item.disabled}
-      title={item.disabled ? item.disabledReason : undefined}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       icon={item.icon}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
@@ -148,7 +168,7 @@ function Item({
       }}
       asModalTrigger
     >
-      <ItemText item={item} />
+      <ItemText item={item} lineId={lineId} />
     </DropdownMenu.Item>
   )
 }

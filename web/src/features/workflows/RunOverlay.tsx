@@ -180,7 +180,7 @@ export function RunOverlayDiagram({
   onChoose,
   idle,
   pickNewest = true,
-  locked,
+  lockedBy,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -193,12 +193,11 @@ export function RunOverlayDiagram({
   onChoose: (run: string | null) => void
   idle?: ReactNode
   pickNewest?: boolean
-  locked?: string
+  lockedBy?: string
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
   const selectId = useId()
-  const lockedId = useId()
   const now = useNow()
   const search = useRouterState({ select: (state) => state.location.search }) as Record<
     string,
@@ -292,18 +291,13 @@ export function RunOverlayDiagram({
               })),
             ]}
             value={runId ?? NO_RUN}
-            disabled={locked !== undefined}
-            aria-describedby={locked !== undefined ? lockedId : undefined}
+            disabled={lockedBy !== undefined}
+            aria-describedby={lockedBy}
             onValueChange={(value) => {
               onChoose(value)
               setOpened(null)
             }}
           />
-          {locked !== undefined && (
-            <span id={lockedId} className="tw:text-sm tw:text-muted-foreground">
-              {locked}
-            </span>
-          )}
           {pinned?.definition_version != null && pinned.definition_version !== version && (
             <Note
               tone="warn"

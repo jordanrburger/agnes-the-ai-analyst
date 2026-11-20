@@ -3,6 +3,7 @@ import { MinusIcon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
 import { proposeChatSrc } from '../chat/workflowPropose'
+import { useToastsAtTop } from '../../patterns/toast'
 import { FramedPage } from '../notifications/FramedPage'
 
 export type DesignerView = 'closed' | 'open' | 'minimized'
@@ -59,6 +60,7 @@ export function DesignerBubble({
   )
   const mounted = view !== 'closed'
   const open = view === 'open'
+  useToastsAtTop(open)
   return (
     <div
       style={{

@@ -79,5 +79,11 @@ describe('OverflowMenu', () => {
     expect(flow).toHaveTextContent('DecisionRuns steps by a condition.')
     expect(flow).toHaveTextContent('RepeatOff here.')
     expect(flow).not.toHaveTextContent('Runs steps again.')
+    const repeat = screen.getByRole('menuitem', { name: 'Repeat' })
+    expect(repeat).toHaveAccessibleDescription('Off here.')
+    expect(repeat).not.toHaveAttribute('title')
+    expect(screen.getByRole('menuitem', { name: 'Decision' })).toHaveAccessibleDescription(
+      'Runs steps by a condition.',
+    )
   })
 })

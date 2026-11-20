@@ -40,7 +40,7 @@ it runs as the Agnes identity, and admins operate it.
 
 1. Bind the service app to its service account and deploy it, so its job
    exists.
-2. Under **Workflows**, press **New workflow** and choose **Run a service app
+2. Under **Workflows**, press **New workflow** and choose **Run an app
    job** (with only `agent_workflows_engine` on, the button is **New instance
    workflow** and opens the form directly).
 3. Pick the app and its job, say whether it starts on a schedule or when an

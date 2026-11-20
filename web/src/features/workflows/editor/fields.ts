@@ -344,7 +344,7 @@ function connectionTools(chosen: readonly string[], known: ReadonlySet<string>):
     {
       kind: 'readonly',
       name: fieldName('ro-tools-elsewhere'),
-      label: 'Tools of a connection',
+      label: 'May use (tools of a connection)',
       value: shown.join('; '),
       help: YAML_ONLY_HELP,
     },
@@ -362,7 +362,7 @@ function toolsControl(field: EditorField, current: unknown, ctx: ControlContext)
         {
           kind: 'readonly',
           name: fieldName(`ro-${field.key}`),
-          label: 'Tools',
+          label: 'May use',
           value: chosen.length > 0 ? 'Only tools of a connection' : 'None',
           help: 'This Agnes offers no read-only tools to choose from.',
         },

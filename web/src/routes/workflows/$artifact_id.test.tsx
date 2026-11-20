@@ -150,7 +150,7 @@ describe('Workflow detail', () => {
     expect(await screen.findByText('Changes to version 2')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeInTheDocument()
     expect(screen.getByLabelText('Run shown')).toBeDisabled()
-    expect(screen.getByText('Save or cancel your changes to show a run.')).toBeInTheDocument()
+    expect(screen.getByText('Save or cancel your changes first.')).toBeInTheDocument()
   })
 
   it('says there is nothing to draw before the first save, and checks no changes', async () => {
