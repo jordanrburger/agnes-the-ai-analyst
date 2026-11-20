@@ -27,7 +27,9 @@ import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
-import { HomeStory, Triage, TriageWeek, UpNext, WhatsNext } from './UpNext'
+import { AskPrompts } from '../../patterns/AskBar'
+import { artifactStarters } from './artifactStarters'
+import { HomeStory, Triage, TriageWeek, WhatsNext, WorkspaceUpkeep } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -236,6 +238,7 @@ export function TodayLine({
 
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
 const SHARED_ARTIFACTS_KEY = ['home-dashboard', 'shared-artifacts'] as const
+const POPULAR_ARTIFACTS_KEY = ['home-dashboard', 'popular-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
 
 function MorningBrief({
@@ -297,7 +300,57 @@ export function DayLead({
   return <TodayLine client={client} home={home} layout={layout} />
 }
 
-function PickUp({ client }: { client: Client }) {
+function StartWith({
+  client,
+  items,
+  loading,
+  onAsk,
+}: {
+  client: Client
+  items: ReturnType<typeof recentArtifacts>
+  loading: boolean
+  onAsk?: (text: string) => void
+}) {
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, enabled: !!onAsk })
+  const starters = artifactStarters(pins.data?.pins ?? [])
+  return (
+    <LandingSection
+      title="Artifacts to start with"
+      aside={
+        <Button asChild variant="invisible" size="small">
+          <AppLink href="/artifacts">All artifacts</AppLink>
+        </Button>
+      }
+    >
+      {(loading || items.length > 0) && (
+        <>
+          <h3 className="landing-section__sub">Popular in your workspace</h3>
+          <LandingArtifacts
+            label="Artifacts people here open most"
+            items={items}
+            loading={loading}
+          />
+        </>
+      )}
+      {onAsk && (
+        <>
+          <h3 className="landing-section__sub">Make your own</h3>
+          <AskPrompts
+            label="Artifacts you can make"
+            suggestions={starters.map(({ id, label, reason }) => ({ id, label, reason }))}
+            loading={pins.isPending ? 3 : 0}
+            onPick={(picked) => {
+              const prompt = starters.find((s) => s.id === picked.id)?.prompt
+              if (prompt) onAsk(prompt)
+            }}
+          />
+        </>
+      )}
+    </LandingSection>
+  )
+}
+
+function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => void }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
   const link = { label: 'All artifacts', href: '/artifacts' }
@@ -308,6 +361,14 @@ function PickUp({ client }: { client: Client }) {
     enabled: noneOwn,
   })
   const sharedItems = recentArtifacts(shared.data ?? [], new Date(), true)
+  const noneShared =
+    noneOwn && ((shared.isSuccess && sharedItems.length === 0) || shared.isError)
+  const popular = useQuery({
+    queryKey: POPULAR_ARTIFACTS_KEY,
+    queryFn: client.popularArtifacts,
+    enabled: noneShared,
+  })
+  const popularItems = recentArtifacts(popular.data ?? [], new Date(), true)
   if (noneOwn && (shared.isPending || sharedItems.length > 0))
     return (
       <LandingSection
@@ -324,6 +385,15 @@ function PickUp({ client }: { client: Client }) {
           loading={shared.isPending}
         />
       </LandingSection>
+    )
+  if (noneShared && (onAsk || popular.isPending || popularItems.length > 0))
+    return (
+      <StartWith
+        client={client}
+        items={popularItems}
+        loading={popular.isPending}
+        onAsk={onAsk}
+      />
     )
   if (artifacts.isError)
     return (
@@ -812,15 +882,16 @@ export function HomeColumn({
         before={<TriageWeek />}
       />
     ) : null,
-    triage: on('triage') ? <UpNext /> : null,
-    pickup: on('pickup') ? <PickUp client={client} /> : null,
+    triage: on('triage') && isAdmin ? <WorkspaceUpkeep /> : null,
+    pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} /> : null,
   }
   const items = columnOrder(layout).flatMap((key) => {
     const node = blocks[key]
     return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []
   })
   const hidden = COLUMN_SECTIONS.filter(
-    (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
+    (key) =>
+      sectionAvailable(features, key) && !sectionOn(layout, key) && (key !== 'triage' || isAdmin),
   ).map((key) => ({ key, label: sectionLabel(key) }))
   return (
     <DayPanelProvider client={client}>

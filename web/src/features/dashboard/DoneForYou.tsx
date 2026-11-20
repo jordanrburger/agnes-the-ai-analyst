@@ -91,7 +91,7 @@ export function DoneForYou({
                     <span className="landing-agent-card__meta">
                       {[
                         agent?.name && agent.name !== schedule.name && keepAcronyms(schedule.name),
-                        waits > 0 && `${formatNumber(waits)} waiting for you in Needs you`,
+                        waits > 0 && `${formatNumber(waits)} waiting on you`,
                         schedule.schedule_label,
                       ]
                         .filter(Boolean)

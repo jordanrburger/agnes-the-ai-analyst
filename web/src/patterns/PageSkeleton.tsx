@@ -88,7 +88,6 @@ function Home() {
           <div className="page-skeleton__home-tile" data-lane="needs" />
           <div className="page-skeleton__home-side">
             <div className="page-skeleton__home-tile" data-lane="side" />
-            <div className="page-skeleton__home-tile" data-lane="side" />
           </div>
         </div>
       </div>

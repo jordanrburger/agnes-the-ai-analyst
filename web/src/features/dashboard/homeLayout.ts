@@ -51,7 +51,7 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
-export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'done', 'triage', 'pickup']
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'done', 'pickup', 'triage']
 
 const DONE_SECTION = {
   key: 'done' as const,
@@ -61,8 +61,8 @@ const DONE_SECTION = {
 
 const TRIAGE_SECTION = {
   key: 'triage' as const,
-  label: 'Coming up',
-  description: 'Coming up and For your information',
+  label: 'Workspace upkeep',
+  description: 'Admin queues that need looking after',
 }
 
 export function columnOrder(layout: HomeLayout): HomeSection[] {

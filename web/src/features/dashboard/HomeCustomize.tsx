@@ -109,6 +109,7 @@ export function HomeArrangeBar({
   features = ALL_FEATURES,
   numbers,
   column = false,
+  isAdmin = true,
 }: {
   layout: HomeLayout
   onLayout: (layout: HomeLayout, message?: string) => void
@@ -118,6 +119,7 @@ export function HomeArrangeBar({
   features?: HomeFeatures
   numbers?: AddNumberEntry
   column?: boolean
+  isAdmin?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const canAddNumber = numbers && sectionAvailable(features, 'numbers')
@@ -125,7 +127,8 @@ export function HomeArrangeBar({
     (key) =>
       sectionAvailable(features, key) &&
       !sectionOn(layout, key) &&
-      (!column || COLUMN_SECTIONS.includes(key)),
+      (!column || COLUMN_SECTIONS.includes(key)) &&
+      (key !== 'triage' || isAdmin),
   )
   const current = presetOf(layout, features)
   const presets = layoutPresets(features)

@@ -225,6 +225,7 @@ function DashboardRoute() {
             features={client.features}
             numbers={{ client, brand, onTrack }}
             column={column}
+            isAdmin={!!bootstrap.user.is_admin}
           />
         )}
       </MonitoringHome>

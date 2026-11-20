@@ -61,6 +61,10 @@ function agent(
   } as unknown as DayItem
 }
 
+function due(id: string, date: string): DayItem {
+  return { ...(task(id, 'todo') as object), due: date } as unknown as DayItem
+}
+
 const group = (kind: DayGroup['kind'], items: DayItem[]): DayGroup =>
   ({ kind, source: { id: 's', name: 's' }, state: 'ready', items }) as DayGroup
 
@@ -81,10 +85,10 @@ describe('Home triage', () => {
       isAdmin: false,
     })
     expect(tiers.needs.map((item) => item.id)).toEqual(['asking', 'fresh-decision', 'old-decision'])
-    expect(tiers.info).toEqual([])
+    expect(tiers.upkeep).toEqual([])
   })
 
-  it('splits what needs you, what is coming up, and workspace upkeep', () => {
+  it('splits what waits on you, today, and workspace upkeep', () => {
     const tiers = triage({
       needs: group('agent', [
         inbox('decision', 'decision_request_routed'),
@@ -95,26 +99,32 @@ describe('Home triage', () => {
         meeting('past', '2026-11-16T07:00:00Z'),
         meeting('later', '2026-11-16T13:00:00Z'),
       ]),
-      tasks: group('task', [task('task')]),
+      tasks: group('task', [
+        due('overdue', '2026-11-14'),
+        due('friday', '2026-11-20'),
+        due('next-week', '2026-11-24'),
+      ]),
       now,
     })
     expect(tiers.needs.map((item) => item.id)).toEqual(['finding', 'decision'])
-    expect(tiers.coming.map((item) => item.id)).toEqual(['later', 'task'])
-    expect(tiers.info.map((item) => item.id)).toEqual(['queue'])
+    expect(tiers.today.map((item) => item.id)).toEqual(['later', 'overdue'])
+    expect(tiers.later.map((item) => item.id)).toEqual(['friday'])
+    expect(tiers.upkeep.map((item) => item.id)).toEqual(['queue'])
   })
 
-  it('puts what you can act on in place ahead of the rest, and tasks blocked on others into information', () => {
+  it('keeps tasks out of what waits on you, and leaves blocked, undated and distant tasks to Linear', () => {
     const tiers = triage({
-      needs: group('agent', [
-        inbox('report', 'knowledge_report'),
-        inbox('access', 'artifact_access_request', 'artifact_access_request', 'request-1'),
+      needs: group('agent', [inbox('report', 'knowledge_report')]),
+      tasks: group('task', [
+        task('blocked', 'blocked'),
+        task('undated'),
+        due('next-month', '2026-12-20'),
       ]),
-      tasks: group('task', [task('blocked', 'blocked'), task('later')]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['access', 'report'])
-    expect(tiers.coming.map((item) => item.id)).toEqual(['later'])
-    expect(tiers.info.map((item) => item.id)).toEqual(['blocked'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['report'])
+    expect(tiers.today).toEqual([])
+    expect(tiers.later).toEqual([])
   })
 
   it('folds repeated admin upkeep of one kind into one link', () => {
@@ -127,15 +137,40 @@ describe('Home triage', () => {
   })
 })
 
-describe('What a member can finish', () => {
-  it('moves an agent stuck running out of Needs you for a member, not for an admin', () => {
+describe('What waits on you', () => {
+  it('leaves a failed or slow run to Done for you only when its timeline shows that run', () => {
+    const needs = group('agent', [
+      agent('failed', 'See why', { failed: true }),
+      agent('slow', 'Check', { stuck: true }),
+      agent('retry', 'Retry', { failed: true }),
+      agent('expired', 'Reconnect'),
+      agent('blocked', 'Allow tool'),
+    ])
+    const inDone = new Set(['failed', 'slow', 'retry', 'expired'])
+    expect(triage({ needs, now, inDone }).needs.map((item) => item.id)).toEqual([
+      'expired',
+      'blocked',
+    ])
+    expect(triage({ needs, now }).needs.map((item) => item.id)).toEqual([
+      'failed',
+      'slow',
+      'retry',
+      'expired',
+      'blocked',
+    ])
+  })
+
+  it('spares a member an agent that has only run too long, which only an admin can stop', () => {
     const needs = group('agent', [agent('emea', 'Check', { stuck: true })])
-    const member = triage({ needs, now, isAdmin: false })
-    expect(member.needs).toEqual([])
-    expect(member.info.map((item) => item.id)).toEqual(['emea'])
-    const admin = triage({ needs, now, isAdmin: true })
-    expect(admin.needs.map((item) => item.id)).toEqual(['emea'])
-    expect(admin.info).toEqual([])
+    expect(triage({ needs, now, isAdmin: false }).needs).toEqual([])
+    expect(triage({ needs, now }).needs.map((item) => item.id)).toEqual(['emea'])
+  })
+
+  it('shows workspace upkeep to admins only', () => {
+    const needs = group('agent', [inbox('queue', 'admin_queue', 'proposals')])
+    expect(triage({ needs, now, isAdmin: false }).upkeep).toEqual([])
+    expect(triage({ needs, now, isAdmin: false }).needs).toEqual([])
+    expect(triage({ needs, now }).upkeep.map((item) => item.id)).toEqual(['queue'])
   })
 
   it('asks an admin only for fixes a member cannot make', () => {
@@ -143,25 +178,15 @@ describe('What a member can finish', () => {
     expect(adminOnly(agent('a', 'Allow tool'), true)).toBe(false)
     expect(adminOnly(agent('a', 'Reconnect'), false)).toBe(false)
   })
-
-  it('lists work nobody has touched for a while under For your information', () => {
-    const quiet = {
-      ...(task('old', 'in_progress') as object),
-      updatedAt: '2026-09-01T00:00:00Z',
-    } as unknown as DayItem
-    const tiers = triage({ needs: group('agent', []), tasks: group('task', [quiet]), now })
-    expect(tiers.coming.map((item) => item.id)).not.toContain('old')
-    expect(tiers.info.map((item) => item.id)).toEqual(['old'])
-  })
 })
 
 describe('Column order', () => {
-  it('leads with numbers, then Done for you, what needs you and artifacts until moved, and keeps a moved order', () => {
+  it('leads with numbers, then Done for you, artifacts and workspace upkeep until moved, and keeps a moved order', () => {
     expect(columnOrder({ sections: {}, today: {} })).toEqual([
       'numbers',
       'done',
-      'triage',
       'pickup',
+      'triage',
     ])
     const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [
       'pickup',
