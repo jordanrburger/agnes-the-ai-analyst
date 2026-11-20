@@ -14,6 +14,7 @@ from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.workflows import exposure
 from src.workflows import service as workflows
+from src.workflows.dsl import EditorControl
 from src.workflows.validator import ValidationResult
 
 
@@ -271,10 +272,75 @@ class WorkflowShow(BaseModel):
     )
 
 
+class WorkflowEditorLimits(BaseModel):
+    min_length: int | None = None
+    max_length: int | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    exclusive_minimum: bool | None = None
+    integer: bool | None = None
+    min_items: int | None = None
+    max_items: int | None = None
+    pattern: str | None = None
+
+
+class WorkflowEditorOption(BaseModel):
+    value: str
+    label: str
+
+
+class WorkflowEditorField(BaseModel):
+    key: str = Field(
+        description="A dotted path in the step body or the workflow, `*` for each item of a list or map; "
+        "the field a `set` edit names."
+    )
+    label: str
+    help: str
+    control: EditorControl
+    required: bool
+    limits: WorkflowEditorLimits | None = None
+    binding_kinds: list[str] | None = None
+    options: list[WorkflowEditorOption] | None = None
+
+
+class WorkflowEditorStructure(BaseModel):
+    key: str
+    label: str
+    operations: list[str] = Field(description="The edit operations that change this part on the diagram.")
+    limits: WorkflowEditorLimits | None = None
+
+
+class WorkflowEditorKey(BaseModel):
+    key: str
+    label: str
+
+
+class WorkflowEditorPart(BaseModel):
+    fields: list[WorkflowEditorField] = Field(description="What the side panel edits, in panel order.")
+    structure: list[WorkflowEditorStructure]
+    yaml_only: list[WorkflowEditorKey] = Field(description="Shown read-only; changed in YAML or by the designer.")
+
+
+class WorkflowEditorKind(WorkflowEditorPart):
+    label: str
+
+
+class WorkflowEditorInsertable(BaseModel):
+    kind: str
+    label: str
+
+
+class WorkflowEditorCatalogue(BaseModel):
+    workflow: WorkflowEditorPart
+    kinds: dict[str, WorkflowEditorKind]
+    insertable: list[WorkflowEditorInsertable]
+
+
 class DslOut(BaseModel):
     dsl_version: int
     json_schema: dict[str, Any]
     contracts: list[dict[str, Any]]
+    editor: WorkflowEditorCatalogue
 
 
 def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
@@ -335,7 +401,7 @@ def get_dsl(
     instance: bool = Query(default=False, description="Read it for an instance workflow (admins only)."),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """The workflow language: its JSON Schema and the action contracts a call step may use."""
+    """The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue."""
     _require_authoring(user, instance=instance)
     return workflows.dsl_description()
 
