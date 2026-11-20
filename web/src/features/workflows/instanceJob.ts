@@ -1,7 +1,5 @@
 import type { DataAppRow, WorkflowJobGrant, WorkflowShow } from './types'
 
-export const INSTANCE = 'instance-job'
-
 export const GOAL_MAX = 500
 
 export const MINUTES_MAX = 1440

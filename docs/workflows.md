@@ -186,12 +186,13 @@ returns one with its `definition` and its YAML. Both need what `/api/workflows/d
 `agnes workflow templates` and `agnes workflow template <id>`, MCP `workflow_templates` and
 `workflow_template_get`.
 
-`/workflows` has **New workflow**: a dialog whose first choice is "Describe it yourself" and whose other choices are
-the templates by department, with a search. A chosen template shows what it does, when it starts, its steps and
-the services it uses, and what is not available on this instance. **Start in chat** opens a new chat with a
-prepared first message ("Make me a workflow from the template … (template id …)", plus anything the person typed)
-in the composer; the person sends it. The designer skill reads the template with `workflow_template_get`, says
-which one it starts from and interviews for the rest, as for any new workflow.
+`/workflows` has **New workflow**: a dialog with one box, "What should happen, and when?", three example templates as
+chips and an **All N templates** step that lists the templates by department, with a search. A chosen template shows
+what it does, when it starts, its steps and the services it uses, and what is not available on this instance.
+**Start** opens a new chat with a prepared first message (the typed text, or "Make me a workflow from the template …
+(template id …)" plus anything the person typed) in the composer; the person sends it. The designer skill reads the
+template with `workflow_template_get`, says which one it starts from and interviews for the rest, as for any new
+workflow. **Write YAML instead** opens the by-hand editor.
 
 Adding a template: add the file, keep it valid with every workflow feature on, and keep the count within 10 to
 15. `tests/test_workflows_validator.py` validates every template with all features on and checks its department,
@@ -1037,7 +1038,7 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
   workflow and alerts admins. Until the watcher acts, the unique index of
   running job runs refuses a second start of the same job.
 - **In the web (W99).** An admin creates one without the designer and without the CLI: **New workflow** →
-  **Run a service app job** (or **New instance workflow** when only the engine switch is on), shown when the
+  **Run an app job** (or **New instance workflow** when only the engine switch is on), shown when the
   per-user guard `agent_workflows_instance_authoring` (`exposure.authoring_on_for(user, instance=True)`) holds. The
   form lists apps from `GET /api/data-apps?view=instance&kind=hosted` bound to an active service account, their jobs
   from `GET /api/data-apps/{slug}/jobs`, builds the one-step definition client-side, then calls `POST /api/workflows`
