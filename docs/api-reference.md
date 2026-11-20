@@ -8506,7 +8506,17 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   `input_needs_connection` (with `connect_url`), `input_forbidden`, `input_unavailable`,
   `input_throttled`, `input_budget_exhausted`, `input_deadline`, `input_too_large`,
   `input_truncated` (page limit reached or the tool said its answer is incomplete),
-  `input_type_mismatch` or `input_failed`. A statement that would run on a remote engine
+  `input_type_mismatch`, `input_column_missing` (a declared column's path is in no row of
+  an answer that has rows; the detail adds `column`) or `input_failed`. A column typed
+  `DECIMAL(p,s)` keeps amounts exact, so a sum certifies against a decimal string with
+  zero tolerance. A call the source throttles (Agnes's own per-tool rate limit, or an
+  upstream HTTP 429 with `Retry-After`) is repeated after the wait it names when that
+  wait ends before the run deadline; otherwise it is `input_throttled` at once. A
+  certification stores `input_fingerprints`, per input `{row_count, rows_sha256,
+  fetched_at}`, returned in `reference`; each check adds `rows_sha256`, `fetched_at` and
+  `changed` to its per-input detail, and `check.inputs_changed` lists the inputs whose
+  rows differ from the certified ones (null for a query without inputs; `changed` is
+  null for a certification made before fingerprints were stored). A statement that would run on a remote engine
   or read internal tables answers `422 inputs_not_local`, and an input named like a table
   the statement could read `422 input_name_collision`. Each call is audited as
   `mcp.passthrough_call` with `via` `certified_query:<id>` and `run_kind` `certify` or

@@ -54,6 +54,7 @@ class CertifiedQueryCertification(Base):
     reference_params: Mapped[dict] = mapped_column(JSONB, nullable=False)
     expected_result: Mapped[dict] = mapped_column(JSONB, nullable=False)
     tolerance: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    input_fingerprints: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     certified_by: Mapped[str] = mapped_column(String, nullable=False)
     certified_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")

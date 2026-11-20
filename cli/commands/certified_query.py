@@ -129,6 +129,8 @@ def show_query(
     if check:
         reason = f" ({check['reason']})" if check.get("reason") else ""
         typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
+        if check.get("inputs_changed"):
+            typer.echo(f"Inputs changed since certification: {', '.join(check['inputs_changed'])}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
     if data.get("inputs"):

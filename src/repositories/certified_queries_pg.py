@@ -15,7 +15,8 @@ _QUERY_COLUMNS = (
 )
 _CERT_COLUMNS = (
     "id, certified_query_id, definition_hash, reference_owner_user_id, reference_params, expected_result, "
-    "tolerance, certified_by, certified_at, admin_override, revoked_at, revoked_by, revoke_reason"
+    "tolerance, input_fingerprints, certified_by, certified_at, admin_override, revoked_at, revoked_by, "
+    "revoke_reason"
 )
 _UPDATABLE = frozenset(
     {"title", "question", "sql", "parameters", "inputs", "metric_id", "definition", "definition_hash", "canon_version"}
@@ -199,6 +200,7 @@ class CertifiedQueriesPgRepository:
         tolerance: dict[str, Any],
         certified_by: str,
         admin_override: bool,
+        input_fingerprints: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         certification_id = uuid4().hex
         with self._engine.begin() as conn:
@@ -224,11 +226,11 @@ class CertifiedQueriesPgRepository:
                     """
                     INSERT INTO certified_query_certifications
                       (id, certified_query_id, definition_hash, reference_owner_user_id, reference_params,
-                       expected_result, tolerance, certified_by, certified_at, admin_override)
+                       expected_result, tolerance, input_fingerprints, certified_by, certified_at, admin_override)
                     VALUES
                       (:id, :query_id, :definition_hash, :owner, CAST(:reference_params AS JSONB),
-                       CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB), :certified_by,
-                       CURRENT_TIMESTAMP, :admin_override)
+                       CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB),
+                       CAST(:input_fingerprints AS JSONB), :certified_by, CURRENT_TIMESTAMP, :admin_override)
                     """
                 ),
                 {
@@ -239,6 +241,7 @@ class CertifiedQueriesPgRepository:
                     "reference_params": json.dumps(reference_params),
                     "expected_result": json.dumps(expected_result),
                     "tolerance": json.dumps(tolerance),
+                    "input_fingerprints": json.dumps(input_fingerprints) if input_fingerprints is not None else None,
                     "certified_by": certified_by,
                     "admin_override": admin_override,
                 },

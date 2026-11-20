@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import decimal
 import json
 import logging
 import math
@@ -16,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error
+from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error, decimal_type
 
 logger = logging.getLogger(__name__)
 _now = time.monotonic
@@ -109,6 +110,10 @@ def _encode(kind: str, value: Any, where: str) -> Any:
         if not isinstance(value, datetime.datetime):
             raise FetchSqlInputError(f"{where} must be a timestamp")
         return _timestamp(value)
+    if kind != "JSON":
+        if not isinstance(value, decimal.Decimal) or not value.is_finite():
+            raise FetchSqlInputError(f"{where} must be an exact decimal")
+        return format(value, "f")
     try:
         encoded = json.dumps(value, allow_nan=False, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -137,7 +142,7 @@ def encode_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise FetchSqlInputError(f"a column of table {name} must be an object")
             column_name = _identifier(column.get("name"), f"a column name of table {name}")
             kind = column.get("type")
-            if kind not in SQL_TYPES:
+            if not isinstance(kind, str) or (kind not in SQL_TYPES and decimal_type(kind) is None):
                 raise FetchSqlInputError(f"column {name}.{column_name} has an unsupported type")
             if any(c["name"] == column_name for c in declared):
                 raise FetchSqlInputError(f"column {name}.{column_name} is declared twice")

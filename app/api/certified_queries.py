@@ -113,6 +113,11 @@ class CertifiedQueryReference(BaseModel):
     params: dict[str, Any]
     expected_result: dict[str, Any]
     tolerance: dict[str, Any]
+    input_fingerprints: dict[str, dict[str, Any]] | None = Field(
+        default=None,
+        description="Per input name, the data this certification was made on: {row_count, rows_sha256, fetched_at}. "
+        "Null for a query without inputs and for a certification made before fingerprints were stored.",
+    )
 
 
 class CertifiedQuerySummary(BaseModel):
@@ -150,6 +155,11 @@ class CertifiedQueryCheckHealth(BaseModel):
         default=None,
         description="Estimate of the next scheduled check sweep; null when no artifact uses the query and it "
         "has no inputs, because such a query is not checked automatically.",
+    )
+    inputs_changed: list[str] | None = Field(
+        default=None,
+        description="Names of the inputs whose rows in the last check differ from the rows the query was certified "
+        "on, sorted; null for a query without inputs. It never changes the check status.",
     )
 
 
@@ -396,8 +406,11 @@ def _check_health(query: dict[str, Any], cert: dict[str, Any] | None) -> dict[st
     if cert is None:
         return None
     now = datetime.now(UTC)
-    health = checks.evaluate_health(query, cert, certified_queries_repo().get_check(cert["id"]), now).as_dict()
+    check = certified_queries_repo().get_check(cert["id"])
+    health = checks.evaluate_health(query, cert, check, now).as_dict()
     health["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], now)
+    if query.get("inputs"):
+        health["inputs_changed"] = query_inputs.inputs_changed(check)
     return health
 
 
@@ -417,6 +430,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
             "params": cert["reference_params"],
             "expected_result": cert["expected_result"],
             "tolerance": cert["tolerance"],
+            "input_fingerprints": cert.get("input_fingerprints"),
         }
     return body
 
@@ -862,6 +876,7 @@ def certify_certified_query(
             tolerance=tolerance.as_dict(),
             certified_by=user["id"],
             admin_override=admin_override,
+            input_fingerprints=fetched.fingerprints if fetched is not None else None,
         )
     except DefinitionChanged:
         raise _coded(409, "definition_changed", "the query or its owner changed while it was being checked") from None

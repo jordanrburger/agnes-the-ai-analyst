@@ -30,6 +30,8 @@ quote_ident = _load_quote_ident()
 
 NAME_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
+DECIMAL_TYPE_RE = re.compile(r"\ADECIMAL\(([1-9]\d?),(0|[1-9]\d?)\)\Z")
+MAX_DECIMAL_PRECISION = 38
 DUCKDB_MEMORY_LIMIT = "256MiB"
 EXPECTED_MEMORY_LIMIT = "256.0 MiB"
 MAX_MESSAGE_CHARS = 2000
@@ -123,9 +125,19 @@ def _identifier(name: Any) -> str:
     return name
 
 
+def _is_decimal(kind: Any) -> bool:
+    match = DECIMAL_TYPE_RE.match(kind) if isinstance(kind, str) else None
+    return match is not None and int(match[2]) <= int(match[1]) <= MAX_DECIMAL_PRECISION
+
+
 def _decode(kind: str, value: Any) -> Any:
     if value is None:
         return None
+    if kind not in SQL_TYPES:
+        try:
+            return decimal.Decimal(value)
+        except decimal.InvalidOperation:
+            raise ValueError("not a decimal") from None
     if kind == "DATE":
         return datetime.date.fromisoformat(value)
     if kind == "TIMESTAMP":
@@ -150,7 +162,8 @@ def load_tables(con: duckdb.DuckDBPyConnection, tables: list[dict[str, Any]]) ->
         for column in columns:
             column_name = _identifier(column.get("name"))
             kind = column.get("type")
-            if kind not in SQL_TYPES or column_name in column_names:
+            known = (isinstance(kind, str) and kind in SQL_TYPES) or _is_decimal(kind)
+            if not known or column_name in column_names:
                 raise ChildFailure("fetch_sql_invalid_input", f"table {name} has an invalid column declaration")
             column_names.add(column_name)
             kinds.append(kind)

@@ -1069,12 +1069,14 @@ class _Probe:
     secrets: List[str] = field(default_factory=list)
     session: Any = None
     http_status: Optional[int] = None
+    retry_after: Optional[str] = None
     resolving_credential: bool = False
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST" and response.status_code >= 400:
             self.http_status = response.status_code
+            self.retry_after = response.headers.get("Retry-After") if response.status_code == 429 else None
 
     def effective_phase(self) -> str:
         if self.phase == "call" and getattr(self.session, "reply_received", False):
@@ -1125,6 +1127,7 @@ async def _observe_failure(
         personal_credential=personal,
         http_status=probe.http_status,
         credential_failure=probe.resolving_credential,
+        retry_after=mcp_source_health.parse_retry_after(probe.retry_after),
     )
     if diag is None:
         return
