@@ -1633,3 +1633,16 @@ def test_list_shows_not_deployed_for_a_never_deployed_app():
     assert result.exit_code == 0
     assert "not deployed" in result.stdout
     assert "created" not in result.stdout
+
+
+def test_code_show_prints_text_and_source():
+    fake = _mock_response(
+        200,
+        {"path": "public/app.js", "sha": "a" * 40, "size": 2, "binary": False, "too_large": False, "text": "hi"},
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake) as mock_get:
+        result = runner.invoke(app, ["app", "code", "show", "wac", "public/app.js"])
+    assert result.exit_code == 0, result.output
+    assert mock_get.call_args.args[0] == "/api/data-apps/wac/code/file"
+    assert mock_get.call_args.kwargs["params"] == {"path": "public/app.js"}
+    assert result.stdout.rstrip().endswith("source: server")

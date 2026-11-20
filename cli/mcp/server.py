@@ -2133,6 +2133,80 @@ def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None 
         raise ValueError(_mcp_error(f"data_app_files_list({slug})", exc)) from exc
 
 
+@tool(read_only=True, title="List Data App Code Files")
+def data_app_code_tree(slug: str, ref: str = "") -> dict:
+    """List the files in a hosted app's code, at a draft, live, main, a deployment or a commit.
+
+    Owner, Collaborators, Admins and anyone the app is shared with. For a draft, files changed since it
+    started from live carry a ``status`` of ``A``, ``M`` or ``D``.
+
+    Args:
+        slug: The app's slug (a draft's slug reads that draft).
+        ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+              Default: the app's own head (a draft's branch, or live).
+
+    Returns ``{"ref", "sha", "base_sha", "entries": [{"path", "size", "binary", "status"}], "truncated",
+    "limits"}``. Mirrors ``GET /api/data-apps/{slug}/code/tree`` and ``agnes app code ls``.
+    """
+    params: dict = {"ref": ref} if ref else {}
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/tree", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_tree({slug})", exc)) from exc
+
+
+@tool(read_only=True, title="Read Data App Code File")
+def data_app_code_read(slug: str, path: str, ref: str = "") -> dict:
+    """Read one file from a hosted app's code - text only; binary and oversized files are described.
+
+    Owner, Collaborators, Admins and anyone the app is shared with. ``.git`` paths and ``.env`` files are
+    refused.
+
+    Args:
+        slug: The app's slug.
+        path: Repo-relative path, e.g. ``public/app.js``.
+        ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+              Default: the app's own head.
+
+    Returns ``{"path", "sha", "size", "binary", "too_large", "text"}``. Mirrors
+    ``GET /api/data-apps/{slug}/code/file`` and ``agnes app code show``.
+    """
+    params: dict = {"path": path}
+    if ref:
+        params["ref"] = ref
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/file", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_read({slug})", exc)) from exc
+
+
+@tool(read_only=True, title="Compare Data App Code")
+def data_app_code_diff(slug: str, base: str = "", head: str = "") -> dict:
+    """Compare a hosted app's code: what a draft changed since it started from live, or any two refs.
+
+    Owner, Collaborators, Admins and anyone the app is shared with.
+
+    Args:
+        slug: The app's slug.
+        base: Compare from this ref (a plain two-way diff). Default: where the draft started from live.
+        head: Compare up to this ref. Default: the app's own head.
+
+    Returns ``{"base_sha", "head_sha", "files": [{"path", "status", "added", "removed", "binary",
+    "old_path", "authors", "agent"}], "commits", "undeployed_main", "behind"}``; ``behind`` is set when
+    ``main`` has commits the draft lacks. Mirrors ``GET /api/data-apps/{slug}/code/changes`` and
+    ``agnes app code diff``.
+    """
+    params: dict = {}
+    if base:
+        params["base"] = base
+    if head:
+        params["head"] = head
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/changes", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_diff({slug})", exc)) from exc
+
+
 @tool(read_only=False, idempotent=True)
 def data_app_file_put(slug: str, path: str, content_base64: str, content_type: str | None = None) -> dict:
     """Upload or overwrite one file in a hosted app's own file store.

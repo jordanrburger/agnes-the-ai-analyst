@@ -1011,6 +1011,7 @@ from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_alerts import router as data_apps_alerts_router
 from app.api.data_apps_jobs import router as data_apps_jobs_router
+from app.api.data_apps_code import router as data_apps_code_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -4563,6 +4564,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
     app.include_router(data_apps_files_router)
+    app.include_router(data_apps_code_router)
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)

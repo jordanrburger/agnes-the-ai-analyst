@@ -2360,6 +2360,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/labels": "exempt:self",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
+    "GET /api/data-apps/{slug}/code/tree": "data_app.code.read",
+    "GET /api/data-apps/{slug}/code/file": "data_app.code.read",
+    "GET /api/data-apps/{slug}/code/changes": "data_app.code.read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
     "GET /api/data-apps/{slug}/query-cost": "data_app.query_cost_read",
     "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
@@ -3150,6 +3153,9 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/data-apps/{slug}/code/tree",
+        "GET /api/data-apps/{slug}/code/file",
+        "GET /api/data-apps/{slug}/code/changes",
         "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
         "GET /api/artifacts/thumbs",
@@ -3912,6 +3918,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_delete_draft": "data_app.draft_delete",
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
+    "data_app_code_tree": "data_app.code.read",
+    "data_app_code_read": "data_app.code.read",
+    "data_app_code_diff": "data_app.code.read",
     "data_app_usage": "data_app.usage_read",
     "data_app_query_cost": "data_app.query_cost_read",
     "data_app_set_description": "data_app.set_description",

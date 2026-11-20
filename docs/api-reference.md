@@ -10141,7 +10141,9 @@ may view; only owner or Admin may mutate. Gated behind
 `data_apps.enabled` in `instance.yaml` (404 `data_apps_disabled` when off).
 CLI: `agnes app list/show/create/deploy/stop/delete/logs/git-credential`
 plus `agnes app draft create/delete`, `agnes app share` (see `/api/sharing`
-above), `agnes app set-identity` (below), and `agnes app tables
+above), `agnes app set-identity` (below), `agnes app code ls/show/diff`
+(read an app's code; MCP `data_app_code_tree`, `data_app_code_read`,
+`data_app_code_diff`), and `agnes app tables
 list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
 wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
@@ -10282,6 +10284,9 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
+- /api/data-apps/{slug}/code/changes
+- /api/data-apps/{slug}/code/file
+- /api/data-apps/{slug}/code/tree
 - /api/data-apps/{slug}/files
 - /api/data-apps/{slug}/files/{path}
 - /api/data-apps/{slug}/git-credential

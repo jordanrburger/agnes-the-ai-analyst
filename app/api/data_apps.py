@@ -219,6 +219,11 @@ _CONFIG_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "code_open_max_bytes": 524288,
+    "code_tree_max_entries": 5000,
+    "code_upload_max_file_bytes": 5242880,
+    "code_upload_max_bytes": 26214400,
+    "code_upload_max_files": 500,
     # Container-hardening posture — instance-wide, never per-app-overridable
     # (an app author choosing their own sandbox escape hatch would defeat the
     # point). `cap_drop: ALL` / `no-new-privileges` are unconditional and have

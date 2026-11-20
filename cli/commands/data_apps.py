@@ -51,6 +51,12 @@ App-owned files (``app/api/data_apps_files.py``):
   - ``files put <slug> <file> [--as PATH]``    PUT    /api/data-apps/{slug}/files/{path}
   - ``files rm <slug> <path>``                 DELETE /api/data-apps/{slug}/files/{path}
 
+App code (``app/api/data_apps_code.py``):
+
+  - ``code ls <slug> [--ref]``                 GET    /api/data-apps/{slug}/code/tree
+  - ``code show <slug> <path> [--ref]``        GET    /api/data-apps/{slug}/code/file
+  - ``code diff <slug> [--base] [--head]``     GET    /api/data-apps/{slug}/code/changes
+
 ``link`` is ``create``'s counterpart for an app Agnes does NOT host: a
 ``repo_mode='linked'`` catalogue entry pointing at an app that already runs
 somewhere else (a static site, a dashboard, a BI report, a legacy internal
@@ -3163,3 +3169,118 @@ def alerts_log(
         )
     typer.echo("source: server")
     _print_jobs_result(body.get("jobs"))
+
+
+code_app = typer.Typer(help="Read an app's code.")
+data_apps_app.add_typer(code_app, name="code", rich_help_panel=_SECTION_DEPLOY)
+
+_CODE_REF_HELP = (
+    "Where to read: live, main, a draft slug, deployment:<id> or a full commit id. Default: the app's own head"
+)
+
+
+@code_app.command("ls")
+def code_ls(
+    slug: str = typer.Argument(..., help="App slug"),
+    ref: str = typer.Option("", "--ref", help=_CODE_REF_HELP),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List the files in an app's code.
+
+    The owner, Collaborators, Admins and anyone the app is shared with. For a draft, files changed since it
+    started are marked A (added), M (modified) or D (deleted).
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/code/tree", params={"ref": ref} if ref else None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    for entry in body.get("entries", []):
+        mark = entry.get("status") or " "
+        kind = "binary" if entry.get("binary") else f"{entry.get('size', 0)} B"
+        typer.echo(f"{mark} {entry.get('path', ''):60s} {kind:>12s}")
+    if body.get("truncated"):
+        typer.echo("The list was cut at the instance limit; use --ref or a narrower ref to see the rest.")
+    typer.echo(f"{body.get('ref')} @ {str(body.get('sha', ''))[:10]}")
+    typer.echo("source: server")
+
+
+@code_app.command("show")
+def code_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    path: str = typer.Argument(..., help="File path inside the app"),
+    ref: str = typer.Option("", "--ref", help=_CODE_REF_HELP),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Print one file from an app's code.
+
+    Binary files and files over the instance's open limit are described, not printed.
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    params = {"path": path}
+    if ref:
+        params["ref"] = ref
+    resp = api_get(f"/api/data-apps/{slug}/code/file", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    if body.get("binary"):
+        typer.echo(f"{path} is a binary file ({body.get('size')} bytes).")
+    elif body.get("too_large"):
+        typer.echo(f"{path} is too large to open ({body.get('size')} bytes).")
+    else:
+        text = body.get("text") or ""
+        typer.echo(text if text.endswith("\n") else text + "\n", nl=False)
+    typer.echo("source: server")
+
+
+@code_app.command("diff")
+def code_diff(
+    slug: str = typer.Argument(..., help="App slug"),
+    base: str = typer.Option("", "--base", help="Compare from this ref. Default: where the draft started from live"),
+    head: str = typer.Option("", "--head", help="Compare up to this ref. Default: the app's own head"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show what changed in an app's code.
+
+    A draft is compared with the live version it started from. If live moved on, the commits the draft lacks are
+    listed.
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    params = {}
+    if base:
+        params["base"] = base
+    if head:
+        params["head"] = head
+    resp = api_get(f"/api/data-apps/{slug}/code/changes", params=params or None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    files = body.get("files", [])
+    if not files:
+        typer.echo("No changes.")
+    for f in files:
+        typer.echo(f"{f.get('status')} {f.get('path')}  +{f.get('added')} -{f.get('removed')}")
+    for c in body.get("commits", []):
+        typer.echo(
+            f"  {str(c.get('sha', ''))[:10]} {c.get('author_name')}: {c.get('message', '').splitlines()[0] if c.get('message') else ''}"
+        )
+    behind = body.get("behind")
+    if behind:
+        typer.echo(f"Draft is behind live by {behind.get('count')} commit(s).")
+    typer.echo("source: server")
