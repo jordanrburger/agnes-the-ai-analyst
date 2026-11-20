@@ -131,8 +131,12 @@ def _live_refusal(request: Request, body: bytes) -> Response | None:
     try:
         push = receive.parse(_command_section(request, body))
     except receive.MalformedPush:
-        return None
-    if not any(c.ref == LIVE_REF for c in push.commands):
+        return Response(
+            content=b"push could not be read\n",
+            status_code=403,
+            media_type="text/plain; charset=utf-8",
+        )
+    if not any(c.ref.lower() == LIVE_REF.lower() for c in push.commands):
         return None
     if not receive.accepts_report(push.capabilities):
         return Response(

@@ -368,6 +368,29 @@ class TestDataAppsGitHttp:
         assert b"ng refs/heads/agnes-live live moves only through a deploy" in r.content
         assert not called
 
+    def test_unreadable_and_signed_pushes_are_refused_without_the_backend(self, data_apps_git_env, monkeypatch):
+        from app.api import data_apps_git
+
+        called = []
+
+        async def _backend(env, body):
+            called.append(1)
+            raise AssertionError("backend must not run")
+
+        monkeypatch.setattr(data_apps_git, "_run_git_http_backend", _backend)
+        cert = b"push-cert\x00report-status\n"
+        cert = f"{len(cert) + 4:04x}".encode() + cert + b"0000"
+        headers = {
+            "Authorization": _basic("x", data_apps_git_env["owner_pat"]),
+            "Content-Type": "application/x-git-receive-pack-request",
+        }
+        c = data_apps_git_env["client"]
+        for body in (cert, b"zzzz-not-a-pkt-line", _receive_pack_commands("refs/heads/AGNES-LIVE")):
+            r = c.post("/data-apps.git/sales/git-receive-pack", headers=headers, content=body)
+            assert r.status_code in (200, 403)
+            assert b"ok refs/" not in r.content
+        assert not called
+
     def test_push_to_a_draft_branch_reloads_that_draft(self, data_apps_git_env, monkeypatch):
         from app.api import data_apps_git
         from app.chat import data_app_edit_notes
