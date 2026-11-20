@@ -53,6 +53,7 @@ function SemanticSourcesRoute() {
   const [tokenFor, setTokenFor] = useState<SemanticSource | null>(null)
   const [removingToken, setRemovingToken] = useState<SemanticSource | null>(null)
   const vaultToken = bootstrap.switches?.semantic_source_vault_token === true
+  const powerbiImport = bootstrap.switches?.semantic_ossie_0_3 === true
   const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
@@ -229,6 +230,7 @@ function SemanticSourcesRoute() {
         onOpenChange={setCreating}
         busy={create.isPending}
         vaultToken={vaultToken}
+        powerbiImport={powerbiImport}
         onSubmit={(body, token) => create.mutate({ body, token })}
         onValidationError={(message) => toast(message, 'error')}
       />

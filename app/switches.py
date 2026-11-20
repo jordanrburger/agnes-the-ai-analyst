@@ -2388,6 +2388,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_ossie_0_3",
+        purpose="rollout",
+        issue=7079,
+        introduced="2026-11-10",
+        config_keys=("semantic_layer", "ossie_0_3_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic models in the current Apache Ossie schema (0.3.0.dev0): a document whose version is "
+            "0.3.0.dev0 is validated and stored, and 0.2.0.dev0 documents keep being read exactly as before. "
+            "An expression in a dialect other than ANSI_SQL (DAX, for example) is kept as a readable "
+            "definition and never run locally; the portable `sql` expression runs only when it passes the SQL "
+            "gate. Includes importing a Power BI model (model.bim or a TMDL project) as a semantic source. Off: only 0.2.0.dev0 is accepted and "
+            "the Power BI import refuses to run, with today's error messages."
+        ),
+    ),
+    Switch(
         name="semantic_dataset_links",
         purpose="rollout",
         issue=7285,

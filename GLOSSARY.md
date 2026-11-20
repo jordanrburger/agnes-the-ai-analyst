@@ -251,6 +251,14 @@ _Avoid_: Dataset mapping, source mapping, binding
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
 _Avoid_: Merged model, overlay
 
+**Definition-Only Metric**:
+A metric whose only expression is in a language Agnes cannot run, such as DAX. It is kept and shown as a readable definition, never run as a query, and the agent says it cannot be calculated instead of giving a number.
+_Avoid_: Unsupported metric, unparsed metric, text metric
+
+**Accepted Versions**:
+The Apache Ossie schema versions an instance reads. Version 0.2.0.dev0 is always accepted; 0.3.0.dev0 is accepted while the Ossie 0.3.0 setting is on.
+_Avoid_: Supported versions, spec versions
+
 ## Collections
 
 **Collection**:

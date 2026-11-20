@@ -212,6 +212,12 @@ def _artifacts_available() -> bool:
     return artifacts_enabled() and use_pg()
 
 
+def _ossie_0_3_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_ossie_0_3"))
+
+
 def _sharepoint_available() -> bool:
     from app.switches import switch_value
 
@@ -2225,6 +2231,7 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
+        "semantic_ossie_0_3": _ossie_0_3_available(),
         "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),

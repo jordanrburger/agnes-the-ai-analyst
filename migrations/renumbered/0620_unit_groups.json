@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0620_remove_maintainer_ops"
+    "0620_remove_maintainer_ops",
+    "0621_semantic_translator_version"
   ],
-  "stamp": "0621_unit_groups"
+  "stamp": "0622_unit_groups"
 }

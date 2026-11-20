@@ -136252,6 +136252,15 @@
             "title": "Columns Written",
             "type": "integer"
           },
+          "definition_only": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Definition Only",
+            "type": "array"
+          },
           "glossary_pruned": {
             "default": 0,
             "title": "Glossary Pruned",
@@ -174861,7 +174870,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.45.0+2026.11.42022304986"
   },
   "openapi": "3.1.0",
   "paths": {
