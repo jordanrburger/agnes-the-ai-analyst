@@ -4047,11 +4047,29 @@ def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
 
 
+def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
+    if not isinstance(patch.get("label_filter"), dict):
+        return
+    from app.secrets import _state_dir
+    from connectors.sharepoint.purview_labels import validate_label_filter_patch
+    from src.repositories import use_pg
+
+    sharepoint = _effective_config_after(_state_dir() / "instance.yaml", {"sharepoint": patch}).get("sharepoint")
+    effective = (sharepoint if isinstance(sharepoint, dict) else {}).get("label_filter")
+    effective = effective if isinstance(effective, dict) else {}
+    messages = validate_label_filter_patch(effective)
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})
+    if effective.get("mode", "off") != "off" and not use_pg():
+        raise RequiresPostgresBackend("sharepoint label filter")
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
     if not isinstance(patch, dict):
         return
     _validate_sharepoint_access(patch)
+    _validate_sharepoint_label_filter(patch)
     if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
@@ -6603,6 +6621,56 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Milliseconds a change request waits for a library a permission walk is writing "
                         "before it is skipped (100 to 10000)."
+                    ),
+                },
+            },
+        },
+        "label_filter": {
+            "kind": "object",
+            "hint": (
+                "Keep files carrying a listed Microsoft Purview sensitivity label out of Agnes. The crawl reads the "
+                "label of each new or changed file before it downloads it. Read on every file."
+            ),
+            "fields": {
+                "mode": {
+                    "kind": "select",
+                    "options": ["off", "audit", "enforce"],
+                    "default": _switch_default_path(("sharepoint", "label_filter", "mode"), "off"),
+                    "hint": (
+                        "off reads nothing. audit reads labels and records what would be skipped but keeps every "
+                        "file. enforce skips a file with a listed label before download, removes a stored copy and holds "
+                        "back a file whose label could not be read until it is read. "
+                        "Needs the Postgres app-state backend."
+                    ),
+                },
+                "excluded_label_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "Label ids (GUIDs) that keep a file out of Agnes. Empty excludes nothing.",
+                },
+                "connection_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "SharePoint connection ids the filter applies to. Empty means every connection.",
+                },
+                "max_reads_per_run": {
+                    "kind": "int",
+                    "default": 0,
+                    "hint": (
+                        "Most label reads one crawl process makes per run in audit mode; 0 is unlimited. Each shard "
+                        "of a split crawl counts on its own. Enforce mode refuses a cap and ignores one set by hand, "
+                        "because a file left unread would be stored."
+                    ),
+                },
+                "on_unreadable": {
+                    "kind": "select",
+                    "options": ["keep", "skip"],
+                    "default": "keep",
+                    "hint": (
+                        "What to do with a file whose label cannot be read because of its encryption. keep crawls "
+                        "it as before; skip leaves it out."
                     ),
                 },
             },
@@ -9900,6 +9968,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
         },
+        "ossie_0_3_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "ossie_0_3_enabled", False),
+            "hint": "Accept semantic models written in the Apache Ossie 0.3.0 schema. 0.2.0 models keep working.",
+        },
         "dataset_links_enabled": {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "dataset_links_enabled", False),
@@ -12257,8 +12330,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "mcp_edge_identity", False),
             "hint": (
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
-                "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
-                "tools. OFF by default. Takes effect on the next request."
+                "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
+                "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
         "inline_agent_output": {

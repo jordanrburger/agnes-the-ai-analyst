@@ -65,9 +65,7 @@ def _bound_table_names(metric: dict[str, Any]) -> set[str]:
 _HAND_AUTHORED_METRIC_SOURCES = frozenset({"manual", "yaml_import", "web_upload"})
 
 
-def find_orphaned_metrics(
-    metrics: list[dict[str, Any]], known_table_names: set[str]
-) -> list[dict[str, Any]]:
+def find_orphaned_metrics(metrics: list[dict[str, Any]], known_table_names: set[str]) -> list[dict[str, Any]]:
     """``metric_definitions`` rows bound to a table name no live
     ``table_registry`` row carries.
 
@@ -104,9 +102,7 @@ def find_orphaned_metrics(
     return orphans
 
 
-def find_orphaned_columns(
-    columns: list[dict[str, Any]], known_table_ids: set[str]
-) -> list[dict[str, Any]]:
+def find_orphaned_columns(columns: list[dict[str, Any]], known_table_ids: set[str]) -> list[dict[str, Any]]:
     """``column_metadata`` rows whose ``table_id`` names no live
     ``table_registry.id``.
 

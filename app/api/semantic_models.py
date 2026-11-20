@@ -283,6 +283,7 @@ class SemanticSourceProjectionReport(BaseModel):
     name_collisions: int = 0
     skipped: list[dict] = []
     warehouse_only: list[dict] = []
+    definition_only: list[dict] = []
 
 
 class SemanticSourceSyncReport(BaseModel):

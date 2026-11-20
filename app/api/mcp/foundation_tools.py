@@ -7117,7 +7117,14 @@ def register_foundation_tools(
         only in a warehouse dialect (``SNOWFLAKE``, ``BIGQUERY``) also carries
         ``local_expression``: the DuckDB translation to use in ``query``, or a
         null ``expression`` with the ``reason`` it must run server-side. Never
-        paste a warehouse-dialect expression into a local query.
+        paste a warehouse-dialect expression into a local query. A metric in
+        DAX, MDX, Tableau or MAQL has a null ``expression`` and a ``reason``
+        saying Agnes cannot run it anywhere: show the definition and never give
+        a number for it. A listing of an imported Power BI model leaves hidden
+        datasets and metrics out and reports how many as ``hidden_omitted``;
+        naming one in ``ids`` returns it with ``hidden: true``, and a full
+        dataset adds ``not_joinable`` (inactive or many-to-many relationships
+        to leave alone) and a ``format`` on fields and metrics.
         ``model_hashes`` covers every model you can access (not narrowed by
         ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
@@ -7158,8 +7165,10 @@ def register_foundation_tools(
                 ``relationship``.
 
         Returns ``{"$defs": {...}, "types": {<type>: {"$ref": "#/$defs/..."}},
-        "unknown_types": [...]}`` — a self-contained JSON Schema document:
-        resolve each requested type's entry in ``types`` against ``$defs``.
+        "unknown_types": [...], "spec_version": "...", "accepted_versions": [...]}``
+        — a self-contained JSON Schema document: resolve each requested type's
+        entry in ``types`` against ``$defs``. ``spec_version`` is the schema
+        version the instance validates new documents against.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -10618,7 +10627,7 @@ def register_foundation_tools(
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
-        access_group: str = "",
+        access_group: list[str] | str = "",
     ) -> dict:
         """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
@@ -10632,11 +10641,11 @@ def register_foundation_tools(
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
-            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``; empty otherwise.
+            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group`` and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
-        params: dict[str, str | int] = {"depth": depth}
+        params: dict[str, str | int | list[str]] = {"depth": depth}
         if focus.strip():
             params["focus"] = focus.strip()
         if root.strip():
@@ -10653,8 +10662,10 @@ def register_foundation_tools(
             params["reveal"] = "true"
         if reveal_offset:
             params["reveal_offset"] = reveal_offset
-        if access_group.strip():
-            params["access_group"] = access_group.strip()
+        groups = [access_group] if isinstance(access_group, str) else access_group
+        groups = [g.strip() for g in groups if g.strip()]
+        if groups:
+            params["access_group"] = groups
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30
@@ -11709,7 +11720,8 @@ def register_foundation_tools(
                 did not exist, and a second copy here would be the same bug
                 waiting to happen.
             config: Kind-specific settings — git: ``repo_url`` (+ optional
-                ``ref``, ``glob``, ``token_env``); upload: ``documents``;
+                ``ref``, ``glob``, ``token_env``); upload: ``documents``, or ``files`` as
+                ``{path, text}`` items for a Power BI TMDL folder;
                 connection: ``connection_id``. Provenance keys are refused:
                 a source may not claim to be another source.
             enabled: False registers it excluded from sync — both the

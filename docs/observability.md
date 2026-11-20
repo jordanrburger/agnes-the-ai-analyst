@@ -822,7 +822,8 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`, `home`, `voice_summary`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `chat_channels`, `agent_review`,
+`issue_triage`, `home`, `voice_summary`, `voice_call`; the vocabulary is `WORKLOADS` in that file),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -1062,11 +1063,20 @@ split per instance:
 | Label | Value |
 |---|---|
 | `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set (set to an empty value it removes the label), else a valid `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
-| `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
+| `agnes_workload` | the call's workload (`chat`, `extraction`, `ocr`, ...): from the chat broker the workload of the completion it forwards, else `chat`; from every other caller the workload of the bound `LlmCallContext`, left out when none is bound |
 | `agnes_hostname` | the host of `server.public_url` unless it is a loopback host; left out otherwise |
 | `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
 | `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
 | anything in `ai.vertex.request_labels` | the static value set there; `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` cannot be set there |
+
+**Every call to Vertex AI has a workload from the vocabulary.** The label's value is the call's
+workload: the chat broker passes the workload of the completion it forwards (`chat` when it has no
+context of its own), and every other caller, server-side Claude clients and Gemini through the
+Vertex SDK, takes it from the bound `LlmCallContext`. A call made with neither goes out without
+`agnes_workload`, and nobody can say which part of the application its spend paid for. The name is one from `WORKLOADS` in
+`src/observability/llm_context.py`; a new kind of work adds its name there and to the list under
+*LLM call ledger* in the same change. One path carries no labels at all yet: completions the broker
+sends to Vertex over the OpenAI-compatible wire (`app/api/broker_openai.py`).
 
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The

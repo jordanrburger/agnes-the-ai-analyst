@@ -705,30 +705,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
             "(for example Cloudflare Access): a request carrying an assertion for the configured "
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools (every tool the account may use, "
-            "narrowed by the allowlist, with mcp_edge_full_tools on); every call is audited. Off: the "
+            "edge client, which gets every tool the account may use, narrowed only by "
+            "mcp_edge_identity.tool_allowlist; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
-        ),
-    ),
-    Switch(
-        name="mcp_edge_full_tools",
-        purpose="rollout",
-        issue=7572,
-        introduced="2026-11-16",
-        default_on_since="2026-11-16",
-        config_keys=("features", "mcp_edge_full_tools"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent that reaches MCP through the edge identity (mcp_edge_identity) gets the same tools as "
-            "any other MCP connection of that account: tools that change things, and admin tools when the "
-            "account is an admin. mcp_edge_identity.tool_allowlist is then the only narrowing: a set list "
-            "serves exactly the listed tools, an empty one every tool the account may use. Off: only "
-            "allowlisted read-only tools are served and admin tools stay closed."
         ),
     ),
     Switch(
@@ -2388,6 +2367,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_ossie_0_3",
+        purpose="rollout",
+        issue=7079,
+        introduced="2026-11-10",
+        config_keys=("semantic_layer", "ossie_0_3_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic models in the current Apache Ossie schema (0.3.0.dev0): a document whose version is "
+            "0.3.0.dev0 is validated and stored, and 0.2.0.dev0 documents keep being read exactly as before. "
+            "An expression in a dialect other than ANSI_SQL (DAX, for example) is kept as a readable "
+            "definition and never run locally; the portable `sql` expression runs only when it passes the SQL "
+            "gate. Includes importing a Power BI model (model.bim or a TMDL project) as a semantic source. Off: only 0.2.0.dev0 is accepted and "
+            "the Power BI import refuses to run, with today's error messages."
+        ),
+    ),
+    Switch(
         name="semantic_dataset_links",
         purpose="rollout",
         issue=7285,
@@ -3234,9 +3234,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Voice calls to agents: users call an agent from its card on /agents or by "
             "dialling the agent's phone number, and a speech-to-speech model answers with "
             "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
-            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
-            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
-            "off by default."
+            "for phone calls) in the voice secrets. Postgres-only. Experimental - off by default."
         ),
     ),
     Switch(
@@ -3671,6 +3669,26 @@ SWITCHES: tuple[Switch, ...] = (
             "the tenant's IT that neither is used before you switch to document. "
             "A custom permission level without Open Items may be reported as read, "
             "and its holders may then read the content in Agnes."
+        ),
+    ),
+    Switch(
+        name="sharepoint_label_filter_mode",
+        purpose="config",
+        config_keys=("sharepoint", "label_filter", "mode"),
+        env_var="",
+        kind="select",
+        options=("off", "audit", "enforce"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keeps SharePoint files carrying chosen Microsoft Purview sensitivity labels out of "
+            "Agnes. off reads no labels. audit reads the label of each new or changed file and "
+            "records what would be skipped, but skips nothing. enforce skips a file with a listed "
+            "label before download, removes a stored copy and holds back a file whose label could "
+            "not be read until it is read. The label ids, connections and limits live under "
+            "sharepoint.label_filter. Needs the Postgres app-state backend."
         ),
     ),
     Switch(

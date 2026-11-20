@@ -868,6 +868,7 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.admin_sharepoint_labels import router as admin_sharepoint_labels_router
 from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
 from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
@@ -4288,6 +4289,7 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(admin_sharepoint_labels_router)
     app.include_router(sharepoint_sites_router)
     app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)

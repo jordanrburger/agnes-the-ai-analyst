@@ -62,6 +62,20 @@ export const KeyNumber: Story = {
   ),
 }
 
+export const KeyNumberWithUnit: Story = {
+  args: { title: '' },
+  render: () => (
+    <ChatKeyNumber
+      label="Revenue this quarter: CZK 4,213,500"
+      value="4.2M"
+      unit="CZK"
+      caption={
+        <ChatCaption icon={<ChartColumn />} title="Revenue this quarter" meta="From orders" />
+      }
+    />
+  ),
+}
+
 export const Files: Story = {
   args: { title: '' },
   render: () => (

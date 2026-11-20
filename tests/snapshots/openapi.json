@@ -85892,6 +85892,581 @@
         "title": "KnowledgeTopicsOut",
         "type": "object"
       },
+      "LabelChanges": {
+        "properties": {
+          "ctag_moved": {
+            "title": "Ctag Moved",
+            "type": "integer"
+          },
+          "ctag_unchanged": {
+            "title": "Ctag Unchanged",
+            "type": "integer"
+          },
+          "sample": {
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "title": "Sample",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "ctag_moved",
+          "ctag_unchanged",
+          "sample"
+        ],
+        "title": "LabelChanges",
+        "type": "object"
+      },
+      "LabelDecision": {
+        "enum": [
+          "keep",
+          "skip_label",
+          "skip_unreadable",
+          "skip_unread",
+          "audit_only"
+        ],
+        "title": "LabelDecision",
+        "type": "string"
+      },
+      "LabelExtensionRow": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ext": {
+            "title": "Ext",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ext",
+          "outcome",
+          "count"
+        ],
+        "title": "LabelExtensionRow",
+        "type": "object"
+      },
+      "LabelFilterState": {
+        "properties": {
+          "applies_to_connection": {
+            "title": "Applies To Connection",
+            "type": "boolean"
+          },
+          "connection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connection Ids",
+            "type": "array"
+          },
+          "excluded_label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Label Ids",
+            "type": "array"
+          },
+          "max_reads_per_run": {
+            "title": "Max Reads Per Run",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "on_unreadable": {
+            "title": "On Unreadable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "excluded_label_ids",
+          "connection_ids",
+          "max_reads_per_run",
+          "on_unreadable",
+          "applies_to_connection"
+        ],
+        "title": "LabelFilterState",
+        "type": "object"
+      },
+      "LabelItem": {
+        "properties": {
+          "ctag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctag"
+          },
+          "ctag_moved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctag Moved"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "etag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etag"
+          },
+          "ext": {
+            "title": "Ext",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "label_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Changed At"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "prev_ctag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Ctag"
+          },
+          "prev_label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Label Ids"
+          },
+          "purged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
+          "reads": {
+            "title": "Reads",
+            "type": "integer"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "item_id",
+          "drive_id",
+          "scope_id",
+          "ext",
+          "outcome",
+          "label_ids",
+          "decision",
+          "purged_at",
+          "reads",
+          "http_status",
+          "error_code",
+          "latency_ms",
+          "size_bytes",
+          "ctag",
+          "etag",
+          "prev_label_ids",
+          "prev_ctag",
+          "label_changed_at",
+          "ctag_moved",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "LabelItem",
+        "type": "object"
+      },
+      "LabelItems": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "title": "LabelItems",
+        "type": "object"
+      },
+      "LabelOutcome": {
+        "enum": [
+          "labelled",
+          "no_label",
+          "unreadable_encrypted",
+          "unsupported_type",
+          "forbidden",
+          "not_found",
+          "throttled",
+          "error"
+        ],
+        "title": "LabelOutcome",
+        "type": "string"
+      },
+      "LabelProbe": {
+        "properties": {
+          "decision_if_enforced": {
+            "title": "Decision If Enforced",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "excluded_label_match": {
+            "title": "Excluded Label Match",
+            "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "http_status",
+          "error_code",
+          "label_ids",
+          "latency_ms",
+          "excluded_label_match",
+          "decision_if_enforced"
+        ],
+        "title": "LabelProbe",
+        "type": "object"
+      },
+      "LabelProbeRequest": {
+        "properties": {
+          "drive_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "item_id"
+        ],
+        "title": "LabelProbeRequest",
+        "type": "object"
+      },
+      "LabelScopeRow": {
+        "properties": {
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "labelled": {
+            "title": "Labelled",
+            "type": "integer"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "would_skip": {
+            "title": "Would Skip",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_id",
+          "items",
+          "labelled",
+          "skipped",
+          "would_skip"
+        ],
+        "title": "LabelScopeRow",
+        "type": "object"
+      },
+      "LabelSummary": {
+        "properties": {
+          "by_decision": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Decision",
+            "type": "object"
+          },
+          "by_extension": {
+            "items": {
+              "$ref": "#/components/schemas/LabelExtensionRow"
+            },
+            "title": "By Extension",
+            "type": "array"
+          },
+          "by_label": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Label",
+            "type": "object"
+          },
+          "by_outcome": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Outcome",
+            "type": "object"
+          },
+          "by_scope": {
+            "items": {
+              "$ref": "#/components/schemas/LabelScopeRow"
+            },
+            "title": "By Scope",
+            "type": "array"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "label_changes": {
+            "$ref": "#/components/schemas/LabelChanges"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LabelFilterState"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LabelTotals"
+          }
+        },
+        "required": [
+          "connection_id",
+          "settings",
+          "totals",
+          "by_outcome",
+          "by_decision",
+          "by_label",
+          "by_scope",
+          "by_extension",
+          "label_changes"
+        ],
+        "title": "LabelSummary",
+        "type": "object"
+      },
+      "LabelTotals": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "purged": {
+            "title": "Purged",
+            "type": "integer"
+          },
+          "reads": {
+            "title": "Reads",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "would_skip": {
+            "title": "Would Skip",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "reads",
+          "skipped",
+          "would_skip",
+          "purged",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "LabelTotals",
+        "type": "object"
+      },
       "LabellingReport": {
         "properties": {
           "estimated_usd": {
@@ -136094,6 +136669,15 @@
             "title": "Columns Written",
             "type": "integer"
           },
+          "definition_only": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Definition Only",
+            "type": "array"
+          },
           "glossary_pruned": {
             "default": 0,
             "title": "Glossary Pruned",
@@ -174331,7 +174915,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.45.0+2026.11.42022304986"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -212989,6 +213573,340 @@
           }
         },
         "summary": "Reset Facts No Claims",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": {
+      "get": {
+        "description": "Drill-down over the recorded label reads, most recently read first: item id, library, extension, outcome,\nlabel ids and decision. File names and paths are never stored. `next_cursor` names the next page.",
+        "operationId": "label_items_api_admin_sharepoint_connections__connection_id__labels_items_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LabelOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "decision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LabelDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Decision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ext",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ext"
+            }
+          },
+          {
+            "in": "query",
+            "name": "changed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Changed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Items",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": {
+      "post": {
+        "description": "Read the sensitivity labels of one file now, with this connection's credentials. Nothing is stored and\nnothing is skipped or removed.",
+        "operationId": "label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelProbe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Probe",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": {
+      "get": {
+        "description": "Counts of what the sensitivity-label reads found on this connection, by outcome, label, library and\nextension, plus the files whose label changed and whether their cTag moved with it.",
+        "operationId": "label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Summary",
         "tags": [
           "admin"
         ]
@@ -252512,7 +253430,7 @@
     },
     "/api/directory/reporting-lines": {
       "get": {
-        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group (`access_group` is its id; members of `people.hidden_groups` and deactivated accounts are left out) and answers `422 reporting_lines_access_group_required` without the id, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group, or of up to 8 groups together when repeated (`access_group` is the id; members of `people.hidden_groups` and deactivated accounts are left out; a person in several groups counts once) and answers `422 reporting_lines_access_group_required` without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_reporting_lines_api_directory_reporting_lines_get",
         "parameters": [
           {
@@ -252621,16 +253539,17 @@
             }
           },
           {
-            "description": "With `highlight=access_group`, the id of the group to light up; find it with `GET /api/directory/groups`.",
+            "description": "With `highlight=access_group`, the id of the group to light up; repeat it for up to 8 groups, which light up together. Find ids with `GET /api/directory/groups`.",
             "in": "query",
             "name": "access_group",
             "required": false,
             "schema": {
-              "default": "",
-              "description": "With `highlight=access_group`, the id of the group to light up; find it with `GET /api/directory/groups`.",
-              "maxLength": 200,
+              "description": "With `highlight=access_group`, the id of the group to light up; repeat it for up to 8 groups, which light up together. Find ids with `GET /api/directory/groups`.",
+              "items": {
+                "type": "string"
+              },
               "title": "Access Group",
-              "type": "string"
+              "type": "array"
             }
           },
           {
