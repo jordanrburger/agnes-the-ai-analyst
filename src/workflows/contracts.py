@@ -98,7 +98,91 @@ class ActionContract:
         return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def public(self) -> dict[str, Any]:
-        return {**self.definition(), "title": self.title, "fingerprint": self.fingerprint()}
+        body = self.definition()
+        body["inputs"] = [
+            {**shown, **_input_view(self, field)} for shown, field in zip(body["inputs"], self.inputs, strict=True)
+        ]
+        body["destinations"] = [
+            {**shown, **_input_text(self.name, field.path.removesuffix("[]"))}
+            for shown, field in zip(body["destinations"], self.destinations, strict=True)
+        ]
+        return {**body, "title": self.title, "fingerprint": self.fingerprint()}
+
+
+_INPUT_TEXT: dict[str, tuple[str, str]] = {
+    "since": ("Since", "Only what changed after this time, usually the previous successful run."),
+    "issue": ("Issue", "The Linear issue to comment on."),
+    "channel": ("Channel", "The Slack channel to post in."),
+    "text": ("Message", "What is posted; it may use values from earlier steps."),
+    "summary": ("Summary", "The new issue's title."),
+    "description": ("Description", "The new issue's longer text."),
+    "artifact": ("Artifact", "The Artifact that gets a new version."),
+    "markdown": ("Content", "The new version's content, in Markdown."),
+    "note": ("Version note", "A short note saved with the new version."),
+    "sql": ("Query", "The SQL query that reads Agnes data; it is fixed in the definition."),
+    "connection": ("Connection", "The connection whose tool is called."),
+    "tool": ("Tool", "The name of the connection's tool to call."),
+    "arguments": ("Arguments", "What the tool is called with."),
+    "key": ("Key column", "The column that names each person once."),
+    "email": ("Email column", "The column with each person's email address."),
+    "phone": ("Phone column", "The column with each person's phone number."),
+    "name": ("Name column", "The column with each person's name."),
+    "max": ("Most people", "The most people one run may contact, 1 to 500."),
+    "collection": ("Collection", "The collection to search."),
+    "query": ("Search for", "What to search for, in plain words; it may use values from earlier steps."),
+    "top_k": ("Results", "How many of the best matches to return, 1 to 20."),
+    "domains": ("Web domains", "The domains the step may read pages from."),
+    "urls": ("Pages", "The addresses of the pages to read, one per line."),
+    "agent": ("Agent", "The agent that does the work."),
+    "task": ("Task", "What the agent is asked to do."),
+    "to": ("To", "Who gets the email."),
+    "cc": ("Copy to", "Who gets a copy of the email."),
+    "subject": ("Subject", "The email's subject line."),
+    "questions": ("Questions", "What the agent asks, one question per line, at most 5."),
+    "brief": ("Brief", "What the agent knows before the call: who it calls and why."),
+    "language": ("Language", "The language of the call: cs or en."),
+    "send": ("Sent email", "The email step whose replies are read, such as $send.output."),
+    "app": ("App", "The service app whose job runs."),
+    "job": ("Job", "The name of the app's job to run."),
+    "from": ("Replies from", "Who the replies come from: the people the email was sent to."),
+}
+
+_CONTRACT_INPUT_TEXT: dict[tuple[str, str], tuple[str, str]] = {
+    ("linear.read_issues", "project"): ("Linear project", "The Linear project to read."),
+    ("linear.read_comments", "project"): ("Linear project", "The Linear project whose comments are read."),
+    ("jira.create_issue", "project"): ("Jira project", "The Jira project the issue is created in."),
+    ("linear.create_comment", "body"): ("Comment", "The comment's text; it may use values from earlier steps."),
+    ("email.send", "body"): ("Body", "The email's text; it may use values from earlier steps."),
+    ("agnes.recipients", "sql"): ("Query", "The SQL query that returns one row per person to contact."),
+    ("phone.call", "to"): ("Phone number", "The person to call."),
+    ("phone.call", "agent"): ("Calling agent", "The agent that makes the call and asks the questions."),
+}
+
+_INPUT_BINDINGS: dict[tuple[str, str], tuple[str, ...]] = {("phone.call", "agent"): ("agent",)}
+
+_SCHEMA_CONTROLS = {"string": "text_with_refs", "integer": "number", "string_list": "multiline"}
+
+
+def _input_text(contract_name: str, name: str) -> dict[str, str]:
+    label, help_text = _CONTRACT_INPUT_TEXT.get((contract_name, name)) or _INPUT_TEXT.get(
+        name, (name.replace("_", " ").capitalize(), "")
+    )
+    return {"label": label, "help": help_text}
+
+
+def _input_view(contract: ActionContract, field: InputField) -> dict[str, Any]:
+    view: dict[str, Any] = _input_text(contract.name, field.name)
+    kinds = _INPUT_BINDINGS.get((contract.name, field.name), ())
+    if field.destination:
+        kinds = next((d.binding_kinds for d in contract.destinations if d.path.removesuffix("[]") == field.name), ())
+    if field.destination or kinds:
+        view["control"] = "binding"
+        view["binding_kinds"] = list(kinds)
+    elif field.name == "sql":
+        view["control"] = "code"
+    else:
+        view["control"] = _SCHEMA_CONTROLS.get(field.schema)
+    return view
 
 
 _LINEAR_COMMENTS = {

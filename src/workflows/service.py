@@ -4,7 +4,7 @@ from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows.canonical import DefinitionParseError, parse_definition_text, to_yaml
-from src.workflows.dsl import DSL_VERSION, workflow_json_schema
+from src.workflows.dsl import DSL_VERSION, editor_catalogue, workflow_json_schema
 from src.workflows.validator import (
     ResolvedWorkflow,
     ValidationContext,
@@ -174,10 +174,12 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
 
 def dsl_description() -> dict[str, Any]:
     schema = workflow_json_schema()
+    contracts = contract_registry.list_contracts()
     return {
         "dsl_version": DSL_VERSION,
         "json_schema": schema,
-        "contracts": [c.public() for c in contract_registry.list_contracts()],
+        "contracts": [c.public() for c in contracts],
+        "editor": editor_catalogue(contracts),
     }
 
 
