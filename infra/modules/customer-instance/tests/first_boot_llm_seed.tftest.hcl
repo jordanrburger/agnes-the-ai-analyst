@@ -15,7 +15,7 @@ run "an_instance_without_the_seed_inputs_seeds_nothing" {
 
   assert {
     condition     = length(setintersection(keys(local.instance_branding_map["agnes-prod"]), ["instance", "ai", "chat"])) == 0
-    error_message = "an instance that sets neither instance_slug nor llm_vertex must seed no instance, ai or chat section"
+    error_message = "an instance that sets neither instance_slug nor llm_vertex must add no instance, ai or chat section to the seed"
   }
 }
 
@@ -25,6 +25,7 @@ run "the_seed_matches_what_llm_provisioning_writes" {
   variables {
     prod_instance = {
       name          = "agnes-prod"
+      chat_provider = "docker"
       instance_slug = "alpha"
       llm_vertex = {
         project_id       = "shared-vertex"
@@ -83,4 +84,37 @@ run "a_seed_without_chat_or_models_leaves_them_out" {
     }
     error_message = "chat.enabled and the models must be absent unless asked for, so an administrator's later choice is not pre-empted"
   }
+}
+
+run "chat_enabled_without_a_chat_runtime_is_refused" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name = "agnes-prod"
+      llm_vertex = {
+        project_id   = "shared-vertex"
+        region       = "eu"
+        chat_enabled = true
+      }
+    }
+  }
+
+  expect_failures = [var.prod_instance]
+}
+
+run "a_region_the_application_would_refuse_is_refused_at_plan" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name = "agnes-prod"
+      llm_vertex = {
+        project_id = "shared-vertex"
+        region     = "not a region"
+      }
+    }
+  }
+
+  expect_failures = [var.prod_instance]
 }

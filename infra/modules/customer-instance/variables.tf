@@ -41,10 +41,13 @@ variable "prod_instance" {
     becomes `ai` and `chat.llm` on the `vertex` provider for the named project
     and region, with `model` in both where set, `background_model` as
     `chat.vertex_background_model`, and `chat.enabled: true` when
-    `chat_enabled`. These are the sections `POST /auth/llm/provision` writes, so
-    a new instance answers its first chat without that call and the restart it
-    needs. Unset, the file is byte-for-byte what it was; an existing
-    instance.yaml is never touched.
+    `chat_enabled`, which needs a chat runtime on the VM (`chat_provider =
+    "docker"` or `kai_agent_enabled`). These are the sections
+    `POST /auth/llm/provision` writes, so a new instance answers its first chat
+    without that call and the restart it needs. The seeded models win over a
+    static `instance.yaml` default, where that call fills a model only while it
+    is unset. Unset, these inputs add nothing to the seed, and they are written
+    only when the overlay file does not exist yet.
 
     `capacity_reservation = true` keeps a standing GCE reservation of one VM
     of this `machine_type` in `zone`, which only this VM consumes (specific
@@ -482,6 +485,21 @@ variable "prod_instance" {
   # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
   # every session at mint time) at plan time instead.
   validation {
+    condition     = var.prod_instance.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.prod_instance.instance_slug))
+    error_message = "prod_instance.instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = var.prod_instance.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.prod_instance.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", var.prod_instance.llm_vertex.region)) && alltrue([for m in [var.prod_instance.llm_vertex.model, var.prod_instance.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))
+    error_message = "prod_instance.llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || ((var.prod_instance.chat_provider == "docker" || var.prod_instance.kai_agent_enabled) && !var.prod_instance.dispatcher_enabled)
+    error_message = "prod_instance.llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
+  }
+
+  validation {
     condition     = contains(["", "docker", "kai-agent"], var.prod_instance.chat_provider)
     error_message = "prod_instance.chat_provider must be \"\", \"docker\" or \"kai-agent\". The \"e2b\" provider was removed in app 0.89.0."
   }
@@ -675,6 +693,21 @@ variable "dev_instances" {
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two
   # site blocks with one address and it refuses to start, taking the primary
   # site with it (Devin Review on #1182).
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", d.instance_slug))])
+    error_message = "Every dev_instances[*].instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", d.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", d.llm_vertex.region)) && alltrue([for m in [d.llm_vertex.model, d.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))])
+    error_message = "Every dev_instances[*].llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || ((d.chat_provider == "docker" || d.kai_agent_enabled) && !d.dispatcher_enabled)])
+    error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
+  }
+
   validation {
     condition = alltrue([
       for i in var.dev_instances : i.domain_alias == "" || i.domain_alias != i.domain
