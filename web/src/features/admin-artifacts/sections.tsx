@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { Link2Off } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   Chart,
@@ -87,6 +87,7 @@ export interface OverviewContext {
   api: ApiClient
   window: WindowDays
   page: number
+  onPageChange: (page: number) => void
   onWindowChange: (value: WindowDays) => void
 }
 
@@ -534,6 +535,14 @@ function outsideColumns(): Column<OutsideArtifact>[] {
 function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
   const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page)
   const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
+  const exposure = query.data
+  const lastPage = exposure
+    ? Math.max(1, Math.ceil(exposure.outside_total / exposure.outside_page_size))
+    : null
+  const { onPageChange } = ctx
+  useEffect(() => {
+    if (lastPage !== null && ctx.page > lastPage) onPageChange(lastPage)
+  }, [ctx.page, lastPage, onPageChange])
   return (
     <Loaded query={query} name="exposure">
       {(data: ExposureSection) => {
@@ -626,7 +635,7 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
                   ],
                 }}
               />
-              {(data.outside_total > data.outside_page_size || data.outside_page > 1) && (
+              {data.outside_total > data.outside_page_size && (
                 <Pager
                   label="Exposed artifact pages"
                   page={data.outside_page}

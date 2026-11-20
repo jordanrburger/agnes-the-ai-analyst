@@ -13,13 +13,13 @@ LIST_LIMIT = 20
 
 _PUBLIC_ENDED = (
     "a.id IN (SELECT ae.artifact_id FROM artifact_access_ends ae WHERE ae.target_kind = 'public_link' "
-    "AND ae.target_id = '' AND ae.ends_at <= clock_timestamp())"
+    "AND ae.target_id = '' AND ae.ends_at <= CAST(:at AS timestamptz))"
 )
 _PUBLIC_ACTIVE = f"(a.visibility = 'public' AND NOT ({_PUBLIC_ENDED}))"
 _EVERYONE_ACTIVE = (
     "((a.visibility = 'instance' AND a.instance_audience = 'everyone' AND NOT (a.id IN (SELECT ae.artifact_id "
     "FROM artifact_access_ends ae WHERE ae.target_kind = 'everyone' AND ae.target_id = '' "
-    "AND ae.ends_at <= clock_timestamp()))) "
+    "AND ae.ends_at <= CAST(:at AS timestamptz)))) "
     "OR a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
     f"AND rg.scope = 'everyone' AND {_ends.resource_grant_live('rg')}))"
 )
@@ -31,7 +31,7 @@ _SHARED = (
     "OR a.id IN (SELECT ug.artifact_id FROM artifact_user_grants ug "
     f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id')}))"
 )
-_ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > now())"
+_ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > CAST(:at AS timestamptz))"
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
 _OUTSIDE = (
     "WITH out AS (SELECT a.id, a.owner_user_id, a.password_hash IS NOT NULL AS password,"
@@ -42,6 +42,10 @@ _OUTSIDE = (
     " picked AS (SELECT * FROM out WHERE public_active OR guests)"
 )
 _PUBLISH_ACTIONS = ("artifact.create", "artifact.version.submit", "artifact.working_copy.publish")
+
+
+def _captured(conn: Connection) -> datetime:
+    return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
 
 
 def _outside_sql() -> str:
@@ -255,6 +259,7 @@ class ArtifactsOverviewPgRepository:
 
     @staticmethod
     def _exposure(conn: Connection, since: datetime, offset: int, limit: int) -> dict[str, Any]:
+        at = _captured(conn)
         tiles = (
             conn.execute(
                 sa.text(
@@ -270,7 +275,8 @@ class ArtifactsOverviewPgRepository:
                     " count(*) FILTER (WHERE NOT public_active AND NOT everyone AND shared) AS groups_or_people,"
                     " count(*) FILTER (WHERE NOT public_active AND NOT everyone AND NOT shared) AS private"
                     " FROM levels"
-                )
+                ),
+                {"at": at},
             )
             .mappings()
             .one()
@@ -281,7 +287,8 @@ class ArtifactsOverviewPgRepository:
                     "SELECT count(DISTINCT g.artifact_id) AS with_guests, count(*) AS active_guests"
                     f" FROM artifact_guests g JOIN artifacts a ON a.id = g.artifact_id"
                     f" WHERE {_ACTIVE_GUEST} AND {_LIVE_ARTIFACT}"
-                )
+                ),
+                {"at": at},
             )
             .mappings()
             .one()
@@ -294,7 +301,7 @@ class ArtifactsOverviewPgRepository:
                     " count(*) FILTER (WHERE r.anonymous) AS anonymous_read_events FROM artifact_reads r"
                     " WHERE r.read_at >= :since AND r.artifact_id IN (SELECT id FROM picked) GROUP BY r.artifact_id),"
                     " top AS (SELECT p.*, COALESCE(rd.read_events, 0) AS read_events,"
-                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events"
+                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events, count(*) OVER () AS total"
                     " FROM picked p LEFT JOIN reads rd ON rd.artifact_id = p.id"
                     " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit OFFSET :offset)"
                     " SELECT top.*, u.name AS owner_name, u.email AS owner_email,"
@@ -306,12 +313,18 @@ class ArtifactsOverviewPgRepository:
                     " LEFT JOIN users cu ON cu.id = ch.user_id"
                     " ORDER BY top.read_events DESC, top.id"
                 ),
-                {"since": since, "limit": int(limit), "offset": max(0, int(offset))},
+                {"since": since, "at": at, "limit": int(limit), "offset": max(0, int(offset))},
             )
             .mappings()
             .all()
         )
-        total = conn.execute(sa.text(f"{_outside_sql()} SELECT count(*) FROM picked")).scalar_one()
+        total = (
+            outside[0]["total"]
+            if outside
+            else conn.execute(
+                sa.text(f"{_outside_sql()} SELECT count(*) FROM picked"), {"at": at, "since": since}
+            ).scalar_one()
+        )
         return {
             "tiles": {**{k: _int(v) for k, v in tiles.items()}, **{k: _int(v) for k, v in guests.items()}},
             "outside": [
@@ -573,6 +586,7 @@ class ArtifactsOverviewPgRepository:
 
     @staticmethod
     def _attention(conn: Connection, stalled_after_s: int) -> dict[str, Any]:
+        at = _captured(conn)
         row = (
             conn.execute(
                 sa.text(
@@ -593,7 +607,7 @@ class ArtifactsOverviewPgRepository:
                     f" WHERE pv.status = 'failed' AND pv.version_number = a.head_version AND {_LIVE_ARTIFACT})"
                     " AS failed_previews"
                 ),
-                {"stalled": int(stalled_after_s)},
+                {"stalled": int(stalled_after_s), "at": at},
             )
             .mappings()
             .one()

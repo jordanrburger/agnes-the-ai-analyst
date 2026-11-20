@@ -50,6 +50,12 @@ function AdminArtifactsRoute() {
           api,
           window,
           page,
+          onPageChange: (next) =>
+            void navigate({
+              search: (prev) => ({ ...prev, page: next > 1 ? next : undefined }),
+              replace: true,
+              resetScroll: false,
+            }),
           onWindowChange: (value) =>
             void navigate({
               search: (prev) => ({ ...prev, window: value, page: undefined }),
