@@ -1386,7 +1386,10 @@ def _locate_chat_record(thread_id: str, reader: dict | None = None) -> Conversat
     records = records_for_session_ids(bundle, [thread_id])
     if not records or records[0].get("content_hidden"):
         return None
-    return with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
+    record = with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
+    if anonymizer is not None and record.delivered_result:
+        record = replace(record, delivered_result=anonymizer(record.delivered_result))
+    return record
 
 
 def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
@@ -1545,6 +1548,12 @@ def reextract(
         raise HTTPException(
             status_code=404,
             detail="the transcript for this conversation can no longer be located; cannot re-extract",
+        )
+    if record.delivery_readiness == "wait":
+        raise HTTPException(
+            status_code=409,
+            detail="the result this task run delivered has not been checked for sensitive content yet; "
+            "re-extract once that check is done",
         )
 
     extractor, model = _build_extractor(cfg)

@@ -784,6 +784,13 @@ the run waits like an unrated conversation, so it is not extracted, and cached,
 without its result; a topic held as restricted or erased gives the run no delivered
 text. A long result goes through the same shortening as any final answer, so the
 message that started the run and the result's ending both stay in the transcript.
+The admin re-extract refuses (`409`) while the topic is unrated, for
+the same reason the walk holds the run, and under `pseudonymized` content export the
+extraction read scrubs the delivered text with the same scrubber as the transcript.
+The delivered result is not a turn of the stored conversation, so a Memory Signal that
+cites only it is dropped by `parse_knowledge_signals`: memory capture reads the stored
+messages, including when capture runs on request without the run lookup, and a turn
+that exists only at read time would point at nothing there.
 
 Only delivered task runs see different input, so this came without a prompt
 version change. The worker records when it first ran with it
