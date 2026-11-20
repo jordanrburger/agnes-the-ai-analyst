@@ -173,7 +173,9 @@ def submit_finding(
     if (
         op == "replace_text"
         and action == "create"
-        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation())
+        and proposals.open_with_payload_value(
+            target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation()
+        )
     ):
         raise AnnotationReviewError("duplicate_open_proposal", 409)
     cleaned_statement = " ".join(str(statement or "").split())
@@ -239,7 +241,8 @@ def _validate_effective(document_json: dict, live: list[dict], address: Address,
         "base_hash": text_hash(read_text(document_json, address)),
     }
     document, applied = apply_annotations(document_json, [*live, candidate])
-    if "" not in applied or not validate_document(yaml.safe_dump(document, sort_keys=False, allow_unicode=True)).ok:
+    effective = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+    if "" not in applied or not validate_document(effective, accept_all_versions=True).ok:
         raise AnnotationReviewError("effective_document_invalid", 422)
 
 

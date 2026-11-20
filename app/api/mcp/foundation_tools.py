@@ -7131,7 +7131,14 @@ def register_foundation_tools(
         only in a warehouse dialect (``SNOWFLAKE``, ``BIGQUERY``) also carries
         ``local_expression``: the DuckDB translation to use in ``query``, or a
         null ``expression`` with the ``reason`` it must run server-side. Never
-        paste a warehouse-dialect expression into a local query.
+        paste a warehouse-dialect expression into a local query. A metric in
+        DAX, MDX, Tableau or MAQL has a null ``expression`` and a ``reason``
+        saying Agnes cannot run it anywhere: show the definition and never give
+        a number for it. A listing of an imported Power BI model leaves hidden
+        datasets and metrics out and reports how many as ``hidden_omitted``;
+        naming one in ``ids`` returns it with ``hidden: true``, and a full
+        dataset adds ``not_joinable`` (inactive or many-to-many relationships
+        to leave alone) and a ``format`` on fields and metrics.
         ``model_hashes`` covers every model you can access (not narrowed by
         ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
@@ -7172,8 +7179,10 @@ def register_foundation_tools(
                 ``relationship``.
 
         Returns ``{"$defs": {...}, "types": {<type>: {"$ref": "#/$defs/..."}},
-        "unknown_types": [...]}`` — a self-contained JSON Schema document:
-        resolve each requested type's entry in ``types`` against ``$defs``.
+        "unknown_types": [...], "spec_version": "...", "accepted_versions": [...]}``
+        — a self-contained JSON Schema document: resolve each requested type's
+        entry in ``types`` against ``$defs``. ``spec_version`` is the schema
+        version the instance validates new documents against.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -11723,7 +11732,8 @@ def register_foundation_tools(
                 did not exist, and a second copy here would be the same bug
                 waiting to happen.
             config: Kind-specific settings — git: ``repo_url`` (+ optional
-                ``ref``, ``glob``, ``token_env``); upload: ``documents``;
+                ``ref``, ``glob``, ``token_env``); upload: ``documents``, or ``files`` as
+                ``{path, text}`` items for a Power BI TMDL folder;
                 connection: ``connection_id``. Provenance keys are refused:
                 a source may not claim to be another source.
             enabled: False registers it excluded from sync — both the

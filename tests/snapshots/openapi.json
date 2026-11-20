@@ -136323,6 +136323,15 @@
             "title": "Columns Written",
             "type": "integer"
           },
+          "definition_only": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Definition Only",
+            "type": "array"
+          },
           "glossary_pruned": {
             "default": 0,
             "title": "Glossary Pruned",

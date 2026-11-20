@@ -47686,6 +47686,9 @@ export interface components {
         };
         SemanticSourceProjectionReport: {
             columns_written: number;
+            definition_only: {
+                [key: string]: unknown;
+            }[];
             glossary_pruned: number;
             glossary_written: number;
             metrics_pruned: number;

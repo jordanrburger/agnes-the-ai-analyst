@@ -262,6 +262,7 @@ export const BootstrapSchema = z.object({
       data_app_in_agnes_view: z.boolean().optional(),
       app_nav_pins: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
+      semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
