@@ -901,7 +901,7 @@ Only a public link without a password shows a preview. A link that needs
 sign-in or a password shows none. The readable link shows the same preview for
 such a public artifact; for every other artifact, and for a public link that
 has ended or an instance that does not allow outside access, it shows a plain
-{{ brand }} card that says "Sign in to view", without the title, the summary
+{{ brand }} card that says "Open in {{ brand }}", without the title, the summary
 or the owner. A preview that Facebook, Slack, LinkedIn or
 another service has already copied cannot be retracted by {{ brand }}; those
 services refresh it on their own schedule, so choose the cover before you make
