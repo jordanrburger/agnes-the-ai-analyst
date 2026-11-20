@@ -32,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, original_dates
+from src.artifacts import ids, link_words, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -40,6 +40,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
+from src.repositories.artifact_previews_pg import rendered_lateral
 
 _PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -49,10 +50,13 @@ _PUB_COLS_BASE = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "created_at, updated_at"
 )
 
-_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
+_PUB_COLS = (
+    f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}, {original_dates.CONTENT_EDITED_ROW_SQL} AS content_edited_at"
+)
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -65,7 +69,8 @@ _REFERENCED_KEYS_SQL = (
     "UNION SELECT html_key AS k FROM artifact_page_versions "
     "UNION SELECT source_key AS k FROM artifact_page_versions "
     "UNION SELECT object_key AS k FROM artifact_data_snapshots "
-    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready')"
+    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready') "
+    "UNION SELECT cover_key AS k FROM artifact_previews WHERE status = 'done' AND cover_key IS NOT NULL"
 )
 
 _IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
@@ -148,17 +153,19 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
+_IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
 def _list_sort(sort: str) -> str:
-    updated = original_dates.updated_sql()
+    updated = original_dates.content_updated_sql()
     return {
         "updated": f"{updated} DESC",
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
         "relevance": f"search_rank DESC, {updated} DESC",
+        "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
 
@@ -273,6 +280,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: searches. ``head_version`` is NULL on an artifact with no live version, and
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
+_RENDERED_JOIN = rendered_lateral("p")
 
 _TITLE_MATCH_RANK = 100
 
@@ -634,8 +642,11 @@ class ArtifactsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
-                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key, "
+                    "h.cover_sha256 AS index_head_cover_sha256, "
+                    "rendered.* FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+                    f"{rendered_lateral('a')} "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
                 {"ids": artifact_ids},
@@ -1156,6 +1167,25 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def owned_by(self, owner_user_ids: list[str]) -> list[dict[str, Any]]:
+        ids = sorted({o for o in owner_user_ids if o})
+        if not ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT p.id, p.title, p.owner_user_id FROM artifacts p "
+                        "WHERE p.owner_user_id = ANY(:ids) AND p.status <> 'trashed' AND p.import_state IS NULL "
+                        "ORDER BY lower(p.title), p.id"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def live_ids_for_principal(
         self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
     ) -> list[str]:
@@ -1338,6 +1368,8 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   rendered.*,
+                   {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
@@ -1350,6 +1382,7 @@ class ArtifactsPgRepository:
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
               LEFT JOIN agents ag ON ag.id = p.created_by_agent_id
+              {_RENDERED_JOIN}
               {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
@@ -1432,7 +1465,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.updated_sql()} DESC, p.id
+                      {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -1876,8 +1909,7 @@ class ArtifactsPgRepository:
             )
             params["space"] = space
         if is_space is not None:
-            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
-            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
+            where += f" AND {_IS_SPACE}" if is_space else f" AND NOT {_IS_SPACE}"
         if artifact_ids is not None:
             where += " AND p.id = ANY(:artifact_ids)"
             params["artifact_ids"] = list(artifact_ids)
@@ -1997,19 +2029,71 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = ids.new_id()
         with self._engine.begin() as conn:
-            # The generation moves in the SAME statement: rotation exists to
-            # cut off everyone holding the old URL, and a data token minted
-            # under it would otherwise keep answering for up to 15 minutes.
+            return self.rotate_share_id_in(conn, artifact_id)
+
+    def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
+        share_id = ids.new_id()
+        current = (
             conn.execute(
-                sa.text(
-                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
-                    "updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"s": share_id, "id": artifact_id},
+                sa.text("SELECT link_words, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
+            .mappings()
+            .first()
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
+                "password_epoch = password_epoch + 1, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"s": share_id, "id": artifact_id},
+        )
+        if current is not None and (current["link_words"] is not None or current["head_version"] is not None):
+            self._replace_link_words(conn, artifact_id, current["link_words"])
         return share_id
+
+    def get_by_link_words(self, words: str) -> dict[str, Any] | None:
+        return self._one("link_words = :v", words)
+
+    def ensure_link_words_in(self, conn: Connection, artifact_id: str) -> str:
+        current = conn.execute(
+            sa.text("SELECT link_words FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+        ).scalar_one()
+        if current is not None:
+            return str(current)
+        return self._replace_link_words(conn, artifact_id, None)
+
+    def _replace_link_words(self, conn: Connection, artifact_id: str, old: str | None) -> str:
+        words = self._issue_link_words(conn, artifact_id)
+        conn.execute(sa.text("UPDATE artifacts SET link_words = :w WHERE id = :id"), {"w": words, "id": artifact_id})
+        if old is not None:
+            self._retire_link_words(conn, artifact_id, old)
+        return words
+
+    @staticmethod
+    def _issue_link_words(conn: Connection, artifact_id: str) -> str:
+        for _ in range(32):
+            words = conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_link_words (words, artifact_id) VALUES (:w, :id) "
+                    "ON CONFLICT (words) DO NOTHING RETURNING words"
+                ),
+                {"w": link_words.new_words(), "id": artifact_id},
+            ).scalar_one_or_none()
+            if words is not None:
+                return str(words)
+        raise RuntimeError("could not draw unused link words")
+
+    @staticmethod
+    def _retire_link_words(conn: Connection, artifact_id: str, words: str | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_link_words SET retired_at = current_timestamp "
+                "WHERE artifact_id = :id AND retired_at IS NULL" + ("" if words is None else " AND words = :w")
+            ),
+            {"id": artifact_id, "w": words},
+        )
 
     def set_data_settings(
         self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
@@ -2218,6 +2302,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        self._retire_link_words(conn, artifact_id)
         return keys
 
     # -- versions ------------------------------------------------------
@@ -2793,6 +2878,7 @@ class ArtifactsPgRepository:
             if live:
                 self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 self.sync_metric_usage(conn, artifact_id)
+                self.ensure_link_words_in(conn, artifact_id)
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -2813,6 +2899,8 @@ class ArtifactsPgRepository:
         )
         self._mirror_head_refs(conn, artifact_id, latest)
         self.sync_metric_usage(conn, artifact_id)
+        if latest is not None:
+            self.ensure_link_words_in(conn, artifact_id)
         return int(latest) if latest is not None else None
 
     @staticmethod
@@ -4222,7 +4310,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.content_updated_sql(original_dates.CONTENT_EDITED_ROW_SQL)} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )

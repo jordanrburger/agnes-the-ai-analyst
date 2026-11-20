@@ -216,6 +216,7 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     from app.chat import runner
 
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__whoami")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__certified_query_run")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__data_app_deploy")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")

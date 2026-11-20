@@ -1918,6 +1918,15 @@ class LiveDataService:
             return _TIME_BOUND_TEXT
         return None
 
+    def manifest_tables(self, manifest: Manifest) -> list[str] | None:
+        tables: set[str] = set()
+        for name in manifest.names:
+            found = self._tables_of(manifest.get(name))
+            if found is None:
+                return None
+            tables.update(str(t) for t in found)
+        return sorted(tables)
+
     def _shared_time_withheld(self, query: Any, row: dict) -> bool:
         if not row.get("object_key"):
             return False

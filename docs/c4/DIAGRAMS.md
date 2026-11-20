@@ -173,6 +173,8 @@ flowchart TB
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
     e_renderBrowser["Render browser<br/>[Container: Docker, Chromium]"]
     e_renderEgressProxy["Render egress proxy<br/>[Container: Python]"]
+    e_previewBrowser["Preview browser<br/>[Container: Docker, Chromium]"]
+    e_previewEgressProxy["Preview egress proxy<br/>[Container: Python]"]
     e_stepEgressProxy["Workflow step egress proxy<br/>[Container: Python]"]
     e_computersRunner["computers-runner<br/>[Container: Python]"]
     e_computersHost["Computers host setup<br/>[Container: bash, Incus CLI]"]
@@ -235,7 +237,7 @@ flowchart TB
   e_worker -->|"Rebuilds master views under the rebuild mutex [DuckDB]"| e_analytics
   e_worker -->|"Singleton leases for some job kinds; publishes notify:{user} [in-process or…"| e_coordination
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
-  e_worker -->|"Starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner
+  e_worker -->|"Starts, polls, stops and removes App job containers; checks the preview…"| e_appsRunner
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api
   e_scheduler -->|"Reads the support-mirror vault secrets to decide whether to schedule…"| e_appState
   e_gateway -->|"Queues agent_response and agent_run jobs [job queue]"| e_worker
@@ -256,6 +258,10 @@ flowchart TB
   e_appsRunner -->|"Creates the job's egress proxy with its allowlist and removes it with the job…"| e_renderEgressProxy
   e_renderBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_renderEgressProxy
   e_renderEgressProxy -->|"Artifact version pages and assets on the reader host, opened with a render…"| e_api
+  e_appsRunner -->|"Creates the preview network and the long-lived preview browser, runs one…"| e_previewBrowser
+  e_appsRunner -->|"Creates the preview egress proxy with the reader host allowlist and removes it…"| e_previewEgressProxy
+  e_previewBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_previewEgressProxy
+  e_previewEgressProxy -->|"Artifact version pages, assets and shared data snapshots on the reader host…"| e_api
   e_appsRunner -->|"Creates the step's internal network and its egress proxy with the step's…"| e_stepEgressProxy
   e_sandbox -->|"Workflow agent step: every outbound connection, Agnes API and MCP calls and…"| e_stepEgressProxy
   e_stepEgressProxy -->|"The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and…"| e_api
@@ -303,7 +309,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -898,7 +904,7 @@ flowchart LR
   e_apiWalletApi -->|"Wallet signing key and RPC URL [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_gwChatManager -->|"Chat start-latency histograms [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
@@ -998,11 +1004,11 @@ flowchart LR
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
-  e_apiGroupSync -->|"Runs the directory read on the same staleness check [in-process]"| e_apiDirectorySync
-  e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
-  e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
-  e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
-  e_apiDirectorySync -->|"directory_sync_rows, user_org_attributes and org_sources [SQL]"| e_appState
+  e_apiGroupSync -->|"Hands each refreshed person's profile to the one-person write [in-process]"| e_apiDirectorySync
+  e_apiDirectorySync -->|"Users delta and the user with its manager [Microsoft Graph]"| e_entra
+  e_apiDirectorySync -->|"Okta users and mirrored group members [HTTPS]"| e_oidcIdp
+  e_apiDirectorySync -->|"Directory users.list and users.get [HTTPS]"| e_googleWorkspace
+  e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
   e_apiPatResolver -->|"Schedules a group resync when stale [in-process]"| e_apiGroupSync
@@ -1092,12 +1098,12 @@ flowchart LR
       end
     end
   end
-  e_apiDirectory -->|"org_sources and user_org_attributes; reads users [SQL]"| e_appState
+  e_apiDirectory -->|"org_sources, directory_source_rows, directory_imports, directory_admin_edits…"| e_appState
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
   e_apiPeople -->|"job_descriptions, help_records, directory_corrections, agent_units…"| e_appState
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_apiPeople -->|"Which agents, metric tables and decision domains the caller can reach…"| e_apiGrants
   e_apiPeople -->|"A help_record Needs-you item for the helped person and a…"| e_apiNotify
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime
@@ -1105,7 +1111,7 @@ flowchart LR
   e_apiOnboarding -->|"Groups the Activity center leaderboard by Unit when the directory is the…"| e_apiDirectory
   e_apiWeb -->|"The people route guard and whether a /people/{id} page exists [in-process]"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_cliKnowledge -->|"agnes directory person and unit [HTTPS]"| e_apiDirectory
   e_cliKnowledge -->|"agnes directory search, units, reporting-lines, job-description and…"| e_apiPeople
   e_cliAdminData -->|"agnes admin directory import and sources [HTTPS]"| e_apiDirectory
@@ -1785,7 +1791,7 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
@@ -1939,6 +1945,9 @@ flowchart LR
   e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
   e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
+  e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
+  e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
+  e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
@@ -1956,7 +1965,7 @@ flowchart LR
   e_apiArtifactsService -->|"Owner change webhooks [job queue]"| e_wkDeliveries
   e_apiArtifactsService -->|"Drafts decision suggestions [in-process]"| e_wkLlmClient
   e_apiArtifactsService -->|"Mention and decision notifications [in-process]"| e_apiNotify
-  e_apiArtifactsService -->|"Artifacts, versions, threads, decisions and links [SQL]"| e_appState
+  e_apiArtifactsService -->|"Artifacts, versions, threads, decisions, links and card thumbnail copies [SQL]"| e_appState
   e_apiArtifactsService -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsSharing -->|"Grantee, access-request and mention notifications [in-process]"| e_apiNotify
   e_apiArtifactsSharing -->|"Watch digests and relays [job queue]"| e_wkDeliveries
@@ -1989,6 +1998,7 @@ flowchart LR
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Link-preview tags and the anonymous-read rule for a readable link [in-process]"| e_apiArtifactsReader
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
   e_gwChatApi -->|"Saves a session file as an artifact [in-process]"| e_apiArtifacts
   e_gwChatApi -->|"Checks the workflow designer chat's workflow and the person's Editor level…"| e_apiWorkflows
@@ -2580,6 +2590,7 @@ flowchart LR
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiAgentsApi["Agent profiles API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
+  e_apiArtifactsReader["Artifacts reader host<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
@@ -2588,6 +2599,7 @@ flowchart LR
   e_apiUsage["Usage and sessions admin API<br/>[Component in role: api: FastAPI]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwVoice["Voice call endpoints<br/>[Component in role: gateway: FastAPI, WebSocket]"]
+  e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_cliSharedContracts["CLI and server shared contracts<br/>[Component in agnes CLI: Python]"]
   subgraph b2["Agnes"]
@@ -2608,6 +2620,8 @@ flowchart LR
   e_apiWeb -->|"Page data [SQL]"| e_appState
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Readable-link slowdown buckets [in-process or Redis]"| e_coordination
+  e_apiWeb -->|"Link-preview tags and the anonymous-read rule for a readable link [in-process]"| e_apiArtifactsReader
   e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
@@ -2623,9 +2637,11 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiPeople,e_apiSharepointAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
+  classDef infra fill:#444444,stroke:#222222,color:#ffffff
+  class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiPeople,e_apiSharepointAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
   class e_appState datastore
   class e_cdnjs external
+  class e_coordination infra
 ```
 
 ### role: gateway › Session lifecycle
@@ -3118,7 +3134,7 @@ flowchart LR
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
-  e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage and…"| e_wkArtifactsJobs
+  e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
   e_wkRuntime -->|"artifacts-refresh under a per-artifact lease [in-process]"| e_apiArtifactsLiveData
   e_wkRuntime -->|"Dispatches sweep and evaluation jobs with current lease claims [in-process]"| e_wkMonitoring
@@ -3144,6 +3160,7 @@ flowchart LR
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
   e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch…"| e_apiNotify
   e_wkRuntime -->|"data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner
+  e_wkRuntime -->|"render-sweep checks the preview service's status and takes queued artifact…"| e_appsRunner
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkProductJobs -->|"Posts exchange status notes, wakes waiting tasks and delivers finished…"| e_gwAgentExchanges
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
@@ -3578,7 +3595,7 @@ flowchart LR
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
-  e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage and…"| e_wkArtifactsJobs
+  e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
   e_wkKnowledgeRepositoryIndex -->|"Reads each person's bare repository at HEAD [git]"| e_stateDisk
   e_wkKnowledgeRepositoryIndex -->|"knowledge_repository_files, _chunks and _links rows and indexed_sha [SQL]"| e_appState

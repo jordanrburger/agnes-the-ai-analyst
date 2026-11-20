@@ -253,6 +253,12 @@ def test_an_older_revision_never_overwrites_a_newer_one(pg_repos, monkeypatch, t
     monkeypatch.setattr("src.ingest.runner.ingest_file", lambda *_a, **_k: "indexed")
     older = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
     newer = older + timedelta(minutes=5)
+    pg_repos.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
     ingestor = _Ingestor()
     files = pg_repos.corpus_files_repo()
     sources = pg_repos.corpus_file_sources_repo()

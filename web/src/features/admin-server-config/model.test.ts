@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingsResponse } from './api'
-import { legacyTarget, savedMessage } from './model'
+import { legacyTarget, savedMessage, toItems } from './model'
 
 const data = {
   areas: [],
@@ -29,6 +29,40 @@ describe('legacyTarget', () => {
     expect(legacyTarget(data, '')).toBeUndefined()
     expect(legacyTarget(data, '#nothing-here')).toBeUndefined()
   })
+})
+
+describe('the People group lists', () => {
+  it.each(['people.unlisted_groups', 'people.hidden_groups'])(
+    '%s keeps each stored name as it is and flags one that differs only in case',
+    (key) => {
+      const [item] = toItems({
+        areas: [],
+        cards: [],
+        settings: [
+          {
+            key,
+            section: 'people',
+            area: 'privacy',
+            kind: 'list',
+            control: 'chips',
+            value: ['Secret project', 'okta:00gSales', 'guests'],
+            option_labels: {
+              'Secret project': ['Secret project', ''],
+              'okta:00gSales': ['Sales EMEA', 'Sales EMEA'],
+              Guests: ['Guests', ''],
+            },
+          },
+        ],
+      } as unknown as SettingsResponse)
+      expect(item?.value).toEqual(['Secret project', 'okta:00gSales', 'guests'])
+      expect(item?.options?.map((option) => [option.value, option.label])).toEqual([
+        ['Secret project', 'Secret project'],
+        ['okta:00gSales', 'Sales EMEA'],
+        ['Guests', 'Guests'],
+        ['guests', 'guests (not recognised)'],
+      ])
+    },
+  )
 })
 
 describe('savedMessage', () => {

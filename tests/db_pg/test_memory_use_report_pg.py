@@ -166,6 +166,47 @@ def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
     assert (capped["calls_made"], capped["stopped"]) == (0, "max_usd")
 
 
+def test_use_judge_sends_no_answer_past_the_checked_part_while_sensitivity_is_on(engine, monkeypatch):
+    from app import instance_config
+    from src.corporate_memory import use_judge
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.events import chat_message_events, chat_messages
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    _seed(engine)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    for thread in ("c_cited", "c_loaded", "c_searched", "c_topic", "c_terms", "c_none"):
+        events = chat_message_events(chat_messages(thread))
+        session_classification_repo().save_rating(
+            "chat",
+            thread,
+            user_id="u1",
+            provider="p",
+            status="ok",
+            error=None,
+            categories={},
+            extras={},
+            versions={},
+            checked=[(event.key, event.sha256) for event in events],
+            checked_chars=0,
+            decision="normal",
+            last_event_at=None,
+            chunks=[],
+            content_seen_at=NOW - timedelta(days=1),
+        )
+    _exec(
+        engine,
+        "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
+        "VALUES ('msg_tail', 'c_topic', 'assistant', 'Unrated tail answer.', :t)",
+        t=NOW - timedelta(hours=1),
+    )
+    assert use_judge.estimate(30, NOW, 2.0, extractor=_Judge())["conversations"] == 2
+    judge = _Judge()
+    use_judge.run(30, NOW, 2.0, extractor=judge)
+    assert len(judge.prompts) == 2
+    assert all("Unrated tail answer." not in prompt for prompt in judge.prompts)
+
+
 def _task():
     from src.corporate_memory import use_judge
 

@@ -9,7 +9,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, reporter_user_id, about_email, field, proposed, note, state, decided_by, decided_at, created_at"
+_COLUMNS = (
+    "id, reporter_user_id, about_email, field, proposed, note, state, decided_by, decided_at, created_at, "
+    "confirmed_by, confirmed_at"
+)
 
 
 class DirectoryCorrectionsPgRepository:
@@ -85,6 +88,34 @@ class DirectoryCorrectionsPgRepository:
             )
         return dict(row) if row is not None else None
 
+    def confirm(self, id: str, *, confirmed_by: str) -> tuple[str, dict[str, Any] | None]:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM directory_corrections WHERE id = :id FOR UPDATE"), {"id": id}
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return "not_found", None
+            if row["state"] != "open":
+                return "decided", dict(row)
+            if row["confirmed_by"] is not None:
+                return "already", dict(row)
+            confirmed = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE directory_corrections SET confirmed_by = :confirmed_by, confirmed_at = now() "
+                        f"WHERE id = :id RETURNING {_COLUMNS}"
+                    ),
+                    {"id": id, "confirmed_by": confirmed_by},
+                )
+                .mappings()
+                .one()
+            )
+            return "confirmed", dict(confirmed)
+
     def open_count(self) -> int:
         with self._engine.connect() as conn:
             return int(
@@ -128,10 +159,12 @@ class DirectoryCorrectionsPgRepository:
                     sa.text(
                         f"SELECT {columns}, r.email AS reporter_email, r.name AS reporter_name, "
                         "d.email AS decider_email, d.name AS decider_name, "
+                        "k.email AS confirmer_email, k.name AS confirmer_name, "
                         "a.id AS about_user_id, a.name AS about_name "
                         "FROM directory_corrections c "
                         "LEFT JOIN users r ON r.id = c.reporter_user_id "
                         "LEFT JOIN users d ON d.id = c.decided_by "
+                        "LEFT JOIN users k ON k.id = c.confirmed_by "
                         "LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u WHERE lower(u.email) = lower(c.about_email) "
                         "ORDER BY u.created_at NULLS LAST, u.id LIMIT 1) a ON true "
                         f"{where}ORDER BY (c.state = 'open') DESC, c.created_at DESC, c.id LIMIT :limit OFFSET :offset"

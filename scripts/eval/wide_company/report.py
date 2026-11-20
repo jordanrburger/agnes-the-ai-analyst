@@ -16,6 +16,7 @@ ARMS = {
     "D": "Perfect graph",
     "E": "Facts in a table",
     "P": "Plain Claude, same context",
+    "Q": "Plain Claude with Agnes's merged facts",
     "J": "Judge controls",
 }
 TIER_ORDER = ("narrow", "medium", "wide")

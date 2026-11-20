@@ -227,7 +227,9 @@ one card. Pick an option for each, or several where the question allows it,
 or type your own answer. If you skip one question and answer the others,
 {{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
 carries on with its best judgment. If nobody answers for a long time, it stops and waits
-for your reply.
+for your reply: the chat says you didn't answer in time. Reply with your answer, or type
+"continue", and it picks up from there. Answers you already picked in a card with several questions stay picked
+if you leave the chat and come back before sending.
 
 ### When {{ brand }} asks for permission
 
@@ -493,10 +495,12 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 - The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 

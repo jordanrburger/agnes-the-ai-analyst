@@ -12,6 +12,7 @@ import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/mod
 import type { ScheduleRow } from '../agent-schedules/types'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { conversationApi } from './api'
+import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 
 export const PRIVATE_CONVERSATIONS = 'Conversations stay private to each person.'
 
@@ -191,6 +192,12 @@ export function AboutTab({
           </LedgerRow>
         )}
       </Ledger>
+      {peopleAvailable() && !agent.is_default ? (
+        <PlaceAbout
+          agentId={agent.id}
+          canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
+        />
+      ) : null}
       {sharedAtAll || canEdit ? (
         <div className="agent-panel-about__end">
           {sharedAtAll ? <p className="agent-panel__quiet">{PRIVATE_CONVERSATIONS}</p> : null}

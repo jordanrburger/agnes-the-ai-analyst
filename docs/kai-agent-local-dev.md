@@ -97,10 +97,12 @@ default turn, which names the others.
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
 | `notconnected`     | a tool that fails because the person has not connected their own account to a per-person connection — the failed step carries a **Connect …** link to `/settings/connections` |
 | `approval`         | a `tool-approval-request`; the turn blocks until you Allow or Deny |
+| `longcommand`      | an approval for a described Bash command of about 3,000 characters that ends in `rm -rf /data`: the frame carries its first 2,000 with `command_cut`, and the card must say it shows only the beginning |
 | `askuser`          | an `AskUserQuestion` round-trip — the engine parks it on the approval channel and the provider must draw a QUESTION card, not an approval card (#2151); the turn resumes on your answer and ends with a `builder_patch` trailer |
 | `builder`          | the agent builder's turn shape: prose, then the `builder_patch` trailer, then `next_actions`, split across deltas — type it on `/agents` to watch the configuration panel fill in from a streamed reply |
 | `propose`          | the builder's PRIMARY channel: two `agent_builder_propose` tool calls (the second correcting the first) whose arguments the `/agents` page reads off the `tool_call` frames — the panel fills while the turn is still running |
 | `error`            | a mid-turn engine `error` event after partial text             |
+| `findfiles`        | a document search (`collections_search`) with seven files, one of them matched by name only, then a short answer — for the documents card under the answer |
 | `markdown`         | a tool returning a markdown table, rendered as a real table    |
 | `svgchart`         | a hand-written chart fenced as ` ```svg `, streamed in pieces — it must stay a code block while half-written and become the chart once its `</svg>` arrives, not stay markup |
 | `tabular`          | a table the MODEL writes, streamed a few characters per delta — the header row must not flash as raw pipes and the table must be styled while it grows (TCRD-288) |

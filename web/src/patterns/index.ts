@@ -78,8 +78,15 @@ export {
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
-export { CopyValue, type CopyValueProps } from './CopyValue'
-export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
+export { CopyValue, obtainCancelled, type CopyValueProps } from './CopyValue'
+export {
+  copyObtained,
+  copyText,
+  copyTitledLink,
+  readClipboardText,
+  useCopy,
+  type CopyMessages,
+} from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
@@ -548,10 +555,10 @@ export {
   ChatCardEyebrow,
   ChatAnswerActions,
   ChatAnswerFrame,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -562,12 +569,20 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
-  type ChatFileCardItem,
+  type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export {
+  ChatCaption,
+  ChatFigure,
+  ChatKeyNumber,
+  ChatThingList,
+  type ChatThingItem,
+  type ChatThingTone,
+} from './ChatBlocks'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
 export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'

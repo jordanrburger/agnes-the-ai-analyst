@@ -4,31 +4,19 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { sourcesKey } from './api'
+import { permissionNotice } from './syncParts'
 import { DIRECTORY_SYNC_KEY, runDirectorySync } from './syncApi'
 import {
   SYNC_RUN_LIMIT,
-  settingsHref,
   type DirectorySyncProvider,
   type DirectorySyncRunResult,
   type DirectorySyncStatus,
 } from './syncModel'
 
-function grantText(row: DirectorySyncProvider): string {
-  return `Grant ${row.missing_scope ?? 'the read permission'}`
-}
-
 export function directorySyncNoticeItems(
   status: DirectorySyncStatus | null | undefined,
 ): NoteItem[] {
-  return (status?.providers ?? [])
-    .filter((row) => row.configured && row.scope === 'missing')
-    .map((row) => ({
-      id: `adm-dir-sync-${row.provider}`,
-      tone: 'warn',
-      title: `Directory sync can't read from ${row.label}`,
-      detail: row.hint ?? `${grantText(row)} in ${row.label}.`,
-      action: { label: 'Open settings', href: settingsHref(row.provider) },
-    }))
+  return (status?.providers ?? []).flatMap((row) => permissionNotice(row) ?? [])
 }
 
 export function runSummary(label: string, result: DirectorySyncRunResult): string {

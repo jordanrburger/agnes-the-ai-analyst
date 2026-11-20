@@ -482,6 +482,10 @@ def arguments_for_sentence(frame: dict) -> dict | None:
 def attach_plain_preview(frame: dict, arguments: dict | None, *, engine: bool = False) -> None:
     if frame.get("plan") or isinstance(frame.get("preview"), dict):
         return
+    if frame.get("command_cut") and isinstance(arguments, dict):
+        origin, _, name = split_tool(frame.get("tool"), engine=engine)
+        if origin == "builtin" and name == "Bash":
+            arguments = {**arguments, "description": None}
     frame["preview"] = build_plain_preview(frame.get("tool"), arguments, engine=engine)
 
 

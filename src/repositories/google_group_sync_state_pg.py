@@ -17,6 +17,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+PER_USER_OUTCOMES = ("unavailable:user_not_found",)
+_PER_USER_SQL = ", ".join(f"'{outcome}'" for outcome in PER_USER_OUTCOMES)
+
 
 class GoogleGroupSyncStatePgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -167,7 +170,8 @@ class GoogleGroupSyncStatePgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT attempted_at, last_outcome FROM google_group_sync_state "
-                        "WHERE last_outcome = 'soft_failed' AND attempted_at IS NOT NULL "
+                        f"WHERE last_outcome LIKE 'unavailable:%' AND last_outcome NOT IN ({_PER_USER_SQL}) "
+                        "AND attempted_at IS NOT NULL "
                         "ORDER BY attempted_at DESC LIMIT 1"
                     )
                 )

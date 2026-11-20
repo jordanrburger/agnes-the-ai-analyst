@@ -24,6 +24,10 @@ export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
 export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
 export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
+export interface DataAppPushAddress {
+  git_clone_url: string
+}
+
 export interface DataAppUsage {
   slug: string
   usage_tracking: boolean

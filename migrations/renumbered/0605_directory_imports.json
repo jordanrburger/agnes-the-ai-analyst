@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0604_session_sensitivity_answers",
+    "0605_artifact_link_words"
+  ],
+  "stamp": "0607_directory_imports"
+}

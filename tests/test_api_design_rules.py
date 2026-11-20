@@ -167,6 +167,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         "/api/admin/directory/sync/run",
+        "/api/certified-queries/{query_id}/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
@@ -262,6 +263,9 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
         "/api/admin/directory/sources/{source}",
         "/api/sharepoint/connections/{connection_id}/sites",
+        "/api/admin/directory/people/{person}/edits/{field}",
+        "/api/admin/directory/people/{person}/link",
+        "/api/admin/directory/people/{person}/aliases/{email}",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own
         # optimistic guess") — the same reason `agnes library remove` prints

@@ -26,13 +26,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
         raise AssertionError("a test reached the real HTTP layer")
 
     monkeypatch.setattr(sender, "_post", _no_wire)
-    from app import switches
-
-    real = switches.switch_value
-    flags = {"issue_reply_follow_up": True}
-    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     client = seeded_app_both["client"]
-    seeded_app_both = {**seeded_app_both, "flags": flags}
     row = file_report(client, seeded_app_both["analyst_token"])
     return seeded_app_both, client, row
 
@@ -169,15 +163,6 @@ class TestRepliesAreTaken:
         detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
         assert detail["replies_open"] is False
 
-    def test_with_the_switch_off_a_closed_report_refuses(self, env):
-        app, c, row = env
-        app["flags"]["issue_reply_follow_up"] = False
-        _close(c, row["id"])
-        r = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hi"}, headers=auth(app["analyst_token"]))
-        assert r.status_code == 409, r.text
-        detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
-        assert detail["replies_open"] is False
-
 
 class TestTheSender:
     def test_a_reply_is_delivered_to_the_new_ticket_after_the_rebind(self, env, monkeypatch):
@@ -268,20 +253,6 @@ class TestTheSender:
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
 
         assert [op for op, _ in calls] == ["rebind", "comment_attachment", "comment"]
-        assert calls[1][1]["key_at_send"] == "EXT-42"
-
-    def test_a_reply_accepted_before_the_switch_went_off_still_moves_the_report(self, env, monkeypatch):
-        import app.services.support_sender as sender
-
-        app, c, row = env
-        _close(c, row["id"])
-        comment = add_comment(c, row["id"], app["analyst_token"], "still broken")
-        app["flags"]["issue_reply_follow_up"] = False
-        calls = _wire(monkeypatch, rebind="EXT-42")
-
-        assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
-
-        assert [op for op, _ in calls] == ["rebind", "comment"]
         assert calls[1][1]["key_at_send"] == "EXT-42"
 
 

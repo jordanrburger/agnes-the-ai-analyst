@@ -545,12 +545,19 @@ The prompt-cache and completion-timing columns are Postgres-only
 DuckDB app-state backend this route answers a typed
 `501 requires_postgres_backend` rather than serving zeros.
 
-Note the separate, deliberately coarser surface: the daily spend cap
-(`chat.daily_anthropic_spend_usd`) prices the day's tokens at the most
-expensive general-purpose tier because it reads a two-bucket counter with no
-model attached — a guardrail that must guess should guess in the direction
-that stops sooner. It is a soft guardrail, not a billing ledger; this
-endpoint is the ledger.
+Note the separate surface: the daily spend cap
+(`chat.daily_anthropic_spend_usd`) keeps the day's spend as a dollar counter.
+Each completed turn adds its price at the turn's own model and all four token
+kinds, from the same table at the rates the `llm_calls` ledger uses (a
+complete routed turn adds the ledger's own `cost_usd`; the agent tool runtime
+prices each call, long-prompt tier included). The amount is also stored on the
+assistant message (`chat_messages.spend_usd`, Postgres-only, migration
+`0619`), so after a restart the counter re-seeds to exactly what it held; a
+message without the column (written before the migration, or on the frozen
+DuckDB backend, which has no cache columns) is priced from its tokens at its
+model. A turn with no recorded model is priced at the most expensive
+general-purpose tier. It is a soft guardrail, not a billing ledger; this endpoint is
+the ledger.
 
 This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`
@@ -1047,11 +1054,11 @@ cost evidence as partial or unavailable instead of replacing it with zero.
 ### Vertex billing labels
 
 The ledger prices calls from token counts; Google's own bill is the other half.
-With the `vertex_request_labels` switch on, every Claude call an instance
+Every Claude call an instance
 sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
 object, the only form Vertex accepts for Anthropic models on `rawPredict` and
 `streamRawPredict`; a `labels` field in the body is rejected), and every
-Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+Gemini generation call through `genai.Client(vertexai=True)` carries the same labels in
 the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
 Billing export, so one Vertex project shared by several instances can still be
 split per instance:
@@ -1068,7 +1075,7 @@ split per instance:
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
 metadata server is asked once per process, in the background at startup when
-the switch is on or on the first labelled call otherwise, with a one-second
+`ai.provider` or `chat.llm.provider` is `vertex` or on the first labelled call otherwise, with a one-second
 timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
 longer than 256 bytes, or not shaped like a project id or a project number is
 treated as no answer. The result is kept for the life of the process,
@@ -1081,11 +1088,14 @@ Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
 characters, a key starting with a letter, at most 32 labels): a character
 outside them becomes `-` (`_` in a key), and a label left with no valid key or
 value is dropped, because Vertex answers an invalid header with a 400 that
-would fail the call. The switch and the map are read on every call, so turning
-labels on or changing a value in Instance settings or through the
+would fail the call. Labels are sent on every instance and no setting turns
+them off; a `features.vertex_request_labels` value left over from the release
+that gated them is ignored. Building the labels never fails a call and never waits for the network:
+it reads only configuration (as every call does) and the cached metadata
+answer, and an error there is logged and the call goes out without labels. The map is read on every call, so changing a value in Instance settings or through the
 server-config API (the writable overlay) needs no restart; an edit to the
 static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
-that name sent by a sandbox whether or not the switch is on, so a label always
+that name sent by a sandbox, so a label always
 comes from the instance.
 
 Before several instances share one Vertex project, give each an explicit
@@ -1095,8 +1105,8 @@ the host fallback is sanitised, so two hosts that differ only in `.` versus
 
 The same labels also go out as one
 `x-goog-agent-platform-observability-label-<key>: <value>` header each, on
-the same Claude calls (broker and server-side clients), under the same switch
-and the same sanitising. Billing labels never reach the inference request
+the same Claude calls (broker and server-side clients), under the same
+sanitising. Billing labels never reach the inference request
 metadata log and observability headers never reach billing; with that log
 turned on for the Vertex project (`inferenceEventLoggingConfig`), each
 Claude request's token usage appears per `agnes_instance` and
@@ -1116,7 +1126,17 @@ Google does not bill and whose config pydantic-ai builds without labels), the
 OpenAI-compatible Vertex endpoint
 (`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
 provider through `app/api/broker_openai.py`), for which Google documents no
-label support, and anything not on Vertex.
+label support, and anything not on Vertex. The labels travel with the
+Vertex client: where the operator's `ANTHROPIC_VERTEX_BASE_URL` environment
+variable points a server-side Claude client at another endpoint (a private
+Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
+client pins Google's endpoint and ignores it, except the clients built by
+`src/llm_client_select.py` and the chat readiness probe, which leave the
+endpoint to the SDK), that endpoint receives the label headers along with the
+request. The Gemini client follows the Google SDK's `GOOGLE_VERTEX_BASE_URL`
+in the same way: an endpoint named there receives the labels in the request
+body. A redirect from such an endpoint to another host carries the Claude
+label headers there.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
@@ -1442,6 +1462,11 @@ sample identically — see the table below.
 | `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
 | `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
 | `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
+| `agnes_artifact_preview_queue_depth` | Gauge | `status` (`queued`, `running`) | **Global.** Artifact preview queue rows, sampled at scrape time. | `max() by (status)`; never `sum()`. |
+| `agnes_artifact_preview_oldest_queued_age_seconds` | Gauge | — | **Global.** Age of the oldest queued preview row, 0 when none waits; keeps rising while the preview service makes no progress. | `max()`. |
+| `agnes_artifact_preview_render_seconds` | Histogram | `outcome` | Per-replica | `sum() by (...)` — additive. |
+| `agnes_artifact_preview_outcomes_total` | Counter | `reason` (`new_version`, `backfill`), `outcome` | Per-replica | `sum() by (...)` — additive. |
+| `agnes_artifact_preview_recycles_total` | Counter | `reason` | Per-replica | `sum() by (...)` — additive. |
 
 Request-id → job log correlation (not a Prometheus series, but part of the
 same observability wave): `app/job_correlation.py` stamps the originating
@@ -2328,7 +2353,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`, `project_id`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. A token starting with `kbc_pat_` (a Keboola personal access token) is sent as `Authorization: Bearer <token>` with `X-KBC-ProjectId: <ops_export.project_id>` to both Storage hosts, so `project_id` is then required (`422 project_id_required` on provisioning and on `PUT .../token`; the run refuses with `reason=project_id_required`); any other token is sent as `X-StorageApi-Token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). `graph_size` is one snapshot row a day: the node, edge and claim totals and the number of documents with claims, summed over the collections from the maintained graph statistics, and `graph_enabled`, which is false when the graph is off (the counts are then zero); it carries no type names. `graph_reads_daily` is one row per day and `graph.search` action: the calls, the calls that returned no result, the median and 95th percentile of the result count, and the number of distinct people as a count, read from the audit rows that carry a `result_count` (written since 2026-11-02); it carries no query text, filter or id. A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. `llm_routes` is computed from the model-routing settings and the last 30 days of the `llm_calls` ledger and written as a snapshot on every run: one row per tier (`route_kind` `tier`, the tier name in `workload`, the `model` it resolves to) and one row per workload and purpose (`route_kind` `route`, with the `model` it routes to, its `cascade_model`, the `source` that chose it, and its `format_failures` and `escalations`); the table is sent only while `llm_model_routing` is on, and each run upserts one snapshot per UTC day (`as_of` is part of the key): a repeated run overwrites matching keys, and a route that disappeared stays in that day's stored rows; rows of earlier days are not removed. A row shows the routing when it was captured, not why past calls in `llm_daily` went to their model. A route appears only for a workload and purpose seen in those 30 days or configured explicitly. Turning the switch off stops new snapshots and keeps the old ones, and a missing snapshot can also mean a missing destination table or a failed export, so read `export_status` before concluding anything from its absence. `instance_chat` is computed from the chat settings and written as a snapshot on every run, one row: the chat engine (`harness`), the chat `provider`, the `llm_provider` the engine's model calls go to, the `daily_spend_cap_usd` per person, `rate_messages_per_hour`, and whether the Copilot engine is on (`copilot_enabled`); the configured values, read from the instance settings on every run, so a setting changed since the gateway last started can show here before it applies; settings only, no key, account or text. `agnes_event` is the product-events outbox: while `ops_export.include_product_events` is on (off by default; the provisioning call's `product_events` flag sets it when it was never set), the `product_events` switch is on and `product_events.endpoint` is empty, each run claims up to 2000 unsent events at a time (at most 100 batches per run), uploads them incrementally with the primary key `instance` + `event_id`, and marks them sent only after the import succeeded, so a failed run leaves them for the next one and a replay is deduplicated by the key. Every event column of the product-events wire format is a column of the table (`attrs` as JSON text, an unknown `ok` as an empty cell); `include_person` nulls `person_id`, `email_domain`, the `object_id` of `user.*` events and `attrs.driven_by`. When a receiver endpoint is set the HTTP flush delivers instead and the table is not exported. A destination table that does not exist, or lacks an event column, leaves the events queued and reads `missing` or `failed` in `export_status`. The product-events status reports `stalled: ops_export_not_delivering` when the oldest queued event is more than two export intervals old and the table has not succeeded since, and `endpoint_not_configured` when the ops export is not provisioned or the opt-in is off. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. A token starting with `kbc_pat_` (a Keboola personal access token) is sent as `Authorization: Bearer <token>` with `X-KBC-ProjectId: <ops_export.project_id>` to both Storage hosts, so `project_id` is then required (`422 project_id_required` on provisioning and on `PUT .../token`; the run refuses with `reason=project_id_required`); any other token is sent as `X-StorageApi-Token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). `graph_size` is one snapshot row a day: the node, edge and claim totals and the number of documents with claims, summed over the collections from the maintained graph statistics, and `graph_enabled`, which is false when the graph is off (the counts are then zero); it carries no type names. `graph_reads_daily` is one row per day and `graph.search` action: the calls, the calls that returned no result, the median and 95th percentile of the result count, and the number of distinct people as a count, read from the audit rows that carry a `result_count` (written since 2026-11-02); it carries no query text, filter or id. `search_index` is one snapshot row a day: whether the `vector` extension is installed (`pgvector_installed`), the Postgres major version, the embedding model name and dimension the document index uses, an estimate of the document chunks and of how many of them carry an embedding (the total from the table statistics and the share from a page sample of about 50,000 rows, so the share can be a few points off), and the percentage of artifact search sections that carry an embedding; it carries no text, id or person. A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. `llm_routes` is computed from the model-routing settings and the last 30 days of the `llm_calls` ledger and written as a snapshot on every run: one row per tier (`route_kind` `tier`, the tier name in `workload`, the `model` it resolves to) and one row per workload and purpose (`route_kind` `route`, with the `model` it routes to, its `cascade_model`, the `source` that chose it, and its `format_failures` and `escalations`); the table is sent only while `llm_model_routing` is on, and each run upserts one snapshot per UTC day (`as_of` is part of the key): a repeated run overwrites matching keys, and a route that disappeared stays in that day's stored rows; rows of earlier days are not removed. A row shows the routing when it was captured, not why past calls in `llm_daily` went to their model. A route appears only for a workload and purpose seen in those 30 days or configured explicitly. Turning the switch off stops new snapshots and keeps the old ones, and a missing snapshot can also mean a missing destination table or a failed export, so read `export_status` before concluding anything from its absence. `instance_chat` is computed from the chat settings and written as a snapshot on every run, one row: the chat engine (`harness`), the chat `provider`, the `llm_provider` the engine's model calls go to, the `daily_spend_cap_usd` per person, `rate_messages_per_hour`, and whether the Copilot engine is on (`copilot_enabled`); the configured values, read from the instance settings on every run, so a setting changed since the gateway last started can show here before it applies; settings only, no key, account or text. `agnes_event` is the product-events outbox: while the ops export is on, `ops_export.include_product_events` is on (the default; an explicit off keeps them out), the `product_events` switch is on and `product_events.endpoint` is empty, each run claims up to 2000 unsent events at a time (at most 100 batches per run), uploads them incrementally with the primary key `instance` + `event_id`, and marks them sent only after the import succeeded, so a failed run leaves them for the next one and a replay is deduplicated by the key. Every event column of the product-events wire format is a column of the table (`attrs` as JSON text, an unknown `ok` as an empty cell); `include_person` nulls `person_id`, `email_domain`, the `object_id` of `user.*` events and `attrs.driven_by`. When a receiver endpoint is set the HTTP flush delivers instead and the table is not exported. A destination table that does not exist, or lacks an event column, leaves the events queued and reads `missing` or `failed` in `export_status`. The product-events status reports `stalled: ops_export_not_delivering` when the oldest queued event is more than two export intervals old and the table has not succeeded since, and `endpoint_not_configured` when the ops export is not provisioned or the opt-in is off. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

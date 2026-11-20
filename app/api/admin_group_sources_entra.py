@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.admin_group_sources import ADMIN_GROUP_HINTS, AdminGroupReport, _repo, _write, admin_group_report
+from app.api.directory_sync_report import SYNC_REPORT_DESCRIPTION, SyncReport, load_sync_report
 from app.auth.access import require_admin
 from app.auth.group_sources import entra, entra_config
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -71,6 +72,7 @@ class EntraSourceStatus(BaseModel):
     last_failure_at: datetime | None
     last_failure_outcome: str | None
     it_request: str
+    sync_report: SyncReport = Field(description=SYNC_REPORT_DESCRIPTION)
 
 
 class EntraTestGroup(BaseModel):
@@ -143,6 +145,7 @@ def _status() -> EntraSourceStatus:
         vault_ready=can_store_secrets(),
         it_request=_it_request(cfg),
         entra_memberships=repo.membership_count(entra.SOURCE),
+        sync_report=load_sync_report("entra"),
         **stats,
     )
 
@@ -166,7 +169,7 @@ def _probe_result(result: entra.ProbeResult, *, enabled: bool) -> EntraTestResul
 
 @router.get("", response_model=EntraSourceStatus)
 def get_entra_source(user: dict = Depends(require_admin)) -> EntraSourceStatus:
-    """Settings, secret presence and health of the Microsoft Entra ID group source. Never returns the client secret."""
+    """Settings, secret presence and health of the Microsoft Entra ID group source, and `sync_report`: `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns the client secret."""
     status = _status()
     log_safe(user_id=user.get("id"), action="group_source.read", resource=RESOURCE)
     return status

@@ -36,6 +36,27 @@ it runs as the Agnes identity, and admins operate it.
   workflow is paused, and admins are told.
 - **Test runs** never start the job.
 
+## Set one up in the web
+
+1. Bind the service app to its service account and deploy it, so its job
+   exists.
+2. Under **Workflows**, press **New workflow** and choose **Run a service app
+   job** (with only `agent_workflows_engine` on, the button is **New instance
+   workflow** and opens the form directly).
+3. Pick the app and its job, say whether it starts on a schedule or when an
+   admin starts it, and set its time limit in minutes. The form shows the
+   definition it saves. A job that still runs on its own schedule is shown
+   but cannot be picked: set its `schedule` to `manual` first, as described
+   below.
+4. Press **Create workflow**. It saves version 1 and grants the workflow that
+   job; nothing runs yet. Then press **Activate** on its page.
+
+The job grant is under **Settings → Job grant** on the workflow's page: what
+app and job it may start, the service account the job runs as, and who
+granted it when. An admin changes the job there with **Change job** or
+removes it with **Revoke**. While no job is granted, or the granted job is
+not the one the definition starts, the page says so at the top.
+
 ## Set one up (technical)
 
 1. Bind the service app to its service account and deploy it, so its job
@@ -73,9 +94,10 @@ it runs as the Agnes identity, and admins operate it.
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
 way. On the workflow's page under **Workflows** an admin has the same
 controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
-**Pause** and **Deactivate** in the header menu, and **Resume** on a paused
-workflow. Granting and revoking its job stay in the CLI. With the
-`agent_workflows_engine` switch off the page offers only Pause and Deactivate.
+**Pause** and **Deactivate** in the header menu, **Resume** on a paused
+workflow, and **Grant job**, **Change job** and **Revoke** under
+**Settings → Job grant**. With the `agent_workflows_engine` switch off the
+page offers only Pause and Deactivate.
 You cannot hand an instance workflow to a person, name deputies or lend
 it a connection, and you cannot hand a person's workflow to Agnes: create a
 new instance workflow instead.

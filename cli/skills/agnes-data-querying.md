@@ -154,6 +154,13 @@ Three rules, in cost order:
 Never invent metric SQL. A term the layer does not define is something to
 say plainly, not something to guess.
 
+A certified query (`agnes certified-query list`, `agnes certified-query show <slug>`)
+is used as it is: bind its `$name` parameters and change nothing else in its SQL. To get
+its number, run it with `agnes certified-query run <slug> --param name=value` (MCP
+`certified_query_run`), which runs it on the server as you and prints whether it is
+certified. When `show` lists any `inputs`, that is the only way: never copy its SQL into
+`agnes query`, which cannot read the tool calls those inputs make.
+
 ## When the table you need isn't in `agnes catalog`
 
 The catalog reads from `system.duckdb::table_registry` — entries land there only via admin registration, not auto-discovery. If `agnes catalog` doesn't show what the user is asking about:

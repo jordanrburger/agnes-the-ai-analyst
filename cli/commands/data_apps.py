@@ -960,7 +960,11 @@ def git_credential(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Mint a fresh git push credential (clone URL) for an app (owner/Admin)."""
+    """Get a new push address for an app.
+
+    A git address with a credential in it that works for 24 hours and only for
+    this app's repository. The owner, a collaborator or an Admin can get one.
+    """
     resp = api_post(f"/api/data-apps/{slug}/git-credential")
     if resp.status_code == 404:
         _not_found(slug)
