@@ -47,9 +47,9 @@ export function UndoControl({
   const restore = useMutation({
     mutationFn: ({ version, base }: { version: number; base: number }) =>
       client.restore(id, version, base),
-    onSuccess: (saved) => {
+    onSuccess: (saved, { version }) => {
       setNotice(null)
-      toast.success(`Version ${saved.restored_from} restored as version ${saved.version_number}`)
+      toast.success(`Version ${version} restored as version ${saved.version_number}`)
       refetch()
       onRestored?.(saved.version_number)
     },

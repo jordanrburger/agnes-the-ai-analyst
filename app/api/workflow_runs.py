@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 
 from app.api.workflow_approvals import FieldOriginOut
@@ -106,17 +106,6 @@ class RunOut(BaseModel):
     started_from: Literal["jira"] | None = Field(
         default=None, description="For a run a webhook started: jira when a new Jira issue started it."
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _started_from(cls, data: Any) -> Any:
-        from collections.abc import Mapping
-
-        from src.workflows import jira_events
-
-        if isinstance(data, Mapping) and jira_events.started_by_jira(data.get("trigger_kind"), data.get("trigger_key")):
-            return {**data, "started_from": "jira"}
-        return data
 
 
 class RunCostOut(BaseModel):
