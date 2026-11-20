@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Callable, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -517,10 +517,12 @@ def _clean(path: str) -> str:
         raise HTTPException(status_code=400, detail=exc.code) from None
 
 
-def _default_message(ops: list[Any]) -> str:
+def _default_message(ops: list[Any], existing: Optional[Callable[[str], bool]] = None) -> str:
     if len(ops) == 1:
         op = ops[0]
         if isinstance(op, _PutOp):
+            if existing is not None and not existing(op.path):
+                return f"Added {op.path}"
             return f"Edited {op.path}"
         if isinstance(op, _DeleteOp):
             return f"Deleted {op.path}"
@@ -530,6 +532,13 @@ def _default_message(ops: list[Any]) -> str:
     if all(isinstance(op, _PutOp) for op in ops):
         return f"Added {len(ops)} files"
     return f"Changed {len(ops)} files"
+
+
+def _exists_at(repo_slug: str, base: str, path: str) -> bool:
+    try:
+        return code_store.read_file(repo_slug, base, path, max_bytes=0) is not None
+    except code_store.CodeStoreError:
+        return True
 
 
 def _identity(user: dict) -> tuple[str, str]:
@@ -602,7 +611,9 @@ def _run_commit(slug: str, form: FormData, user: dict, row: dict, parent: dict):
                 raise HTTPException(status_code=400, detail="invalid_manifest")
             store_ops.append(code_store.Restore(op.path, op.from_))
             restores += 1
-    message = " ".join((manifest.message or "").split())[:_MESSAGE_MAX] or _default_message(list(manifest.ops))
+    message = " ".join((manifest.message or "").split())[:_MESSAGE_MAX] or _default_message(
+        list(manifest.ops), lambda path: _exists_at(parent["slug"], manifest.base, path)
+    )
     name, email = _identity(user)
     try:
         sha = code_store.write_commit(

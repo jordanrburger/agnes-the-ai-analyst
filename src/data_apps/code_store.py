@@ -73,7 +73,7 @@ class CommitInfo:
 
 
 def safe_path(path: str) -> str:
-    if not path or "\x00" in path or "\\" in path or path.startswith("/"):
+    if not path or "\\" in path or path.startswith("/") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
         raise UnsafePath("invalid_path")
     parts = path.split("/")
     for part in parts:

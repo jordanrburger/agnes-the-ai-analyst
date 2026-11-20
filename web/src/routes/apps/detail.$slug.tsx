@@ -29,6 +29,10 @@ function returnTo(): string | null {
 }
 
 export const Route = createFileRoute('/apps/detail/$slug')({
+  validateSearch: (search: Record<string, unknown>): { file?: string; return?: string } => ({
+    ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
+    ...(typeof search.return === 'string' ? { return: search.return } : {}),
+  }),
   component: DataAppDetailRoute,
 })
 

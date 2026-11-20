@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { useCallback, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink, Note, Segmented } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
@@ -36,7 +37,20 @@ function ExternalCode({ app }: { app: DataAppDetail }) {
 }
 
 function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const session = useCodeSession({ api, app, slug: app.slug })
+  const navigate = useNavigate()
+  const onDraftCreated = useCallback(
+    (draftSlug: string, path: string) => {
+      void navigate({
+        to: '/apps/detail/$slug',
+        params: { slug: draftSlug },
+        search: path ? { file: path } : {},
+      })
+    },
+    [navigate],
+  )
+  const initialPath = new URLSearchParams(window.location.search).get('file') ?? ''
+  const session = useCodeSession({ api, app, slug: app.slug, initialPath, onDraftCreated })
+  const myDraft = !app.is_draft ? app.drafts?.[0] : undefined
   const [view, setView] = useState<'code' | 'changes'>('code')
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
@@ -48,6 +62,17 @@ function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
           confirmLabel: 'Discard',
         }}
       />
+      {myDraft ? (
+        <Note
+          tone="neutral"
+          action={{
+            label: 'Open your draft',
+            href: `/apps/detail/${myDraft.slug}?file=${encodeURIComponent(session.openPath)}`,
+          }}
+        >
+          You have a draft of this app: {myDraft.slug}
+        </Note>
+      ) : null}
       <Segmented
         type="single"
         size="small"

@@ -109,6 +109,8 @@ def test_commit_message_cannot_forge_a_commit_record(repo):
         ("/etc/passwd", "invalid_path"),
         ("a/.git/config", "invalid_path"),
         ("a\x00b", "invalid_path"),
+        ("a\nb", "invalid_path"),
+        ("a\x7fb", "invalid_path"),
         (".env", "env_file_refused"),
         ("cfg/.env.local", "env_file_refused"),
     ],

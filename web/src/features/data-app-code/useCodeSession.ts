@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { readBootstrap } from '../../bootstrap'
@@ -71,21 +71,26 @@ export function useCodeSession({
   app,
   slug,
   locked = false,
+  initialPath = '',
+  onDraftCreated,
 }: {
   api: ApiClient
   app: DataAppDetail
   slug: string
   locked?: boolean
+  initialPath?: string
+  onDraftCreated?: (draftSlug: string, path: string) => void
 }): CodeSession {
   const client = useMemo(() => dataAppCodeApi(api), [api])
   const queryClient = useQueryClient()
   const [activeSlug, setActiveSlug] = useState(slug)
-  const [picked, setPicked] = useState('')
+  const [picked, setPicked] = useState(initialPath)
   const [showDiff, setShowDiff] = useState(false)
   const [buffers, setBuffers] = useState<Record<string, string>>({})
   const [conflict, setConflict] = useState<CodeConflict | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editorVersion, setEditorVersion] = useState(0)
+  const [createdDraft, setCreatedDraft] = useState<string | null>(null)
   const [saved, setSaved] = useState<CodeSession['saved']>(null)
   const onDraft = Boolean(app.is_draft) || activeSlug !== slug
   const liveSlug = app.parent_slug ?? slug
@@ -146,14 +151,16 @@ export function useCodeSession({
         manifest: Omit<CommitManifest, 'base'>
         parts: Record<string, Blob>
       },
-    ): Promise<{ target: string; result: CommitResult; paths: string[] }> => {
+    ): Promise<{ target: string; result: CommitResult; paths: string[]; created: boolean }> => {
+      let createdNow = false
       let target = activeSlug
       let base = tree.data?.sha ?? ''
       if (!onDraft) {
-        const created = await client.createDraft(liveSlug, draftBranchFor(currentEmail()))
-        target = created.slug
-        setActiveSlug(created.slug)
-        setNotice(`Created your draft ${created.slug}`)
+        const draft = await client.createDraft(liveSlug, draftBranchFor(currentEmail()))
+        target = draft.slug
+        setActiveSlug(draft.slug)
+        setNotice(`Created your draft ${draft.slug}`)
+        createdNow = true
         base = (await client.tree(target, {})).sha
       }
       const { manifest, parts } = build(base)
@@ -161,11 +168,12 @@ export function useCodeSession({
       const paths = manifest.ops.flatMap((op) =>
         op.op === 'put' || op.op === 'restore' ? [op.path] : op.op === 'move' ? [op.to] : [],
       )
-      return { target, result, paths }
+      return { target, result, paths, created: createdNow }
     },
-    onSuccess: async ({ target, paths, result }) => {
+    onSuccess: async ({ target, paths, result, created }) => {
       setConflict(null)
       await settle(target, paths)
+      if (created) setCreatedDraft(target)
       setSaved((current) => ({ count: (current?.count ?? 0) + 1, reload: result.reload }))
     },
     onError: (error) => {
@@ -266,6 +274,13 @@ export function useCodeSession({
     [commit],
   )
 
+  const dirty = Object.keys(buffers).length > 0
+  useEffect(() => {
+    if (!createdDraft || dirty || !onDraftCreated) return
+    setCreatedDraft(null)
+    onDraftCreated(createdDraft, openPath)
+  }, [createdDraft, dirty, onDraftCreated, openPath])
+
   const resetError = useCallback(() => commit.reset(), [commit])
 
   const pushAddress = useCallback(
@@ -304,7 +319,7 @@ export function useCodeSession({
     baseFile,
     changes,
     buffers,
-    dirty: Object.keys(buffers).length > 0,
+    dirty,
     edit,
     save,
     saving: commit.isPending,

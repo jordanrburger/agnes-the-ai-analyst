@@ -1414,7 +1414,10 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       icon: <Code aria-hidden size={16} />,
       title: 'Code',
       meta: 'Browse the app’s files and what changed in the draft',
-      collapsible: app.deployed_sha ? 'closed' : 'open',
+      collapsible:
+        app.deployed_sha && !new URLSearchParams(window.location.search).get('file')
+          ? 'closed'
+          : 'open',
       body: (
         <CodeSection
           api={ctx.api}

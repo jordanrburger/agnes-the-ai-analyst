@@ -195,7 +195,18 @@ def test_commit_saves_to_draft_as_the_person(api_env, client_as_user, reloads): 
     body = client_as_user.get(f"/api/data-apps/{draft}/code/changes").json()
     assert [f["path"] for f in body["files"]] == ["app.js"]
     assert body["files"][0]["authors"] == ["Owner"] and body["files"][0]["agent"] is False
-    assert body["commits"][0]["message"] == "Edited app.js"
+    assert body["commits"][0]["message"] == "Added app.js"
+
+
+def test_commit_message_says_added_for_a_new_file_and_edited_for_an_existing_one(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    base = _head(client_as_user, draft)
+    ops = [{"op": "put", "path": "new.js", "part": "f0"}]
+    assert _commit(client_as_user, draft, base, ops, {"f0": b"1\n"}).status_code == 200
+    ops = [{"op": "put", "path": "README.md", "part": "f0"}]
+    assert _commit(client_as_user, draft, _head(client_as_user, draft), ops, {"f0": b"2\n"}).status_code == 200
+    messages = [c["message"] for c in client_as_user.get(f"/api/data-apps/{draft}/code/changes").json()["commits"]]
+    assert "Added new.js" in messages and "Edited README.md" in messages
 
 
 def test_commit_refuses_live_slug(api_env, client_as_user, reloads):  # noqa: F811
