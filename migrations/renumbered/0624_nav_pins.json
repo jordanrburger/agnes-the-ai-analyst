@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0623_artifact_previews_4x3"
+    "0623_artifact_previews_4x3",
+    "0624_unit_groups"
   ],
-  "stamp": "0625_nav_pins"
+  "stamp": "0626_nav_pins"
 }

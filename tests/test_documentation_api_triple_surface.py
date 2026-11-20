@@ -1722,11 +1722,20 @@ _DIRECTORY_SOURCE_SECRETS_REASON = (
     "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
     "source token`"
 )
+_UNIT_GROUPS_REASON = (
+    "Admin access-group management, CLI-reachable via `agnes admin group create --from-unit` and `agnes admin group "
+    "repoint`, and not an MCP tool, like every other `/api/admin/groups` route: who is in a group is an admin "
+    "decision made in the web or the CLI, and an agent run reads groups through `directory_groups`"
+)
+
 _EXEMPT: dict[str, str] = {
     "/api/data-apps/{slug}/agent-access/sync": (
         "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
         "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
     ),
+    "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
+    "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
+    "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "

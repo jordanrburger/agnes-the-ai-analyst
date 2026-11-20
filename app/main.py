@@ -825,6 +825,7 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
 from app.api.admin_directory_review import router as admin_directory_review_router
@@ -4276,6 +4277,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
     app.include_router(admin_directory_router)
+    app.include_router(admin_unit_groups_router)
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)

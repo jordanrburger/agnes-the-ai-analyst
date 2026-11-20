@@ -49421,6 +49421,51 @@
         "title": "CreateTriggerRequest",
         "type": "object"
       },
+      "CreateUnitGroupRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "include_below": {
+            "default": true,
+            "description": "`true`: the unit and every unit below it; `false`: that unit only.",
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "description": "The unit as a path from the top of the company down.",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unit_path",
+          "name"
+        ],
+        "title": "CreateUnitGroupRequest",
+        "type": "object"
+      },
       "CreateUserRequest": {
         "properties": {
           "confirm_outside_domain": {
@@ -59211,7 +59256,9 @@
               "moved",
               "manager",
               "title",
-              "agent_orphaned"
+              "agent_orphaned",
+              "group_joined",
+              "group_left"
             ],
             "title": "Kind",
             "type": "string"
@@ -75791,6 +75838,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "is_google_managed": {
             "default": false,
             "title": "Is Google Managed",
@@ -75852,6 +75911,21 @@
             "default": false,
             "title": "Super Admin Only",
             "type": "boolean"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           }
         },
         "required": [
@@ -113216,6 +113290,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -113234,16 +113320,32 @@
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -113471,6 +113573,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -113486,16 +113600,32 @@
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -114236,21 +114366,49 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -161778,6 +161936,361 @@
         "title": "UnitCoverageGap",
         "type": "object"
       },
+      "UnitGroupCreated": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "joined": {
+            "description": "Accounts that are members right after the create.",
+            "title": "Joined",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count",
+          "joined"
+        ],
+        "title": "UnitGroupCreated",
+        "type": "object"
+      },
+      "UnitGroupOut": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count"
+        ],
+        "title": "UnitGroupOut",
+        "type": "object"
+      },
+      "UnitGroupPreview": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "People in that part of the tree who have not left.",
+            "title": "People",
+            "type": "integer"
+          },
+          "sample": {
+            "description": "At most 20 names of the accounts that would join.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample",
+            "type": "array"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          },
+          "would_join": {
+            "description": "Accounts that would be members now.",
+            "title": "Would Join",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unit_path",
+          "include_below",
+          "people",
+          "would_join",
+          "without_account",
+          "sample"
+        ],
+        "title": "UnitGroupPreview",
+        "type": "object"
+      },
+      "UnitGroupPreviewRequest": {
+        "properties": {
+          "include_below": {
+            "default": true,
+            "description": "`true`: the unit and every unit below it; `false`: that unit only.",
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "unit_path": {
+            "description": "The unit as a path from the top of the company down.",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unit_path"
+        ],
+        "title": "UnitGroupPreviewRequest",
+        "type": "object"
+      },
+      "UnitGroupRepointed": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "joined": {
+            "default": 0,
+            "title": "Joined",
+            "type": "integer"
+          },
+          "left": {
+            "default": 0,
+            "title": "Left",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitGroupPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count"
+        ],
+        "title": "UnitGroupRepointed",
+        "type": "object"
+      },
       "UnitLead": {
         "properties": {
           "candidates": {
@@ -164585,6 +165098,47 @@
           }
         },
         "title": "UpdateTriggerRequest",
+        "type": "object"
+      },
+      "UpdateUnitGroupRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "description": "Answer the preview of the new unit and write nothing.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Below"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "title": "UpdateUnitGroupRequest",
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -221979,6 +222533,338 @@
         ]
       }
     },
+    "/api/admin/unit-groups": {
+      "get": {
+        "description": "List the unit groups: access groups whose members follow a unit of the directory, each with its `unit_path`, `include_below` and `member_count`. While the unit groups switch is off it answers `409 unit_groups_disabled`; while the People section is off, `409 people_disabled`.",
+        "operationId": "list_unit_groups_api_admin_unit_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnitGroupOut"
+                  },
+                  "title": "Response List Unit Groups Api Admin Unit Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unit Groups",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Create an access group from a unit of the directory. Its members are the accounts of the people whose own directory record gives a unit path in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only); a record that names only the unit, without the path above it, does not join. They are kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`.",
+        "operationId": "create_unit_group_api_admin_unit_groups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUnitGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Unit Group",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/unit-groups/preview": {
+      "post": {
+        "description": "Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, how many people in that part of the tree have no account yet (they join when their account pairs with the directory person), and `bare_unit_only`: how many people's records name only this unit without the path above it, so they do not join until the directory gives the full path. Only a person whose own directory record gives the unit's full path is in that part of the tree. `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there.",
+        "operationId": "preview_unit_group_api_admin_unit_groups_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitGroupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Unit Group",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/unit-groups/{group_id}": {
+      "get": {
+        "description": "One unit group with its unit, whether units below count, and the number of accounts in it. `404 unit_group_not_found` for a group that does not follow a unit.",
+        "operationId": "get_unit_group_api_admin_unit_groups__group_id__get",
+        "parameters": [
+          {
+            "description": "The group id.",
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "description": "The group id.",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Unit Group",
+        "tags": [
+          "access"
+        ]
+      },
+      "patch": {
+        "description": "Point a unit group at another unit, or change whether units below count, for example after the directory renamed the unit. Members are recomputed at once: people in the new part of the tree join, the others leave, and each change is recorded in `GET /api/directory/changes` (admins only). With `dry_run` it answers the `preview` of the new unit and writes nothing. Name and description change through `PATCH /api/admin/groups/{group_id}`. With super admin mode on, only a super admin re-points a group that holds rights only a super admin grants (`403 super_admin_required`), as for adding or removing its members. A unit group never holds those rights; one that does anyway is not re-pointed (`409 unit_group_protected_right`). `422 unit_group_unit_unknown`, `404 unit_group_not_found`. Audited as `unit_group.repointed`.",
+        "operationId": "repoint_unit_group_api_admin_unit_groups__group_id__patch",
+        "parameters": [
+          {
+            "description": "The group id.",
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "description": "The group id.",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUnitGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupRepointed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repoint Unit Group",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/admin/upgrade-freeze": {
       "delete": {
         "description": "Lift the freeze immediately (idempotent). 204 per the API design\nrules \u2014 the post-delete state is a GET away and always \"no freeze\".",
@@ -253180,7 +254066,7 @@
     },
     "/api/directory/changes": {
       "get": {
-        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent), and `group_joined` and `group_left` rows: an account entered or left a unit group because of a directory change (`after` or `before` names the group, `source` the directory source that caused it). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_changes_api_directory_changes_get",
         "parameters": [
           {
@@ -254708,7 +255594,7 @@
     },
     "/api/directory/sources/{source}": {
       "put": {
-        "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants, access policies and group membership never change. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants and access policies never change; unit groups follow the directory. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_from_job_api_directory_sources__source__put",
         "parameters": [
           {

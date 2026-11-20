@@ -4620,6 +4620,16 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
+    "features.unit_groups": {
+        "label": "Unit groups",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins create an access group from a unit of the directory: its members are the people in "
+        "that unit, and by default in every unit below it, and they follow the directory as it changes. Off, nobody "
+        "creates or re-points one; groups that already exist keep following the directory until deleted.",
+        "control": "toggle",
+    },
     "directory.sync.enabled": {
         "label": "Directory sync",
         "area": "privacy",
@@ -8745,7 +8755,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
         {"key": "features.people", "values": [True]},
     ),
-    (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
+    (("directory.sync.", "directory.sources", "features.unit_groups"), {"key": "features.people", "values": [True]}),
 ]
 
 
