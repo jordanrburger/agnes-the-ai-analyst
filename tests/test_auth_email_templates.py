@@ -124,6 +124,7 @@ class TestConnectStep:
     @pytest.fixture
     def connect_on(self, named_instance, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_connect_page_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_instance_brand", lambda: "Foundry AI")
 
     @pytest.fixture
     def connect_off(self, named_instance, monkeypatch):
@@ -132,7 +133,7 @@ class TestConnectStep:
     def test_password_invite_mentions_connecting_when_on(self, connect_on):
         _, text, html_body = invite_email("jan@example.com", LINK, timedelta(days=7), inviter="Petra Novak")
         for part in (text, html_body):
-            assert "Connect Acme Analyst to Claude or another AI tool you use" in part
+            assert "Connect Foundry AI to Claude or another AI tool you use" in part
 
     def test_sign_in_invite_mentions_connecting_when_on(self, connect_on):
         subject, text, html_body = sign_in_invite_email(
@@ -140,7 +141,7 @@ class TestConnectStep:
         )
         assert subject == "Petra Novak invited you to Acme Analyst"
         assert "Sign in with Google" in html_body
-        assert "Connect Acme Analyst to Claude or another AI tool you use" in text
+        assert "Connect Foundry AI to Claude or another AI tool you use" in text
 
     def test_invites_stay_quiet_about_connecting_when_off(self, connect_off):
         _, setup_text, _ = invite_email("jan@example.com", LINK, timedelta(days=7))
