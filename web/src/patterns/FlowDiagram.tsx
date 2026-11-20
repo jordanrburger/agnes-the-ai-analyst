@@ -85,6 +85,12 @@ import {
 } from './flowLayout'
 import './FlowDiagram.css'
 
+const QUIET_DESCRIPTIONS = {
+  'node.a11yDescription.default': '',
+  'node.a11yDescription.keyboardDisabled': '',
+  'edge.a11yDescription.default': '',
+}
+
 const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: boolean }>> = {
   agent: SparklesIcon,
   action: ZapIcon,
@@ -927,6 +933,7 @@ function Canvas({
       edgesFocusable={false}
       elementsSelectable={false}
       disableKeyboardA11y
+      ariaLabelConfig={QUIET_DESCRIPTIONS}
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}

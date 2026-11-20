@@ -56,7 +56,7 @@ import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
-import { messageText, segmentsOf } from './segments'
+import { messageText, resultSegments, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
@@ -110,6 +110,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  resultOnly = false,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -135,13 +136,15 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  resultOnly?: boolean
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts).filter(
+  const all = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
+  const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(
     () =>
       !next || live || message.id.startsWith('local-')

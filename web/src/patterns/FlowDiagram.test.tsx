@@ -111,6 +111,7 @@ describe('FlowDiagram', () => {
       .join(' ')
     expect(described).not.toMatch(/arrow keys|delete|remove/i)
     expect(document.querySelector('[aria-live="assertive"]')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/press enter or space|delete|remove it/i)
   })
 
   it('draws no edit controls without the edit props', async () => {

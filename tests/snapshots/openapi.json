@@ -123910,6 +123910,19 @@
             ],
             "title": "Started At"
           },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -127028,6 +127041,19 @@
             ],
             "title": "Started At"
           },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -127553,6 +127579,19 @@
               }
             ],
             "title": "Started At"
+          },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
           },
           "state": {
             "title": "State",

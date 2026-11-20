@@ -1271,7 +1271,8 @@ a binding, and the trigger needs only `agent_workflows` (it does not depend on t
   that arrives while the workflow is paused is dropped, and Jira does not retry a `202`.
 - *Dedupe.* The identity is `jira:<site>:<issue id>`, kept for the whole workflow across activations: it is looked up
   in the accepted deliveries and in every root webhook run of the workflow, so a resent delivery, or a retry after
-  the workflow was activated again, answers `duplicate` with the first run.
+  the workflow was activated again, answers `duplicate` with the first run. The run has `trigger_kind: webhook` and
+  that identity as its key, so run responses add `started_from: "jira"` and the run reads "Started by: Jira".
 - *Limits.* The hourly cap is unchanged. The open-run cap counts live root runs only (webhook triggers of every
   provider), so an open test run or a nested run no longer blocks deliveries.
 - *Input.* `$run.input` is a projection, not the raw body: `source`, `event`, `site`, `issue_id`, `issue_key`,

@@ -14,6 +14,7 @@ import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './key
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
+import { HeldHint } from './HeldHint'
 import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
 import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
@@ -43,14 +44,6 @@ function reveal(anchor: string): void {
 const RECIPIENTS = 'agnes.recipients'
 const NARROW_EDIT =
   'Editing in the diagram needs a wider screen. Use the designer chat or the Definition tab instead.'
-
-function HeldHint({ id }: { id: string }) {
-  return (
-    <p id={id} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-      Save or cancel your changes first.
-    </p>
-  )
-}
 
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
@@ -293,6 +286,9 @@ export function DiagramTab({
             aria-describedby={dirty ? heldId : undefined}
             onValueChange={(value) => choose(Number(value), true)}
           />
+          {dirty && (
+            <HeldHint id={heldId}>Save or cancel your changes to show another version.</HeldHint>
+          )}
         </div>
       )}
       {newer && (
@@ -380,7 +376,6 @@ export function DiagramTab({
         <div ref={surface.frame}>
           <SectionCard id="workflow-diagram" {...header}>
             {surface.lead}
-            {dirty && <HeldHint id={heldId} />}
             {overlay ? (
               <RunOverlayDiagram
                 key={wanted}
@@ -395,7 +390,7 @@ export function DiagramTab({
                 onChoose={setChosenRun}
                 idle={surface.body}
                 pickNewest={!editHere}
-                lockedBy={dirty ? heldId : undefined}
+                locked={dirty}
               />
             ) : (
               surface.body
@@ -435,7 +430,7 @@ export function DiagramTab({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
-      {saved !== null && (
+      {saved !== null && saved !== active && (
         <SavedVersionNote
           show={show}
           version={saved}
@@ -445,7 +440,7 @@ export function DiagramTab({
           onDismiss={() => setSaved(null)}
         />
       )}
-      {designing && <UndoControl api={api} show={show} />}
+      {designing && <UndoControl api={api} show={show} onRestored={designerSaved} />}
       {picker}
       {content}
       {surface.dialogs}

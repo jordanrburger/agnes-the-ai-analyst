@@ -662,6 +662,10 @@ def test_jira_accepts_either_signature_header(svc, seeded_app_both, switch):
     modern = {"x-hub-signature-256": headers["x-hub-signature"], "content-type": "application/json"}
     assert _fire(client, aid, body, modern).json()["status"] == "accepted"
     assert _fire(client, aid, body, headers).json()["status"] == "duplicate"
+    from app.api.workflow_runs import RunOut
+
+    [run] = _webhook_runs(aid)
+    assert RunOut.model_validate(run).started_from == "jira"
 
 
 def test_a_delivery_verified_for_one_provider_starts_nothing_once_the_row_has_another(svc, switch):

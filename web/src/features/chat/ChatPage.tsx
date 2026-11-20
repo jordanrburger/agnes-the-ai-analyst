@@ -1988,6 +1988,7 @@ export const ChatPage = ({
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}
             canFixAnswer={!readOnly && !paused && !busy}
+            resultOnly={proposeEdits}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}

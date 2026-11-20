@@ -32,6 +32,7 @@ import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
+import { HeldHint } from './HeldHint'
 import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
 import {
   fieldOriginFacts,
@@ -180,7 +181,7 @@ export function RunOverlayDiagram({
   onChoose,
   idle,
   pickNewest = true,
-  lockedBy,
+  locked = false,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -193,11 +194,12 @@ export function RunOverlayDiagram({
   onChoose: (run: string | null) => void
   idle?: ReactNode
   pickNewest?: boolean
-  lockedBy?: string
+  locked?: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
   const selectId = useId()
+  const lockedId = useId()
   const now = useNow()
   const search = useRouterState({ select: (state) => state.location.search }) as Record<
     string,
@@ -291,13 +293,14 @@ export function RunOverlayDiagram({
               })),
             ]}
             value={runId ?? NO_RUN}
-            disabled={lockedBy !== undefined}
-            aria-describedby={lockedBy}
+            disabled={locked}
+            aria-describedby={locked ? lockedId : undefined}
             onValueChange={(value) => {
               onChoose(value)
               setOpened(null)
             }}
           />
+          {locked && <HeldHint id={lockedId}>Save or cancel your changes to show a run.</HeldHint>}
           {pinned?.definition_version != null && pinned.definition_version !== version && (
             <Note
               tone="warn"

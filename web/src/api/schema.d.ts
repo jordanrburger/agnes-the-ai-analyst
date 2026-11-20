@@ -45514,6 +45514,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             takes_over?: components["schemas"]["RerunStepOut"][];
             trigger_kind: string;
@@ -45979,6 +45980,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
         };
@@ -46062,6 +46064,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
         };

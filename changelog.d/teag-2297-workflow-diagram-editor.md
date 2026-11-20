@@ -20,7 +20,8 @@
   designer chat in a small window you can minimize or close. Its changes go
   into the same unsaved copy as hand edits: they appear in the diagram at
   once, the changed steps are marked, Undo takes a change back, and nothing is
-  saved until you save. The designer in other chats, such as a new workflow,
+  saved until you save. The bubble shows the designer's answer, not its notes
+  along the way. The designer in other chats, such as a new workflow,
   still saves versions itself. The side-pane designer mode is gone;
   `?designer=1` links open the bubble.
 - **A designer conversation that can no longer continue no longer locks you
@@ -49,6 +50,10 @@
   `{'schedule': ''} is not valid under any of the given schemas`; it now says
   what to write, at the schedule field when that is what is missing, in the
   diagram and when a version is saved.
+- **A run that a new Jira issue started says Jira.** Its "Started by" read
+  "Webhook", and the dialogs that turn the Jira start on and off asked about
+  "another system". Run responses carry `started_from: "jira"` for such a
+  run.
 - **Tabs on a page open only when you pick one.** A tab switches on a click,
   Enter or Space, no longer when focus lands on it. Cancelling "Leave with
   unsaved changes?" gave focus back to the refused tab, which brought the

@@ -284,9 +284,10 @@ export function runElapsed(
 }
 
 export function startedBy(
-  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
+  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id' | 'started_from'>,
 ): string {
   const who = run.initiator_name ?? (run.initiator_user_id ? 'A person' : null)
+  if (run.trigger_kind === 'webhook' && run.started_from === 'jira') return 'Jira'
   switch (run.trigger_kind) {
     case 'schedule':
     case 'webhook':

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { approvalTitle } from './approvalModel'
-import { milestoneText, money, stepName } from './runs'
+import { milestoneText, money, startedBy, stepName } from './runs'
 
 describe('money', () => {
   it('shows cents for round amounts and keeps the precision a small amount needs', () => {
@@ -33,5 +33,15 @@ describe('step titles', () => {
     expect(milestoneText(item as never, titles)).toBe('Approval approved: Post the summary')
     expect(approvalTitle('publish', 'email.send', titles)).toBe('Post the summary · Send an email')
     expect(approvalTitle('publish', 'email.send')).toBe('Publish · Send an email')
+  })
+})
+
+describe('startedBy', () => {
+  const run = { trigger_kind: 'webhook', initiator_name: null, initiator_user_id: null }
+  it.each([
+    [{ ...run, started_from: 'jira' as const }, 'Jira'],
+    [run, 'Webhook'],
+  ])('names who started %o', (started, expected) => {
+    expect(startedBy(started)).toBe(expected)
   })
 })
