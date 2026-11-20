@@ -42,7 +42,7 @@ export const DocumentResults = memo(function DocumentResults({
             linked === 0
               ? 'No links'
               : linked < documents.length
-                ? `${linked} with links`
+                ? pluralize(linked, 'with a link', 'with links')
                 : undefined
           }
           actions={

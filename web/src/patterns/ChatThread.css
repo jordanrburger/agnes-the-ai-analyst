@@ -996,7 +996,7 @@ button.chat-agent-chip:focus-visible {
   > svg:not(.marks, [aria-roledescription], [id^='mermaid']) {
   padding: 12px;
   border-radius: var(--ds-radius-md, 8px);
-  background: #fff;
+  background: var(--ds-logo-plate-light);
 }
 
 .chat-step-row[data-failed] [class~='tw:opacity-50']:has(> .chat-step-problem) {
