@@ -45,6 +45,7 @@ from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
+    TOOL_ERROR_LIMIT,
     compact_aggregate_result,
     compact_graph_result,
     compact_listing,
@@ -75,7 +76,7 @@ def _self_call_tls() -> ssl.SSLContext:
 
 
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls())
+    return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
 
 
 def _with_unmatched_reasons(fn):
@@ -263,7 +264,7 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-_ERROR_BODY_LIMIT = 600
+_ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
 
 
 def _message_error(detail: dict, message: str) -> str:
@@ -283,17 +284,34 @@ def _message_error(detail: dict, message: str) -> str:
     return f"{head}{tail}{details}"
 
 
+_BARE_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _code_sentence(code: str) -> str:
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
+
+
+def _field_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+
+
 def _plain_error(detail: Any) -> str | None:
+    if isinstance(detail, str):
+        return _code_sentence(detail) if _BARE_ERROR_CODE.match(detail) else None
     if not isinstance(detail, dict):
         return None
     message = _text(detail.get("message"))
     if message:
         return _message_error(detail, message)
     code = _text(detail.get("code"))
-    if not code or not set(detail) <= {"code", "message"}:
+    if code and set(detail) <= {"code", "message"}:
+        return _code_sentence(code)
+    error = detail.get("error")
+    if code or not isinstance(error, str) or not _BARE_ERROR_CODE.match(error):
         return None
-    words = code.replace("_", " ")
-    return f"{words[:1].upper()}{words[1:]}. ({code})"
+    rest = [f"{key}: {_field_text(value)}" for key, value in detail.items() if key not in {"error", "message"}]
+    return " ".join([_code_sentence(error), ", ".join(rest)]) if rest else _code_sentence(error)
 
 
 def _with_share_markdown(row: Any) -> Any:
@@ -1805,6 +1823,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_delete",
     "design_system_import_examples",
     "admin_artifacts_usage",
+    "admin_artifacts_overview",
+    "admin_artifacts_public_link_off",
+    "admin_artifacts_previews_retry",
     "admin_artifacts_transfer",
     "admin_artifacts_deactivated_owners",
     "admin_artifacts_owned_by",
@@ -22506,6 +22527,76 @@ def register_foundation_tools(
         ``GET /api/admin/artifacts/usage`` and ``agnes admin artifacts usage``.
         """
         return await _artifact_call("get", "/api/admin/artifacts/usage")
+
+    @tool(read_only=True, title="Get Artifacts Overview")
+    async def admin_artifacts_overview(
+        section: Literal["attention", "usage", "exposure", "live_data", "reading", "services"] = "attention",
+        window: Literal[7, 30, 90] = 30,
+        page: int = 1,
+        query: str = "",
+    ) -> dict:
+        """One section of the instance-wide artifacts overview — admin only.
+
+        Counts, sizes, owners and states, never content; titles follow the
+        Artifact handover rule, anything else is "Hidden artifact". ``null``
+        means not measured or could not be checked, never zero.
+
+        Args:
+            section: ``attention`` (default), ``usage``, ``exposure``,
+                ``live_data``, ``reading`` or ``services``.
+            window:  Days counted as "in window": 7, 30 (default) or 90.
+            page:    Page of the exposure list ("Open outside the company"),
+                20 artifacts a page; ``outside_total`` says how many there are.
+            query:   Search the exposure list: owner name, email and artifact
+                id, and titles when you can read every artifact.
+
+        Returns the same JSON as Admin > Activity > Artifacts. Mirrors
+        ``GET /api/admin/artifacts/overview`` and ``agnes admin artifacts
+        overview``.
+        """
+        return await _artifact_call(
+            "get",
+            "/api/admin/artifacts/overview",
+            params={"section": section, "window": int(window), "page": max(1, int(page)), "q": query[:200]},
+        )
+
+    @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")
+    async def admin_artifacts_public_link_off(artifact_id: str, reason: str) -> dict:
+        """Admin only: turn off one artifact's public link.
+
+        The old link stops working; sharing with groups, people and guests
+        stays as it was and nothing widens to the whole instance. The owner
+        is notified with the reason and can turn the link back on (a new
+        link).
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            reason:      Why (1-1000 characters); the owner sees it.
+
+        Returns ``{artifact_id, visibility, public_link_active, owner_notified}``.
+        Mirrors ``POST /api/admin/artifacts/{id}/public-link/off`` and
+        ``agnes admin artifacts public-link-off --reason``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post", f"/api/admin/artifacts/{_path_segment(artifact_id)}/public-link/off", json={"reason": reason}
+        )
+
+    @tool(read_only=False, idempotent=True, title="Run Failed Artifact Previews Again (Admin)")
+    async def admin_artifacts_previews_retry(reason: str) -> dict:
+        """Admin only: queue failed previews of current versions again, at most 500 per call.
+
+        Safe to repeat; deletes nothing, and every preview check still runs
+        when the preview renders.
+
+        Args:
+            reason: Why (1-1000 characters).
+
+        Returns ``{requeued, remaining, cap}``. Mirrors
+        ``POST /api/admin/artifacts/previews/retry-failed`` and ``agnes admin
+        artifacts previews-retry --reason``.
+        """
+        return await _artifact_call("post", "/api/admin/artifacts/previews/retry-failed", json={"reason": reason})
 
     @tool(read_only=False, idempotent=True, title="Update Artifact Owner (Transfer)")
     async def admin_artifacts_transfer(artifact_id: str, new_owner_user_id: str) -> dict:

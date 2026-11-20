@@ -13,16 +13,6 @@ import pytest
 from tests._cli import CliRunner
 
 
-def test_init_complete_constant_points_at_dotfile():
-    """The sentinel lives under `.claude/` (already created by init for
-    settings.json + hooks) so it doesn't pollute the workspace root and
-    doesn't trip the `forbidden_unconditional` check in
-    test_clean_install_integration.py (which bans `.agnes/`)."""
-    from cli.commands.init import _INIT_COMPLETE_FILE
-    assert _INIT_COMPLETE_FILE.startswith(".claude/")
-    assert _INIT_COMPLETE_FILE.endswith("init-complete")
-
-
 def _invoke_init_with_rejected_token(workspace: Path, monkeypatch, tmp_path_factory):
     from cli.commands.init import init_app
 

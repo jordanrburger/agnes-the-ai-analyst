@@ -7170,13 +7170,12 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """
     from connectors.sharepoint.facts_extraction import (
         enqueue_facts_extraction_passes,
-        facts_extraction_readiness,
         streamed_pass_suppressed_by_provider_limit,
     )
+    from connectors.sharepoint.facts_gate import streamed_pass_ready
 
     try:
-        usable, _error = facts_extraction_readiness()
-        if not usable:
+        if not streamed_pass_ready():
             logger.debug(
                 "sharepoint crawl: connection %s — extraction.facts.stream_every is set but facts extraction "
                 "is not usable yet — not enqueueing a streamed pass",

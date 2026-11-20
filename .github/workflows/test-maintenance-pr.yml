@@ -51,7 +51,13 @@ jobs:
             for allowed in $ALLOWED_FILES; do
               [ "$file" = "$allowed" ] && ok=yes
             done
-            case "$file" in */conftest.py|tests/quarantine.json|tests/test_value_ratchet_frozen.json) ok=no ;; esac
+            case "$file" in */conftest.py|tests/quarantine.json) ok=no ;; esac
+            if [ "$file" = tests/test_value_ratchet_frozen.json ]; then
+              ok=no
+              git show "$base:scripts/ci/frozen_counts_only_drop.py" > "$RUNNER_TEMP/frozen_counts_only_drop.py"
+              git show "$base:$file" > "$RUNNER_TEMP/frozen-before.json"
+              python3 -I "$RUNNER_TEMP/frozen_counts_only_drop.py" --before "$RUNNER_TEMP/frozen-before.json" --after "$file" && ok=yes
+            fi
             if [ "$ok" != yes ]; then
               echo "::error title=Test maintenance PR::$file is outside what the agent may change"
               exit 1

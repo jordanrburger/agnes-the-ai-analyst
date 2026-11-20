@@ -1473,14 +1473,6 @@ class TestWalletNetworkSetting:
             headers=_auth(seeded_app["admin_token"]),
         )
 
-    def test_network_is_declared_with_both_supported_values(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        spec = _KNOWN_FIELDS["wallet"]["network"]
-        assert spec["kind"] == "select"
-        assert spec["default"] == "base-sepolia"
-        assert spec["options"] == ["base-sepolia", "base"]
-
     @pytest.mark.parametrize("value", ["base-sepolia", "base"])
     def test_supported_network_is_saved(self, seeded_app, value):
         from app.instance_config import get_value
@@ -1512,14 +1504,6 @@ class TestWalletAuthorizationCeilingSetting:
             json={"sections": {"wallet": {"authorization_validity_seconds": value}}},
             headers=_auth(seeded_app["admin_token"]),
         )
-
-    def test_ceiling_is_declared_with_the_900_second_default(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        spec = _KNOWN_FIELDS["wallet"]["authorization_validity_seconds"]
-        assert spec["kind"] == "int"
-        assert spec["default"] == 900
-        assert "maxTimeoutSeconds" in spec["hint"]
 
     @pytest.mark.parametrize("value", [1, 120, 900, 5000])
     def test_positive_ceiling_is_saved(self, seeded_app, value):

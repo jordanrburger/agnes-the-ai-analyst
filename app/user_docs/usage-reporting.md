@@ -72,9 +72,8 @@ receiver can tell instances apart.
 
 **Data access**
 
-- When an administrator has turned on refusal reporting, a table refused to you
-  on a query, a catalog read, a snapshot or a data download is recorded: why
-  (the table is in no data package, its package is not granted to you, it is in
+- A table refused to you on a query, a catalog read, a snapshot or a data
+  download is recorded: why (the table is in no data package, its package is not granted to you, it is in
   a package you can add, it is an internal table, it was retired, an agent's
   scope does not include it, or the name matches no table), which next step was
   offered, how many packages
@@ -108,11 +107,10 @@ a service account or an agent acting on its own never makes anyone active.
   because they can compute the same one; it keeps the address itself out of the
   record.
 - **No reach beyond the receiver.** Events go only to the address your
-  administrators entered, over HTTPS, and nowhere else. Maintainer access is a
-  separate, optional feature that sends no events: the operator reads
-  operating numbers from the instance. The ops export is another one: it
-  writes those operating numbers, not events, to a Storage bucket once a day
-  (see [Ops export](/documentation/ops-export)). See
+  administrators entered, over HTTPS, and nowhere else. When no address is
+  entered and the ops export is on, they go to the table `agnes_event` in its
+  Storage bucket instead, unless administrators turned that off (see
+  [Ops export](/documentation/ops-export)). See
   [Privacy and your data](/documentation/privacy-and-your-data).
 
 Your administrators can go further. With `include_person` switched off, no

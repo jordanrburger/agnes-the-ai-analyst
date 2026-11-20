@@ -3,6 +3,7 @@ import type { RailConversation } from '../chat/api'
 import type { PastTurn, QuickSources } from './api'
 import {
   agentItems,
+  askItem,
   conversationItems,
   messageItems,
   moveHighlight,
@@ -107,5 +108,21 @@ describe('quick search', () => {
       moveHighlight(0, -1, 3),
       moveHighlight(0, 1, 0),
     ]).toEqual([0, 2, 0, 2, -1])
+  })
+
+  it('offers asking the question as a new chat after every search result', () => {
+    const ask = askItem('  what is our MRR?  ', 'Agnes')
+    expect(ask).toMatchObject({
+      title: 'Ask Agnes: what is our MRR?',
+      href: '/chat?q=what%20is%20our%20MRR%3F',
+    })
+    expect(quickGroups('revenue', local, [], ask).map((group) => group.kind)).toEqual([
+      'agent',
+      'conversation',
+      'ask',
+    ])
+    expect(quickGroups('nothing like this', local, [], ask).map((group) => group.kind)).toEqual([
+      'ask',
+    ])
   })
 })
