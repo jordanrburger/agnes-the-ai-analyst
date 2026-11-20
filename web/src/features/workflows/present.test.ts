@@ -29,6 +29,19 @@ describe('summarizeSteps', () => {
   })
 })
 
+describe('a step title', () => {
+  it('replaces the humanized name in the step path, and a blank title does not', () => {
+    const found = summarizeSteps({
+      do: [
+        { draft_note: { agent: 'writer', title: 'Draft summary' } },
+        { send_note: { agent: 'writer', title: '  ' } },
+      ],
+    } as never)
+    expect(found.map((s) => s.path)).toEqual(['Draft summary', 'Send note'])
+    expect(found.map((s) => s.name)).toEqual(['draft_note', 'send_note'])
+  })
+})
+
 describe('a long agent task', () => {
   const task = `Write a plain explanation. ${'Use the reviewer feedback. '.repeat(10)}End here.`
   const [step] = summarizeSteps({ do: [{ draft: { agent: 'writer', task } }] } as never)

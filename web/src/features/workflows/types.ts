@@ -110,6 +110,11 @@ export type WorkflowTaskAnswered = components['schemas']['WorkflowTaskAnswerOut'
 
 export type Definition = Record<string, unknown>
 
+export interface StepBody {
+  title?: string
+  [key: string]: unknown
+}
+
 export interface Disclosure {
   pair_id: string
   text: string

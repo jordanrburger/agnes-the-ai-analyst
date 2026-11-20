@@ -7,6 +7,7 @@ import type {
   Definition,
   FieldOrigin,
   OriginSource,
+  StepBody,
   WorkflowCheck,
   WorkflowConsent,
   WorkflowStateKind,
@@ -300,8 +301,13 @@ function describe(
   }
 }
 
+export function stepLabel(name: string, body: Record<string, unknown> | StepBody): string {
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  return title || humanize(name)
+}
+
 function stepNames(steps: unknown): string {
-  const names = items(steps).map(([name]) => humanize(name))
+  const names = items(steps).map(([name, body]) => stepLabel(name, body))
   return names.length > 0 ? names.join(', then ') : 'nothing'
 }
 
@@ -500,7 +506,8 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
   const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
       const kind = stepKind(body)
-      const path = prefix ? `${prefix} › ${humanize(name)}` : humanize(name)
+      const label = stepLabel(name, body)
+      const path = prefix ? `${prefix} › ${label}` : label
       if (kind !== 'group' || !Array.isArray(body.do)) {
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
