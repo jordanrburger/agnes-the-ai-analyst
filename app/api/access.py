@@ -49,6 +49,7 @@ from app.auth.super_admin import (
     listed_super_admin_accounts,
     listed_super_admin_emails,
     protected_group_ids,
+    refuse_protected_right_on_unit_group,
     remove_super_admin_member,
     require_super_admin,
     require_super_admin_not_agent_token,
@@ -1780,6 +1781,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
+    refuse_protected_right_on_unit_group(payload.group_id, rt.value)
     _refuse_missing_resource(rt, payload.resource_id)
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract

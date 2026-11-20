@@ -9,7 +9,7 @@ from app.api.access import _reject_reserved_name
 from app.api.directory import require_directory
 from app.api.people_gate import require_people
 from app.auth.access import require_admin
-from app.auth.super_admin import guard_membership_change
+from app.auth.super_admin import guard_membership_change, refuse_unit_group_holding_protected_right
 from src.audit_helpers import log_safe
 from src.directory import unit_groups
 from src.repositories import unit_groups_repo, user_group_members_repo, user_groups_repo
@@ -196,7 +196,7 @@ def repoint_unit_group(
     group_id: str = Path(description="The group id."),
     user: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Point a unit group at another unit, or change whether units below count, for example after the directory renamed the unit. Members are recomputed at once: people in the new part of the tree join, the others leave, and each change is recorded in `GET /api/directory/changes` (admins only). With `dry_run` it answers the `preview` of the new unit and writes nothing. Name and description change through `PATCH /api/admin/groups/{group_id}`. With super admin mode on, only a super admin re-points a group that holds rights only a super admin grants (`403 super_admin_required`), as for adding or removing its members. `422 unit_group_unit_unknown`, `404 unit_group_not_found`. Audited as `unit_group.repointed`."""
+    """Point a unit group at another unit, or change whether units below count, for example after the directory renamed the unit. Members are recomputed at once: people in the new part of the tree join, the others leave, and each change is recorded in `GET /api/directory/changes` (admins only). With `dry_run` it answers the `preview` of the new unit and writes nothing. Name and description change through `PATCH /api/admin/groups/{group_id}`. With super admin mode on, only a super admin re-points a group that holds rights only a super admin grants (`403 super_admin_required`), as for adding or removing its members. A unit group never holds those rights; one that does anyway is not re-pointed (`409 unit_group_protected_right`). `422 unit_group_unit_unknown`, `404 unit_group_not_found`. Audited as `unit_group.repointed`."""
     group, unit = _load(group_id)
     unit_path = list(body.unit_path) if body.unit_path is not None else unit["unit_path"]
     include_below = body.include_below if body.include_below is not None else unit["include_below"]
@@ -206,6 +206,7 @@ def repoint_unit_group(
         return {**_out(group, unit), "dry_run": True, "preview": preview}
     require_unit_groups()
     guard_membership_change(group, user)
+    refuse_unit_group_holding_protected_right(group_id)
     moved = unit_groups_repo().repoint(group_id, unit_path, include_below)
     group, unit = _load(group_id)
     log_safe(

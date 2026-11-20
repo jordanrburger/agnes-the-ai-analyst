@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { GrantTier } from '../../patterns'
 
@@ -32,6 +32,37 @@ export const OVERVIEW_KEY = ['admin-access-overview'] as const
 export const GROUP_UNITS_KEY = ['admin-access-group-units'] as const
 export const MEMBERS_KEY = ['admin-access-members'] as const
 export const SUPER_ADMINS_KEY = ['admin-access-super-admins'] as const
+
+export function readableBatchRefusal(error: unknown): unknown {
+  if (!(error instanceof ApiError) || !error.detail || typeof error.detail !== 'object')
+    return error
+  const detail = error.detail as { error?: unknown; message?: unknown; items?: unknown }
+  if (detail.error !== 'grant_batch_refused' || !Array.isArray(detail.items)) return error
+  const sentences = [
+    ...new Set(
+      detail.items
+        .map((item) =>
+          item && typeof item === 'object' ? (item as { message?: unknown }).message : null,
+        )
+        .filter(
+          (message): message is string => typeof message === 'string' && message.includes(' '),
+        ),
+    ),
+  ]
+  const message = sentences.length
+    ? sentences.join(' ')
+    : typeof detail.message === 'string'
+      ? detail.message
+      : error.message
+  return new ApiError(
+    message,
+    error.status,
+    error.fieldErrors,
+    error.detail,
+    error.body,
+    error.code,
+  )
+}
 
 function confirmQuery(confirmOwned: boolean) {
   return confirmOwned ? { confirm_owned: true } : undefined
@@ -67,7 +98,9 @@ export function accessApi(api: ApiClient) {
     revoke: (grant_id: string) =>
       unwrap(api.DELETE('/api/admin/grants/{grant_id}', { params: { path: { grant_id } } })),
     batch: (items: GrantBatchItem[]) =>
-      unwrap(api.POST('/api/admin/grants:batch', { body: { items } })),
+      unwrap(api.POST('/api/admin/grants:batch', { body: { items } })).catch((error: unknown) => {
+        throw readableBatchRefusal(error)
+      }),
     createGroup: (name: string, description: string, owned = false) =>
       unwrap(
         api.POST('/api/admin/groups', {

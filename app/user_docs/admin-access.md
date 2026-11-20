@@ -53,10 +53,11 @@ labels each member with its source:
   *Directory*, says which unit it follows ("Members follow the directory: Sales
   and everything below it") and has no add or remove for members. **Change
   unit** points the group at another unit, for example after the directory
-  renamed it, shows the effect first and reports who joined and left. With
-  super admin mode on, only a super admin changes the unit of a group that
-  holds a right only a super admin grants. Rename and delete work as for any
-  group. You can also use
+  renamed it, shows the effect first and reports who joined and left. A unit
+  group can't be granted transcript access, audit log access or memory domain
+  curation, because its members follow the directory rather than a super
+  admin's choice; grant those to a group whose members you choose. Rename and
+  delete work as for any group. You can also use
   `agnes admin group create <name> --from-unit "Company/Sales"`; see
   [the directory guide](/documentation/admin-directory#unit-groups).
 

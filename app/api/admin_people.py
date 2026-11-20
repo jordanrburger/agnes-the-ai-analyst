@@ -11,7 +11,6 @@ from app.api.people_corrections import CorrectionOut
 from app.api.people_gate import require_people
 from app.api.people_models import AgentRefOut, PersonRefOut
 from app.auth.access import require_admin
-from app.auth.super_admin import guard_unit_group_members
 from app.cursor import decode_offset, offset_envelope
 from app.services.admin_queue_notify import ADMIN_QUEUE_KIND, outcome_text, refreshes_admin_queue
 from src.audit_helpers import log_safe
@@ -29,11 +28,7 @@ from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(
-    prefix="/api/admin/directory",
-    tags=["admin-directory"],
-    dependencies=[Depends(require_admin), Depends(guard_unit_group_members)],
-)
+router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
 
 QUEUE_KEY = "directory_corrections"
 
@@ -154,7 +149,7 @@ def decide_directory_correction(
     admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): it is stored as an admin edit that names the report, no later import or sync overwrites it, and it stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`; the edit survives an import that no longer lists the person. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. With super admin mode on, a change that would add or remove members of a unit group holding rights only a super admin grants is refused unless a super admin makes it (`403 super_admin_required`). While the People section is switched off it answers `409 people_disabled`."""
+    """Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): it is stored as an admin edit that names the report, no later import or sync overwrites it, and it stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`; the edit survives an import that no longer lists the person. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
     found = repo.get(correction_id)
     if found is None:

@@ -8,17 +8,12 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth.access import require_admin
 from app.auth.directory_sync import source_admin
-from app.auth.super_admin import guard_unit_group_members
 from src.audit_helpers import log_safe
 from src.directory.main_source import MainSourceError
 from src.directory.sources.hr import SCIM_KIND
 from src.repositories import directory_hr_repo, directory_repo
 
-router = APIRouter(
-    prefix="/api/admin/directory",
-    tags=["admin-directory"],
-    dependencies=[Depends(require_admin), Depends(guard_unit_group_members)],
-)
+router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
 
 RESOURCE = "directory"
 SourceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
@@ -257,7 +252,7 @@ def preview_main_source(
 def set_main_source(
     body: MainSourceSetIn, user: dict = Depends(require_admin), _g: None = Depends(_gate)
 ) -> MainSourceSetOut:
-    """Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses change, and the main source goes first in the source order. Primary emails do not change on confirm: each person in `primary_emails` gets the main source's address the next time the main source sends them (an import or a SCIM push), and the old address becomes an alias. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. With super admin mode on, a change that would add or remove members of a unit group holding rights only a super admin grants is refused unless a super admin makes it (`403 super_admin_required`). While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses change, and the main source goes first in the source order. Primary emails do not change on confirm: each person in `primary_emails` gets the main source's address the next time the main source sends them (an import or a SCIM push), and the old address becomes an alias. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         done = directory_repo().set_main_source(body.source, plan_id=body.plan_id)
     except MainSourceError as exc:

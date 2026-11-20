@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -332,6 +331,53 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     _refuse(SUPER_ADMIN_REQUIRED)
 
 
+PROTECTED_RIGHTS: frozenset[str] = frozenset(right.value for right in (*INTERNAL_DATA_RIGHTS, *EVIDENCE_RIGHTS))
+UNIT_GROUP_PROTECTED_RIGHT = "unit_group_protected_right"
+
+
+def _right_label(resource_type: str) -> str:
+    from app.resource_types import RESOURCE_TYPES
+
+    spec = RESOURCE_TYPES.get(ResourceType(resource_type))
+    return spec.display_name.lower() if spec else resource_type
+
+
+def unit_group_protected_right_refusal(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"error": UNIT_GROUP_PROTECTED_RIGHT, "message": message},
+    )
+
+
+def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> None:
+    if resource_type not in PROTECTED_RIGHTS:
+        return
+    from src.directory.unit_groups import definitions
+
+    if group_id in definitions():
+        raise unit_group_protected_right_refusal(
+            f"A unit group follows the directory, so it can't hold {_right_label(resource_type)}. "
+            "Grant it to a group whose members you choose."
+        )
+
+
+def refuse_unit_group_holding_protected_right(group_id: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    held = sorted(
+        {
+            grant["resource_type"]
+            for grant in resource_grants_repo().list_for_groups([group_id], include_everyone=False)
+            if grant["resource_type"] in PROTECTED_RIGHTS
+        }
+    )
+    if held:
+        raise unit_group_protected_right_refusal(
+            f"This group holds {_right_label(held[0])}, which a group that follows the directory can't hold. "
+            "Revoke that grant, or grant it to a group whose members you choose."
+        )
+
+
 def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:
     if resource_type in {right.value for right in EVIDENCE_RIGHTS}:
         if super_admin_mode() and not _actor_is_super_admin(actor, conn):
@@ -405,32 +451,6 @@ def guard_membership_change(group: dict, actor: dict, conn: Any = None) -> None:
     if is_super_admin_group(group):
         guard_super_admin_change(actor, conn)
     guard_protected_group(group, actor, conn)
-
-
-UNIT_GROUP_PROTECTED_MESSAGE = (
-    "This change would add or remove members of a unit group that holds rights only a super admin grants "
-    "(transcripts, the audit log or memory curation), so only a super admin can make it."
-)
-
-
-def unit_group_member_check(actor: Any) -> Callable[[list[str]], None]:
-    def check(group_ids: list[str]) -> None:
-        if not super_admin_mode() or _actor_is_super_admin(actor, None):
-            return
-        from src.repositories import user_groups_repo
-
-        groups = [group for group_id in group_ids if (group := user_groups_repo().get(group_id))]
-        if protected_group_ids(groups):
-            raise super_admin_refusal(UNIT_GROUP_PROTECTED_MESSAGE)
-
-    return check
-
-
-async def guard_unit_group_members(user: Any = Depends(get_current_user)) -> AsyncIterator[None]:
-    from src.directory.unit_groups import guarded
-
-    with guarded(unit_group_member_check(user)):
-        yield
 
 
 def is_super_admin_group(group: dict) -> bool:

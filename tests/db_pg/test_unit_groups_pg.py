@@ -255,54 +255,49 @@ def test_a_service_account_paired_with_a_person_never_joins(tmp_path, monkeypatc
     assert (preview["would_join"], preview["without_account"], "svc" in preview["sample"]) == (2, 1, False)
 
 
-def _protected(tmp_path, monkeypatch, pg_engine):
+def _super_admin_mode(tmp_path) -> dict:
     from app.auth.jwt import create_access_token
-    from src.repositories import resource_grants_repo, users_repo
+    from src.repositories import users_repo
 
-    client, admin, rows = _client(tmp_path, monkeypatch, pg_engine)
-    group = _create(client, admin, "Ops", OPS).json()["id"]
-    resource_grants_repo().create(group, "transcript_access", "transcript_access", assigned_by="admin1")
     users_repo().create(id="u-boss", email="boss@example.com", name="Boss")
     _features(tmp_path, access={"super_admin_enabled": True, "super_admins": ["boss@example.com"]})
-    boss = {"Authorization": f"Bearer {create_access_token('u-boss', 'boss@example.com')}"}
-    return client, admin, boss, group
+    return {"Authorization": f"Bearer {create_access_token('u-boss', 'boss@example.com')}"}
 
 
-def _refused(response) -> None:
-    assert response.status_code == 403, response.text
-    detail = response.json()["detail"]
-    assert (detail if isinstance(detail, str) else detail["error"]) == "super_admin_required"
+def _right(group_id: str, right: str) -> dict:
+    return {"group_id": group_id, "resource_type": right, "resource_id": right}
 
 
-def test_only_a_super_admin_repoints_a_unit_group_with_protected_rights(tmp_path, monkeypatch, pg_engine):
-    client, admin, boss, group = _protected(tmp_path, monkeypatch, pg_engine)
+def test_a_unit_group_never_holds_a_super_admin_only_right(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import resource_grants_repo
+
+    client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
+    plain = client.post("/api/admin/groups", json={"name": "Auditors"}, headers=admin).json()["id"]
+    boss = _super_admin_mode(tmp_path)
+
+    single = client.post("/api/admin/grants", json=_right(group, "transcript_access"), headers=boss)
+    assert (single.status_code, single.json()["detail"]["error"]) == (409, "unit_group_protected_right")
+    batch = client.post(
+        "/api/admin/grants:batch", json={"items": [{"op": "create", **_right(group, "audit_log_access")}]}, headers=boss
+    )
+    assert batch.status_code == 422, batch.text
+    assert [item["error"] for item in batch.json()["detail"]["items"]] == ["unit_group_protected_right"]
+    assert resource_grants_repo().list_for_groups([group], include_everyone=False) == []
+    assert client.post("/api/admin/grants", json=_right(plain, "transcript_access"), headers=boss).status_code == 201
+
+
+def test_a_unit_group_holding_a_protected_right_anyway_is_not_repointed(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import resource_grants_repo
+
+    client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
+    resource_grants_repo().create(group, "transcript_access", "transcript_access", assigned_by="admin1")
+    boss = _super_admin_mode(tmp_path)
     url = f"/api/admin/unit-groups/{group}"
     assert client.patch(url, json={"unit_path": SALES, "dry_run": True}, headers=admin).status_code == 200
-    _refused(client.patch(url, json={"unit_path": SALES}, headers=admin))
-    assert _members(client, admin, group) == {"ops0", "ops1"}
-    assert client.patch(url, json={"unit_path": SALES}, headers=boss).status_code == 200
-    assert "sales0" in _members(client, admin, group)
-
-
-def test_a_content_admin_cannot_move_a_person_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
-    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
-    _refused(client.patch("/api/admin/directory/people/admin@test.com", json={"unit_path": OPS}, headers=admin))
-    assert _members(client, admin, group) == {"ops0", "ops1"}
-    record = client.get("/api/admin/directory/people/admin@test.com", headers=admin).json()
-    assert record["edits"] == []
-
-
-def test_a_content_admin_cannot_pair_an_account_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
-    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
-    assert _upsert(client, admin, [{"email": "vacant@example.com", "unit_path": OPS}])[1].status_code == 200
-    _refused(
-        client.post("/api/admin/directory/people/vacant@example.com/link", json={"user_id": "admin1"}, headers=admin)
-    )
-    assert _members(client, admin, group) == {"ops0", "ops1"}
-
-
-def test_a_content_admin_cannot_import_a_person_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
-    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
-    _, applied = _upsert(client, admin, [{"email": "admin@test.com", "unit_path": OPS}])
-    _refused(applied)
+    by_admin = client.patch(url, json={"unit_path": SALES}, headers=admin)
+    assert (by_admin.status_code, by_admin.json()["detail"]) == (403, "super_admin_required")
+    by_boss = client.patch(url, json={"unit_path": SALES}, headers=boss)
+    assert (by_boss.status_code, by_boss.json()["detail"]["error"]) == (409, "unit_group_protected_right")
     assert _members(client, admin, group) == {"ops0", "ops1"}

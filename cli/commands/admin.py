@@ -2682,7 +2682,7 @@ def grant_create(
     if level is not None:
         body["access_level"] = level
     resp = api_post("/api/admin/grants", json=body)
-    if resp.status_code == 409:
+    if resp.status_code == 409 and not isinstance(error_detail_object(resp), dict):
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
         ls = api_get(

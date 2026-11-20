@@ -509,11 +509,11 @@ carries in the import. Then grant the group access like any other group.
   two branches share the name, they are in neither group until the record says
   which.
 - A service account is never a member, even when it is paired with a person.
-- With super admin mode on, a group that holds a right only a super admin
-  grants (transcripts, the audit log, memory curation) is protected: only a
-  super admin can re-point it or make a directory change that adds or removes
-  its members, such as editing someone's unit, linking an account or applying
-  an import. Anyone else gets `super_admin_required`, and nothing changes.
+- A unit group can't hold a right only a super admin grants: transcript
+  access, audit log access or memory domain curation. Who is in it is decided
+  by whoever edits the directory, so such a right would reach people no super
+  admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
+  for super admins too; grant it to a group whose members you choose.
 
 ## Sources of people
 

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -13,9 +11,6 @@ from src.service_accounts import SERVICE_ACCOUNT_KIND
 DIRECTORY_SOURCE = "directory"
 SAMPLE = 20
 SWITCH = "unit_groups"
-
-Guard = Callable[[list[str]], None]
-_guard: ContextVar[Guard | None] = ContextVar("unit_group_guard", default=None)
 
 
 def _has_path(alias: str) -> str:
@@ -77,22 +72,6 @@ _DESIRED = """desired AS (
 _WITH = f"WITH {_PEOPLE}, {_GROUPS}, {_DESIRED}"
 
 
-@contextmanager
-def guarded(check: Guard) -> Iterator[None]:
-    token = _guard.set(check)
-    try:
-        yield
-    finally:
-        _guard.reset(token)
-
-
-def _check(rows: Iterable[Any]) -> None:
-    check = _guard.get()
-    changed = sorted({r[1] for r in rows})
-    if check is not None and changed:
-        check(changed)
-
-
 def enabled_switch() -> bool:
     from app.switches import switch_value
 
@@ -140,7 +119,6 @@ def _reconcile(
         ),
         params,
     ).all()
-    _check([*gone, *added])
     if log and (gone or added):
         _log(conn, joined=added, left=gone, cause=cause, causes=causes)
     return len(added), len(gone)
@@ -218,7 +196,6 @@ def drop_account(conn: sa.Connection, user_id: str, person_id: str) -> None:
     ).all()
     if not gone:
         return
-    _check(gone)
     person = conn.execute(
         sa.text(
             "SELECT lower(p.primary_email), COALESCE(a.source, 'directory') FROM directory_people p "
