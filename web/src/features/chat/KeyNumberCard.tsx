@@ -20,11 +20,12 @@ export const KeyNumberCard = ({
   pin: AnswerPin | undefined
 }) => {
   const { pinned, pinning, pinNow } = usePinAnswer()
-  const { shown, exact } = keyNumberText(value, column)
+  const { shown, unit, exact } = keyNumberText(value, column)
   const pinLabel = pinned ? PIN_COPY.pinned : PIN_COPY.label
   return (
     <ChatKeyNumber
       label={`${title}: ${exact}`}
+      unit={unit}
       value={
         shown === exact ? (
           shown
@@ -43,14 +44,17 @@ export const KeyNumberCard = ({
             <>
               {pin &&
                 (pinned ? (
-                  <Button
-                    variant="invisible"
-                    size="icon-xs"
-                    aria-label={pinLabel}
-                    disabledReason="Already pinned to Home"
-                  >
-                    <Pin aria-hidden />
-                  </Button>
+                  <Tooltip tooltip={pinLabel} placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label={pinLabel}
+                      aria-pressed
+                      className="chat-key__pinned"
+                    >
+                      <Pin aria-hidden />
+                    </Button>
+                  </Tooltip>
                 ) : (
                   <Tooltip tooltip={pinLabel} placement="top" triggerAsChild>
                     <Button

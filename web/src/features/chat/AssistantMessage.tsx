@@ -64,6 +64,7 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
+const OLDER_COLLAPSE_AFTER_PX = 1200
 
 export interface AssistantIdentity {
   seed: string
@@ -263,7 +264,15 @@ export const AssistantMessage = ({
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
+        collapseAfterPx={
+          next
+            ? live || latest
+              ? Number.POSITIVE_INFINITY
+              : OLDER_COLLAPSE_AFTER_PX
+            : live
+              ? undefined
+              : COLLAPSE_AFTER_PX
+        }
         footer={provenance && next ? provenance : undefined}
         actions={
           live ||

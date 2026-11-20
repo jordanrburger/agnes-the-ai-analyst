@@ -335,7 +335,10 @@ export function ChatSuggestions({
 }) {
   return (
     <div role="group" aria-label="Ask next" className="chat-suggestions">
-      {items.map((item) => (
+      <span className="chat-suggestions__label" aria-hidden>
+        Ask next
+      </span>
+      {items.slice(0, 3).map((item) => (
         <div key={item} className="chat-suggestion-row">
           <button
             type="button"

@@ -50,10 +50,11 @@ export const singleValueOf = (table: AnswerTable): number | null => {
 }
 
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
-  if (part.state !== 'output-available' || !isDataLookup(part)) return null
+  if (part.state !== 'output-available') return null
+  const lookup = isDataLookup(part)
   const view = resultView(part.result)
   const shape =
-    view.kind === 'table'
+    view.kind === 'table' && lookup
       ? { columns: view.columns, rows: view.rows, clipped: false }
       : view.kind === 'console' || view.kind === 'markdown'
         ? textTableOf(view.text)
@@ -132,7 +133,9 @@ export const tableTsv = (table: AnswerTable) => delimited(table, '\t', tsvCell)
 
 const tableTitle = (part: ToolPart) => {
   const past = stepLabels(part.tool, part.args).past
-  return past === 'Looked up data' ? 'Result' : readableName(past.replace(/^Looked up /, ''))
+  return past === 'Looked up data' || !past.startsWith('Looked up ')
+    ? 'Result'
+    : readableName(past.replace(/^Looked up /, ''))
 }
 
 export const tableFileName = (part: ToolPart) =>
@@ -175,7 +178,7 @@ export const answerExtras = (
       const column = table.columns[0] ?? ''
       const value = isSingleValue(table) ? singleValueOf(table) : null
       if (value !== null) {
-        if (found.length === 1 && !UNFORMATTED.test(column))
+        if (found.length === 1 && isDataLookup(part) && !UNFORMATTED.test(column))
           shown.push({
             kind: 'number',
             key: part.tool_use_id,
