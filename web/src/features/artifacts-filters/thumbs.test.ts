@@ -69,6 +69,21 @@ describe('thumbnail bundles', () => {
     expect(chunks.map((chunk) => chunkWanted(chunk, new Set(['m1'])))).toEqual([false])
   })
 
+  it('loads a member picture shown in two spaces when either space card is seen', () => {
+    const chunks = bundleChunks(
+      [
+        [
+          { id: 'm1', thumb: thumb('a'), at: 'space-a' },
+          { id: 'm1', thumb: thumb('a'), at: 'space-b' },
+        ],
+      ],
+      120,
+      2,
+    )
+    expect(chunks.map((chunk) => chunk.ids)).toEqual([['m1']])
+    expect(chunks.map((chunk) => chunkWanted(chunk, new Set(['space-b'])))).toEqual([true])
+  })
+
   it('keeps the bundle of an earlier page the same when a later page loads', () => {
     const page = (from: number) =>
       Array.from({ length: 50 }, (_, i) => ({

@@ -21,20 +21,26 @@ export function pickWidth(widths: number[], cssWidth: number, density: number): 
 
 export type BundleChunk = { width: number; ids: string[]; shas: string; at: string[] }
 
-type Eligible = { id: string; sha: string; width: number; at: string }
+type Eligible = { id: string; sha: string; width: number; at: Set<string> }
 
 export function bundleChunks(pages: Item[][], cssWidth: number, density: number): BundleChunk[] {
   const chunks: BundleChunk[] = []
   for (const page of pages) {
-    const seen = new Set<string>()
+    const byId = new Map<string, Eligible>()
     const eligible: Eligible[] = []
     for (const item of page) {
-      if (!item.thumb || seen.has(item.id)) continue
+      if (!item.thumb) continue
+      const known = byId.get(item.id)
+      if (known) {
+        known.at.add(item.at ?? item.id)
+        continue
+      }
       const width = pickWidth(item.thumb.widths, cssWidth, density)
       const sha = width ? item.thumb.sha[String(width)] : undefined
       if (!width || !sha) continue
-      seen.add(item.id)
-      eligible.push({ id: item.id, sha, width, at: item.at ?? item.id })
+      const entry = { id: item.id, sha, width, at: new Set([item.at ?? item.id]) }
+      byId.set(item.id, entry)
+      eligible.push(entry)
     }
     for (let start = 0; start < eligible.length; start += CHUNK_SIZE) {
       const part = eligible.slice(start, start + CHUNK_SIZE)
@@ -46,7 +52,7 @@ export function bundleChunks(pages: Item[][], cssWidth: number, density: number)
           width,
           ids,
           shas: ids.map((id) => shaOf.get(id)).join(','),
-          at: [...new Set(members.map((m) => m.at))],
+          at: [...new Set(members.flatMap((m) => [...m.at]))],
         })
       }
     }
