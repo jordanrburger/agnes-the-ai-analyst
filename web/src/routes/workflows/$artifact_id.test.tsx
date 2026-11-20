@@ -166,6 +166,60 @@ describe('Workflow detail', () => {
     expect(requestsTo('POST', PREVIEW)).toHaveLength(0)
   })
 
+  it('saves the changes as a new version and goes back to the plain diagram header', async () => {
+    let head = 2
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({
+          ...SHOW,
+          active_version: 2,
+          versions: [
+            ...(head === 3
+              ? [{ ...SHOW.versions[0]!, version_number: 3, digest: 'sha256:3' }]
+              : []),
+            ...SHOW.versions,
+          ],
+          version: { ...SHOW.version!, version_number: head },
+        }),
+      'GET /api/workflows/dsl': DSL,
+      [`POST ${PREVIEW}`]: PREVIEWS,
+      [`POST /api/workflows/${WF_ID}/versions`]: () => {
+        head = 3
+        return json(
+          {
+            version_number: 3,
+            digest: 'sha256:3',
+            created_by: OWNER.id,
+            created_at: '2026-10-21T09:00:00Z',
+            contract_drift: [],
+          },
+          201,
+        )
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Read' }))
+    const panel = await screen.findByRole('region', { name: 'Read' })
+    await userEvent.type(await within(panel).findByRole('textbox', { name: /Task/ }), '!')
+    const save = () => screen.getByRole('button', { name: 'Save as a new version' })
+    await waitFor(() => expect(save()).not.toHaveAttribute('aria-disabled', 'true'), {
+      timeout: 3000,
+    })
+    fireEvent.click(save())
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save as a new version' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/versions`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/versions`)).toMatchObject({
+      base_version: 2,
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByRole('heading', { name: 'Workflow diagram' })).toBeInTheDocument()
+    expect(screen.queryByText('Changes to version 2')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
+    expect(screen.getByLabelText('Run shown')).not.toBeDisabled()
+  })
+
   it('gives a reader the same panels with nothing to change, and says why', async () => {
     renderAt(
       PAGE,
