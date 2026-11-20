@@ -56,7 +56,10 @@ export function ChangesView({
   const { viewing, compare } = session
   const mineSlug = session.draftRefs.find((draft) => draft.mine)?.slug
   const againstMine =
-    viewing.kind === 'draft' && session.onDraft && mineSlug !== undefined && compare.ref === mineSlug
+    viewing.kind === 'draft' &&
+    session.onDraft &&
+    mineSlug !== undefined &&
+    compare.ref === mineSlug
   const defaultCompare = compare.ref === ''
   const since = session.reviewRange
     ? "in Agnes's last turn"

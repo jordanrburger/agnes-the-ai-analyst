@@ -56,7 +56,10 @@ export function compareOptions(viewing: Viewing, ctx: CompareContext): CompareOp
   const [, ...earlier] = deployedOptions(ctx.deployments)
   const viewed = viewing.kind === 'draft' ? viewing.slug : null
   const drafts = ctx.drafts
-    .filter((draft) => draft.slug !== viewed && !(draft.mine && (!ctx.onDraft || viewing.kind === 'mine')))
+    .filter(
+      (draft) =>
+        draft.slug !== viewed && !(draft.mine && (!ctx.onDraft || viewing.kind === 'mine')),
+    )
     .map((draft) => ({
       key: `draft:${draft.slug}`,
       label: draft.mine ? 'Your draft' : `${draft.who}'s draft`,
@@ -67,9 +70,7 @@ export function compareOptions(viewing: Viewing, ctx: CompareContext): CompareOp
     label: ctx.behind ? 'Live (changed since the draft started)' : 'Live',
     ref: 'live',
   }
-  const main: CompareOption[] = ctx.mainAhead
-    ? [{ key: 'main', label: 'Main', ref: 'main' }]
-    : []
+  const main: CompareOption[] = ctx.mainAhead ? [{ key: 'main', label: 'Main', ref: 'main' }] : []
   if (viewing.kind === 'draft') return [DEFAULT_COMPARE, live, ...main, ...drafts, ...earlier]
   if (viewing.kind === 'main') return [live, ...earlier, ...drafts]
   if (viewing.kind === 'mine' && ctx.onDraft)

@@ -28,12 +28,7 @@ describe('compareOptions', () => {
       { kind: 'mine' },
       { drafts, deployments, behind: false, mainAhead: false, onDraft: true },
     )
-    expect(options.map((option) => option.ref)).toEqual([
-      '',
-      'live',
-      'demo--ann',
-      'deployment:d1',
-    ])
+    expect(options.map((option) => option.ref)).toEqual(['', 'live', 'demo--ann', 'deployment:d1'])
     expect(options[0]?.label).toBe('Where the draft started')
     expect(options[2]?.label).toBe("ann's draft")
     expect(options[3]?.label).toMatch(/^Deployed .+ \(aaaaaaa\)$/)

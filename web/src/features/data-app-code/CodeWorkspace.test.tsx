@@ -398,16 +398,14 @@ describe('CodeWorkspace', () => {
         ),
       ).toBeTruthy()
       await waitFor(() =>
-        expect(seen.some((u) => u.includes('/code/tree') && u.includes('ref=demo--ann'))).toBe(true),
+        expect(seen.some((u) => u.includes('/code/tree') && u.includes('ref=demo--ann'))).toBe(
+          true,
+        ),
       )
       expect(screen.queryByRole('button', { name: 'Add to the draft' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
       await userEvent.click(screen.getByRole('button', { name: 'Back to your draft' }))
-      await waitFor(() =>
-        expect(
-          screen.queryByText(/You are looking at ann's draft/),
-        ).toBeNull(),
-      )
+      await waitFor(() => expect(screen.queryByText(/You are looking at ann's draft/)).toBeNull())
     })
 
     it('marks a file changed in both drafts', async () => {
@@ -417,7 +415,7 @@ describe('CodeWorkspace', () => {
       await userEvent.click(await screen.findByRole('menuitem', { name: /ann's draft/ }))
       await userEvent.click(await screen.findByRole('button', { name: 'compare-mine' }))
       expect(
-        await screen.findByText('2 files differ between your draft and ann\'s draft'),
+        await screen.findByText("2 files differ between your draft and ann's draft"),
       ).toBeTruthy()
       expect(await screen.findByText('Changed in both drafts')).toBeTruthy()
       expect(

@@ -24,7 +24,10 @@ export function CodeView({
     return (
       <Note
         tone="warn"
-        action={{ label: 'Back to your draft', onClick: () => session.setViewing({ kind: 'mine' }) }}
+        action={{
+          label: 'Back to your draft',
+          onClick: () => session.setViewing({ kind: 'mine' }),
+        }}
       >
         This draft was published or removed
       </Note>

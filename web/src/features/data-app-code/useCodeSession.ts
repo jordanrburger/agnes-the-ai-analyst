@@ -270,7 +270,11 @@ export function useCodeSession({
     const data = summaryQueries[index]?.data
     summaries[draft.slug] = {
       files: data ? data.files.length : null,
-      at: data?.commits.map((commit) => commit.at).sort().at(-1) ?? null,
+      at:
+        data?.commits
+          .map((commit) => commit.at)
+          .sort()
+          .at(-1) ?? null,
     }
   })
 
