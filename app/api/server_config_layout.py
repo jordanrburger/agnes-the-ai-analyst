@@ -1093,6 +1093,21 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A visit also needs real input to send the webhook.",
     },
+    "artifacts.admin_overview.retry_cap": {
+        "label": "Failed previews retried per call",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How many failed previews one Retry failed previews action queues again.",
+    },
+    "artifacts.admin_overview.cache_seconds": {
+        "label": "Reuse an overview section for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long Admin > Activity > Artifacts reuses a computed section before it reads the database again.",
+    },
     "artifacts.engagement.max_new_visits_per_hour": {
         "label": "New visits per artifact per hour",
         "area": "integrations",
