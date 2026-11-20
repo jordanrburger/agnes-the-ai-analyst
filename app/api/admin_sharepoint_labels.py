@@ -14,6 +14,7 @@ from app.api.admin_sharepoint import (
     _validate_graph_id,
 )
 from app.auth.access import require_admin
+from app.cursor import MAX_OFFSET
 from connectors.sharepoint import purview_labels
 from src.audit_helpers import log_safe
 from src.repositories import sharepoint_label_observations_repo
@@ -155,7 +156,7 @@ def label_items(
     ext: str | None = Query(default=None, max_length=16),
     changed: bool | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
 ) -> Any:
     """Drill-down over the recorded label reads: item id, library, extension, outcome, label ids and decision.
     File names and paths are never stored."""
