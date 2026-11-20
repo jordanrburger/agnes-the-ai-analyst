@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+SECTIONS: tuple[str, ...] = ("attention", "usage", "exposure", "live_data", "reading", "services")
+WINDOWS: tuple[int, ...] = (7, 30, 90)
+CACHE_TTL_S = 60.0
+STALLED_AFTER_S = 15 * 60
+CONCENTRATION_SHARE = 0.5
+HIDDEN_TITLE = "Hidden artifact"
+WEEKS_SHOWN = 12
+
+_lock = threading.Lock()
+_cache: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_inflight: dict[tuple[str, int], threading.Event] = {}
+
+CONDITIONS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "preview_queue_stalled",
+        "Preview queue stalled",
+        "Previews waiting more than 15 minutes, not counting backfill, which is throttled on purpose.",
+        "/admin/artifacts?section=services",
+    ),
+    (
+        "store_probe_failing",
+        "Artifact store not reachable",
+        "1 when the last check of the artifact object store failed, else 0.",
+        "/admin/artifacts?section=services",
+    ),
+    (
+        "deactivated_owner_artifacts",
+        "Artifacts of deactivated owners",
+        "Artifacts, not trashed, whose owner's account is deactivated. Hand them over in People.",
+        "/admin/artifact-handover",
+    ),
+    (
+        "public_links_without_password",
+        "Public links without a password",
+        "Artifacts whose public link works now (not expired) and has no password.",
+        "/admin/artifacts?section=exposure",
+    ),
+    (
+        "public_links_with_live_data",
+        "Public links carrying live data",
+        "Artifacts whose public link works now and that show live data.",
+        "/admin/artifacts?section=exposure",
+    ),
+    (
+        "shared_refresh_failing",
+        "Shared-data refresh failing",
+        "Shared-data artifacts where the latest refresh attempt of at least one query ended with an error.",
+        "/admin/artifacts?section=live_data",
+    ),
+    (
+        "viewer_versions_held",
+        "Viewer-data versions held by code review",
+        "Versions whose per-reader live data waits for an admin after the security check.",
+        "/admin/artifacts?section=live_data",
+    ),
+    (
+        "failed_previews",
+        "Failed previews",
+        "Current versions whose preview image failed after every retry.",
+        "/admin/artifacts?section=services",
+    ),
+)
+
+DEFINITIONS: dict[str, dict[str, str]] = {
+    "usage": {
+        "artifacts": "Every artifact on the instance, trashed ones included; the same count as artifacts usage.",
+        "trashed": "Artifacts in the bin, not yet purged.",
+        "versions": "Stored versions of artifacts and of their pages; the same count as artifacts usage.",
+        "recorded_version_bytes": "Recorded version storage: bytes of all stored artifact and page versions. "
+        "Assets, data snapshots and previews are not included, so this is not the whole bucket.",
+        "owners": "People and service accounts that own at least one artifact.",
+        "created_in_window": "Artifacts created in the window.",
+        "versions_in_window": "Artifact versions published in the window (page versions not included).",
+        "agent_version_share": "Share of the owner's published versions made through an agent.",
+        "surface_coverage_pct": "Share of the versions published in the window whose publish surface is known.",
+        "surfaces": "Versions published in the window by credential channel (from the audit log) and author. "
+        "Unknown: no audit row with a channel matches the version.",
+        "personal_agent": "People with the personal artifact agent on, and people with at least one run in the window.",
+        "by_kind": "Artifacts that are not trashed, by kind.",
+    },
+    "exposure": {
+        "public_link": "Artifacts whose public link works now: visibility is public and the link has not expired.",
+        "instance": "Artifacts everyone on the instance can read.",
+        "groups_or_people": "Artifacts shared with groups or named people only.",
+        "private": "Artifacts only the owner can read.",
+        "with_guests": "Artifacts with at least one guest whose access has not ended.",
+        "active_guests": "Guests whose access has not ended.",
+        "read_events_in_window": "Reads in the window; one reader is counted once per 15-minute window.",
+        "anonymous_read_events": "Reads without a signed-in reader or guest; these are events, not people.",
+        "last_requested_change": "The latest visibility change requested, from the audit log within its retention.",
+    },
+    "live_data": {
+        "none": "Artifacts without live data.",
+        "shared": "Artifacts whose data comes from one account for every reader.",
+        "viewer": "Artifacts that read data as each reader.",
+        "latest_attempt_failed": "Live-data artifacts where the latest refresh attempt of at least one query failed.",
+        "identities": "Data identities: the accounts whose access shared-data artifacts use.",
+        "code_review": "Versions by security check state; held means waiting for an admin.",
+    },
+    "reading": {
+        "read_events": "Reads; one reader is counted once per 15-minute window.",
+        "named_readers": "Distinct signed-in readers, only where the artifact reports readers by name.",
+        "guest_readers": "Distinct guests who read.",
+        "anonymous_read_events": "Reads without a signed-in reader or guest; events, not people.",
+        "visits": "Visits started in the window; visits are pruned after their retention.",
+        "engaged_visits": "Visits where the reader interacted with the page.",
+        "published_never_read": "Artifacts created in the window that nobody has read yet.",
+        "top_read": "The 20 artifacts with the most reads in the window.",
+    },
+    "services": {
+        "queued": "Preview jobs waiting now.",
+        "running": "Preview jobs rendering now.",
+        "failed_now": "Current versions whose preview failed after every retry.",
+        "heads_without_preview": "Current versions that could have a preview but have none yet.",
+        "backfill_eta_s": "Time to give the remaining current versions a preview at the backfill rate.",
+        "render_times": "Render times are not measured in Agnes yet.",
+        "render_jobs": "Render jobs for people and agents kept for the retention period, by status.",
+        "blobs_pending_delete": "Stored files queued for deletion.",
+    },
+}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _repo() -> Any:
+    from src.repositories import artifacts_overview_repo
+
+    return artifacts_overview_repo()
+
+
+def _attention(window: int) -> dict[str, Any]:
+    counts: dict[str, int | None] = {}
+    try:
+        counts.update(_repo().attention(STALLED_AFTER_S))
+    except Exception:
+        logger.warning("artifacts overview: attention counts could not be checked", exc_info=True)
+    try:
+        from src.artifacts.store_probe import cached_probe_store
+
+        counts["store_probe_failing"] = 0 if cached_probe_store().get("ok") else 1
+    except Exception:
+        logger.warning("artifacts overview: store probe could not be checked", exc_info=True)
+    try:
+        from src.repositories import artifacts_repo
+
+        counts["deactivated_owner_artifacts"] = int(artifacts_repo().inactive_owner_totals()["artifacts"])
+    except Exception:
+        logger.warning("artifacts overview: deactivated owners could not be checked", exc_info=True)
+    return {
+        "conditions": [
+            {
+                "id": cid,
+                "label": label,
+                "definition": definition,
+                "link": link,
+                "count": counts.get(cid),
+                "status": "ok" if counts.get(cid) is not None else "could_not_check",
+            }
+            for cid, label, definition, link in CONDITIONS
+        ]
+    }
+
+
+def _usage(window: int) -> dict[str, Any]:
+    now = _now()
+    since = now - timedelta(days=window)
+    raw = _repo().usage(since, now - timedelta(weeks=WEEKS_SHOWN - 1))
+    totals = raw["totals"]
+    total_bytes = totals["bytes"] or 0
+    owners = []
+    for row in raw["owners"]:
+        share = (row["bytes"] / total_bytes) if total_bytes else None
+        owners.append(
+            {
+                "user_id": row["user_id"],
+                "name": row["name"],
+                "email": row["email"],
+                "kind": "service_account" if row["kind"] == "service_account" else "person",
+                "state": "active" if row["active"] is not False else "deactivated",
+                "agent_version_share": (row["agent_versions"] / row["published"]) if row["published"] else None,
+                "artifacts": row["artifacts"],
+                "versions": row["versions"],
+                "bytes": row["bytes"],
+                "share": share,
+                "last_publish": row["last_publish"],
+                "concentrated": bool(share is not None and share > CONCENTRATION_SHARE),
+            }
+        )
+    in_window = sum(s["versions"] for s in raw["surfaces"])
+    known = sum(s["versions"] for s in raw["surfaces"] if s["channel"] != "unknown")
+    return {
+        "tiles": {
+            "artifacts": totals["artifacts"],
+            "trashed": totals["trashed"],
+            "versions": totals["versions"],
+            "recorded_version_bytes": total_bytes,
+            "owners": totals["owners"],
+            "created_in_window": totals["created_in_window"],
+            "versions_in_window": totals["versions_in_window"],
+        },
+        "weekly": raw["weekly"],
+        "owners": owners,
+        "owners_total": raw["owners_total"],
+        "surface_coverage_pct": round(100.0 * known / in_window, 1) if in_window else None,
+        "surfaces": raw["surfaces"],
+        "personal_agent": raw["personal_agent"],
+        "by_kind": raw["by_kind"],
+    }
+
+
+def _exposure(window: int) -> dict[str, Any]:
+    raw = _repo().exposure(_now() - timedelta(days=window))
+    tiles = raw["tiles"]
+    return {
+        "tiles": {
+            "private": tiles["private"],
+            "groups_or_people": tiles["groups_or_people"],
+            "instance": tiles["instance"],
+            "public_link_active": {
+                "total": tiles["public_link"],
+                "with_password": tiles["with_password"],
+                "without_password": tiles["without_password"],
+                "with_live_data": tiles["with_live_data"],
+            },
+            "with_guests": tiles["with_guests"],
+            "active_guests": tiles["active_guests"],
+        },
+        "outside": raw["outside"],
+        "outside_total": raw["outside_total"],
+    }
+
+
+def _live_data(window: int) -> dict[str, Any]:
+    return _repo().live_data()
+
+
+def _reading(window: int) -> dict[str, Any]:
+    from app.instance_config import get_artifact_visits_retention_days
+
+    raw = _repo().reading(_now() - timedelta(days=window))
+    return {**raw, "visits_retention_days": get_artifact_visits_retention_days()}
+
+
+def _services(window: int) -> dict[str, Any]:
+    from app.render.settings import preview_settings, settings
+
+    retention = settings().retention_minutes
+    raw = _repo().services(_now() - timedelta(minutes=retention))
+    per_hour = preview_settings().backfill_per_hour
+    remaining = raw["heads_without_preview"]
+    try:
+        from src.artifacts.store_probe import cached_probe_store
+
+        probe: dict[str, Any] | None = cached_probe_store()
+    except Exception:
+        logger.warning("artifacts overview: store probe could not be checked", exc_info=True)
+        probe = None
+    return {
+        "queue": {
+            "queued": raw["queued"],
+            "running": raw["running"],
+            "oldest_queued_age_s": raw["oldest_queued_age_s"],
+            "backfill_remaining": remaining,
+            "backfill_per_hour": per_hour,
+            "backfill_eta_s": (remaining * 3600.0 / per_hour) if per_hour else None,
+        },
+        "failed_now": raw["failed_now"],
+        "heads_without_preview": remaining,
+        "render_times": "not_measured",
+        "render_jobs": {"retained_minutes": retention, "by_status": raw["render_jobs"]},
+        "store_probe": probe,
+        "blobs_pending_delete": raw["blobs_pending_delete"],
+    }
+
+
+_BUILDERS = {
+    "attention": _attention,
+    "usage": _usage,
+    "exposure": _exposure,
+    "live_data": _live_data,
+    "reading": _reading,
+    "services": _services,
+}
+
+
+def _compute(section: str, window: int) -> dict[str, Any]:
+    body = _BUILDERS[section](window)
+    return {
+        "section": section,
+        "window_days": window,
+        "as_of": _now().isoformat(),
+        "definitions": DEFINITIONS.get(section, {}),
+        **body,
+    }
+
+
+def cached_section(section: str, window: int) -> dict[str, Any]:
+    key = (section, window)
+    while True:
+        with _lock:
+            hit = _cache.get(key)
+            if hit is not None and time.monotonic() - hit[0] < CACHE_TTL_S:
+                return hit[1]
+            pending = _inflight.get(key)
+            if pending is None:
+                done = threading.Event()
+                _inflight[key] = done
+                break
+        pending.wait(30)
+        with _lock:
+            hit = _cache.get(key)
+            if hit is not None and time.monotonic() - hit[0] < CACHE_TTL_S:
+                return hit[1]
+    try:
+        value = _compute(section, window)
+        with _lock:
+            _cache[key] = (time.monotonic(), value)
+        return value
+    finally:
+        with _lock:
+            _inflight.pop(key, None)
+        done.set()
+
+
+def reset_cache() -> None:
+    with _lock:
+        _cache.clear()
+
+
+def _with_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not rows:
+        return rows
+    from app.api.artifacts_handover import _title_view
+    from src.repositories import artifacts_repo
+
+    views = _title_view(artifacts_repo(), actor, [r["artifact_id"] for r in rows])
+    out = []
+    for row in rows:
+        title, hidden = views.get(row["artifact_id"], (None, True))
+        out.append({**row, "title": HIDDEN_TITLE if hidden else title, "title_hidden": hidden})
+    return out
+
+
+def overview(section: str, window: int, actor: Any) -> dict[str, Any]:
+    body = dict(cached_section(section, window))
+    if section == "exposure":
+        body["outside"] = _with_titles(actor, body["outside"])
+    elif section == "reading":
+        body["top_read"] = _with_titles(actor, body["top_read"])
+    return body

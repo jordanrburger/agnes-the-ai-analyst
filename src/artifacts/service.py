@@ -3213,6 +3213,32 @@ class ArtifactsService:
         self.repo.rotate_share_id(artifact_id)
         return self._decorated(self._require(artifact_id))
 
+    def admin_end_public_link(self, *, actor: Any, artifact_id: str) -> dict:
+        from app.auth.access import is_user_admin
+
+        self._require(artifact_id)
+        with self.repo.reach_lock(artifact_id):
+            artifact = self._require(artifact_id)
+            self._refuse_if_trashed(artifact)
+            user_id = self._user_id(actor, required=False)
+            if not user_id or self._restricted(actor) or not is_user_admin(user_id):
+                raise InsufficientLevel("this change needs an admin")
+            if artifact.get("visibility") != "public":
+                raise InvalidState("this artifact has no public link")
+
+            def end_link(conn: Connection) -> None:
+                access_ends.apply_ends(conn, artifact_id, {}, access_ends.Presence(public=False), actor_id=user_id)
+                self.repo.rotate_share_id_in(conn, artifact_id)
+
+            written = self._write_settings(
+                artifact_id,
+                {"visibility": "instance", "instance_audience": "shared"},
+                bump=True,
+                actor=actor,
+                in_txn=end_link,
+            )
+        return self._decorated(written)
+
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)

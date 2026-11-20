@@ -1425,6 +1425,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
     "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
+    "POST /api/admin/artifacts/{artifact_id}/public-link/off": "artifact.public_link.admin_off",
+    "POST /api/admin/artifacts/previews/retry-failed": "artifact.preview.admin_retry",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
     # writes the same row a server-config save does (with the diff).
@@ -2961,6 +2963,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
+    "GET /api/admin/artifacts/overview": "artifact.admin.overview",
     "GET /api/admin/artifacts/deactivated-owners": "artifact.ownership.deactivated_owners",
     "GET /api/admin/artifacts/owned-by/{user_id}": "artifact.ownership.owned_list",
     # The switch's state + the configured provider/model name (never a key).
@@ -4168,6 +4171,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_delete": "design_system.delete",
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "artifact.usage",
+    "admin_artifacts_overview": "artifact.admin.overview",
+    "admin_artifacts_public_link_off": "artifact.public_link.admin_off",
+    "admin_artifacts_previews_retry": "artifact.preview.admin_retry",
     "admin_artifacts_transfer": "artifact.ownership.transfer",
     "admin_artifacts_reassign": "artifact.ownership.bulk_reassign",
     "admin_artifacts_owned_by": "artifact.ownership.owned_list",

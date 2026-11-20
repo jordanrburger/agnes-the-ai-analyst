@@ -407,6 +407,7 @@ __all__ = [
     "computers_repo",
     "render_jobs_repo",
     "artifact_previews_repo",
+    "artifacts_overview_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -1555,6 +1556,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
+    "artifacts_overview": {PG: ("src.repositories.artifacts_overview_pg", "ArtifactsOverviewPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -2917,6 +2919,10 @@ def render_jobs_repo() -> Any:
 
 def artifact_previews_repo() -> Any:
     return _build("artifact_previews")
+
+
+def artifacts_overview_repo() -> Any:
+    return _build("artifacts_overview")
 
 
 def computer_logins_repo() -> Any:
