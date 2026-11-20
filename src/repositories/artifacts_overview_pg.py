@@ -11,19 +11,25 @@ from src.repositories import artifact_access_ends_pg as _ends
 STATEMENT_TIMEOUT_MS = 5000
 LIST_LIMIT = 20
 
-_PUBLIC_ACTIVE = f"(a.visibility = 'public' AND {_ends.public_link_live('a.id')})"
+_PUBLIC_ENDED = (
+    "a.id IN (SELECT ae.artifact_id FROM artifact_access_ends ae WHERE ae.target_kind = 'public_link' "
+    "AND ae.target_id = '' AND ae.ends_at <= clock_timestamp())"
+)
+_PUBLIC_ACTIVE = f"(a.visibility = 'public' AND NOT ({_PUBLIC_ENDED}))"
 _EVERYONE_ACTIVE = (
-    f"((a.visibility = 'instance' AND a.instance_audience = 'everyone' AND {_ends.everyone_live('a.id')}) "
-    "OR EXISTS (SELECT 1 FROM resource_grants rg WHERE rg.resource_type = 'artifact' AND rg.resource_id = a.id "
+    "((a.visibility = 'instance' AND a.instance_audience = 'everyone' AND NOT (a.id IN (SELECT ae.artifact_id "
+    "FROM artifact_access_ends ae WHERE ae.target_kind = 'everyone' AND ae.target_id = '' "
+    "AND ae.ends_at <= clock_timestamp()))) "
+    "OR a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
     f"AND rg.scope = 'everyone' AND {_ends.resource_grant_live('rg')}))"
 )
 _SHARED = (
-    "(EXISTS (SELECT 1 FROM resource_grants rg WHERE rg.resource_type = 'artifact' AND rg.resource_id = a.id "
+    "(a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
     f"AND rg.scope IS DISTINCT FROM 'everyone' AND {_ends.resource_grant_live('rg')}) "
-    "OR EXISTS (SELECT 1 FROM artifact_grants ag WHERE ag.artifact_id = a.id "
-    f"AND {_ends.group_live('a.id', 'ag.group_id')}) "
-    "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = a.id "
-    f"AND {_ends.user_live('a.id', 'ug.user_id')}))"
+    "OR a.id IN (SELECT ag.artifact_id FROM artifact_grants ag "
+    f"WHERE {_ends.group_live('ag.artifact_id', 'ag.group_id')}) "
+    "OR a.id IN (SELECT ug.artifact_id FROM artifact_user_grants ug "
+    f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id')}))"
 )
 _ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > now())"
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
@@ -75,15 +81,14 @@ class ArtifactsOverviewPgRepository:
                     " SELECT artifact_id, html_bytes + source_bytes + workbook_bytes AS bytes FROM artifact_versions"
                     " UNION ALL"
                     " SELECT p.artifact_id, v.html_bytes + v.source_bytes FROM artifact_pages p"
-                    " JOIN artifact_page_versions v ON v.page_id = p.id WHERE v.state = 'live' AND p.kind = 'page')"
-                    " SELECT (SELECT count(*) FROM artifacts) AS artifacts,"
-                    " (SELECT count(*) FROM artifacts WHERE status = 'trashed') AS trashed,"
-                    " (SELECT count(DISTINCT owner_user_id) FROM artifacts) AS owners,"
-                    " (SELECT count(*) FROM artifacts WHERE created_at >= :since) AS created_in_window,"
+                    " JOIN artifact_page_versions v ON v.page_id = p.id WHERE v.state = 'live' AND p.kind = 'page'),"
+                    " kept AS (SELECT count(*) AS versions, COALESCE(sum(bytes), 0) AS bytes FROM stored),"
+                    " owned AS (SELECT count(*) AS artifacts, count(*) FILTER (WHERE status = 'trashed') AS trashed,"
+                    " count(DISTINCT owner_user_id) AS owners,"
+                    " count(*) FILTER (WHERE created_at >= :since) AS created_in_window FROM artifacts)"
+                    " SELECT owned.artifacts, owned.trashed, owned.owners, owned.created_in_window,"
                     " (SELECT count(*) FROM artifact_versions WHERE finalized_at >= :since) AS versions_in_window,"
-                    " (SELECT count(*) FROM stored WHERE artifact_id IN (SELECT id FROM artifacts)) AS versions,"
-                    " (SELECT COALESCE(sum(bytes), 0) FROM stored WHERE artifact_id IN (SELECT id FROM artifacts))"
-                    " AS bytes"
+                    " kept.versions, kept.bytes FROM owned, kept"
                 ),
                 {"since": since},
             )
@@ -93,13 +98,14 @@ class ArtifactsOverviewPgRepository:
         weekly = conn.execute(
             sa.text(
                 "WITH weeks AS (SELECT generate_series(date_trunc('week', CAST(:w AS timestamptz)),"
-                " date_trunc('week', now()), interval '1 week') AS week)"
-                " SELECT w.week,"
-                " (SELECT count(*) FROM artifacts a WHERE a.created_at >= w.week"
-                "  AND a.created_at < w.week + interval '1 week') AS created,"
-                " (SELECT count(*) FROM artifact_versions v WHERE v.finalized_at >= w.week"
-                "  AND v.finalized_at < w.week + interval '1 week') AS versions"
-                " FROM weeks w ORDER BY w.week"
+                " date_trunc('week', now()), interval '1 week') AS week),"
+                " made AS (SELECT date_trunc('week', created_at) AS week, count(*) AS n FROM artifacts"
+                " WHERE created_at >= date_trunc('week', CAST(:w AS timestamptz)) GROUP BY 1),"
+                " published AS (SELECT date_trunc('week', finalized_at) AS week, count(*) AS n FROM artifact_versions"
+                " WHERE finalized_at >= date_trunc('week', CAST(:w AS timestamptz)) GROUP BY 1)"
+                " SELECT w.week, COALESCE(made.n, 0) AS created, COALESCE(published.n, 0) AS versions"
+                " FROM weeks w LEFT JOIN made ON made.week = w.week LEFT JOIN published ON published.week = w.week"
+                " ORDER BY w.week"
             ),
             {"w": weeks_since},
         ).all()
@@ -274,24 +280,24 @@ class ArtifactsOverviewPgRepository:
                     "WITH out AS (SELECT a.id, a.owner_user_id, a.password_hash IS NOT NULL AS password,"
                     " COALESCE(a.data_mode, 'none') AS data_mode,"
                     f" {_PUBLIC_ACTIVE} AS public_active,"
-                    f" EXISTS (SELECT 1 FROM artifact_guests g WHERE g.artifact_id = a.id AND {_ACTIVE_GUEST})"
+                    f" a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {_ACTIVE_GUEST})"
                     f" AS guests FROM artifacts a WHERE {_LIVE_ARTIFACT}),"
                     " picked AS (SELECT * FROM out WHERE public_active OR guests),"
                     " reads AS (SELECT r.artifact_id, count(*) AS read_events,"
                     " count(*) FILTER (WHERE r.anonymous) AS anonymous_read_events FROM artifact_reads r"
-                    " WHERE r.read_at >= :since AND r.artifact_id IN (SELECT id FROM picked) GROUP BY r.artifact_id)"
-                    " SELECT p.*, u.name AS owner_name, u.email AS owner_email,"
-                    " COALESCE(rd.read_events, 0) AS read_events,"
-                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events,"
-                    " ch.user_id AS changed_by, ch.timestamp AS changed_at, cu.name AS changed_by_name,"
-                    " count(*) OVER () AS total"
-                    " FROM picked p LEFT JOIN users u ON u.id = p.owner_user_id"
-                    " LEFT JOIN reads rd ON rd.artifact_id = p.id"
+                    " WHERE r.read_at >= :since AND r.artifact_id IN (SELECT id FROM picked) GROUP BY r.artifact_id),"
+                    " top AS (SELECT p.*, COALESCE(rd.read_events, 0) AS read_events,"
+                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events, count(*) OVER () AS total"
+                    " FROM picked p LEFT JOIN reads rd ON rd.artifact_id = p.id"
+                    " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit)"
+                    " SELECT top.*, u.name AS owner_name, u.email AS owner_email,"
+                    " ch.user_id AS changed_by, ch.timestamp AS changed_at, cu.name AS changed_by_name"
+                    " FROM top LEFT JOIN users u ON u.id = top.owner_user_id"
                     " LEFT JOIN LATERAL (SELECT al.user_id, al.timestamp FROM audit_log al"
-                    " WHERE al.resource = p.id AND al.action = 'artifact.visibility.update'"
+                    " WHERE al.resource = top.id AND al.action = 'artifact.visibility.update'"
                     " ORDER BY al.timestamp DESC LIMIT 1) ch ON TRUE"
                     " LEFT JOIN users cu ON cu.id = ch.user_id"
-                    " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit"
+                    " ORDER BY top.read_events DESC, top.id"
                 ),
                 {"since": since, "limit": LIST_LIMIT},
             )
