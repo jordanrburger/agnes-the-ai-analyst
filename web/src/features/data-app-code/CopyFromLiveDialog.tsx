@@ -77,7 +77,10 @@ function Group({
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
-      <ul className="tw:m-0 tw:flex tw:max-h-48 tw:list-none tw:flex-col tw:gap-1 tw:overflow-auto tw:p-0 tw:text-sm">
+      <ul
+        className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:overflow-auto tw:p-0 tw:text-sm"
+        style={{ maxHeight: '12rem' }}
+      >
         {rows.map((row) => {
           const id = `copy-${title}-${row.name}`
           return (

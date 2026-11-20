@@ -61,9 +61,13 @@ export function CodeView({
           {describeCommitError(session.saveError, humanError)}
         </Note>
       ) : null}
-      <div className="tw:grid tw:min-w-0 tw:gap-4 tw:md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
-        <CodeTree session={session} />
-        <FileEditor session={session} onAsk={onAsk} />
+      <div className="tw:flex tw:min-w-0 tw:flex-wrap tw:gap-4">
+        <div className="tw:min-w-0" style={{ flex: '0 1 16rem', minWidth: 'min(100%, 12rem)' }}>
+          <CodeTree session={session} />
+        </div>
+        <div className="tw:min-w-0" style={{ flex: '999 1 20rem' }}>
+          <FileEditor session={session} onAsk={onAsk} />
+        </div>
       </div>
     </div>
   )

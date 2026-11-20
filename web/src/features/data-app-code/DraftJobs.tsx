@@ -80,7 +80,7 @@ export function DraftJobs({
   const owner = app.owner_name || app.owner_email
   const enabled = list.data?.enabled ?? false
   return (
-    <div className="tw:flex tw:max-h-72 tw:flex-col tw:gap-2 tw:overflow-auto">
+    <div className="tw:flex tw:flex-col tw:gap-2 tw:overflow-auto" style={{ maxHeight: '18rem' }}>
       <Note tone="neutral">
         {`Preview reads data as ${owner}, the app's owner.${account ? ` Live runs as ${account.name ?? account.id}.` : ''}`}{' '}
         <AppLink href={`/apps/detail/${app.slug}#logs`}>Draft logs</AppLink>
