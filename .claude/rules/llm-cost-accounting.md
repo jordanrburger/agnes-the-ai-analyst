@@ -42,8 +42,7 @@ variable — see `docs/observability.md` → *Content policy*.
 
 ## Every Vertex call carries a workload from the vocabulary
 A call to Vertex AI goes out with an `agnes_workload` billing label (`src/llm_vertex_labels.py`),
-and without one its spend, still attributed to its instance by `agnes_instance`, cannot be
-attributed to a part of the application. The
+and without one its spend cannot be attributed to a part of the application. The
 chat broker passes the workload of the completion it forwards; every other caller (a server-side
 Claude client, Gemini through the Vertex SDK) gets it from the bound `LlmCallContext`, so a new
 server-side Vertex call runs inside `llm_context(workload=...)`. The workload is a name from

@@ -1077,8 +1077,7 @@ split per instance:
 workload: the chat broker passes the workload of the completion it forwards (`chat` when it has no
 context of its own), and every other caller, server-side Claude clients and Gemini through the
 Vertex SDK, takes it from the bound `LlmCallContext`. A call made with neither goes out without
-`agnes_workload`: its spend still belongs to its instance through `agnes_instance`, but nobody can
-say which part of the application it paid for. The name is one from `WORKLOADS` in
+`agnes_workload`, and nobody can say which part of the application its spend paid for. The name is one from `WORKLOADS` in
 `src/observability/llm_context.py`; a new kind of work adds its name there and to the list under
 *LLM call ledger* in the same change. One path carries no labels at all yet: completions the broker
 sends to Vertex over the OpenAI-compatible wire (`app/api/broker_openai.py`).
