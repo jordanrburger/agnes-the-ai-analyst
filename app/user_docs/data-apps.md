@@ -37,6 +37,13 @@ everyone else). On the detail page you open the app and, as its owner, deploy,
 stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
+Apps that run as a service account (see *Running an app as a service account*
+below) are not mixed in with the others. They carry a **Service app** mark and
+the name of the account they run as, every other list leaves them out, and
+they have their own view, [Service apps](/apps?view=service), which the Apps
+page shows once you can see at least one. `agnes app list --view service`
+lists them in the terminal.
+
 ## Who can build one
 
 Anyone can **use** an app that has been shared with them. **Building**
@@ -124,6 +131,12 @@ deactivates the account, the app cannot read data until the account is
 active again and the app is redeployed, or until an admin moves it off the
 account. The app reads its own tables only when the account has a data
 package that holds them.
+
+Because everyone who opens a service app sees what its account may see, only
+an admin shares one with a group or with everyone, and {{ brand }} asks the
+admin to confirm first and records the confirmation in the audit log. Its
+owner and collaborators can still make it private or remove a group. An admin
+who binds an app that is already shared is asked to confirm in the same way.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -297,7 +310,9 @@ the admin sees only because they are an admin carry a "Visible as admin" mark.
 `agnes app list` shows the same mark in its **VISIBILITY** column; apps you
 own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
-owns, collaborates on or was given access to.
+owns, collaborates on or was given access to. Service apps are left out of
+these lists too: `--view service` lists them, and `--view instance` lists
+every app on the instance, service apps included.
 
 ## Moving an app to trash
 

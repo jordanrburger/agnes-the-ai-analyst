@@ -566,3 +566,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** As chips (`ResourceChip kind="group"`) on the person panel, the profile and the hover card (three and +N). A group page and a Groups list are `IndexPage`s reached from the chips and the People ⋯ menu, not a third tab (D83 stays two tabs). On the chart a **Group** view with a picker (`?group=access_group&access_group=`), not on the List.
 **Why:** Groups explain who sits where without competing with Units, and the two People tabs stay the places people already know.
 **Source:** product owner, 2026-11-18; `docs/superpowers/specs/2026-11-18-people-groups-design.md`
+
+### D87: Where does a list show records that are not for everyone, such as Service apps?
+
+**Answer:** In a view of their own, left out of every other view. On `/apps`, apps that run as a service account carry a `Service app` kind `Badge` (with "Runs as <account>" on the card) and appear only under the **Service apps** view (`?view=service`, fed by `GET /api/data-apps?view=service`); All, My work, Sent to me, Hosted and the Artifacts list leave them out, and the tab shows only while the reader can see at least one or has it open. This amends D22's "view tabs pick places, never kinds" for this one set.
+**Why:** a nightly sync or a rules import is infrastructure an admin runs, not something people browse; mixing it into the lists made it look like an app to open and share (product owner, 2026-11-20).
+**Source:** `web/src/features/data-apps-index/state.ts`, `web/src/routes/apps/index.tsx`, `app/api/data_apps.py` (`list_data_apps`)

@@ -751,6 +751,8 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
         return None
     params = request.query_params
     view = params.get("view")
+    if view == "service":
+        return None
     states = [s.strip().lower() for s in (params.get("state") or "").split(",") if s.strip()]
     hosting = {"hosted": "Hosted", "linked": "Linked"}.get(
         view or params.get("kind") or ("linked" if states == ["linked"] else "")

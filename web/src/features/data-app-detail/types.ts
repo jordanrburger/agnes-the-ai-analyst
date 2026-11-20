@@ -111,6 +111,9 @@ export interface DataAppTable {
 }
 
 export interface BroadShareConfirmation {
-  error: 'broad_share_needs_confirmation' | 'recipient_missing_package_grant'
+  error:
+    | 'broad_share_needs_confirmation'
+    | 'recipient_missing_package_grant'
+    | 'service_app_share_needs_confirmation'
   hint: string
 }

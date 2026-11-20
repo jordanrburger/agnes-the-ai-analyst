@@ -500,16 +500,20 @@ export function ShareDialog({
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
-      const detail = data.detail as { error?: string; hint?: string } | undefined
+      const detail = data.detail as { error?: string; hint?: string; message?: string } | undefined
       if (
         type === 'data_app' &&
         res.status === 409 &&
         detail &&
-        ['broad_share_needs_confirmation', 'recipient_missing_package_grant'].includes(
-          detail.error ?? '',
-        )
+        [
+          'broad_share_needs_confirmation',
+          'recipient_missing_package_grant',
+          'service_app_share_needs_confirmation',
+        ].includes(detail.error ?? '')
       ) {
-        setConfirmBroad({ hint: detail.hint || 'Resend with confirmation to proceed anyway.' })
+        setConfirmBroad({
+          hint: detail.message || detail.hint || 'Resend with confirmation to proceed anyway.',
+        })
         return
       }
       if (!res.ok) {

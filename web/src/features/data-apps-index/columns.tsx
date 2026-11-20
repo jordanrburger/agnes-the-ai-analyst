@@ -18,12 +18,27 @@ import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { pluralize } from '../../patterns/pluralize'
 
+type KindWord = 'Linked' | 'Hosted' | 'Service app'
+
+const KIND_COLOR = {
+  Linked: 'gray-inverse',
+  Hosted: 'blue-inverse',
+  'Service app': 'teal-inverse',
+} as const
+
+function kindWord(row: DataAppRow): KindWord {
+  if (row.kind === 'linked') return 'Linked'
+  return row.service_account ? 'Service app' : 'Hosted'
+}
+
 function kindBadge(row: DataAppRow) {
-  return row.kind === 'linked' ? (
-    <Badge color="gray-inverse">Linked</Badge>
-  ) : (
-    <Badge color="blue-inverse">Hosted</Badge>
-  )
+  const word = kindWord(row)
+  return <Badge color={KIND_COLOR[word]}>{word}</Badge>
+}
+
+function runsAs(row: DataAppRow): string | null {
+  if (!row.service_account) return null
+  return `Runs as ${row.service_account.name ?? 'a service account'}`
 }
 
 export function stateBadge(row: DataAppRow) {
@@ -116,7 +131,10 @@ export function dataAppCard(
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
   const owner = ownerOf(row)
+  const account = runsAs(row)
+  const word = kindWord(row)
   const meta: ReactNode[] = [
+    ...(account ? [account] : []),
     ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
@@ -139,14 +157,14 @@ export function dataAppCard(
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
           <span className="tw:absolute tw:left-2 tw:bottom-2">
-            <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
+            <Badge color={KIND_COLOR[word]}>
               <span className="tw:inline-flex tw:items-center tw:gap-1">
                 {row.kind === 'linked' ? (
                   <Link2 aria-hidden size={12} />
                 ) : (
                   <Server aria-hidden size={12} />
                 )}
-                {row.kind === 'linked' ? 'Linked' : 'Hosted'}
+                {word}
               </span>
             </Badge>
           </span>

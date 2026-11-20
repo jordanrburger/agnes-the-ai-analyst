@@ -547,7 +547,9 @@ class SetSharesRequest(BaseModel):
             "identity (every viewer would otherwise see the owner's own row-level slice), or "
             "the sharing target does not yet hold a grant on one of the declared packages "
             "(the recipient would have no standing to reach that data through the app at "
-            "all). Ignored for every other resource type."
+            "all). Also required when an admin adds a group to a Service app (an app bound to a "
+            "service account): everyone in it then sees what the account may see; anyone else "
+            "is refused with 403 service_app_share_admin_only. Ignored for every other resource type."
         ),
     )
 
@@ -914,6 +916,40 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
                 ),
             },
         )
+
+
+def _guard_service_app_share(resource_id: str, group_ids: list[str], confirmed: bool, user: dict) -> dict | None:
+    """Refuse a non-admin and ask an admin to confirm before a Service app
+    reaches a group it did not reach before: everyone in that group then sees
+    what the app's service account may see. Narrowing is never refused."""
+    from app.auth.access import is_admin_session
+    from src.data_apps import service_sharing
+    from src.data_apps.identity import service_account_of
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    account_id = service_account_of(row) if row else None
+    if row is None or account_id is None:
+        return None
+    added = service_sharing.newly_added_group_ids(group_ids, current_share_group_ids("data_app", resource_id))
+    if not added:
+        return None
+    if not is_admin_session(user):
+        raise HTTPException(status_code=403, detail=service_sharing.admin_only_detail(row))
+    if not confirmed:
+        raise HTTPException(status_code=409, detail=service_sharing.share_confirmation_detail(row, added))
+    return {"group_ids": added, "service_account_id": account_id}
+
+
+def _merged_share_audit(*pending: dict | None) -> dict | None:
+    present = [part for part in pending if part]
+    if not present:
+        return None
+    merged: dict = {}
+    for part in present:
+        merged.update(part)
+    merged["group_ids"] = sorted({group_id for part in present for group_id in part["group_ids"]})
+    return merged
 
 
 def _audit_confirmed_data_app_broad_share(
@@ -1600,6 +1636,8 @@ async def put_share_state(
     For ``data_app``, a BROAD share (any group, or ``everyone``) on an app
     with declared data packages still in ``owner`` data identity needs
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
+    Adding a group to a Service app is for an admin only, and needs the same
+    confirmation — see ``_guard_service_app_share``.
     """
     _require_owned(resource_type, resource_id, user)
     if resource_type != "artifact" and payload.users:
@@ -1625,8 +1663,12 @@ async def put_share_state(
         forbidden = {g for g in payload.group_ids if g} - shareable_group_ids(user["id"], is_admin=admin)
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-        pending_broad_share_audit = _guard_data_app_broad_share(
-            resource_id, payload.group_ids, payload.confirm_broad_share, user["id"]
+        service_app_pending = _guard_service_app_share(
+            resource_id, payload.group_ids, payload.confirm_broad_share, user
+        )
+        pending_broad_share_audit = _merged_share_audit(
+            _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share, user["id"]),
+            service_app_pending,
         )
     else:
         pending_broad_share_audit = None

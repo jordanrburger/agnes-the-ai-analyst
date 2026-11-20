@@ -239,3 +239,48 @@ def test_only_an_admin_unbinds_also_with_the_switch_off_and_the_account_token_is
     assert _detail(env)["bound_apps"] == []
     again = _identity(env, admin, "service_account:sync-hr")
     assert (again.status_code, again.json()["detail"]["error"]) == (409, "data_app_service_identity_disabled")
+
+
+def test_a_service_app_is_shared_only_by_an_admin_who_confirms_and_leaves_the_default_list(env):
+    from src.repositories import user_groups_repo
+
+    client, owner, admin = env["client"], env["owner"], env["admin"]
+    authors = user_groups_repo().get_by_name("App authors")["id"]
+
+    def share(headers: dict, group_ids: list[str], confirm: bool = False):
+        body = {"group_ids": group_ids, "confirm_broad_share": confirm}
+        return client.put("/api/sharing/data_app/sync", json=body, headers=headers)
+
+    assert share(owner, [authors]).status_code == 200
+    bind = {"data_identity": "service_account:sync-hr"}
+    asked = client.patch("/api/data-apps/sync", json=bind, headers=admin)
+    assert (asked.status_code, asked.json()["detail"]["error"]) == (409, "service_app_share_needs_confirmation")
+    assert asked.json()["detail"]["group_ids"] == [authors]
+    bound = client.patch("/api/data-apps/sync", json={**bind, "confirm_broad_share": True}, headers=admin)
+    assert bound.status_code == 200, bound.text
+
+    assert share(owner, []).status_code == 200
+    refused = share(owner, [authors], confirm=True)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "service_app_share_admin_only")
+    assert "Sync HR" in refused.json()["detail"]["message"]
+    unconfirmed = share(admin, [authors])
+    assert (unconfirmed.status_code, unconfirmed.json()["detail"]["error"]) == (
+        409,
+        "service_app_share_needs_confirmation",
+    )
+    raw_grant = {"group_id": authors, "resource_type": "data_app", "resource_id": "sync"}
+    bypass = client.post("/api/admin/grants", json=raw_grant, headers=admin)
+    assert (bypass.status_code, bypass.json()["detail"]["error"]) == (422, "use_service_app_sharing")
+    assert share(admin, [authors], confirm=True).status_code == 200
+    assert share(admin, [authors]).status_code == 200
+    audited = [params for _actor, params in _audit("data_app.broad_share_confirmed")]
+    assert [p.get("service_account_id") for p in audited] == [env["account"]["id"]] * 2
+
+    def slugs(headers: dict, view: str | None = None) -> list[str]:
+        listed = client.get("/api/data-apps", params={"view": view} if view else None, headers=headers)
+        assert listed.status_code == 200, listed.text
+        return sorted(app["slug"] for app in listed.json())
+
+    assert slugs(owner) == slugs(owner, "mine") == ["erp"]
+    assert slugs(owner, "service") == ["sync"]
+    assert slugs(admin, "instance") == ["erp", "sync"]
