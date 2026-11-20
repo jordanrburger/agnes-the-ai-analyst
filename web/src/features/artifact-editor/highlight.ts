@@ -104,6 +104,22 @@ export function locateQuote(doc: PmNode, selector: QuoteSelector): Located | nul
   return { from: first, to: last + 1 }
 }
 
+export function caretAt(
+  doc: PmNode,
+  selector: QuoteSelector & { edge?: 'start' | 'end' },
+): number | null {
+  const found = locateQuote(doc, selector)
+  if (!found) return null
+  const spaced = (from: number, to: number) =>
+    from >= 0 && to <= doc.content.size && /^\s$/.test(doc.textBetween(from, to))
+  if (selector.edge === 'end') {
+    const trailing = /\s$/.test(selector.exact) && spaced(found.to, found.to + 1)
+    return trailing ? found.to + 1 : found.to
+  }
+  const leading = /^\s/.test(selector.exact) && spaced(found.from - 1, found.from)
+  return leading ? found.from - 1 : found.from
+}
+
 export const quoteHighlightKey = new PluginKey<Located | null>('artifactQuoteHighlight')
 
 export const QuoteHighlight = Extension.create({

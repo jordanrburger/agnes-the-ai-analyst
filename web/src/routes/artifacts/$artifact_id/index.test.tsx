@@ -1420,9 +1420,20 @@ describe('artifact viewer with in-place editing', () => {
     }
   }
 
-  it('edits a whole Markdown draft in the page for an editor', async () => {
+  it('shows the reading look first and puts the editor in the page on request', async () => {
+    const user = userEvent.setup()
     withDraft()
+    handlers.set('POST /api/artifacts/working-copies/wc1/preview-code', () =>
+      json({ url: '/w/wc1/preview?c=x' }),
+    )
+    handlers.set('POST /api/artifacts/working-copies', () =>
+      json({ id: 'wc1', artifact_id: ID, page_id: null, draft_pages: [] }),
+    )
     mount('manage', viewerWith('manage'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit text' }))
     expect(await screen.findByText('Revenue grew in every region.')).toBeInTheDocument()
     expect(document.querySelector('iframe')).toBeNull()
   })

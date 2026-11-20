@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { OverflowMenuItem } from '../../patterns'
 import type { AgnesPassage } from '../agnes-panel/panel'
 import type { SaveStatus } from './autosave'
+import type { QuoteSelector } from './highlight'
 
 export interface EditorHost {
   embedded: true
@@ -12,22 +13,23 @@ export interface EditorHost {
   onAgnes?: (prompt: string | null, passage: AgnesPassage | null) => void
   onComments?: () => void
   onLeave?: (reason: 'discarded' | 'fallback') => void
+  onExit?: (scrollTop: number) => void
   onPublished?: () => void
+}
+
+export interface EditorCaret extends QuoteSelector {
+  edge?: 'start' | 'end'
+  scrollTop?: number
 }
 
 export interface EditorHandle {
   status: SaveStatus
-  title: string
-  canDiscard: boolean
-  history: { canUndo: boolean; canRedo: boolean; lockedReason?: string }
   revision: () => number
   flush: () => Promise<boolean>
-  reload: () => Promise<void>
+  reload: (marks?: boolean) => Promise<void>
   publish: () => void
   discard: () => void
   rebase: () => void
-  undo: () => void
-  redo: () => void
   commentsBody: ReactNode
   classicBody: ReactNode | null
   menu: OverflowMenuItem[]

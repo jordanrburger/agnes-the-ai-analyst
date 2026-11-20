@@ -3,7 +3,7 @@ import { isBusy, type AskAnswer } from '../ask-dock/useAskThread'
 
 export interface AgnesHoldLink {
   flush: () => Promise<boolean>
-  reload: () => Promise<void>
+  reload: (marks?: boolean) => Promise<void>
   revision: () => number
 }
 
@@ -20,13 +20,16 @@ export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
   const [note, setNote] = useState<string | null>(null)
   const turn = useRef<{ from: AskAnswer | null; holding: boolean } | null>(null)
   const answerRef = useRef<AskAnswer | null>(null)
-  const release = useCallback(async () => {
-    try {
-      await link.current.reload()
-    } finally {
-      setHeld(false)
-    }
-  }, [link])
+  const release = useCallback(
+    async (marks: boolean) => {
+      try {
+        await link.current.reload(marks)
+      } finally {
+        setHeld(false)
+      }
+    },
+    [link],
+  )
   const beforeAsk = useCallback(async () => {
     setNote(null)
     if (!(await link.current.flush())) {
@@ -54,7 +57,7 @@ export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
       try {
         return await work(link.current.revision())
       } finally {
-        await release()
+        await release(false)
       }
     },
     [link, brand, release],
@@ -65,8 +68,8 @@ export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
       const waiting = turn.current
       if (!waiting || answer === waiting.from || isBusy(answer)) return
       turn.current = null
-      if (waiting.holding) void release()
-      else void link.current.reload()
+      if (waiting.holding) void release(true)
+      else void link.current.reload(true)
     },
     [link, release],
   )

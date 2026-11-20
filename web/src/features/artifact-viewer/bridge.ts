@@ -262,6 +262,18 @@ export function parsePubEdit(msg: FrameMessage): PubEdit | null {
   }
 }
 
+export interface PubEditOpen {
+  id: string
+  old: string
+}
+
+export function parsePubEditOpen(msg: FrameMessage): PubEditOpen | null {
+  if (msg.type !== 'pub-edit-open' || msg.page != null) return null
+  if (typeof msg.id !== 'string' || !EDIT_ID_RE.test(msg.id)) return null
+  if (!editText(msg.old, EDIT_OLD_MAX)) return null
+  return { id: msg.id, old: msg.old }
+}
+
 export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
   if (msg.type !== 'pub-edit-begin' || msg.page != null) return null
   const exact = msg.exact
@@ -275,9 +287,40 @@ export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
   }
 }
 
-export function quickKeyOf<K extends string>(
-  value: unknown,
-  prompts: Readonly<Record<K, unknown>>,
-): K | null {
-  return typeof value === 'string' && Object.hasOwn(prompts, value) ? (value as K) : null
+const EDIT_LIMIT = 12
+const EDIT_WINDOW_MS = 10_000
+const ASK_LIMIT = 3
+const ASK_WINDOW_MS = 30_000
+const OPEN_TTL_MS = 15 * 60_000
+const OPEN_MAX = 8
+
+export class FrameActions {
+  private readonly edits: Budget
+  private readonly asks: Budget
+  private readonly opened = new Map<string, { old: string; at: number }>()
+
+  constructor(private readonly now: () => number = Date.now) {
+    this.edits = new Budget(EDIT_LIMIT, EDIT_WINDOW_MS, now)
+    this.asks = new Budget(ASK_LIMIT, ASK_WINDOW_MS, now)
+  }
+
+  allowed(kind: 'edit' | 'ask' = 'edit'): boolean {
+    if (userActivation() !== 'active') return false
+    return (kind === 'ask' ? this.asks : this.edits).take()
+  }
+
+  open(request: PubEditOpen): boolean {
+    if (!this.allowed()) return false
+    this.opened.delete(request.id)
+    this.opened.set(request.id, { old: request.old, at: this.now() })
+    while (this.opened.size > OPEN_MAX) this.opened.delete(this.opened.keys().next().value!)
+    return true
+  }
+
+  claim(edit: { id: string; old: string }): boolean {
+    const opened = this.opened.get(edit.id)
+    if (!opened) return false
+    this.opened.delete(edit.id)
+    return opened.old === edit.old && this.now() - opened.at < OPEN_TTL_MS
+  }
 }

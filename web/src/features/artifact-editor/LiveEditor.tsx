@@ -42,8 +42,8 @@ import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
-import { commentMarksKey, locateQuote, type QuoteSelector } from './highlight'
-import type { EditorHandle, EditorHost } from './host'
+import { caretAt, commentMarksKey, locateQuote } from './highlight'
+import type { EditorCaret, EditorHandle, EditorHost } from './host'
 import { SlotView, slotStore } from './hostSlots'
 import { EditorComments, threadPage, useEditorComments } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
@@ -110,7 +110,7 @@ import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
 import { SlashCommands } from './SlashCommands'
-import { SlashMenu, type SlashStorage } from './slashMenu'
+import { SlashMenu, slashMatch, type SlashStorage } from './slashMenu'
 import { captureSnapshot } from './snapshot'
 import { newestOf, targetReader } from './target'
 import type { EditorCommentLink, EditorReadiness, EditorSlotContext, PanelTab } from './slots'
@@ -174,7 +174,7 @@ export function LiveEditor({
   prepared: Prepared
   userId: string
   host?: EditorHost
-  caret?: QuoteSelector | null
+  caret?: EditorCaret | null
 }) {
   const embedded = host?.embedded === true
   const hostRef = useRef(host)
@@ -188,6 +188,7 @@ export function LiveEditor({
   const narrow = useNarrow()
   const phoneBar = useNarrow('(max-width: 767px)')
   const rootRef = useRef<HTMLDivElement>(null)
+  const scrollerRef = useRef<HTMLDivElement>(null)
   const height = useViewportRest(rootRef)
 
   const [title, setTitle] = useState(copy.title)
@@ -1123,7 +1124,7 @@ export function LiveEditor({
     )
   }
 
-  const reloadDraft = async () => {
+  const reloadDraft = async (marks = true) => {
     const saver = saverRef.current
     if (!saver || !editor) return
     try {
@@ -1139,7 +1140,7 @@ export function LiveEditor({
       const draft: Draft = { markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }
       const before = editor.state.doc
       applyDocument(draft, source)
-      markAgnesChanges(editor, before)
+      if (marks) markAgnesChanges(editor, before)
       originalRef.current = fresh.markdown
       editedRef.current = false
       baselineRef.current = contentKey(editor)
@@ -1659,7 +1660,6 @@ export function LiveEditor({
     commentsSlot.set(commentsNode)
     classicSlot.set(classicNode)
   })
-  const canDiscard = (revision > 1 || status.state !== 'saved') && publishedRevision !== revision
   const shownStatus: SaveStatus = held ? { state: 'unsaved', message: holdWords(brand) } : status
   const otherMode: EditorMode = mode === 'slides' ? 'document' : 'slides'
   const undoReason = lockedReason ?? (history.canUndo ? undefined : 'Nothing to undo.')
@@ -1725,27 +1725,18 @@ export function LiveEditor({
   const handleRef = useRef<EditorHandle | null>(null)
   handleRef.current = {
     status: shownStatus,
-    title,
-    canDiscard,
-    history: { canUndo: history.canUndo, canRedo: history.canRedo, lockedReason },
     revision: () => agnesLink.current.revision(),
     flush: () => agnesLink.current.flush(),
-    reload: () => agnesLink.current.reload(),
+    reload: (marks) => agnesLink.current.reload(marks),
     publish: () => actions.current.publish(),
     discard: () => actions.current.discard(),
     rebase: () => actions.current.rebase(),
-    undo: () => void actions.current.undo(),
-    redo: () => void actions.current.redo(),
     commentsBody: <SlotView store={commentsSlot} />,
     classicBody: classicNode ? <SlotView store={classicSlot} /> : null,
     menu,
   }
   const handleKey = JSON.stringify([
     shownStatus,
-    title,
-    canDiscard,
-    history,
-    lockedReason ?? null,
     classicNode !== null,
     menu.map((item) => [item.label, item.disabled ?? false, item.disabledReason ?? null]),
   ])
@@ -1762,12 +1753,26 @@ export function LiveEditor({
   }, [embedded, refusal])
   const caretPlaced = useRef(false)
   useEffect(() => {
-    if (!caret || caretPlaced.current || !editor || !ready || frozen || conflict) return
+    if ((!caret && !embedded) || caretPlaced.current || !editor || !ready || frozen || conflict)
+      return
     caretPlaced.current = true
-    const found = locateQuote(editor.state.doc, caret)
-    if (found) editor.chain().focus().setTextSelection(found.from).scrollIntoView().run()
-    else editor.commands.focus('start')
-  }, [caret, editor, ready, frozen, conflict])
+    const scroller = scrollerRef.current
+    if (scroller && caret?.scrollTop !== undefined) scroller.scrollTop = caret.scrollTop
+    const at = caret ? caretAt(editor.state.doc, caret) : null
+    if (at === null) editor.commands.focus('start', { scrollIntoView: false })
+    else editor.chain().setTextSelection(at).focus(undefined, { scrollIntoView: false }).run()
+  }, [caret, editor, ready, frozen, conflict, embedded])
+  const exitRef = useRef(async () => undefined as void)
+  exitRef.current = async () => {
+    if (!embedded || held || dialog !== null || renaming || pageOpen) return
+    if (!(await agnesLink.current.flush())) return
+    hostRef.current?.onExit?.(scrollerRef.current?.scrollTop ?? 0)
+  }
+  const outsideText = (target: EventTarget | null) =>
+    target instanceof Element &&
+    !target.closest(
+      'button, a, input, textarea, select, label, [role="toolbar"], [role="menu"], [role="dialog"], [contenteditable], .ProseMirror',
+    )
 
   if (refusal) {
     return embedded ? null : <RefusedView copy={copy} reason={refusal} />
@@ -1782,8 +1787,23 @@ export function LiveEditor({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
+        minWidth: 0,
+        flex: embedded ? '1 1 auto' : undefined,
         height: embedded ? undefined : height ? `${height}px` : '100dvh',
       }}
+      onKeyDownCapture={
+        embedded
+          ? (event) => {
+              if (
+                event.key === 'Escape' &&
+                editor &&
+                editor.view.dom.contains(event.target as Node) &&
+                !slashMatch(editor.state)
+              )
+                void exitRef.current()
+            }
+          : undefined
+      }
     >
       {!embedded && (
         <TopBar
@@ -2081,13 +2101,21 @@ export function LiveEditor({
         )}
         {
           <div
+            ref={scrollerRef}
             style={{
               overflowY: 'auto',
               minHeight: 0,
               viewTransitionName: embedded ? undefined : 'artifact-page',
             }}
+            onPointerDown={
+              embedded
+                ? (event) => {
+                    if (event.button === 0 && outsideText(event.target)) void exitRef.current()
+                  }
+                : undefined
+            }
           >
-            <div style={surfaceStyle(frontMatter)}>
+            <div style={surfaceStyle(frontMatter, embedded)}>
               {embedded && renaming && (
                 <div style={{ marginBottom: 'var(--space-4)' }}>
                   <TextInput

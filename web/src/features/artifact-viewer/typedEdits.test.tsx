@@ -4,8 +4,12 @@ import { createApiClient } from '../../api/client'
 import type { WorkingCopy } from '../agnes-panel/workingCopy'
 import { useTypedEdits, type TypedEditsOptions } from './typedEdits'
 
+const activation = { isActive: true }
+Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true })
+
 afterEach(() => {
   document.body.innerHTML = ''
+  activation.isActive = true
   vi.unstubAllGlobals()
 })
 
@@ -65,63 +69,66 @@ const edit = {
   count: 2,
 }
 
-it('posts a typed change to the working copy and tells the frame it saved', async () => {
-  const calls = serve(() => json({ working_copy_revision: 3 }))
-  const { frame, post, onChanged, send } = setup()
-  frame.focus()
+const open = { type: 'pub-edit-open', id: 'e1abc', old: 'EMEA grew 8%' }
+
+const outline = (data: { id: string; text: string }[]) =>
+  json({ kind: 'html', has_more: false, data: data.map((s) => ({ ...s, truncated: false })) })
+
+it('posts a typed change to the exact span on the working copy and tells the frame it saved', async () => {
+  const calls = serve((path) =>
+    path.endsWith('/outline')
+      ? outline([
+          { id: 's1_a', text: 'EMEA grew 8%' },
+          { id: 's2_b', text: 'EMEA grew 8% in Q3' },
+          { id: 's3_c', text: 'EMEA grew 8%' },
+        ])
+      : json({ working_copy_revision: 3, receipt: { text_changes: 1 } }),
+  )
+  const { post, onChanged, send } = setup()
+  send(open)
   send(edit)
   await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
-  expect(calls).toEqual([
-    {
-      path: '/api/artifacts/a1/edits',
-      search: '',
-      body: {
-        base_version: 4,
-        to: 'working_copy',
-        ops: [{ op: 'replace_text', old: 'EMEA grew 8%', new: 'EMEA grew 9%' }],
-        idempotency_key: expect.any(String),
-      },
-    },
-  ])
-  expect(post).toHaveBeenCalledWith({ type: 'pub-edit-result', id: 'e1abc', ok: true })
-})
-
-it('ignores a change from a frame nobody is typing in, or from another window', async () => {
-  const calls = serve(() => json({ working_copy_revision: 3 }))
-  const { frame, post, send } = setup()
-  send(edit)
-  frame.focus()
-  send(edit, window)
-  send(edit, document.createElement('iframe').contentWindow)
-  await Promise.resolve()
-  expect(calls).toEqual([])
-  expect(post).not.toHaveBeenCalled()
-})
-
-it('retries an ambiguous change on the span the frame pointed at', async () => {
-  const calls = serve((path, _body, n) => {
-    if (n === 1) return json({ detail: { error: 'text_ambiguous' } }, 409)
-    if (path.endsWith('/outline'))
-      return json({
-        kind: 'html',
-        has_more: false,
-        data: [
-          { id: 's1_a', text: 'EMEA grew 8%', truncated: false, occurrence: 1 },
-          { id: 's2_b', text: 'EMEA grew 8% in Q3', truncated: false, occurrence: 1 },
-          { id: 's3_c', text: 'EMEA grew 8%', truncated: false, occurrence: 2 },
-        ],
-      })
-    return json({ working_copy_revision: 3 })
-  })
-  const { frame, onChanged, send } = setup()
-  frame.focus()
-  send(edit)
-  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
-  expect(calls[1]).toMatchObject({
+  expect(calls[0]).toMatchObject({
     path: '/api/artifacts/a1/versions/4/outline',
     search: expect.stringContaining('working_copy=true'),
   })
-  expect(calls[2]?.body).toMatchObject({
-    ops: [{ op: 'replace_text', span: 's3_c', new: 'EMEA grew 9%' }],
+  expect(calls[1]).toEqual({
+    path: '/api/artifacts/a1/edits',
+    search: '',
+    body: {
+      base_version: 4,
+      to: 'working_copy',
+      ops: [{ op: 'replace_text', span: 's3_c', new: 'EMEA grew 9%' }],
+      idempotency_key: expect.any(String),
+    },
   })
+  expect(post).toHaveBeenCalledWith({ type: 'pub-edit-result', id: 'e1abc', ok: true })
+})
+
+it('refuses text the page source only holds inside longer text', async () => {
+  const calls = serve(() => outline([{ id: 's1_a', text: 'EMEA grew 8% in Q3' }]))
+  const { post, send } = setup()
+  send(open)
+  send({ ...edit, occurrence: 1, count: 1 })
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1abc', ok: false })),
+  )
+  expect(calls.map((c) => c.path)).toEqual(['/api/artifacts/a1/versions/4/outline'])
+})
+
+it('ignores a change without a user gesture, with an unannounced id, or from another window', async () => {
+  const calls = serve(() => json({ working_copy_revision: 3 }))
+  const { send } = setup()
+  send(edit)
+  send(open, window)
+  send(edit)
+  activation.isActive = false
+  send(open)
+  send(edit)
+  activation.isActive = true
+  send(open)
+  activation.isActive = false
+  send(edit)
+  await Promise.resolve()
+  expect(calls).toEqual([])
 })

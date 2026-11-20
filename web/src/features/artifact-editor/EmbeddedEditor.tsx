@@ -6,8 +6,7 @@ import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import { editorApi, KEYS } from './api'
 import { prepare } from './document'
-import type { QuoteSelector } from './highlight'
-import { embedsInViewer, type EditorHost } from './host'
+import { embedsInViewer, type EditorCaret, type EditorHost } from './host'
 import { LiveEditor } from './LiveEditor'
 
 export function EmbeddedEditor({
@@ -20,7 +19,7 @@ export function EmbeddedEditor({
   client: ApiClient
   workingCopyId: string
   userId: string
-  caret?: QuoteSelector | null
+  caret?: EditorCaret | null
   host: Omit<EditorHost, 'embedded'>
 }) {
   const api = useMemo(() => editorApi(client), [client])

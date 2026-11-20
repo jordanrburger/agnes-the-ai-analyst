@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
@@ -6,9 +6,11 @@ import { toast } from '../../patterns/toast'
 import { workingCopyApi, type WorkingCopy } from '../agnes-panel/workingCopy'
 import { errorCode } from '../chat/api'
 import {
+  FrameActions,
   frameMessage,
   parsePubEdit,
   parsePubEditBegin,
+  parsePubEditOpen,
   requestId,
   type PubEdit,
   type PubEditBegin,
@@ -18,9 +20,10 @@ export const AMBIGUOUS = 'This text appears more than once. Ask Agnes to change 
 export const OUTDATED = 'This text changed in the meantime. Showing the latest page.'
 export const STALE = 'A newer version was published. Your change wasn’t saved.'
 export const BUSY = 'Wait for the last change to save.'
-const OWN_EDITS = 'You changed the page after this. Undo your own edits first.'
-
-const FOCUS_GRACE_MS = 1500
+export const ASK_AGNES = 'Ask Agnes to change this text.'
+const CLICK_AGAIN = 'Click the text again to edit it.'
+const OWN_EDITS = 'You changed the page after this. Undo that first.'
+const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
 const OUTLINE_PAGE = 500
 const OUTLINE_PAGES = 20
 
@@ -43,6 +46,7 @@ export interface TypedEditsOptions {
 
 export interface TypedEdits {
   handle: (event: MessageEvent) => boolean
+  allowAction: () => boolean
   busy: boolean
   typed: (revision: number) => boolean
 }
@@ -53,7 +57,11 @@ interface OutlineSpan {
   id: string
   text: string
   truncated: boolean
-  occurrence: number
+}
+
+interface Applied {
+  working_copy_revision: number
+  receipt?: { summary?: unknown; text_changes?: unknown }
 }
 
 interface OutlinePage {
@@ -81,27 +89,14 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   const client = useMemo(() => workingCopyApi(api, artifactId), [api, artifactId])
   const inFlight = useRef(false)
   const typedRevisions = useRef(new Set<number>())
-  const leftAt = useRef(0)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    const onFocusOut = (event: FocusEvent) => {
-      if (event.target && event.target === opts.current.frame()) leftAt.current = Date.now()
-    }
-    document.addEventListener('focusout', onFocusOut, true)
-    return () => document.removeEventListener('focusout', onFocusOut, true)
-  }, [])
-
-  const focused = useCallback(() => {
-    const frame = opts.current.frame()
-    if (!frame) return false
-    if (document.activeElement === frame) return true
-    return leftAt.current > 0 && Date.now() - leftAt.current < FOCUS_GRACE_MS
-  }, [])
+  const gate = useRef<FrameActions | null>(null)
+  gate.current ??= new FrameActions()
 
   const submit = useCallback(
     async (op: EditOp, base: number) =>
-      call<{ working_copy_revision: number }>(
+      call<Applied>(
         api.POST('/api/artifacts/{artifact_id}/edits', {
           params: { path: { artifact_id: artifactId } },
           body: {
@@ -115,9 +110,9 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
     [api, artifactId],
   )
 
-  const spanFor = useCallback(
-    async (edit: PubEdit, base: number): Promise<string | null> => {
-      const matches: OutlineSpan[] = []
+  const exactMatches = useCallback(
+    async (old: string, base: number): Promise<{ kind: string; ids: string[] }> => {
+      const ids: string[] = []
       let cursor: string | undefined
       for (let page = 0; page < OUTLINE_PAGES; page++) {
         const outline = await call<OutlinePage>(
@@ -128,38 +123,37 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
             },
           }),
         )
-        if (outline.kind !== 'html') return null
-        matches.push(...outline.data.filter((s) => !s.truncated && s.text === edit.old))
-        if (!outline.has_more) {
-          if (matches.length !== edit.count) return null
-          return matches.find((s) => s.occurrence === edit.occurrence)?.id ?? null
-        }
-        if (!outline.next_cursor) return null
+        for (const span of outline.data) if (!span.truncated && span.text === old) ids.push(span.id)
+        if (!outline.has_more) return { kind: outline.kind, ids }
+        if (!outline.next_cursor) break
         cursor = outline.next_cursor
       }
-      return null
+      throw new Refused(ASK_AGNES)
     },
     [api, artifactId],
   )
 
   const apply = useCallback(
-    async (edit: PubEdit): Promise<number> => {
+    async (edit: PubEdit): Promise<Applied> => {
       const { copy, head, kind } = opts.current
       const base = copy()?.base_version ?? head()
       if (base === null) throw new Refused(STALE)
+      const found = await exactMatches(edit.old, base)
+      if (found.kind !== kind) throw new Refused(OUTDATED)
+      if (!found.ids.length) throw new Refused(ASK_AGNES)
+      if (found.ids.length !== edit.count) throw new Refused(AMBIGUOUS)
+      const op: EditOp =
+        kind === 'html'
+          ? { op: 'replace_text', span: found.ids[edit.occurrence - 1]!, new: edit.new }
+          : { op: 'replace_text', old: edit.old, new: edit.new }
       try {
-        return (await submit({ op: 'replace_text', old: edit.old, new: edit.new }, base))
-          .working_copy_revision
+        return await submit(op, base)
       } catch (error) {
-        if (errorCode(error) !== 'text_ambiguous') throw error
-        if (kind !== 'html') throw new Refused(AMBIGUOUS)
-        const span = await spanFor(edit, base)
-        if (!span) throw new Refused(AMBIGUOUS)
-        return (await submit({ op: 'replace_text', span, new: edit.new }, base))
-          .working_copy_revision
+        if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+        throw error
       }
     },
-    [submit, spanFor],
+    [submit, exactMatches],
   )
 
   const undo = useCallback(
@@ -175,11 +169,13 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
         opts.current.onUndone(revision)
       } catch (error) {
         const code = errorCode(error)
-        toast.error(
-          code === 'working_copy_revision_mismatch' || code === 'working_copy_changed_since'
-            ? OWN_EDITS
-            : humanError(error),
-        )
+        if (code !== 'working_copy_revision_mismatch' && code !== 'working_copy_changed_since') {
+          toast.error(humanError(error))
+          return
+        }
+        const fresh = await client.get().catch(() => null)
+        const agnes = !!fresh?.revisions.some((r) => r.revision > revision && !!r.turn_id)
+        toast.error(agnes ? AGNES_EDITS : OWN_EDITS)
       } finally {
         inFlight.current = false
         setBusy(false)
@@ -204,11 +200,12 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       inFlight.current = true
       setBusy(true)
       try {
-        const revision = await apply(edit)
-        typedRevisions.current.add(revision)
+        const applied = await apply(edit)
+        const revision = applied.working_copy_revision
+        if (landedAsShown(applied, edit, opts.current.kind)) typedRevisions.current.add(revision)
         answer(true)
         opts.current.onChanged(revision)
-        toast.success('Changed', { action: { label: 'Undo', onClick: () => void undo(revision) } })
+        toast('Changed', '', { action: { label: 'Undo', onClick: () => void undo(revision) } })
       } catch (error) {
         if (error instanceof Refused) {
           answer(false, error.message)
@@ -234,23 +231,63 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   const handle = useCallback(
     (event: MessageEvent) => {
       const msg = frameMessage(event, opts.current.frame())
-      if (!msg || (msg.type !== 'pub-edit' && msg.type !== 'pub-edit-begin')) return false
-      if (!focused()) return true
+      if (
+        !msg ||
+        (msg.type !== 'pub-edit' && msg.type !== 'pub-edit-open' && msg.type !== 'pub-edit-begin')
+      )
+        return false
+      const actions = gate.current!
       if (msg.type === 'pub-edit-begin') {
         const quote = opts.current.beginEnabled ? parsePubEditBegin(msg) : null
-        if (quote) opts.current.onBegin?.(quote)
+        if (quote && actions.allowed()) opts.current.onBegin?.(quote)
         return true
       }
       const { enabled, kind } = opts.current
       if (!enabled || (kind !== 'html' && kind !== 'composed')) return true
+      if (msg.type === 'pub-edit-open') {
+        const request = parsePubEditOpen(msg)
+        if (request && !actions.open(request))
+          opts.current.post({
+            type: 'pub-edit-result',
+            id: request.id,
+            ok: false,
+            message: CLICK_AGAIN,
+          })
+        return true
+      }
       const edit = parsePubEdit(msg)
-      if (edit) void run(edit)
+      if (!edit) return true
+      if (!actions.claim(edit) || !actions.allowed()) {
+        opts.current.post({ type: 'pub-edit-result', id: edit.id, ok: false, message: CLICK_AGAIN })
+        return true
+      }
+      void run(edit)
       return true
     },
-    [focused, run],
+    [run],
   )
+
+  const allowAction = useCallback(() => gate.current!.allowed('ask'), [])
 
   const typed = useCallback((revision: number) => typedRevisions.current.has(revision), [])
 
-  return { handle, busy, typed }
+  return { handle, allowAction, busy, typed }
+}
+
+const quoted = (text: string) => {
+  const flat = text.split(/\s+/).filter(Boolean).join(' ')
+  return flat.length <= 70 ? flat : `${flat.slice(0, 69).trimEnd()}\u2026`
+}
+
+function landedAsShown(applied: Applied, edit: PubEdit, kind: TypedEditsOptions['kind']): boolean {
+  const receipt = applied.receipt
+  if (!receipt) return false
+  if (receipt.text_changes !== 1) return false
+  if (kind !== 'html') return true
+  return (
+    typeof receipt.summary === 'string' &&
+    receipt.summary.startsWith(
+      `Changed \u201c${quoted(edit.old)}\u201d to \u201c${quoted(edit.new)}\u201d.`,
+    )
+  )
 }

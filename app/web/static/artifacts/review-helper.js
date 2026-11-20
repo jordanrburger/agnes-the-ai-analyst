@@ -66,6 +66,9 @@
     "[data-agnes-edit].pub-edit-pending{outline-style:dashed;opacity:.6;cursor:progress}" +
     "@media (prefers-reduced-motion:no-preference){[data-agnes-edit].pub-edit-pending{animation:pub-edit-wait 1.2s ease-in-out infinite}}" +
     "@keyframes pub-edit-wait{50%{opacity:.35}}" +
+    ".pub-edit-hover,.pub-edit-hover *{cursor:text!important}" +
+    "[data-pub-hover]{position:absolute;z-index:2147483646;pointer-events:none;box-sizing:border-box;border-radius:3px;" +
+    "background:rgba(var(--pub-edit),.06);box-shadow:0 0 0 1px rgba(var(--pub-edit),.4)}" +
     "@media (prefers-color-scheme: dark){:root{--pub-hl-edge:var(--pub-hl);--pub-edit:147,197,253}mark[" + ATTR + "]{background:rgba(var(--pub-hl),.16);" +
     "box-shadow:inset 0 -2px 0 rgba(var(--pub-hl),.55)}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.26)}" +
@@ -453,6 +456,8 @@
   var quickKeys = [];
   var mayEdit = false;
   var mayBegin = false;
+  var held = false;
+  var editHint = false;
   var editing = null;
 
   function chipWanted() {
@@ -483,11 +488,73 @@
     button.setAttribute("aria-label", aria);
     button.style.cssText =
       "all:initial;box-sizing:border-box;padding:6px 12px;border-radius:var(--pub-radius);" +
-      "background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
+      "background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));white-space:nowrap;" +
       "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
       "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
     button.addEventListener("mousedown", function (event) { event.preventDefault(); });
     return button;
+  }
+
+  function chipAction(button, action) {
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+    });
+    return button;
+  }
+
+  function quickMenu(quote, opensUp) {
+    var wrap = document.createElement("span");
+    wrap.style.cssText = "all:initial;position:relative;display:inline-flex;";
+    var toggle = chipButton("\u25BE", "More ways to change the selected text with Agnes");
+    toggle.style.padding = "6px 9px";
+    toggle.setAttribute("aria-haspopup", "menu");
+    toggle.setAttribute("aria-expanded", "false");
+    var menu = document.createElement("span");
+    menu.setAttribute("role", "menu");
+    menu.style.cssText =
+      "all:initial;position:absolute;right:0;display:none;flex-direction:column;gap:2px;padding:4px;" +
+      "border-radius:10px;background:rgb(var(--pub-ink));box-shadow:0 4px 14px rgba(var(--pub-shade),.24);" +
+      (opensUp ? "bottom:calc(100% + 4px);" : "top:calc(100% + 4px);");
+    var items = quickKeys.map(function (key) {
+      var label = QUICK_LABELS[key];
+      var item = chipButton(label, label + " the selected text with Agnes");
+      item.setAttribute("role", "menuitem");
+      item.style.boxShadow = "none";
+      item.style.borderRadius = "6px";
+      item.style.textAlign = "left";
+      return chipAction(item, function () {
+        hideChip();
+        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, quick: key }));
+      });
+    });
+    items.forEach(function (item) { menu.appendChild(item); });
+    function setOpen(open, focusItem) {
+      menu.style.display = open ? "flex" : "none";
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open && focusItem && items[0]) { items[0].focus(); }
+    }
+    chipAction(toggle, function () { setOpen(menu.style.display === "none", false); });
+    toggle.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setOpen(true, true); }
+    });
+    menu.addEventListener("keydown", function (event) {
+      var at = items.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false, false);
+        toggle.focus();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        var next = (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+        items[next].focus();
+      }
+    });
+    wrap.appendChild(toggle);
+    wrap.appendChild(menu);
+    return wrap;
   }
 
   function passageFragment() {
@@ -511,63 +578,57 @@
     if (presenting()) { return; }
     var selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) { return; }
-    var rect = selection.getRangeAt(0).getBoundingClientRect();
+    var range = selection.getRangeAt(0);
+    var rect = range.getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = mayLink ? passageFragment() : "";
-    if (!mayComment && !fragment && !askLabel && !quickKeys.length) { return; }
+    var editAt = selectedRun(selection);
+    if (!mayComment && !fragment && !askLabel && !quickKeys.length && !editAt) { return; }
     var bar = document.createElement("span");
     bar.setAttribute("data-pub-chip", "");
     bar.setAttribute("data-agnes-chrome", "");
-    bar.style.cssText = "all:initial;position:absolute;z-index:2147483647;display:flex;gap:6px;";
-    if (askLabel) {
-      var ask = chipButton(askLabel, askLabel);
-      ask.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
+    bar.style.cssText = "all:initial;position:absolute;z-index:2147483647;display:flex;gap:6px;visibility:hidden;";
+    document.documentElement.appendChild(bar);
+    var room = 40 + (quickKeys.length ? quickKeys.length * 30 + 16 : 0);
+    var opensUp = rect.top - room > 4;
+    if (editAt) {
+      bar.appendChild(chipAction(chipButton("Edit text", "Edit the selected text"), function () {
         hideChip();
-        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
-      });
-      bar.appendChild(ask);
+        if (within(editAt.node)) { startEdit(editAt.node, editAt.offset); }
+      }));
     }
-    quickKeys.forEach(function (key) {
-      var label = QUICK_LABELS[key];
-      var quick = chipButton(label, label + " the selected text with Agnes");
-      quick.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        hideChip();
-        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, quick: key }));
-      });
-      bar.appendChild(quick);
-    });
+    if (askLabel || quickKeys.length) {
+      var group = document.createElement("span");
+      group.style.cssText = "all:initial;display:inline-flex;gap:2px;";
+      if (askLabel) {
+        group.appendChild(chipAction(chipButton(askLabel, askLabel), function () {
+          hideChip();
+          post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+        }));
+      }
+      if (quickKeys.length) { group.appendChild(quickMenu(quote, opensUp)); }
+      bar.appendChild(group);
+    }
     if (mayComment) {
-      var comment = chipButton("Comment", "Comment on the selected text");
-      comment.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
+      bar.appendChild(chipAction(chipButton("Comment", "Comment on the selected text"), function () {
         hideChip();
         post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
-      });
-      bar.appendChild(comment);
+      }));
     }
     if (fragment) {
-      var link = chipButton("Copy link", "Copy a link to the selected text");
-      link.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
+      bar.appendChild(chipAction(chipButton("Copy link", "Copy a link to the selected text"), function () {
         hideChip();
         post(onPage({ type: "pub-passage-link", fragment: fragment }));
-      });
-      bar.appendChild(link);
+      }));
     }
-    var width = (fragment && mayComment ? 200 : 110) + (askLabel ? 200 : 0) + quickKeys.length * 110;
-    var above = rect.top - 40;
-    var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
-    var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
-      window.scrollX + document.documentElement.clientWidth - width));
+    var width = bar.offsetWidth || 240;
+    var height = bar.offsetHeight || 32;
+    var top = (opensUp ? rect.top - height - 8 : rect.bottom + 8) + window.scrollY;
+    var left = Math.max(window.scrollX + 8, Math.min(rect.left + window.scrollX,
+      window.scrollX + document.documentElement.clientWidth - width - 8));
     bar.style.top = top + "px";
     bar.style.left = left + "px";
-    document.documentElement.appendChild(bar);
+    bar.style.visibility = "visible";
     chip = bar;
   }
 
@@ -743,7 +804,10 @@
       quickKeys = VIEWER ? quickList(data.quick) : [];
       mayEdit = VIEWER && data.edit === true;
       mayBegin = VIEWER && !mayEdit && data.beginEdit === true;
+      editHint = data.editHint === true;
+      setHeld(VIEWER && data.held === true);
       if (!mayEdit && editing && !editing.pending) { revertEdit(""); }
+      if (!editable()) { cancelStart(); clearHover(); }
       if (!chipWanted()) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-edit-result" && event.source === window.parent && event.origin === ORIGIN) {
@@ -951,18 +1015,30 @@
   var EDIT_WAIT_MS = 30000;
   var BEGIN_GAP_MS = 2000;
   var NOTE_MS = 5000;
+  var START_DELAY_MS = 280;
+  var LONG_PRESS_MS = 500;
+  var PRESS_SLOP = 10;
   var HTML_SPACE = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
-  var NOT_EDITABLE = "script,style,svg,math,template,noscript,iframe,textarea,input,select,option,button,a,code,pre," +
-    "[contenteditable],[data-pub-chip],del[data-agnes-chrome]";
-  var NOT_OPENABLE = "script,style,svg,math,template,noscript,iframe,textarea,input,select,option,button,a," +
-    "[contenteditable],[data-pub-chip],del[data-agnes-chrome]";
+  var INTERACTIVE = "script,style,svg,math,template,noscript,iframe,textarea,input,select,option,button,a,summary,label," +
+    "[role=button],[role=tab],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]," +
+    "[role=checkbox],[role=radio],[role=switch],[role=slider],[role=textbox],[onclick],[tabindex]:not([tabindex='-1'])," +
+    "[draggable=true],[contenteditable],[data-pub-chip],del[data-agnes-chrome]";
+  var NOT_EDITABLE = INTERACTIVE + ",code,pre";
+  var NOT_OPENABLE = INTERACTIVE;
   var NOT_COUNTED = "script,style,svg,math,template,noscript,textarea,select,option,title,[data-pub-chip],del[data-agnes-chrome]";
   var lastAnchors = [];
   var anchorsWaiting = false;
-  var editSeq = 0;
   var beginAt = 0;
   var editNote = null;
   var editNoteTimer = null;
+  var heldNote = null;
+  var liveRegion = null;
+  var hover = null;
+  var hoverFrame = 0;
+  var hintShown = false;
+  var startTimer = null;
+  var press = null;
+  var lastPointer = "mouse";
 
   function isGap(node) {
     return node.nodeType === 1 && node.nodeName === "DEL" && node.hasAttribute("data-agnes-chrome");
@@ -1040,6 +1116,45 @@
     return !!document.body && document.body.contains(node);
   }
 
+  function pointerCursor(el) {
+    try {
+      return !!el && window.getComputedStyle(el).cursor === "pointer";
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function editable() {
+    return VIEWER && (mayEdit || mayBegin) && !held && !presenting();
+  }
+
+  function eligible(node) {
+    if (!node || node.nodeType !== 3 || !within(node)) { return null; }
+    if (closestEl(node, mayEdit ? NOT_EDITABLE : NOT_OPENABLE)) { return null; }
+    var run = runOf(node);
+    var parent = run.parent;
+    if (!parent || parent.nodeType !== 1 || pointerCursor(parent)) { return null; }
+    if (!mayEdit) { return { run: run, texts: [node], raw: node.nodeValue || "", old: "" }; }
+    var texts = runTexts(run);
+    if (!texts.length) { return null; }
+    var raw = rawOf(texts);
+    var old = trimmedOf(raw);
+    if (!old || old.length > EDIT_MAX || /[\r\n]/.test(old)) { return null; }
+    return { run: run, texts: texts, raw: raw, old: old };
+  }
+
+  function selectedRun(selection) {
+    if (!mayEdit || held || editing || !selection || selection.rangeCount === 0) { return null; }
+    var range = selection.getRangeAt(0);
+    var node = range.startContainer;
+    if (!node || node.nodeType !== 3) { return null; }
+    var found = eligible(node);
+    if (!found) { return null; }
+    var end = range.endContainer;
+    if (end !== node && found.texts.indexOf(end) < 0) { return null; }
+    return { node: node, offset: range.startOffset };
+  }
+
   function tally(target, text) {
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
     var last = null;
@@ -1084,6 +1199,29 @@
     return null;
   }
 
+  function announce(text) {
+    if (!liveRegion) {
+      liveRegion = document.createElement("span");
+      liveRegion.setAttribute("data-pub-chip", "");
+      liveRegion.setAttribute("data-agnes-chrome", "");
+      liveRegion.setAttribute("role", "status");
+      liveRegion.setAttribute("aria-live", "polite");
+      liveRegion.style.cssText =
+        "all:initial;position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;";
+      document.documentElement.appendChild(liveRegion);
+    }
+    liveRegion.textContent = "";
+    var region = liveRegion;
+    window.setTimeout(function () { region.textContent = text; }, 40);
+  }
+
+  function noteStyle(warn) {
+    return "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;max-width:320px;padding:6px 10px;" +
+      "border-radius:8px;background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
+      "font:500 12px/1.35 system-ui,-apple-system,'Segoe UI',sans-serif;" +
+      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18)" + (warn ? ",inset 3px 0 0 rgb(var(--pub-hl-edge));" : ";");
+  }
+
   function hideNote() {
     if (editNoteTimer !== null) { window.clearTimeout(editNoteTimer); editNoteTimer = null; }
     if (editNote && editNote.parentNode) { editNote.parentNode.removeChild(editNote); }
@@ -1096,14 +1234,9 @@
     var note = document.createElement("span");
     note.setAttribute("data-pub-chip", "");
     note.setAttribute("data-agnes-chrome", "");
-    note.setAttribute("role", "status");
-    note.setAttribute("aria-live", "polite");
+    note.setAttribute("aria-hidden", "true");
     note.textContent = text;
-    note.style.cssText =
-      "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;max-width:320px;padding:6px 10px;" +
-      "border-radius:8px;background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
-      "font:500 12px/1.35 system-ui,-apple-system,'Segoe UI',sans-serif;" +
-      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18)" + (warn ? ",inset 3px 0 0 rgb(var(--pub-hl-edge));" : ";");
+    note.style.cssText = noteStyle(warn);
     var width = document.documentElement.clientWidth;
     note.style.top = (rect.bottom + 6 + window.scrollY) + "px";
     note.style.left = Math.max(8, Math.min(rect.left + window.scrollX, window.scrollX + width - 328)) + "px";
@@ -1111,6 +1244,63 @@
     editNote = note;
     if (warn) {
       editNoteTimer = window.setTimeout(hideNote, NOTE_MS);
+    }
+  }
+
+  function setHeld(next) {
+    if (next === held) { return; }
+    held = next;
+    if (held) {
+      cancelStart();
+      press = null;
+      clearHover();
+      hideChip();
+      if (editing && !editing.pending) { commitEdit(); }
+      heldNote = document.createElement("span");
+      heldNote.setAttribute("data-pub-chip", "");
+      heldNote.setAttribute("data-agnes-chrome", "");
+      heldNote.textContent = "Agnes is editing…";
+      heldNote.style.cssText = noteStyle(false) + "position:fixed;top:8px;right:8px;";
+      document.documentElement.appendChild(heldNote);
+      announce("Agnes is editing the page.");
+    } else if (heldNote) {
+      if (heldNote.parentNode) { heldNote.parentNode.removeChild(heldNote); }
+      heldNote = null;
+    }
+  }
+
+  function clearHover() {
+    if (!hover) { return; }
+    if (hover.box.parentNode) { hover.box.parentNode.removeChild(hover.box); }
+    hover.parent.classList.remove("pub-edit-hover");
+    hover = null;
+  }
+
+  function showHover(found) {
+    if (hover && hover.first === found.run.first) { return; }
+    clearHover();
+    var range = document.createRange();
+    range.setStartBefore(found.run.first);
+    range.setEndAfter(found.run.last);
+    var rect = range.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { return; }
+    var box = document.createElement("span");
+    box.setAttribute("data-pub-hover", "");
+    box.setAttribute("data-pub-chip", "");
+    box.setAttribute("data-agnes-chrome", "");
+    box.style.top = (rect.top + window.scrollY - 2) + "px";
+    box.style.left = (rect.left + window.scrollX - 3) + "px";
+    box.style.width = (rect.width + 6) + "px";
+    box.style.height = (rect.height + 4) + "px";
+    document.documentElement.appendChild(box);
+    found.run.parent.classList.add("pub-edit-hover");
+    hover = { first: found.run.first, parent: found.run.parent, box: box };
+    if (editHint && !hintShown) {
+      hintShown = true;
+      showNote(rect, "Click any text to edit", false);
+      editNote.style.cssText = noteStyle(false) + "position:fixed;top:8px;right:8px;";
+      editNoteTimer = window.setTimeout(hideNote, NOTE_MS);
+      post({ type: "pub-edit-hint-shown" });
     }
   }
 
@@ -1138,37 +1328,50 @@
     if (state.timer !== null) { window.clearTimeout(state.timer); }
     var rect = state.host.getBoundingClientRect();
     endEdit(state, null);
-    if (message) { showNote(rect, message, true); } else { hideNote(); }
+    if (message) {
+      showNote(rect, message, true);
+      announce(message);
+    } else {
+      hideNote();
+    }
   }
 
   function settleEdit(data) {
     var state = editing;
-    if (!state || !state.pending || data.id !== state.id) { return; }
+    if (!state || data.id !== state.id) { return; }
     if (data.ok !== true) {
       revertEdit(typeof data.message === "string" && data.message ? data.message.slice(0, 200) : "Couldn’t save the change.");
       return;
     }
+    if (!state.pending) { return; }
     editing = null;
     if (state.timer !== null) { window.clearTimeout(state.timer); }
     hideNote();
     endEdit(state, document.createTextNode(state.lead.nodeValue + state.typed + state.trail.nodeValue));
+    announce("Saved to unpublished changes.");
+    var next = state.next;
+    if (next && editable() && mayEdit && within(next)) { startEdit(next, 0); }
   }
 
   function commitEdit() {
     var state = editing;
     if (!state || state.pending) { return; }
     var typed = String(state.host.textContent || "").replace(/[\r\n\t]+/g, " ").replace(HTML_SPACE, "");
-    if (typed === state.old) { revertEdit(""); return; }
+    var next = state.next;
+    if (typed === state.old) {
+      revertEdit("");
+      if (next && editable() && mayEdit && within(next)) { startEdit(next, 0); }
+      return;
+    }
     if (!typed) { revertEdit("Text can’t be empty here. Ask Agnes to remove it."); return; }
     if (typed.length > NEW_MAX) { revertEdit("That’s too long to change here. Ask Agnes instead."); return; }
-    editSeq += 1;
-    state.id = "e" + editSeq + Math.random().toString(36).slice(2, 10);
     state.typed = typed;
     state.pending = true;
     state.host.contentEditable = "false";
     state.host.setAttribute("aria-busy", "true");
     state.host.classList.add("pub-edit-pending");
     showNote(state.host.getBoundingClientRect(), "Saving…", false);
+    announce("Saving…");
     state.timer = window.setTimeout(function () {
       if (editing === state) { revertEdit("Couldn’t save the change. Try again."); }
     }, EDIT_WAIT_MS);
@@ -1176,6 +1379,30 @@
       type: "pub-edit", id: state.id, old: state.old, new: typed, prefix: state.prefix, suffix: state.suffix,
       occurrence: state.occurrence, count: state.count
     }));
+  }
+
+  function cellText(cell) {
+    var walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT, null);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (eligible(node)) { return node; }
+    }
+    return null;
+  }
+
+  function nextCellText(host, back) {
+    var cell = closestEl(host, "td,th");
+    var table = cell ? cell.closest("table") : null;
+    if (!table) { return null; }
+    var cells = Array.prototype.filter.call(table.querySelectorAll("td,th"), function (el) {
+      return el.closest("table") === table;
+    });
+    var at = cells.indexOf(cell);
+    for (var i = at + (back ? -1 : 1); i >= 0 && i < cells.length; i += back ? -1 : 1) {
+      var text = cellText(cells[i]);
+      if (text) { return text; }
+    }
+    return null;
   }
 
   function onEditKey(event) {
@@ -1190,6 +1417,15 @@
       event.preventDefault();
       event.stopPropagation();
       revertEdit("");
+    } else if ((event.key === "Home" || event.key === "End") && !event.shiftKey) {
+      event.preventDefault();
+      placeCaret(editing.host, event.key === "Home" ? 0 : (editing.host.textContent || "").length);
+    } else if (event.key === "Tab") {
+      var next = nextCellText(editing.host, event.shiftKey);
+      if (!next) { return; }
+      event.preventDefault();
+      editing.next = next;
+      commitEdit();
     }
   }
 
@@ -1211,15 +1447,21 @@
     selection.addRange(range);
   }
 
+  function editId() {
+    var bytes = new Uint8Array(9);
+    try { window.crypto.getRandomValues(bytes); } catch (err) { return "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+    return "e" + Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+  }
+
   function startEdit(node, offset) {
-    var run = runOf(node);
+    if (editing || !mayEdit || held) { return false; }
+    var found = eligible(node);
+    if (!found) { return false; }
+    var run = found.run;
     var parent = run.parent;
-    if (!parent || parent.nodeType !== 1 || !within(parent) || closestEl(parent, NOT_EDITABLE)) { return false; }
-    var texts = runTexts(run);
-    if (!texts.length) { return false; }
-    var raw = rawOf(texts);
-    var old = trimmedOf(raw);
-    if (!old || old.length > EDIT_MAX || /[\r\n]/.test(old)) { return false; }
+    var texts = found.texts;
+    var raw = found.raw;
+    var old = found.old;
     var place = tally(run, old);
     if (!place.occurrence) { return false; }
     var context = contextOf(texts);
@@ -1228,10 +1470,11 @@
     var lead = raw.length - raw.replace(/^[ \t\n\f\r]+/, "").length;
     var trail = raw.length - raw.replace(/[ \t\n\f\r]+$/, "").length;
     var nodes = runNodes(run);
+    clearHover();
     var host = document.createElement("span");
     host.setAttribute(EDIT_ATTR, "");
     host.setAttribute("role", "textbox");
-    host.setAttribute("aria-label", "Edit text");
+    host.setAttribute("aria-label", "Edit text. Enter saves, Escape cancels.");
     host.setAttribute("aria-multiline", "false");
     host.setAttribute("spellcheck", "true");
     try { host.contentEditable = "plaintext-only"; } catch (err) { host.contentEditable = "true"; }
@@ -1244,10 +1487,11 @@
     parent.insertBefore(trailNode, run.first);
     for (var j = 0; j < nodes.length; j++) { parent.removeChild(nodes[j]); }
     editing = {
-      id: "", host: host, lead: leadNode, trail: trailNode, nodes: nodes, parent: parent, old: old, typed: "",
+      id: editId(), host: host, lead: leadNode, trail: trailNode, nodes: nodes, parent: parent, old: old, typed: "",
       prefix: context.prefix, suffix: context.suffix, occurrence: place.occurrence, count: place.count,
-      pending: false, timer: null
+      pending: false, timer: null, next: null
     };
+    post(onPage({ type: "pub-edit-open", id: editing.id, old: old }));
     hideChip();
     hideNote();
     host.addEventListener("keydown", onEditKey);
@@ -1263,40 +1507,125 @@
 
   function beginInEditor(node, offset) {
     var now = Date.now();
-    if (now - beginAt < BEGIN_GAP_MS) { return; }
+    if (now - beginAt < BEGIN_GAP_MS) { return false; }
+    if (!eligible(node)) { return false; }
     var value = node.nodeValue || "";
     var after = value.slice(offset, offset + 64);
     var atEnd = !after.replace(/\s+/g, "");
     var exact = atEnd ? value.slice(Math.max(0, offset - 64), offset) : after;
-    if (!exact.replace(/\s+/g, "")) { return; }
+    if (!exact.replace(/\s+/g, "")) { return false; }
     var flat = flatten();
     var at = offsetOf(flat, node, atEnd ? offset - exact.length : offset);
-    if (at < 0) { return; }
+    if (at < 0) { return false; }
     beginAt = now;
     post(onPage({
       type: "pub-edit-begin", exact: exact, edge: atEnd ? "end" : "start",
       prefix: flat.text.slice(Math.max(0, at - CTX), at),
       suffix: flat.text.slice(at + exact.length, at + exact.length + CTX)
     }));
+    return true;
+  }
+
+  function beginFrom(node, offset) {
+    if (!editable() || editing) { return false; }
+    return mayEdit ? startEdit(node, offset) : beginInEditor(node, offset);
+  }
+
+  function cancelStart() {
+    if (startTimer !== null) { window.clearTimeout(startTimer); startTimer = null; }
+  }
+
+  function caretFor(event, x, y) {
+    var target = event.target;
+    if (!target || target.nodeType !== 1 || closestEl(target, "mark[" + ATTR + "]")) { return null; }
+    var caret = caretAt(x, y);
+    if (!caret || !caret.node || caret.node.nodeType !== 3 || !within(caret.node) || !target.contains(caret.node)) { return null; }
+    return caret;
   }
 
   if (VIEWER) {
+    document.addEventListener("pointerdown", function (event) {
+      lastPointer = event.pointerType || "mouse";
+      press = null;
+      if (lastPointer !== "touch" || !event.isTrusted || !event.isPrimary || !editable() || editing) { return; }
+      press = { x: event.clientX, y: event.clientY, at: Date.now(), target: event.target };
+    }, true);
+    document.addEventListener("pointermove", function (event) {
+      if (press && (Math.abs(event.clientX - press.x) > PRESS_SLOP || Math.abs(event.clientY - press.y) > PRESS_SLOP)) {
+        press = null;
+      }
+    }, true);
+    document.addEventListener("pointercancel", function () { press = null; }, true);
+    window.addEventListener("scroll", function () { press = null; }, true);
+    document.addEventListener("contextmenu", function (event) {
+      if (!press || Date.now() - press.at < LONG_PRESS_MS - 50) { return; }
+      var caret = caretFor({ target: press.target }, press.x, press.y);
+      if (caret && eligible(caret.node)) { event.preventDefault(); }
+    }, true);
+    document.addEventListener("pointerup", function (event) {
+      var pressed = press;
+      press = null;
+      if (!pressed || !event.isTrusted || event.pointerType !== "touch" || Date.now() - pressed.at < LONG_PRESS_MS) { return; }
+      var caret = caretFor({ target: pressed.target }, pressed.x, pressed.y);
+      if (caret && beginFrom(caret.node, caret.offset)) { event.preventDefault(); }
+    }, true);
+
     document.addEventListener("click", function (event) {
-      if ((!mayEdit && !mayBegin) || editing || presenting() || event.defaultPrevented) { return; }
-      if (event.button !== 0 || event.detail !== 1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
-      var target = event.target;
-      if (!target || target.nodeType !== 1 || closestEl(target, "mark[" + ATTR + "]")) { return; }
+      if (!event.isTrusted || lastPointer === "touch") { return; }
+      if (event.detail > 1) { cancelStart(); return; }
+      if (!editable() || editing || event.defaultPrevented) { return; }
+      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
       var selection = window.getSelection();
       if (selection && !selection.isCollapsed) { return; }
-      var caret = caretAt(event.clientX, event.clientY);
-      if (!caret || !caret.node || caret.node.nodeType !== 3 || !within(caret.node) || !target.contains(caret.node)) { return; }
-      if (closestEl(caret.node, mayEdit ? NOT_EDITABLE : NOT_OPENABLE)) { return; }
-      if (mayEdit) {
-        if (startEdit(caret.node, caret.offset)) { event.preventDefault(); }
+      var caret = caretFor(event, event.clientX, event.clientY);
+      if (!caret || !eligible(caret.node)) { return; }
+      cancelStart();
+      startTimer = window.setTimeout(function () {
+        startTimer = null;
+        var now = window.getSelection();
+        if (now && !now.isCollapsed) { return; }
+        beginFrom(caret.node, caret.offset);
+      }, START_DELAY_MS);
+    });
+    document.addEventListener("dblclick", cancelStart);
+
+    document.addEventListener("keydown", function (event) {
+      if (!event.isTrusted || (event.key !== "Enter" && event.key !== "F2")) { return; }
+      if (!editable() || editing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+      var target = event.target;
+      if (target && target.nodeType === 1 && target !== document.body && target !== document.documentElement &&
+          closestEl(target, INTERACTIVE)) { return; }
+      var selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0) { return; }
+      var node = selection.focusNode;
+      var offset = selection.focusOffset;
+      if (!selection.isCollapsed) {
+        var picked = selectedRun(selection);
+        if (!picked) { return; }
+        node = picked.node;
+        offset = picked.offset;
+      }
+      if (!node || node.nodeType !== 3) { return; }
+      if (beginFrom(node, offset)) { event.preventDefault(); }
+    });
+
+    document.addEventListener("mousemove", function (event) {
+      if (hoverFrame || !mayEdit || held || editing || lastPointer === "touch" || presenting()) {
+        if (!mayEdit || held || editing) { clearHover(); }
         return;
       }
-      beginInEditor(caret.node, caret.offset);
-    });
+      var x = event.clientX;
+      var y = event.clientY;
+      var target = event.target;
+      hoverFrame = window.requestAnimationFrame(function () {
+        hoverFrame = 0;
+        if (!mayEdit || held || editing) { return; }
+        var caret = caretFor({ target: target }, x, y);
+        var found = caret ? eligible(caret.node) : null;
+        if (found) { showHover(found); } else { clearHover(); }
+      });
+    }, { passive: true });
+    document.addEventListener("mouseleave", clearHover);
   }
 
   post({ type: "pub-ready" });

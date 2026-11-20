@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -157,7 +157,29 @@ it('publishes over a newer version only when asked to', async () => {
     />,
   )
   fireEvent.click(screen.getByRole('button', { name: 'Publish v5' }))
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', { name: 'Publish v5' }),
+  )
   fireEvent.click(await screen.findByRole('button', { name: 'Publish anyway' }))
   await waitFor(() => expect(onPublished).toHaveBeenCalledWith(6))
   expect(calls.map((c) => (c.body as { overwrite: boolean }).overwrite)).toEqual([false, true])
+})
+
+it('holds Publish and Discard while a typed edit is still saving', () => {
+  const calls = serve({})
+  wrap(
+    <WorkingCopyTools
+      copy={copy}
+      client={client()}
+      brand="Agnes"
+      onPublished={vi.fn()}
+      onDiscarded={vi.fn()}
+      onStale={vi.fn()}
+      pending="Saving your edit…"
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Publish v5' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(calls).toEqual([])
 })

@@ -62,9 +62,14 @@ import {
 } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { EmbeddedEditor } from '../artifact-editor/EmbeddedEditor'
-import { embedsInViewer, type EditorHandle, type EmbedCopy } from '../artifact-editor/host'
-import type { QuoteSelector } from '../artifact-editor/highlight'
-import { useAgnesHold, type AgnesHoldLink } from '../artifact-editor/agnesHold'
+import {
+  embedsInViewer,
+  type EditorCaret,
+  type EditorHandle,
+  type EmbedCopy,
+} from '../artifact-editor/host'
+import { changesPage, useAgnesHold, type AgnesHoldLink } from '../artifact-editor/agnesHold'
+import type { SaveStatus } from '../artifact-editor/autosave'
 import { statusWord } from '../artifact-editor/TopBar'
 import { isQuickPrompt, QUICK_PROMPTS } from '../agnes-panel/quick'
 import { useTypedEdits } from './typedEdits'
@@ -564,8 +569,7 @@ export function useArtifactViewer(
     !onPage &&
     viewer?.edit?.state === 'edit' &&
     viewer.edit.route === 'editor'
-  const [embed, setEmbed] = useState<{ id: string; caret: QuoteSelector | null } | null>(null)
-  const [leftEmbed, setLeftEmbed] = useState<string | null>(null)
+  const [embed, setEmbed] = useState<{ id: string; caret: EditorCaret | null } | null>(null)
   const goEditor = useCallback(
     (copyId: string, stay: boolean) =>
       void router.navigate({
@@ -580,13 +584,12 @@ export function useArtifactViewer(
     [router, search.space, search.space_path],
   )
   const openEditor = useMutation({
-    mutationFn: (ask: { pageId?: string; inPlace?: boolean; caret?: QuoteSelector | null }) =>
+    mutationFn: (ask: { pageId?: string; inPlace?: boolean; caret?: EditorCaret | null }) =>
       client.openEditor(ask.pageId) as Promise<{ id: string } & EmbedCopy>,
     meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (copy, ask) => {
       if (!ask.inPlace) return goEditor(copy.id, false)
       if (!embedsInViewer(copy, bootstrap.switches)) return goEditor(copy.id, true)
-      setLeftEmbed(null)
       setEmbed({ id: copy.id, caret: ask.caret ?? null })
     },
     onError: (err) => toast.error(humanError(err)),
@@ -597,7 +600,7 @@ export function useArtifactViewer(
     if (editInPlace) mutateEditor({ inPlace: true })
     else mutateEditor({ pageId: onPage ? askedPage : undefined })
   }
-  const beginEditRef = useRef<(caret: QuoteSelector) => void>(() => undefined)
+  const beginEditRef = useRef<(caret: EditorCaret) => void>(() => undefined)
   beginEditRef.current = (caret) => {
     if (!openEditor.isPending) mutateEditor({ inPlace: true, caret })
   }
@@ -696,30 +699,15 @@ export function useArtifactViewer(
     viewer?.edit?.state === 'edit' &&
     (viewer.edit.route === 'agnes' || viewer.edit.route === 'editor')
   const wc = useWorkingCopy(api, id, (agnesOn || editInPlace) && manage)
-  const keptId =
-    editInPlace && wc.kept?.kind === 'markdown' && wc.kept.id !== leftEmbed ? wc.kept.id : null
-  const keptDraft = useQuery({
-    queryKey: ['artifact-viewer', id, 'embeds', keptId ?? ''],
-    queryFn: () => editorApi(api).get(keptId ?? ''),
-    enabled: keptId !== null,
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-  })
-  const embedTarget = !editInPlace
-    ? null
-    : embed && embed.id !== leftEmbed
-      ? embed
-      : keptId && keptDraft.data && embedsInViewer(keptDraft.data, bootstrap.switches)
-        ? { id: keptId, caret: null }
-        : null
+  const embedTarget = editInPlace ? embed : null
   const embedVisible = embedTarget !== null && picked === null && !comparing
   const [handle, setHandle] = useState<EditorHandle | null>(null)
   const handleRef = useRef<EditorHandle | null>(null)
   handleRef.current = embedTarget ? handle : null
   const holdLink = useRef<AgnesHoldLink>({
     flush: async () => (await handleRef.current?.flush()) ?? true,
-    reload: async () => {
-      await handleRef.current?.reload()
+    reload: async (marks) => {
+      await handleRef.current?.reload(marks)
     },
     revision: () => handleRef.current?.revision() ?? 0,
   })
@@ -730,6 +718,17 @@ export function useArtifactViewer(
     passage: AgnesPassage | null
   } | null>(null)
   const [classicOpen, setClassicOpen] = useState(false)
+  const [frameHeld, setFrameHeld] = useState(false)
+  const [typedBusy, setTypedBusy] = useState(false)
+  const [hintSeen, setHintSeen] = useState(editHintSeen)
+  const markHintSeen = () => {
+    setHintSeen(true)
+    try {
+      window.localStorage.setItem(EDIT_HINT_KEY, '1')
+    } catch {
+      return
+    }
+  }
   const savedState = handle?.status.state
   const savedRevision = handle?.status.currentRevision
   const refetchCopy = wc.query.refetch
@@ -778,12 +777,13 @@ export function useArtifactViewer(
     editor:
       embedTarget && handle
         ? {
-            status: statusWord(handle.status),
+            status: handle.status.state === 'saved' && !wc.copy ? null : savedWord(handle.status),
             publish: handle.publish,
             discard: handle.discard,
             rebase: handle.rebase,
           }
         : null,
+    pending: typedBusy ? 'Saving your edit…' : null,
   })
   const copyHead = wc.copy ? headOf(wc.copy) : null
   useEffect(() => {
@@ -837,24 +837,33 @@ export function useArtifactViewer(
         setPicked(null)
       })
     },
-    onTool: embedTarget ? hold.onTool : undefined,
+    onTool: embedTarget
+      ? hold.onTool
+      : (tool) => {
+          if (changesPage(tool)) setFrameHeld(true)
+        },
     beforeAsk: embedTarget ? hold.beforeAsk : undefined,
     held: editorHeld,
-    footerExtra:
-      embedTarget && handle?.classicBody ? (
-        <ButtonInline onClick={() => setClassicOpen(true)}>Classic assistant</ButtonInline>
-      ) : undefined,
   })
   agnesThread.current = agnes.thread
   const { observe } = hold
   const agnesAnswer = agnes.thread.answer
   useEffect(() => observe(agnesAnswer), [observe, agnesAnswer])
   const sendAgnes = agnes.send
+  const agnesBusy = agnes.busy
   useEffect(() => {
-    if (!queuedAsk || !agnes.on || panel !== AGNES_PANEL) return
+    if (!agnesBusy) setFrameHeld(false)
+  }, [agnesBusy])
+  useEffect(() => {
+    if (!queuedAsk) return
+    if (!agnes.on || panel !== AGNES_PANEL) {
+      setQueuedAsk(null)
+      return
+    }
+    if (agnesBusy) return
     setQueuedAsk(null)
     void sendAgnes(queuedAsk.prompt, queuedAsk.passage)
-  }, [queuedAsk, agnes.on, panel, sendAgnes])
+  }, [queuedAsk, agnes.on, panel, agnesBusy, sendAgnes])
   useFocusBackToAgnes(panel === AGNES_PANEL, panel === null)
   const restoredAgnes = useRef(false)
   useEffect(() => {
@@ -910,12 +919,13 @@ export function useArtifactViewer(
     editInPlace &&
     !embedTarget &&
     wc.query.isSuccess &&
-    !wc.kept &&
     picked === null &&
     !comparing &&
-    showing === head
+    (wc.copy ? wc.copy.kind === 'markdown' : showing === head && wc.kept?.kind !== 'html')
   const frameExtra = {
     beginEdit: beginOn,
+    held: frameHeld && htmlKind && !embedTarget,
+    editHint: !hintSeen && (beginOn || (agnesEdits && htmlKind && !onPage && !narrow)),
     edit:
       agnesEdits &&
       htmlKind &&
@@ -937,7 +947,13 @@ export function useArtifactViewer(
     frame: () => frameRef.current,
     post: postToFrame,
     onBegin: (quote) =>
-      beginEditRef.current({ exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }),
+      beginEditRef.current({
+        exact: quote.exact,
+        prefix: quote.prefix,
+        suffix: quote.suffix,
+        edge: quote.edge,
+        scrollTop: scrolled.current,
+      }),
     onStale: () => {
       void wc.query.refetch()
       void refresh()
@@ -958,6 +974,7 @@ export function useArtifactViewer(
   const scrollTo = useRef<number | null>(null)
   const typedRef = useRef(typed)
   typedRef.current = typed
+  useEffect(() => setTypedBusy(typed.busy), [typed.busy])
   const frameExtraRef = useRef(frameExtra)
   frameExtraRef.current = frameExtra
   const frameExtraKey = JSON.stringify(frameExtra)
@@ -1195,7 +1212,7 @@ export function useArtifactViewer(
           ask: askLabelRef.current,
           ...frameExtraRef.current,
         })
-        if (scrollTo.current !== null && copyShownRef.current) {
+        if (scrollTo.current !== null) {
           postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
           scrollTo.current = null
         }
@@ -1223,7 +1240,7 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         }
         if (msg.quick !== undefined) {
-          if (isQuickPrompt(msg.quick) && quickOnRef.current)
+          if (isQuickPrompt(msg.quick) && quickOnRef.current && typedRef.current.allowAction())
             askAgnesRef.current(QUICK_PROMPTS[msg.quick], asked)
           return
         }
@@ -1259,6 +1276,8 @@ export function useArtifactViewer(
           revealOnAnchor.current = null
           postToFrame({ type: 'pub-reveal', tid: waiting })
         }
+      } else if (msg.type === 'pub-edit-hint-shown') {
+        markHintSeen()
       } else if (msg.type === 'pub-scroll') {
         scrolled.current = Number(msg.y) || 0
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
@@ -1764,9 +1783,15 @@ export function useArtifactViewer(
                 setPicked(null)
                 void refresh().then(() => setShownHead(null))
               },
+              onExit: (scrollTop) => {
+                scrollTo.current = scrollTop
+                setEmbed(null)
+                setHandle(null)
+                setClassicOpen(false)
+                void wc.query.refetch()
+              },
               onLeave: (reason) => {
                 const left = embedTarget.id
-                setLeftEmbed(left)
                 setEmbed(null)
                 setHandle(null)
                 if (reason === 'fallback') goEditor(left, true)
@@ -1905,7 +1930,7 @@ export function useArtifactViewer(
       tools: trashed ? undefined : (
         <>
           {wcTools.node}
-          {a.viewer?.edit && !embedTarget && editToolShown(a.viewer.edit, agnes.on && !onPage) && (
+          {a.viewer?.edit && !editInPlace && editToolShown(a.viewer.edit, agnes.on && !onPage) && (
             <EditTool
               edit={a.viewer.edit}
               artifactId={id}
@@ -1952,7 +1977,23 @@ export function useArtifactViewer(
         />
       ) : undefined,
       menu: [
-        ...(embedVisible && handle ? handle.menu : []),
+        ...(embedVisible && handle
+          ? [
+              ...handle.menu.filter((item) => !/^(Rename|Download)/.test(String(item.label))),
+              ...(handle.classicBody
+                ? [
+                    {
+                      label: 'Classic assistant',
+                      onSelect: () => {
+                        if (narrow) setPhoneContents(false)
+                        setPanel(AGNES_PANEL)
+                        setClassicOpen(true)
+                      },
+                    },
+                  ]
+                : []),
+            ]
+          : []),
         ...viewerMenu(a, a.viewer, {
           brand,
           narrow,
@@ -1982,17 +2023,21 @@ export function useArtifactViewer(
             a.viewer?.may_start_chat && !a.viewer.ask_url && !onPage && !trashed && a.share_id
               ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
               : null,
-          edit:
-            embedTarget || (a.viewer?.edit && !editToolShown(a.viewer.edit, agnes.on && !onPage))
-              ? undefined
-              : a.viewer?.edit
-                ? editHref(a.viewer.edit, id)
-                  ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
-                  : {
-                      label: editLabel(a.viewer.edit, brand),
-                      onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
-                    }
-                : undefined,
+          editInMenu: editInPlace,
+          edit: embedTarget
+            ? undefined
+            : editInPlace
+              ? { label: 'Edit text', onSelect: startEdit, disabled: openEditor.isPending }
+              : a.viewer?.edit && !editToolShown(a.viewer.edit, agnes.on && !onPage)
+                ? undefined
+                : a.viewer?.edit
+                  ? editHref(a.viewer.edit, id)
+                    ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
+                    : {
+                        label: editLabel(a.viewer.edit, brand),
+                        onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
+                      }
+                  : undefined,
           settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
           offer:
             bootstrap.user.id && a.owner_user_id === bootstrap.user.id
@@ -2532,4 +2577,20 @@ function validityNote(
 
 function locked(a: ArtifactView): boolean {
   return !at(a.viewer?.level, 'manage') && a.has_password === true && a.visibility === 'public'
+}
+
+function savedWord(status: SaveStatus): string {
+  if (status.state === 'saved') return 'Saved'
+  if (status.state === 'saving' || (status.state === 'unsaved' && !status.message)) return 'Saving…'
+  return statusWord(status)
+}
+
+const EDIT_HINT_KEY = 'artifact-viewer:edit-hint-seen'
+
+function editHintSeen(): boolean {
+  try {
+    return window.localStorage.getItem(EDIT_HINT_KEY) === '1'
+  } catch {
+    return false
+  }
 }

@@ -102,7 +102,7 @@ export interface Publisher {
 }
 
 export interface CopyEditor {
-  status: string
+  status: string | null
   publish: () => void
   discard: () => void
   rebase: () => void
@@ -120,6 +120,7 @@ export interface WorkingCopyToolsProps {
   onRebase?: () => void
   changeCount?: number | null
   editor?: CopyEditor | null
+  pending?: string | null
 }
 
 export function useWorkingCopyTools({
@@ -133,8 +134,9 @@ export function useWorkingCopyTools({
   onRebase,
   changeCount = null,
   editor = null,
+  pending = null,
 }: WorkingCopyToolsProps) {
-  const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
+  const [confirm, setConfirm] = useState<'publish' | 'discard' | 'stale' | null>(null)
   const publish = useMutation({
     mutationFn: (overwrite: boolean) =>
       client.publish(copy?.id ?? '', copy?.revision ?? 0, overwrite),
@@ -159,47 +161,60 @@ export function useWorkingCopyTools({
     },
     onError: (error) => toast.error(copyError(error)),
   })
-  const saved = editor ? (
-    <span
-      role="status"
-      aria-live="polite"
-      className="tw:text-xs tw:text-muted-foreground tw:whitespace-nowrap"
-    >
-      {editor.status}
+  const status = (
+    <span role="status" aria-live="polite" className="tw:contents">
+      <StatusMark
+        tone="unpublished"
+        label={editor?.status ? `Unpublished changes · ${editor.status}` : undefined}
+      />
     </span>
-  ) : null
-  if (!copy) return { node: saved, compact: () => null, dialogs: null }
+  )
+  if (!copy) return { node: editor?.status ? status : null, compact: () => null, dialogs: null }
   const head = headOf(copy)
-  const publishLabel = `Publish v${nextVersion(copy)}`
+  const next = nextVersion(copy)
+  const publishLabel = `Publish v${next}`
   const inEditor = editor && copy.kind === 'markdown' ? editor : null
   const startPublish = () => {
     if (inEditor) inEditor.publish()
     else if (movedOn(copy)) setConfirm('stale')
-    else publish.mutate(false)
+    else setConfirm('publish')
   }
   const startDiscard = () => (inEditor ? inEditor.discard() : setConfirm('discard'))
   const rebase = inEditor ? inEditor.rebase : onRebase
   const publishButton = (
-    <Button type="button" size="small" isLoading={publish.isPending} onClick={startPublish}>
+    <Button
+      type="button"
+      size="small"
+      isLoading={publish.isPending}
+      disabled={pending !== null}
+      disabledReason={pending ?? undefined}
+      onClick={startPublish}
+    >
       {publishLabel}
     </Button>
   )
   const discardButton = (
-    <Button type="button" variant="invisible" size="small" onClick={startDiscard}>
+    <Button
+      type="button"
+      variant="invisible"
+      size="small"
+      disabled={pending !== null}
+      disabledReason={pending ?? undefined}
+      onClick={startDiscard}
+    >
       Discard
     </Button>
   )
   const node = (
     <>
-      <StatusMark tone="unpublished" />
-      {saved}
+      {status}
       {discardButton}
       {publishButton}
     </>
   )
   const compact = (second?: ReactNode) => (
     <div className="copy-bar" role="group" aria-label="Unpublished changes">
-      <StatusMark tone="unpublished" />
+      {status}
       <span className="copy-bar__actions">
         {second ?? discardButton}
         {publishButton}
@@ -210,12 +225,27 @@ export function useWorkingCopyTools({
   const dialogs = (
     <>
       <ConfirmAction
+        open={confirm === 'publish'}
+        tone="primary"
+        title={`Publish v${next}?`}
+        body={`Readers will see v${next} with your changes.${changeCount ? ` ${pluralize(changeCount, 'change', 'changes')} since v${copy.base_version}.` : ''}`}
+        confirmLabel={publishLabel}
+        busyLabel="Publishing…"
+        busy={publish.isPending}
+        confirmDisabled={pending !== null}
+        confirmDisabledReason={pending ?? undefined}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => publish.mutate(false)}
+      />
+      <ConfirmAction
         open={confirm === 'discard'}
         title="Discard unpublished changes?"
         body={`${changeCount ? `${pluralize(changeCount, 'unpublished change', 'unpublished changes')} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} Readers keep seeing v${readersSee(copy)}.`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
+        confirmDisabled={pending !== null}
+        confirmDisabledReason={pending ?? undefined}
         onCancel={() => setConfirm(null)}
         onConfirm={() => discard.mutate()}
       />
@@ -257,7 +287,8 @@ export function useWorkingCopyTools({
               <Button
                 type="button"
                 variant="danger"
-                disabled={publish.isPending}
+                disabled={publish.isPending || pending !== null}
+                disabledReason={pending ?? undefined}
                 onClick={() => publish.mutate(true)}
               >
                 {publish.isPending ? 'Publishing…' : 'Publish anyway'}
