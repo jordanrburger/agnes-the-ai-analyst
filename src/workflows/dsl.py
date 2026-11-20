@@ -616,7 +616,7 @@ def editor_catalogue(
     kinds = {
         "agent": _kind(
             step,
-            "Agent step",
+            "Agent",
             [
                 _field(
                     step,

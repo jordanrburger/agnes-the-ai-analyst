@@ -19,7 +19,7 @@ const CATALOGUE: EditorCatalogue = {
   workflow: { fields: [], structure: [], yaml_only: [] },
   kinds: {},
   insertable: [
-    { kind: 'agent', label: 'Agent step', category: 'An agent', icon: 'agent', description: 'A' },
+    { kind: 'agent', label: 'Agent', category: 'An agent', icon: 'agent', description: 'A' },
     { kind: 'human', label: 'Person step', category: 'A person', icon: 'person', description: 'P' },
     { kind: 'call', label: 'Action', category: 'A system', icon: 'action', description: 'C' },
     { kind: 'switch', label: 'Decision', category: 'Flow', icon: 'decision', description: 'D' },
@@ -125,7 +125,7 @@ describe('the kind menu behind a +', () => {
       onPick,
     })
     expect(labels(menu)).toEqual([
-      'Agent step',
+      'Agent',
       'Person step',
       'Action',
       'Decision',
