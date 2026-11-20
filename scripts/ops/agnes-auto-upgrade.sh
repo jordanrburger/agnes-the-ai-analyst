@@ -1113,11 +1113,18 @@ recreate_role_split() {
     converge_proxy_alone || return 1
 }
 
+proxy_up_and_running() {
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" || return 1
+    sleep "$PROXY_SETTLE_SECONDS"
+    [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running "$1" 2>/dev/null)" ]
+}
+
+PROXY_SETTLE_SECONDS="${AGNES_AUTO_UPGRADE_PROXY_SETTLE:-3}"
 converge_proxy_alone() {
     local proxy
     while IFS= read -r proxy; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" && continue
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" && continue
+        proxy_up_and_running "$proxy" && continue
+        proxy_up_and_running "$proxy" && continue
         send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — docker compose up -d --no-deps $proxy failed twice after the api replicas were rolled; the remaining services were not converged."
         return 1
     done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
