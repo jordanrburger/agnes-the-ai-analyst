@@ -3896,9 +3896,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The whole org structure in one switch. The People section: `/people` opening on the reporting lines, "
-            "`/people/list` to find a colleague by name, title, unit or responsibility, a person's card, the units "
-            "as a list or a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
+            "The whole org structure in one switch. The People section: `/people` with the views list, reporting "
+            "lines and units to find a colleague by name, title, unit or responsibility, a person's card, the units "
+            "as a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
             "Job Descriptions (`/api/directory/me/job-description`, `agnes directory job-description`, the MCP tool "
             "`directory_job_description_set`), an agent's place (parent agent, unit, backup) through Settings Changes, "
             "correction reports and orphaned agents for admins, Capabilities and Help Records (`/api/v1/help-records`, "
@@ -3907,7 +3907,9 @@ SWITCHES: tuple[Switch, ...] = (
             "(they answer `409 directory_sync_off` until `directory.sync.enabled` is on). While it is on, every route the "
             "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
             "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
-            "stored stay stored. Postgres only. Read on every request."
+            "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
+            "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
+            "without them the owner writes those lines. Postgres only. Read on every request."
         ),
     ),
     Switch(

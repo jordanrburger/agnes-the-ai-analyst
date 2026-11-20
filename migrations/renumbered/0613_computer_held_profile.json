@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0613_correction_manager_confirm",
+    "0614_agent_responsibilities"
+  ],
+  "stamp": "0615_computer_held_profile"
+}

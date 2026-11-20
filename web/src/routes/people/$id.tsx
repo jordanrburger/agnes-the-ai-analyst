@@ -24,7 +24,11 @@ function PersonRoute() {
   const { id } = Route.useParams()
   const { bootstrap } = Route.useRouteContext()
   const { back } = validateSearch(Route.useSearch())
-  const detail = usePersonDetail(id, back ? { href: back, label: 'People' } : undefined)
+  const detail = usePersonDetail(
+    id,
+    back ? { href: back, label: 'People' } : undefined,
+    Boolean(bootstrap.user.is_admin),
+  )
   const { data } = detail.query
 
   useEffect(() => {

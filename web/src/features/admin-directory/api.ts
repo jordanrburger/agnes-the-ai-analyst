@@ -209,6 +209,28 @@ const TRANSFER_FAILURES: Record<string, string> = {
   agent_changed: 'The agent changed while it was being transferred. Try again.',
 }
 
+const IDENTITY_FAILURES: Record<string, string> = {
+  directory_user_not_found: 'No account has that id or email. Check it and try again.',
+  directory_user_already_linked: 'Another person already holds that account.',
+  directory_unmatched_not_found:
+    'That record is no longer waiting. A later sweep paired it, so it leaves the list.',
+  directory_identity_taken: 'The provider’s id for this record already belongs to another person.',
+  directory_link_not_found: 'Nothing of that kind is linked to this person.',
+  directory_alias_taken: 'That address already belongs to another person.',
+  directory_alias_invalid: 'That is not an email address.',
+  directory_alias_not_found: 'This person has no such alias.',
+  directory_person_not_found: 'No person in the directory has that email or id.',
+}
+
+export function identityFailure(error: unknown): string {
+  const code = failureCode(error)
+  return (code && IDENTITY_FAILURES[code]) || directoryFailure(error)
+}
+
+export function identitySettled(error: unknown): boolean {
+  return failureCode(error) === 'directory_unmatched_not_found'
+}
+
 export function decideFailure(error: unknown): string {
   const code = failureCode(error)
   return (code && DECIDE_FAILURES[code]) || directoryFailure(error)

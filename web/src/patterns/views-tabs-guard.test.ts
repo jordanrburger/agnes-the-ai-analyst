@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-const routes = import.meta.glob(['../routes/**/*.tsx', '!../routes/**/*.test.tsx'], {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-}) as Record<string, string>
+const routes = import.meta.glob(
+  ['../routes/**/*.tsx', '!../routes/**/*.test.tsx', '../features/people/usePeople*Page.tsx'],
+  {
+    eager: true,
+    query: '?raw',
+    import: 'default',
+  },
+) as Record<string, string>
 
 const PREDATES_THE_GUARD = new Set([
   'routes/admin/extraction.tsx',
@@ -17,15 +20,15 @@ const PREDATES_THE_GUARD = new Set([
 ])
 
 const DECIDED: Record<string, string> = {
-  'routes/people/index.tsx':
-    'D78: People opens on its reporting lines with the section tabs (Reporting lines, People, Units) and its views (People, People and agents).',
-  'routes/people/list.tsx':
-    'D78: The People list keeps the section tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
+  'features/people/usePeopleChartPage.tsx':
+    'D79: The People chart keeps the view tabs (Reporting lines, Everyone, Units) and its views (People, People and agents).',
+  'features/people/usePeopleListPage.tsx':
+    'D79: The People list keeps the view tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
 }
 
 const withBoth = () =>
   Object.entries(routes)
-    .filter(([, source]) => /\btabs=\{/.test(source) && /\bviews=\{/.test(source))
+    .filter(([, source]) => /\btabs(=\{|: )/.test(source) && /\bviews(=\{|: )/.test(source))
     .map(([path]) => path.replace('../', ''))
 
 describe('section tabs and views', () => {

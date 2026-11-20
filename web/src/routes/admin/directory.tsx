@@ -1,20 +1,18 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import {
   FactList,
   IndexPage,
-  IndexSection,
   Note,
   SectionTabs,
-  StateView,
   Timestamp,
+  UrlTabs,
   byUrgency,
   type NoteItem,
 } from '../../patterns'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
-import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   adminDirectoryApi,
   correctionsKey,
@@ -22,24 +20,32 @@ import {
   orphansKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
+import { AddScimSourcePanel } from '../../features/admin-directory/AddScimSourcePanel'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
+import { ScimSourcePanel } from '../../features/admin-directory/ScimSourcePanel'
+import {
+  isScimKind,
+  scimApi,
+  scimSourceKey,
+  type ScimSourceConfig,
+} from '../../features/admin-directory/scimSources'
+import { useUrlParam } from '../../features/admin-directory/useUrlParam'
 import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
 import { ImportWizard } from '../../features/admin-directory/ImportWizard'
 import type { RevertTarget } from '../../features/admin-directory/revertTarget'
-import {
-  REMOVED_META,
-  removedColumns,
-  removedRows,
-  type RemovedRow,
-} from '../../features/admin-directory/removedSources'
+import { removedRows } from '../../features/admin-directory/removedSources'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
-  directorySourceRows,
-  sourceColumns,
-  sourcesMeta,
-  type SourceRow,
-} from '../../features/admin-directory/sources'
+  CorrectionReports,
+  DepartedSection,
+  DifferencesSection,
+  PersonLookupSection,
+  UnmatchedSection,
+} from '../../features/admin-directory/ReviewTab'
+import { useSettingValues } from '../../features/admin-directory/DirectorySettings'
+import { SourcesTab } from '../../features/admin-directory/SourcesTab'
+import { SyncTab } from '../../features/admin-directory/SyncTab'
+import { directorySourceRows, type SourceRow } from '../../features/admin-directory/sources'
 import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
 import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
@@ -49,6 +55,8 @@ const SUBTITLE =
   'Where Agnes learns who sits where. Admin edits always win and an import supplies a person. Nothing here grants access.'
 
 const DOCS_HREF = '/documentation/admin-directory'
+
+const REVIEW_HREF = '/admin/directory?tab=review'
 
 function correctionNames(items: readonly CorrectionOut[]): string {
   const names = [
@@ -88,14 +96,13 @@ export const Route = createFileRoute('/admin/directory')({
 function AdminDirectoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDirectoryApi(api), [api])
-  const { term, setTerm } = useUrlSearchTerm()
-  const { term: removedTerm, setTerm: setRemovedTerm } = useUrlSearchTerm('removed')
-  const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)
   const [removing, setRemoving] = useState<SourceRow | null>(null)
   const [historyOf, setHistoryOf] = useState<string | null>(null)
   const [revertOf, setRevertOf] = useState<RevertTarget | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [openedSource, setOpenedSource] = useUrlParam('source')
 
   const sourceList = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const sources = useMemo(() => ({ ...sourceList, data: sourceList.data?.sources }), [sourceList])
@@ -113,13 +120,49 @@ function AdminDirectoryRoute() {
     enabled: peopleOn,
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
-  const directorySync = useDirectorySync(false)
-  const { available: canSync, sync } = useSyncNow(directorySync.data)
+  const directorySync = useDirectorySync(true)
+  const syncStatus = directorySync.data?.status ?? null
+  const syncState = directorySync.data ?? null
+  const settings = useSettingValues(api)
+  const graceSetting = settings.data?.get('directory.sync.departure_grace_days')
+  const graceDays = typeof graceSetting === 'number' ? graceSetting : null
+  const { available: canSync, sync } = useSyncNow(syncStatus)
+  const scimNames = useMemo(
+    () =>
+      (sourceList.data?.sources ?? [])
+        .filter((source) => isScimKind(source.kind))
+        .map((s) => s.source),
+    [sourceList.data],
+  )
+  const scimQueries = useQueries({
+    queries: scimNames.map((name) => ({
+      queryKey: scimSourceKey(name),
+      queryFn: () => scimApi.get(name),
+      retry: false,
+    })),
+  })
+  const scimConfigs = useMemo(
+    () =>
+      new Map(
+        scimQueries.flatMap((query) =>
+          query.data ? [[query.data.name, query.data] as [string, ScimSourceConfig]] : [],
+        ),
+      ),
+    [scimQueries],
+  )
   const rows = useMemo(
     () =>
-      sources.data ? directorySourceRows(sources.data, directorySync.data, peopleOn) : undefined,
-    [sources.data, directorySync.data, peopleOn],
+      sources.data
+        ? directorySourceRows(sources.data, syncStatus, peopleOn, scimConfigs)
+        : undefined,
+    [sources.data, syncStatus, peopleOn, scimConfigs],
   )
+  useEffect(() => {
+    if (openedSource && sourceList.isSuccess && !scimNames.includes(openedSource))
+      setOpenedSource(null)
+  }, [openedSource, sourceList.isSuccess, scimNames, setOpenedSource])
+  const syncOff = syncState?.off === true
+  const identityLists = !syncOff || scimNames.length > 0
   const sourceRows = { ...sources, data: rows }
 
   const openReports = corrections.data?.pages[0]?.open_count ?? 0
@@ -132,7 +175,7 @@ function AdminDirectoryRoute() {
       tone: 'warn',
       title: pluralize(openReports, 'correction report'),
       detail: correctionNames(correctionItems),
-      action: { label: 'Review', onClick: () => setReviewing(true) },
+      action: { label: 'Review', href: REVIEW_HREF },
     })
   if (corrections.isError)
     items.push({
@@ -156,7 +199,7 @@ function AdminDirectoryRoute() {
       title: 'The agents without an active owner did not load',
       action: { label: 'Try again', onClick: () => void orphans.refetch() },
     })
-  items.push(...directorySyncNoticeItems(directorySync.data))
+  items.push(...directorySyncNoticeItems(syncStatus))
   if (directorySync.isError)
     items.push({
       id: 'adm-dir-sync-failed',
@@ -174,8 +217,22 @@ function AdminDirectoryRoute() {
         subtitle: SUBTITLE,
         menu: [{ label: 'How the directory works', href: DOCS_HREF }],
       }}
-      secondaryAction={{ label: 'Import a file', onClick: () => setImporting(true) }}
-      primaryAction={
+      primaryAction={{
+        label: 'Add a source',
+        menu: [
+          { label: 'File import', hint: 'A CSV or JSON file', onClick: () => setImporting(true) },
+          ...(peopleOn
+            ? [
+                {
+                  label: 'SCIM source',
+                  hint: 'Your identity provider pushes people',
+                  onClick: () => setAdding(true),
+                },
+              ]
+            : []),
+        ],
+      }}
+      secondaryAction={
         canSync
           ? {
               label: sync.isPending ? 'Syncing…' : 'Sync now',
@@ -187,107 +244,62 @@ function AdminDirectoryRoute() {
       }
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/directory')} />}
       notice={items.length > 0 ? <Note items={byUrgency(items)} /> : null}
-      aside={{
-        open: reviewing,
-        label: 'Correction reports',
-        title: 'Correction reports',
-        subtitle: 'Apply writes the proposal as an admin edit; Decline closes the report.',
-        onClose: () => setReviewing(false),
-        content: <CorrectionsPanel client={client} query={corrections} />,
-      }}
       sections={
-        <>
-          <IndexSection
-            anchorId="sources"
-            title="Sources"
-            meta={sourcesMeta(peopleOn)}
-            query={sourceRows}
-            toolbarLabel="Search sources"
-            search={{
-              label: 'Search sources',
-              placeholder: 'Search sources…',
-              value: term,
-              onChange: setTerm,
-              searchText: (row) => [row.name, row.what],
-            }}
-            count={{ noun: 'source' }}
-            empty={
-              <StateView
-                state="empty"
-                size="page"
-                title="No directory imported yet"
-                message={
-                  <>
-                    Import one from your HR system or workspace with{' '}
-                    <code>agnes admin directory import</code>; it shows here with how many of its
-                    people have an account.
-                  </>
-                }
-              />
-            }
-            nothingFound="No sources match this search."
-            body={{
-              columns: sourceColumns(),
-              rowKey: (row) => row.key,
-              rowActions: {
-                label: (row: SourceRow) => `Actions for ${row.name}`,
-                menu: (row: SourceRow) => [
-                  ...(row.history
-                    ? [{ label: 'History', onSelect: () => setHistoryOf(row.key) }]
-                    : []),
-                  ...(row.removable
-                    ? [
-                        {
-                          label: 'Remove source',
-                          danger: true,
-                          onSelect: () => setRemoving(row),
-                        },
-                      ]
-                    : []),
-                ],
-              },
-              messages: {
-                loading: 'Loading sources…',
-                empty: '',
-                failed: 'The directory sources did not load. Reload the page to try again.',
-              },
-            }}
-          />
-          {removed.data.length > 0 && (
-            <IndexSection
-              anchorId="removed-sources"
-              title="Removed sources"
-              meta={REMOVED_META}
-              query={removedList}
-              toolbarLabel="Search removed sources"
-              search={{
-                label: 'Search removed sources',
-                placeholder: 'Search removed sources…',
-                value: removedTerm,
-                onChange: setRemovedTerm,
-                searchText: (row: RemovedRow) => [row.name],
-              }}
-              count={{ noun: 'removed source' }}
-              nothingFound="No removed sources match this search."
-              body={{
-                columns: removedColumns(),
-                rowKey: (row: RemovedRow) => row.key,
-                rowActions: {
-                  label: (row: RemovedRow) => `Actions for ${row.name}`,
-                  menu: (row: RemovedRow) => [
-                    { label: 'History', onSelect: () => setHistoryOf(row.key) },
-                  ],
-                },
-                messages: {
-                  loading: 'Loading removed sources…',
-                  empty: '',
-                  failed: 'The removed sources did not load. Reload the page to try again.',
-                },
-              }}
-            />
-          )}
-          <DirectorySettings api={api} />
-        </>
+        <UrlTabs
+          label="Directory"
+          source={{ param: 'tab' }}
+          defaultTab="sources"
+          tabs={[
+            {
+              id: 'sources',
+              title: 'Sources',
+              content: (
+                <SourcesTab
+                  api={api}
+                  query={sourceRows}
+                  removed={removedList}
+                  peopleOn={peopleOn}
+                  opened={openedSource}
+                  onOpen={setOpenedSource}
+                  onHistory={setHistoryOf}
+                  onRemove={setRemoving}
+                />
+              ),
+            },
+            {
+              id: 'review',
+              title: openReports > 0 ? `Review · ${String(openReports)}` : 'Review',
+              content: (
+                <div className="tw:flex tw:flex-col tw:gap-6">
+                  {peopleOn && (
+                    <CorrectionReports>
+                      <CorrectionsPanel client={client} query={corrections} />
+                    </CorrectionReports>
+                  )}
+                  {peopleOn && <PersonLookupSection api={api} />}
+                  <DifferencesSection api={api} peopleOn={peopleOn} />
+                  <UnmatchedSection shown={peopleOn && identityLists} />
+                  <DepartedSection api={api} shown={peopleOn && identityLists} />
+                </div>
+              ),
+            },
+            ...(syncState
+              ? [
+                  {
+                    id: 'sync',
+                    title: 'Sync',
+                    content: (
+                      <SyncTab
+                        state={syncState}
+                        graceDays={graceDays}
+                        scimSources={[...scimConfigs.values()]}
+                      />
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
       }
     >
       <ImportWizard
@@ -317,7 +329,38 @@ function AdminDirectoryRoute() {
         <RemoveSourceDialog
           source={removing.key}
           people={removing.people ?? 0}
+          scim={removing.scim}
           onClose={() => setRemoving(null)}
+        />
+      )}
+      {adding && (
+        <AddScimSourcePanel
+          open
+          onOpenChange={(open) => {
+            if (!open) setAdding(false)
+          }}
+        />
+      )}
+      {openedSource && scimNames.includes(openedSource) && (
+        <ScimSourcePanel
+          key={openedSource}
+          name={openedSource}
+          onClose={() => setOpenedSource(null)}
+          onRemove={(name, people) => {
+            const row = rows?.find((candidate) => candidate.key === name)
+            setRemoving(
+              row ?? {
+                key: name,
+                name,
+                people,
+                scim: true,
+                precedence: null,
+                what: '',
+                knows: '',
+                updated: null,
+              },
+            )
+          }}
         />
       )}
       {transferring && (

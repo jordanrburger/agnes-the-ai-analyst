@@ -32,9 +32,20 @@ applies without a restart. While it is off, the directory commands answer that
 the directory is switched off on this instance, the chat agent's directory
 tools are hidden, and the leaderboard takes its teams from groups; rows you
 imported earlier stay stored. While it is on, [Admin → Directory](/admin/directory)
-lists the sources and imports a file; its correction reports (a wrong
-manager shows both managers by name, with the email beside it) and agents
-without an active owner show only while **People** is on. Turning
+has three tabs. **Sources** lists the sources in their order and imports a
+file. **Review** is where you decide: the correction reports (a wrong manager
+shows both managers by name, with the email beside it, and a report a manager
+confirmed says "Confirmed by ‹manager›"), the admin edits that differ from what
+the sources say, each with **Release**, and people the directory could not tie
+to exactly one account, each with **Link** (and **Unlink** to take a link back),
+and the people an identity provider reports as having left, with the day they
+drop out of the chart; a row's **Aliases** adds or removes an address that
+reaches the person. **Sync** shows each identity provider, its schedule, its
+last sweep, the age of its change cursor, the people leaving and the ones to
+link, and its last error in the provider's own words. While **Directory sync**
+is off the tab says so and where to turn it on. The correction reports and agents without an
+active owner show only while **People** is on, and the Inbox items for them open
+Review. Turning
 **People** on opens the directory too, so it is the one switch for the whole
 org structure.
 
@@ -282,7 +293,7 @@ with their status (`planned`, `applied`, `refused`, `expired`, `reverted`,
 `superseded`), the channel and the counts. After an older import is reverted, the
 imports that came after it read `superseded`: the revert discarded them, they offer
 no Revert (`409 import_not_revertable`) and name the revert that did; reverting
-that revert puts them back in force. The last 20 applied imports are kept; a plan nobody
+that revert puts them back in force. Likewise an import that a revert undid reads `reverted` only while that revert is in force: revert the revert and it reads `applied` again with Revert, and reverting it again makes the later imports read `superseded`. The last 20 applied imports are kept; a plan nobody
 applies expires after 24 hours. `agnes admin directory plan show ID --source
 hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
 CODE]` applies one that is waiting.
@@ -349,7 +360,7 @@ agnes admin directory sources --order hr,lms
 That puts `hr` first and `lms` second; imported sources you leave out follow in
 their old order. The same is `PATCH /api/admin/directory/sources/{source}` with
 `{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
-The Sources table in the web shows the order; changing it there arrives later.
+The Sources table in the web shows the order with up and down arrows beside each imported source; a click moves the source one place.
 
 ### Admin edits
 
@@ -442,8 +453,8 @@ and when it was imported, so an admin can tell how old the directory is.
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it can also read the people themselves from the same place,
 without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
-Admin > Settings, next to the People section). While it is off nothing is read,
-and the sync routes, commands and tools answer `409 directory_sync_off`.
+Admin > Settings, next to the People section). While it is off no identity provider is read,
+SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
 A scheduled sweep lists **everyone** the provider has, not only people who
 signed in. People who never signed in appear in the chart with their manager,
@@ -561,7 +572,8 @@ does), then by the primary email, then by an alias. When it cannot decide, it
 merges nothing. Only the source highest in the source order that knows a person
 sets their primary email; a lower source adds its address as an alias instead, so
 two sources that disagree never rename the person back and forth. The record
-waits in **Unmatched**:
+waits in **Unmatched** (Review shows **Unmatched** and **Left** only while
+Directory sync is on or a SCIM source exists):
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.
@@ -596,6 +608,13 @@ becomes an alias, and the people who report to them follow the new address.
 An alias is another address that reaches a person: a former email, or a second
 address an HR file or a provider uses. A manager named by an alias still links
 to the person, and `GET /api/directory/person` accepts the alias.
+
+In Review, **Aliases and account** in a row's menu opens with the aliases and
+linked provider records already on file, and each can be removed there. For a
+person who is in none of the lists, use **Look up a person** at the top of
+Review, or **Aliases and account** in the menu on their card. Linking an
+account or a provider record is done with a person picker; there is no email or
+id to type.
 
 ```bash
 agnes admin directory alias add ana@example.com ana.old@example.com
@@ -667,8 +686,24 @@ An identity provider, or a service that carries an HR system's data, can push
 people to {{ brand }} over SCIM 2.0. A SCIM source is a source like an import:
 it ranks in the [source order](#source-order), the first source that speaks for
 a field decides it, an admin edit always wins, and directory sync only fills
-what is left. A new SCIM source goes **last** in the order. Add one under
-Admin > Directory, or from the CLI:
+what is left. A new SCIM source goes **last** in the order. Add one in the web or from
+the CLI.
+
+### In the web
+
+Under Admin > Directory, **Add a source** offers **File import** and **SCIM**.
+A SCIM source takes a name and a rank, then shows its address and the token
+once: copy it before you close the panel. Click a source's row, or choose
+**Open** in its menu, for its panel: the rank, the people, the records waiting
+under Review, the last push, the users pushed, the address to copy and **Issue a
+new token and copy it**. Issuing a new token revokes the earlier one, so it asks
+first; the provider cannot provision people until you paste the new token into
+it. {{ brand }} does not show when a token was last used. **Remove source** drops
+the source's people and revokes its token; such a removal cannot be reverted from
+History, and admin edits stay. The **Sync** tab lists SCIM sources with their
+last push, next to Entra, Okta and Google.
+
+### From the CLI
 
 ```bash
 agnes admin directory source add idp-scim

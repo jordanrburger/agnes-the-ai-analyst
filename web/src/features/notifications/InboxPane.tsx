@@ -28,6 +28,7 @@ export interface InboxPaneProps {
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
+  onRemove: (item: NotificationItem) => void
   onLeave: (href: string) => void
   onChanged?: () => void
 }
@@ -69,6 +70,7 @@ export function InboxPane({
   onClose,
   onOpenPage,
   onMarkRead,
+  onRemove,
   onLeave,
   onChanged,
 }: InboxPaneProps) {
@@ -254,6 +256,7 @@ export function InboxPane({
               agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
+              onRemove={onRemove}
               onViewDetails={setDetailsId}
               onOpenPage={onOpenPage}
               onLeave={onLeave}

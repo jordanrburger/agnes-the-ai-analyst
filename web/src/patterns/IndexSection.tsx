@@ -34,7 +34,7 @@ export interface IndexSectionProps<T> {
   filter?: { control: ReactNode; active: boolean; clear?: () => void }
   facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
-  count?: { noun: string } | { text: ReactNode }
+  count?: { noun: string; plural?: string } | { text: ReactNode }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
@@ -214,7 +214,7 @@ export function IndexSection<T>({
                       <span className="fbar__count" role="status" aria-live="polite">
                         {'text' in count
                           ? count.text
-                          : countText(rows.length, all.length, count.noun)}
+                          : countText(rows.length, all.length, count.noun, count.plural)}
                       </span>
                     )}
                   </span>

@@ -147,12 +147,9 @@ def _flag(alias: str) -> str:
     return f"COALESCE({alias}.summary ->> 'no_change', 'false') = 'true'"
 
 
-def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
-    """The applied imports of `source` that the active chain of reverts discarded, each with the revert that did.
-
-    Replays the applied history in order. An import joins the set in force; a revert restores the set that was in
-    force before the import it reverts, so reverting a revert brings back what that revert had discarded.
-    """
+def _replay(
+    conn: sa.Connection, source: str
+) -> tuple[list[Any], frozenset[str], dict[str, dict[str, Any]], dict[str, datetime]]:
     events = (
         conn.execute(
             sa.text(
@@ -172,6 +169,7 @@ def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, 
     before: dict[str, frozenset[str]] = {}
     force: frozenset[str] = frozenset()
     discarded: dict[str, dict[str, Any]] = {}
+    returned: dict[str, datetime] = {}
     for e in events:
         before[e["id"]] = force
         if e["reverts"] is None and e["undone"] is None and e["undone_at"] is None:
@@ -187,8 +185,45 @@ def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, 
             discarded[gone] = {"superseded_by": e["id"], "superseded_reverts": e["undone"]}
         for back in restored - force:
             discarded.pop(back, None)
+            returned[back] = e["applied_at"]
         force = restored | {e["id"]}
+    return events, force, discarded, returned
+
+
+def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
+    """The applied imports of `source` that the active chain of reverts discarded, each with the revert that did.
+
+    Replays the applied history in order. An import joins the set in force; a revert restores the set that was in
+    force before the import it reverts, so reverting a revert brings back what that revert had discarded.
+    """
+    events, force, discarded, _ = _replay(conn, source)
     return {i: found for i, found in discarded.items() if i not in force and _is_applied(events, i)}
+
+
+def read_states(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
+    events, force, discarded, returned = _replay(conn, source)
+    noop_reverts = conn.execute(
+        sa.text(
+            f"""SELECT summary ->> 'reverts_import' AS undone, applied_at FROM directory_imports i
+                WHERE source = :source AND status IN ('applied','reverted') AND applied_at IS NOT NULL
+                  AND ({_flag("i")}) AND summary ->> 'reverts_import' IS NOT NULL"""
+        ),
+        {"source": source},
+    ).all()
+    shown: dict[str, dict[str, Any]] = {}
+    reverted_now = {e["undone"] for e in events if e["id"] in force and e["undone"]}
+    for e in events:
+        found = discarded.get(e["id"])
+        if e["id"] in force:
+            if (
+                e["status"] == "reverted"
+                and e["id"] in returned
+                and not any(r.undone == e["id"] and r.applied_at > returned[e["id"]] for r in noop_reverts)
+            ):
+                shown[e["id"]] = {"status": "applied"}
+        elif found is not None and (e["status"] == "applied" or e["id"] not in reverted_now):
+            shown[e["id"]] = {"status": "superseded", **found}
+    return shown
 
 
 def _is_applied(events: list[Any], import_id: str) -> bool:
@@ -199,13 +234,13 @@ def _read_state(conn: sa.Connection, rows: list[dict[str, Any]]) -> list[dict[st
     cache: dict[str, dict[str, dict[str, Any]]] = {}
     shown: list[dict[str, Any]] = []
     for row in rows:
-        if row["status"] != "applied":
+        if row["status"] not in ("applied", "reverted"):
             shown.append(row)
             continue
         if row["source"] not in cache:
-            cache[row["source"]] = superseded_imports(conn, row["source"])
+            cache[row["source"]] = read_states(conn, row["source"])
         found = cache[row["source"]].get(row["id"])
-        shown.append({**row, "status": "superseded", **found} if found else row)
+        shown.append({**row, **found} if found else row)
     return shown
 
 
@@ -404,7 +439,9 @@ class DirectoryImportsPgRepository:
     def later_applied(self, import_id: str) -> int:
         with self._engine.connect() as conn:
             found = conn.execute(
-                sa.text("SELECT source, applied_at FROM directory_imports WHERE id = :id AND status = 'applied'"),
+                sa.text(
+                    "SELECT source, applied_at FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"
+                ),
                 {"id": import_id},
             ).first()
             if found is None or found.applied_at is None:
@@ -538,7 +575,9 @@ class DirectoryImportsPgRepository:
             summary = dict(row["summary"])
             if row["reverts"]:
                 undone_at = conn.execute(
-                    sa.text("SELECT applied_at FROM directory_imports WHERE id = :id AND status = 'applied'"),
+                    sa.text(
+                        "SELECT applied_at FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"
+                    ),
                     {"id": row["reverts"]},
                 ).scalar()
                 if undone_at is not None:

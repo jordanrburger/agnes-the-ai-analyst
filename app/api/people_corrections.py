@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.people_gate import require_people, sees_private_agents
@@ -15,7 +16,12 @@ from src.people import corrections
 from src.repositories import directory_corrections_repo, directory_repo
 from src.user_identity import normalize_email
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/directory", tags=["directory"])
+
+CONFIRM_KIND = "directory_correction_confirm"
+CORRECTION_TARGET = "directory_correction"
 
 
 class CorrectionIn(BaseModel):
@@ -45,6 +51,10 @@ class CorrectionOut(BaseModel):
     state: Literal["open", "applied", "declined"]
     decided_by: PersonRefOut | None = None
     decided_at: datetime | None = None
+    confirmed_by: PersonRefOut | None = Field(
+        default=None, description="The manager of the person the report is about, once they confirmed it."
+    )
+    confirmed_at: datetime | None = None
     created_at: datetime
 
 
@@ -125,4 +135,93 @@ def report_directory_correction(
         resource=f"directory_correction:{row['id']}",
         params={"field": body.field},
     )
-    return corrections.with_names([corrections.correction_out(row, directory_repo().get(email))])[0]
+    out = corrections.with_names([corrections.correction_out(row, directory_repo().get(email))])[0]
+    _offer_to_manager(row, out, reporter_id)
+    return out
+
+
+_FIELD_WORDS = {"manager": "manager", "unit": "unit", "title": "title", "name": "name", "other": "details"}
+
+
+def _offer_to_manager(row: dict[str, Any], out: dict[str, Any], reporter_id: str) -> None:
+    from app.notifications import publish_notification
+
+    try:
+        manager = corrections.manager_account(row["about_email"])
+        if manager is None or str(manager["id"]) == reporter_id:
+            return
+        reporter = out["reporter"].get("name") or out["reporter"].get("email") or "Someone"
+        who = out["about"].get("name") or row["about_email"]
+        publish_notification(
+            str(manager["id"]),
+            {
+                "kind": CONFIRM_KIND,
+                "title": f"{reporter} reports a wrong {_FIELD_WORDS.get(row['field'], row['field'])} for {who}",
+                "body": f"Proposed: {row['proposed']}. Confirm it and the admins who decide see that you stand behind it.",
+                "event_key": f"{CONFIRM_KIND}:{row['id']}",
+                "url": f"/people/{row['about_email']}",
+                "target_type": CORRECTION_TARGET,
+                "target_id": row["id"],
+            },
+        )
+    except Exception:
+        logger.warning("correction manager offer dropped for %s", row.get("id"), exc_info=True)
+
+
+@router.post("/corrections/{correction_id}/confirm", response_model=CorrectionOut)
+@refreshes_admin_queue
+def confirm_directory_correction(
+    correction_id: str = Path(max_length=64),
+    user: dict = Depends(require_person_credential),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as "Confirmed by" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), never the person who reported it (`403 correction_confirm_own_report`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
+    repo = directory_corrections_repo()
+    found = repo.get(correction_id)
+    if found is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_correction_not_found",
+                "message": "There is no correction report with that id.",
+            },
+        )
+    manager = corrections.manager_account(found["about_email"])
+    caller = str(user["id"])
+    if manager is None or str(manager["id"]) != caller:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "correction_confirm_not_manager",
+                "message": "Only the manager of the person the report is about can confirm it.",
+            },
+        )
+    if str(found.get("reporter_user_id")) == caller:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "correction_confirm_own_report",
+                "message": "You reported this yourself, so someone else has to confirm it.",
+            },
+        )
+    outcome, row = repo.confirm(correction_id, confirmed_by=caller)
+    if outcome == "decided" or row is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "directory_correction_decided", "message": "this report was already decided"},
+        )
+    if outcome == "confirmed":
+        log_safe(
+            user_id=caller,
+            action="directory.correction_confirm",
+            resource=f"directory_correction:{correction_id}",
+            params={"field": row["field"]},
+        )
+        from app.notifications import resolve_target_notifications
+
+        resolve_target_notifications(
+            CONFIRM_KIND, CORRECTION_TARGET, correction_id, "You confirmed this report", by_user_id=caller
+        )
+    out = corrections.with_names([corrections.correction_out(row)])[0]
+    out["note"] = None
+    return out

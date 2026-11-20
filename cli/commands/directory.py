@@ -412,6 +412,23 @@ def correction(
     typer.echo("An admin decides; you get an Inbox update either way.")
 
 
+@directory_app.command("correction-confirm")
+def correction_confirm(
+    correction_id: str = typer.Argument(..., help="The report's id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Confirm a correction report about someone on your team; an admin still decides."""
+    resp = api_post(f"/api/directory/corrections/{quote(correction_id, safe='')}/confirm")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Confirmed: {body['field']} of {body['about']['email']} should be {body['proposed']}")
+    typer.echo("An admin decides; the report now shows that you confirmed it.")
+
+
 @directory_app.command("capabilities")
 def capabilities(
     query: str = typer.Argument("", help="Words to find in a Capability's name or description"),

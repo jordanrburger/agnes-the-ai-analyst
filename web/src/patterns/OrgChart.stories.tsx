@@ -58,6 +58,16 @@ const TREE: OrgChartTree = {
   roots: ['ava'],
 }
 
+const TEAM = Array.from({ length: 9 }, (_, index) =>
+  card(`m${index}`, `Member ${index + 1}`, 0, { unit: index % 2 === 0 ? 'Finance' : 'Sales' }),
+)
+
+const WIDE: OrgChartTree = {
+  nodes: new Map([card('lead', 'Team Lead', TEAM.length), ...TEAM].map((node) => [node.id, node])),
+  children: new Map([['lead', TEAM.map((node) => node.id)]]),
+  roots: ['lead'],
+}
+
 const closed = new Set(['cleo'])
 
 const base = {
@@ -87,6 +97,23 @@ export const Default: Story = {}
 
 export const PathView: Story = {
   args: { stubs: new Map([['ava', 'ben']]), onStub: () => undefined },
+}
+
+export const LeafTeamAroundASpine: Story = {
+  args: { tree: WIDE, isOpen: () => true, path: new Set(), active: 'lead' },
+}
+
+export const Compact: Story = { args: { density: 'compact' } }
+
+export const WithChain: Story = {
+  args: {
+    crumbs: [
+      { id: 'ava', label: 'Ava Novak' },
+      { id: 'ben', label: 'Ben Král' },
+    ],
+    onCrumb: () => undefined,
+    mine: { id: 'ben', label: 'My place' },
+  },
 }
 
 export const StartedFromAPerson: Story = { args: { start: 'ava' } }

@@ -1,7 +1,10 @@
-import { Badge } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
+import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
+import { StackedName } from './StackedName'
+import { SCIM, type ScimSourceConfig } from './scimSources'
 import { settingsHref, type DirectorySyncProvider, type DirectorySyncStatus } from './syncModel'
 
 export interface SourceRow {
@@ -20,6 +23,8 @@ export interface SourceRow {
   renamedFrom?: string
   stale?: boolean
   history?: boolean
+  scim?: boolean
+  movable?: { position: number; up: boolean; down: boolean }
 }
 
 function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
@@ -45,6 +50,24 @@ function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
     renamedFrom: source.renamed_from ?? undefined,
     stale: source.stale,
     history: true,
+  }
+}
+
+function scimRow(
+  source: DirectorySource,
+  config: ScimSourceConfig | undefined,
+): Omit<SourceRow, 'precedence'> {
+  const last = config?.last_event_at ?? null
+  return {
+    key: source.source,
+    name: source.source,
+    what: 'a SCIM source, pushed by your identity provider',
+    knows: pluralize(source.row_count, 'person', 'people'),
+    updated: last,
+    unmatched: source.unmatched_count,
+    removable: true,
+    people: source.row_count,
+    scim: true,
   }
 }
 
@@ -75,8 +98,8 @@ function syncRow(row: DirectorySyncProvider): Omit<SourceRow, 'precedence'> {
   return {
     ...base,
     knows: pluralize(row.counts.people, 'person', 'people'),
-    updated: row.last_run_at,
-    never: row.last_run_at === null,
+    updated: row.last_run_at ?? null,
+    never: !row.last_run_at,
     problem,
   }
 }
@@ -85,6 +108,7 @@ export function directorySourceRows(
   sources: readonly DirectorySource[],
   sync: DirectorySyncStatus | null | undefined,
   corrections = true,
+  scimConfigs: ReadonlyMap<string, ScimSourceConfig> = new Map(),
 ): SourceRow[] {
   const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
   const imports = sources
@@ -93,7 +117,15 @@ export function directorySourceRows(
       (a, b) =>
         (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.imported_at.localeCompare(a.imported_at),
     )
-    .map(importRow)
+    .map((source, index, all) => ({
+      ...(source.kind === SCIM
+        ? scimRow(source, scimConfigs.get(source.source))
+        : importRow(source)),
+      movable:
+        all.length > 1
+          ? { position: index + 1, up: index > 0, down: index < all.length - 1 }
+          : undefined,
+    }))
   const providers = sync?.providers ?? []
   const synced = providers.filter((row) => row.configured).map(syncRow)
   const offered = providers.filter((row) => !row.configured).map(syncRow)
@@ -178,32 +210,79 @@ const SOURCES_META =
 export const sourcesMeta = (peopleOn: boolean) =>
   peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
 
-export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
+export type MoveSource = (row: SourceRow, position: number) => void
+
+function Order({ row, onMove, busy }: { row: SourceRow; onMove?: MoveSource; busy?: boolean }) {
+  const move = row.movable
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {row.precedence === null ? '—' : String(row.precedence)}
+      {move && onMove && (
+        <>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label={`Move ${row.name} up`}
+            disabled={!move.up || busy}
+            disabledReason={move.up ? undefined : 'It is already first'}
+            onClick={() => onMove(row, move.position - 1)}
+          >
+            <ChevronUp aria-hidden size={16} />
+          </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label={`Move ${row.name} down`}
+            disabled={!move.down || busy}
+            disabledReason={move.down ? undefined : 'It is already last'}
+            onClick={() => onMove(row, move.position + 1)}
+          >
+            <ChevronDown aria-hidden size={16} />
+          </Button>
+        </>
+      )}
+    </span>
+  )
+}
+
+export function sourceColumns(
+  unmatchedHref?: string,
+  onMove?: MoveSource,
+  busy?: boolean,
+): Column<SourceRow>[] {
   return [
     {
       id: 'precedence',
       header: 'Order',
-      cell: (row) => (row.precedence === null ? '—' : String(row.precedence)),
+      cell: (row) => <Order row={row} onMove={onMove} busy={busy} />,
       col: { width: '120px' },
     },
     {
       id: 'source',
       header: 'Source',
-      cell: (row) => (
-        <ResourceName
-          title={row.name}
-          meta={
-            row.renamedFrom ? (
+      cell: (row, shown) => {
+        const what = row.renamedFrom ? (
+          <>
+            {row.what}. Renamed from <code>{row.renamedFrom}</code> when{' '}
+            <code>{row.renamedFrom}</code> became reserved.
+          </>
+        ) : (
+          row.what
+        )
+        if (shown.has('updated')) return <ResourceName title={row.name} meta={what} />
+        return (
+          <StackedName title={row.name}>
+            {!shown.has('knows') && (
               <>
-                {row.what}. Renamed from <code>{row.renamedFrom}</code> when{' '}
-                <code>{row.renamedFrom}</code> became reserved.
+                <Knows row={row} unmatchedHref={unmatchedHref} /> ·{' '}
               </>
-            ) : (
-              row.what
-            )
-          }
-        />
-      ),
+            )}
+            <Updated row={row} />
+          </StackedName>
+        )
+      },
     },
     {
       id: 'knows',
@@ -217,6 +296,7 @@ export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
       header: 'Last update',
       cell: (row) => <Updated row={row} />,
       col: { width: '260px' },
+      compact: 'hide',
     },
   ]
 }

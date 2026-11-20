@@ -13,6 +13,8 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { TeamFocus } from './FocusView'
+import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
 import { QuickFilterRows } from './QuickFilter'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
@@ -22,12 +24,10 @@ import {
   askHref,
   firstName,
   needsWord,
-  personHref,
   personName,
   personStatusLabel,
   type AlsoOwnsItem,
   type DirectoryPerson,
-  type DirectoryPersonCard,
   type PersonAgent,
   alsoOwnsEmpty,
 } from './model'
@@ -37,6 +37,7 @@ export interface PersonActions {
   onReportCorrection: () => void
   myCapabilities?: MyCapabilitiesQuery
   onCapabilityDialog?: (mode: CapabilityDialogMode) => void
+  admin?: boolean
 }
 
 export function leadsCount(person: DirectoryPerson): number {
@@ -96,11 +97,19 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
       ...(person.is_self
         ? [{ label: 'Edit job description', onSelect: actions.onEditJobDescription }]
         : []),
+      ...(actions.admin
+        ? [
+            {
+              label: 'Aliases and account',
+              href: `/admin/directory?tab=review&person=${encodeURIComponent(person.email)}`,
+            },
+          ]
+        : []),
       ...(person.reports.length > 0
         ? [
             {
               label: 'Show their reporting line',
-              href: `/people?from=${encodeURIComponent(person.email)}`,
+              href: chartFromHref(person.email),
             },
           ]
         : []),
@@ -114,44 +123,7 @@ const OWNS_KIND: Record<AlsoOwnsItem['kind'], { kind: ResourceKind; glyph?: Kind
   curated_domain: { kind: 'memory' },
 }
 
-interface TeamMember {
-  card: DirectoryPersonCard
-  role?: string
-}
-
-const PEOPLE = { one: 'person', other: 'people' }
 const AGENTS = { one: 'agent', other: 'agents' }
-
-function teamRow({ card, role }: TeamMember) {
-  const sub = [role, card.title].filter(Boolean).join(' · ')
-  return (
-    <ListRow
-      key={card.email}
-      href={personHref(card.email)}
-      mark={<PersonFace person={card} size={32} />}
-      size="large"
-      title={personName(card)}
-      sub={sub || undefined}
-    />
-  )
-}
-
-function Team({ person }: { person: DirectoryPerson }) {
-  const members: TeamMember[] = [
-    ...(person.manager ? [{ card: person.manager, role: 'Reports to' }] : []),
-    ...person.reports.map((card) => ({ card })),
-  ]
-  return (
-    <QuickFilterRows
-      rows={members}
-      noun={PEOPLE}
-      searchText={({ card, role }) => [personName(card), card.email, card.title ?? '', role ?? '']}
-      nothingFound="Nobody in this team matches your search."
-    >
-      {(visible) => visible.map(teamRow)}
-    </QuickFilterRows>
-  )
-}
 
 function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): string {
   const under = agent.under ? names.get(agent.under) : undefined
@@ -302,7 +274,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       id: 'team',
       title: 'Team',
       frame: false,
-      body: <Team person={person} />,
+      body: <TeamFocus person={person} />,
     })
   if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({

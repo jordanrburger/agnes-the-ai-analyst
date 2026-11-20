@@ -1,5 +1,4 @@
 import { Button } from '@keboola/design'
-import { stringifySearch } from '../../searchParams'
 import { AppLink, Note, type Facet, type FacetSelection, type StateMessage } from '../../patterns'
 import {
   flattenUnits,
@@ -10,15 +9,7 @@ import {
   type PeopleViewCounts,
   type UnitNode,
 } from './model'
-
-export interface PeopleSearch {
-  q?: string
-  view?: Exclude<PeopleView, 'everyone'>
-  unit?: string
-  agents?: true
-}
-
-export const PEOPLE_PATH = '/people/list'
+import { peopleHref, type PeopleSearch } from './peopleView'
 
 export const PEOPLE_SUBTITLE =
   'Who is who, who reports to whom and what each person answers for. Someone the directory does not know yet reads “Not in the directory”.'
@@ -35,8 +26,8 @@ export const PEOPLE_VIEWS: readonly { id: PeopleView; label: string }[] = [
   { id: 'agents', label: 'Agents' },
 ]
 
-export function peopleViewHref(search: PeopleSearch, view: PeopleView): string {
-  return PEOPLE_PATH + stringifySearch({ ...search, view: view === 'everyone' ? undefined : view })
+export function peopleGroupHref(search: PeopleSearch, group: PeopleView): string {
+  return peopleHref({ ...search, group: group === 'everyone' ? undefined : group }, 'list')
 }
 
 export function viewCount(
@@ -63,7 +54,7 @@ export function peopleFacets(
         options: options.length > 0 ? options : unitSelection,
         single: true,
       },
-      ...(search.view === 'agents' || search.view === 'leads'
+      ...(search.group === 'agents' || search.group === 'leads'
         ? []
         : [
             {
