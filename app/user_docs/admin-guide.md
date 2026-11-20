@@ -1602,7 +1602,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   version storage (stored artifact and page versions, not the whole bucket),
   the owners by storage with their kind and state, and the publish surface
   with its coverage. **Exposure** counts artifacts by who can open them and
-  lists those open outside the company; **Turn off public link** ends one
+  lists those open outside the company, searchable by owner, email or
+  artifact id (and by title when you can read every artifact); **Turn off public link** ends one
   link after you give a reason: the old link and its link words stop
   working for everyone who has them, sharing with groups, people and guests
   stays, and the owner gets your reason and can turn a new public link on. **Live data** shows data modes, data identities and the code

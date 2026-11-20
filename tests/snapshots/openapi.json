@@ -178397,6 +178397,19 @@
             }
           },
           {
+            "description": "Search the exposure list: owner name, email and artifact id, and titles when you can read every artifact. Every word must match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Search the exposure list: owner name, email and artifact id, and titles when you can read every artifact. Every word must match.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

@@ -55686,6 +55686,7 @@ export interface operations {
                 section?: "attention" | "usage" | "exposure" | "live_data" | "reading" | "services";
                 window?: number;
                 page?: number;
+                q?: string;
             };
             header?: {
                 authorization?: string | null;

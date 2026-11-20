@@ -22515,6 +22515,7 @@ def register_foundation_tools(
         section: Literal["attention", "usage", "exposure", "live_data", "reading", "services"] = "attention",
         window: Literal[7, 30, 90] = 30,
         page: int = 1,
+        query: str = "",
     ) -> dict:
         """One section of the instance-wide artifacts overview — admin only.
 
@@ -22528,6 +22529,8 @@ def register_foundation_tools(
             window:  Days counted as "in window": 7, 30 (default) or 90.
             page:    Page of the exposure list ("Open outside the company"),
                 20 artifacts a page; ``outside_total`` says how many there are.
+            query:   Search the exposure list: owner name, email and artifact
+                id, and titles when you can read every artifact.
 
         Returns the same JSON as Admin > Activity > Artifacts. Mirrors
         ``GET /api/admin/artifacts/overview`` and ``agnes admin artifacts
@@ -22536,7 +22539,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "get",
             "/api/admin/artifacts/overview",
-            params={"section": section, "window": int(window), "page": max(1, int(page))},
+            params={"section": section, "window": int(window), "page": max(1, int(page)), "q": query[:200]},
         )
 
     @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")

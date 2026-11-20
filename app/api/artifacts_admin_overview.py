@@ -302,6 +302,12 @@ def artifacts_overview(
     section: Section = Query("attention"),
     window: int = Query(30, description="Days counted as in window: 7, 30 or 90."),
     page: int = Query(1, ge=1, le=10000, description="Page of the exposure list, 20 artifacts a page."),
+    q: str = Query(
+        "",
+        max_length=200,
+        description="Search the exposure list: owner name, email and artifact id, and titles when you can read "
+        "every artifact. Every word must match.",
+    ),
     user: Any = Depends(require_admin),
 ) -> dict:
     """One section of the instance-wide artifacts overview (Admin > Activity >
@@ -316,7 +322,7 @@ def artifacts_overview(
         raise HTTPException(
             status_code=422, detail={"error": "invalid_window", "message": "window must be 7, 30 or 90 days"}
         )
-    return overview(section, window, user, page)
+    return overview(section, window, user, page, q)
 
 
 def _owner_notice(artifact_id: str, reason: str, ref: str) -> dict[str, Any]:

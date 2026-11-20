@@ -22,7 +22,7 @@ WEEKS_SHOWN = 12
 _lock = threading.Lock()
 FLIGHT_WAIT_S = 60.0
 
-SectionKey = tuple[str, int, int]
+SectionKey = tuple[str, int, int, str, bool]
 
 
 class _Flight:
@@ -127,12 +127,15 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "read_events_in_window": "Reads in the window; one reader is counted once per 15-minute window.",
         "anonymous_read_events": "Reads without a signed-in reader or guest; these are events, not people.",
         "last_requested_change": "The latest visibility change requested, from the audit log within its retention.",
+        "outside_search": "Search finds owner names, emails and artifact ids, and titles only when you can read every "
+        "artifact; every word must match.",
     },
     "live_data": {
         "none": "Artifacts without live data.",
         "shared": "Artifacts whose data comes from one account for every reader.",
         "viewer": "Artifacts that read data as each reader.",
-        "latest_attempt_failed": "Live-data artifacts where the latest refresh attempt of at least one query failed.",
+        "latest_attempt_failed": "Shared-data artifacts where the latest refresh of a current query failed, under the "
+        "current data identity and query set.",
         "identities": "Data identities: the accounts whose access shared-data artifacts use.",
         "code_review": "Versions by security check state; held means waiting for an admin.",
     },
@@ -150,7 +153,9 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "queued": "Preview jobs waiting now.",
         "running": "Preview jobs rendering now.",
         "failed_now": "Current versions whose preview failed after every retry.",
-        "heads_without_preview": "Current versions that could have a preview but have none yet.",
+        "heads_without_preview": "Current versions that could have a preview but have none, including failed ones and "
+        "ones the backfill never retries (queries that read MCP or time-bound data).",
+        "backfill_remaining": "Current versions the backfill will still give a preview on its own.",
         "backfill_eta_s": "Time to give the remaining current versions a preview at the backfill rate.",
         "render_times": "Render times are not measured in Agnes yet.",
         "render_jobs": "Render jobs for people and agents kept for the retention period, by status.",
@@ -186,7 +191,7 @@ def _repo() -> Any:
     return artifacts_overview_repo()
 
 
-def _attention(window: int, page: int) -> dict[str, Any]:
+def _attention(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     counts: dict[str, int | None] = {}
     try:
         counts.update(_repo().attention(STALLED_AFTER_S))
@@ -219,7 +224,7 @@ def _attention(window: int, page: int) -> dict[str, Any]:
     }
 
 
-def _usage(window: int, page: int) -> dict[str, Any]:
+def _usage(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     now = _now()
     since = now - timedelta(days=window)
     raw = _repo().usage(since, now - timedelta(weeks=WEEKS_SHOWN - 1))
@@ -266,8 +271,10 @@ def _usage(window: int, page: int) -> dict[str, Any]:
     }
 
 
-def _exposure(window: int, page: int) -> dict[str, Any]:
-    raw = _repo().exposure(_now() - timedelta(days=window), (page - 1) * OUTSIDE_PAGE_SIZE, OUTSIDE_PAGE_SIZE)
+def _exposure(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
+    raw = _repo().exposure(
+        _now() - timedelta(days=window), (page - 1) * OUTSIDE_PAGE_SIZE, OUTSIDE_PAGE_SIZE, q or None, titles
+    )
     tiles = raw["tiles"]
     return {
         "tiles": {
@@ -290,24 +297,24 @@ def _exposure(window: int, page: int) -> dict[str, Any]:
     }
 
 
-def _live_data(window: int, page: int) -> dict[str, Any]:
+def _live_data(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     return _repo().live_data()
 
 
-def _reading(window: int, page: int) -> dict[str, Any]:
+def _reading(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     from app.instance_config import get_artifact_visits_retention_days
 
     raw = _repo().reading(_now() - timedelta(days=window))
     return {**raw, "visits_retention_days": get_artifact_visits_retention_days()}
 
 
-def _services(window: int, page: int) -> dict[str, Any]:
+def _services(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     from app.render.settings import preview_settings, settings
 
     retention = settings().retention_minutes
     raw = _repo().services(_now() - timedelta(minutes=retention))
     per_hour = preview_settings().backfill_per_hour
-    remaining = raw["heads_without_preview"]
+    remaining = raw["backfill_remaining"]
     try:
         from src.artifacts.store_probe import cached_probe_store
 
@@ -326,7 +333,7 @@ def _services(window: int, page: int) -> dict[str, Any]:
         },
         "failed_now": raw["failed_now"],
         "retry_cap": retry_cap(),
-        "heads_without_preview": remaining,
+        "heads_without_preview": raw["heads_without_preview"],
         "render_times": "not_measured",
         "render_jobs": {"retained_minutes": retention, "by_status": raw["render_jobs"]},
         "store_probe": probe,
@@ -344,8 +351,9 @@ _BUILDERS = {
 }
 
 
-def _compute(section: str, window: int, page: int) -> dict[str, Any]:
-    body = _BUILDERS[section](window, page)
+def _compute(key: SectionKey) -> dict[str, Any]:
+    section, window, page, q, titles = key
+    body = _BUILDERS[section](window, page, q, titles)
     return {
         "section": section,
         "window_days": window,
@@ -375,8 +383,15 @@ def _result(value: dict[str, Any] | None, error: BaseException | None) -> dict[s
     return value
 
 
-def cached_section(section: str, window: int, page: int = 1) -> dict[str, Any]:
-    key = (section, window, page if section == "exposure" else 1)
+def cached_section(section: str, window: int, page: int = 1, q: str = "", titles: bool = False) -> dict[str, Any]:
+    exposure = section == "exposure"
+    key: SectionKey = (
+        section,
+        window,
+        page if exposure else 1,
+        " ".join(q.split()) if exposure else "",
+        titles if exposure else False,
+    )
     ttl = float(cache_seconds())
     with _lock:
         settled = _settled(key, ttl)
@@ -392,7 +407,7 @@ def cached_section(section: str, window: int, page: int = 1) -> dict[str, Any]:
             raise TimeoutError("artifacts overview section is still being computed")
         return _result(flight.value, flight.error)
     try:
-        flight.value = _compute(section, window, key[2])
+        flight.value = _compute(key)
     except Exception as exc:
         flight.error = exc
         raise
@@ -428,8 +443,10 @@ def _with_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     return out
 
 
-def overview(section: str, window: int, actor: Any, page: int = 1) -> dict[str, Any]:
-    body = dict(cached_section(section, window, page))
+def overview(section: str, window: int, actor: Any, page: int = 1, q: str = "") -> dict[str, Any]:
+    from app.artifacts.access import admin_sees_every_artifact
+
+    body = dict(cached_section(section, window, page, q, bool(q.strip()) and admin_sees_every_artifact(actor)))
     if section == "exposure":
         body["outside"] = _with_titles(actor, body["outside"])
     elif section == "reading":

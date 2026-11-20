@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories import artifact_access_ends_pg as _ends
+from src.repositories.artifact_previews_pg import REQUEUEABLE_SQL
 
 STATEMENT_TIMEOUT_MS = 5000
 LIST_LIMIT = 20
@@ -33,14 +34,23 @@ _SHARED = (
 )
 _ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > CAST(:at AS timestamptz))"
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
+_CURRENT_SNAPSHOT = (
+    "a.data_mode = 'shared' AND a.data_identity_user_id IS NOT NULL"
+    " AND s.refreshed_by = a.data_identity_user_id"
+    " AND COALESCE(s.data_generation, 0) = COALESCE(a.data_generation, 0)"
+    " AND s.queries_hash = (SELECT hv.queries_hash FROM artifact_versions hv"
+    " WHERE hv.artifact_id = a.id AND hv.number = a.head_version)"
+)
 _OUTSIDE = (
     "WITH out AS (SELECT a.id, a.owner_user_id, a.password_hash IS NOT NULL AS password,"
     " COALESCE(a.data_mode, 'none') AS data_mode,"
     " {public} AS public_active,"
     " a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {guest})"
-    " AS guests FROM artifacts a WHERE {live}),"
+    " AS guests FROM artifacts a LEFT JOIN users ou ON ou.id = a.owner_user_id WHERE {live}{search}),"
     " picked AS (SELECT * FROM out WHERE public_active OR guests)"
 )
+MAX_SEARCH_TERMS = 8
+MAX_TERM_CHARS = 100
 _PUBLISH_ACTIONS = ("artifact.create", "artifact.version.submit", "artifact.working_copy.publish")
 
 
@@ -48,8 +58,26 @@ def _captured(conn: Connection) -> datetime:
     return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
 
 
-def _outside_sql() -> str:
-    return _OUTSIDE.format(public=_PUBLIC_ACTIVE, guest=_ACTIVE_GUEST, live=_LIVE_ARTIFACT)
+def _outside_sql(search: str = "") -> str:
+    return _OUTSIDE.format(public=_PUBLIC_ACTIVE, guest=_ACTIVE_GUEST, live=_LIVE_ARTIFACT, search=search)
+
+
+def _search_terms(q: str | None, titles: bool) -> tuple[str, dict[str, Any]]:
+    from src.repositories.artifacts_pg import _ACCENTED, _UNACCENTED, _escape_like, _fold
+
+    terms = [term[:MAX_TERM_CHARS] for term in (q or "").split()][:MAX_SEARCH_TERMS]
+    if not terms:
+        return "", {}
+    haystack = "COALESCE(ou.name, '') || ' ' || COALESCE(ou.email, '') || ' ' || a.id"
+    if titles:
+        haystack += " || ' ' || COALESCE(a.title, '')"
+    folded = f"lower(translate({haystack}, :acc, :unacc))"
+    params: dict[str, Any] = {"acc": _ACCENTED, "unacc": _UNACCENTED}
+    clauses = []
+    for index, term in enumerate(terms):
+        params[f"term{index}"] = f"%{_escape_like(_fold(term).lower())}%"
+        clauses.append(f"{folded} LIKE :term{index} ESCAPE '\\'")
+    return " AND " + " AND ".join(clauses), params
 
 
 def _int(value: Any) -> int:
@@ -73,8 +101,15 @@ class ArtifactsOverviewPgRepository:
     def usage(self, since: datetime, weeks_since: datetime) -> dict[str, Any]:
         return self._run(self._usage, since, weeks_since)
 
-    def exposure(self, since: datetime, offset: int = 0, limit: int = LIST_LIMIT) -> dict[str, Any]:
-        return self._run(self._exposure, since, offset, limit)
+    def exposure(
+        self,
+        since: datetime,
+        offset: int = 0,
+        limit: int = LIST_LIMIT,
+        q: str | None = None,
+        titles: bool = False,
+    ) -> dict[str, Any]:
+        return self._run(self._exposure, since, offset, limit, q, titles)
 
     def live_data(self) -> dict[str, Any]:
         return self._run(self._live_data)
@@ -258,8 +293,11 @@ class ArtifactsOverviewPgRepository:
         }
 
     @staticmethod
-    def _exposure(conn: Connection, since: datetime, offset: int, limit: int) -> dict[str, Any]:
+    def _exposure(
+        conn: Connection, since: datetime, offset: int, limit: int, q: str | None, titles: bool
+    ) -> dict[str, Any]:
         at = _captured(conn)
+        search, search_params = _search_terms(q, titles)
         tiles = (
             conn.execute(
                 sa.text(
@@ -296,7 +334,7 @@ class ArtifactsOverviewPgRepository:
         outside = (
             conn.execute(
                 sa.text(
-                    f"{_outside_sql()},"
+                    f"{_outside_sql(search)},"
                     " reads AS (SELECT r.artifact_id, count(*) AS read_events,"
                     " count(*) FILTER (WHERE r.anonymous) AS anonymous_read_events FROM artifact_reads r"
                     " WHERE r.read_at >= :since AND r.artifact_id IN (SELECT id FROM picked) GROUP BY r.artifact_id),"
@@ -313,7 +351,7 @@ class ArtifactsOverviewPgRepository:
                     " LEFT JOIN users cu ON cu.id = ch.user_id"
                     " ORDER BY top.read_events DESC, top.id"
                 ),
-                {"since": since, "at": at, "limit": int(limit), "offset": max(0, int(offset))},
+                {"since": since, "at": at, "limit": int(limit), "offset": max(0, int(offset)), **search_params},
             )
             .mappings()
             .all()
@@ -322,7 +360,7 @@ class ArtifactsOverviewPgRepository:
             outside[0]["total"]
             if outside
             else conn.execute(
-                sa.text(f"{_outside_sql()} SELECT count(*) FROM picked"), {"at": at, "since": since}
+                sa.text(f"{_outside_sql(search)} SELECT count(*) FROM picked"), {"at": at, **search_params}
             ).scalar_one()
         )
         return {
@@ -355,7 +393,7 @@ class ArtifactsOverviewPgRepository:
         latest = (
             "WITH latest AS (SELECT s.artifact_id, s.last_error IS NOT NULL AS failing, s.refreshed_at"
             " FROM artifact_data_snapshots s JOIN artifacts a ON a.id = s.artifact_id"
-            f" WHERE {_LIVE_ARTIFACT} AND COALESCE(a.data_mode, 'none') <> 'none'),"
+            f" WHERE {_LIVE_ARTIFACT} AND {_CURRENT_SNAPSHOT}),"
             " per_artifact AS (SELECT artifact_id, bool_or(failing) AS failing, max(refreshed_at) AS last_success"
             " FROM latest GROUP BY artifact_id)"
         )
@@ -560,7 +598,9 @@ class ArtifactsOverviewPgRepository:
         ).scalar_one()
         missing = conn.execute(
             sa.text(
-                "SELECT count(*) FROM artifacts a"
+                "SELECT count(*) AS heads,"
+                f" count(*) FILTER (WHERE pv.artifact_id IS NULL OR {REQUEUEABLE_SQL}) AS backfill"
+                " FROM artifacts a"
                 " JOIN artifact_versions hv ON hv.artifact_id = a.id AND hv.number = a.head_version"
                 " LEFT JOIN artifact_previews pv ON pv.artifact_id = a.id AND pv.version_number = a.head_version"
                 f" WHERE {_LIVE_ARTIFACT} AND hv.state = 'live' AND a.cover_key IS NULL AND hv.cover_key IS NULL"
@@ -568,7 +608,7 @@ class ArtifactsOverviewPgRepository:
                 " AND NOT (a.password_hash IS NOT NULL AND a.visibility = 'public')"
                 " AND (pv.artifact_id IS NULL OR pv.status IN ('deleted', 'cancelled', 'superseded', 'skipped', 'failed'))"
             )
-        ).scalar_one()
+        ).one()
         jobs = conn.execute(
             sa.text("SELECT status, count(*) AS jobs FROM render_jobs WHERE created_at >= :since GROUP BY status"),
             {"since": render_since},
@@ -579,7 +619,8 @@ class ArtifactsOverviewPgRepository:
             "running": _int(queue["running"]),
             "oldest_queued_age_s": float(queue["oldest"]) if queue["oldest"] is not None else None,
             "failed_now": _int(failed),
-            "heads_without_preview": _int(missing),
+            "heads_without_preview": _int(missing.heads),
+            "backfill_remaining": _int(missing.backfill),
             "render_jobs": {str(row.status): _int(row.jobs) for row in jobs},
             "blobs_pending_delete": _int(blobs),
         }
@@ -599,7 +640,7 @@ class ArtifactsOverviewPgRepository:
                     f" (SELECT count(*) FROM artifacts a WHERE {_LIVE_ARTIFACT} AND {_PUBLIC_ACTIVE}"
                     " AND COALESCE(a.data_mode, 'none') <> 'none') AS public_links_with_live_data,"
                     f" (SELECT count(DISTINCT s.artifact_id) FROM artifact_data_snapshots s"
-                    f" JOIN artifacts a ON a.id = s.artifact_id WHERE {_LIVE_ARTIFACT} AND a.data_mode = 'shared'"
+                    f" JOIN artifacts a ON a.id = s.artifact_id WHERE {_LIVE_ARTIFACT} AND {_CURRENT_SNAPSHOT}"
                     " AND s.last_error IS NOT NULL) AS shared_refresh_failing,"
                     " (SELECT count(*) FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id"
                     f" WHERE v.code_review_state = 'needs_admin' AND {_LIVE_ARTIFACT}) AS viewer_versions_held,"

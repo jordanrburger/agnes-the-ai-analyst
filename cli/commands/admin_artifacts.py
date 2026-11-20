@@ -393,6 +393,7 @@ def overview(
     ),
     window: int = typer.Option(30, "--window", help="Window in days: 7, 30 or 90"),
     page: int = typer.Option(1, "--page", min=1, help="Page of the exposure list, 20 a page"),
+    query: str = typer.Option("", "--query", help="Search the exposure list by owner, id or title"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Instance-wide artifacts overview, one section at a time.
@@ -405,7 +406,7 @@ def overview(
     if window not in (7, 30, 90):
         typer.echo("Error: --window must be 7, 30 or 90", err=True)
         raise typer.Exit(2)
-    resp = api_get(f"{_BASE}/overview", params={"section": section, "window": window, "page": page})
+    resp = api_get(f"{_BASE}/overview", params={"section": section, "window": window, "page": page, "q": query})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
