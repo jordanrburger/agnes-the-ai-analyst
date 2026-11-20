@@ -195,10 +195,6 @@ def column_not_found_hint(error_text: str, sql: str, columns_of: ColumnsOf | Non
     - ``Referenced column "col" not found in FROM clause!`` -- DuckDB
       names no relation at all; every table `sql` references becomes a
       candidate (named directly when there's only one).
-
-    ``columns_of`` returns the caller-visible column names of one table, or
-    ``None``; when it answers for the one table the hint names, the hint
-    lists those columns instead of sending the caller to `schema` first.
     """
     m = _RELATION_COLUMN_MISS_RE.search(error_text)
     if m:
