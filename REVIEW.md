@@ -354,7 +354,7 @@ opening a PR through a bot account still follows this rule.
 ## 10. No blocking work on the event loop
 
 **Rule.** CPU-heavy or blocking work does not run on the asyncio event loop of a
-process that serves HTTP or WebSocket traffic (`app`, `api`, `gateway`); it is
+uvicorn server process (`app`, `api`, `gateway`, `worker`); it is
 offloaded to a worker thread (or a subprocess for work that holds the GIL),
 and the PR description lists what moving it off the loop changes.
 Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
@@ -387,7 +387,8 @@ and also flag:
 - a `def` dependency that sets a `ContextVar` later code reads, or a sync
   `yield` dependency that acquires a thread-affine resource before `yield` and
   releases it after; a `def` WebSocket endpoint; a cheap handler that needs the
-  running loop (`asyncio.create_task`, loop-local state) moved to `def`; a
+  running loop (`asyncio.create_task`, loop-local state), or one that other
+  code awaits or passes to `asyncio.run`, moved to `def`; a
   streamed response turned into a buffered one;
 - a body parameter replaced by a raw `Request`, or a model return replaced by
   a returned `Response`, without the PR comparing the API contract before and
@@ -400,6 +401,6 @@ and also flag:
 count and per-item size are both capped small); a synchronous wait or other
 blocking call in the body of a plain `def` HTTP route or dependency, which
 FastAPI already runs in the threadpool (the GIL, context, response and on-loop
-serialization checks above still apply there); code that runs outside the
-`app`, `api` and `gateway` processes (CLI, scheduler, worker jobs, connectors,
-scripts); a line the diff does not add or change.
+serialization checks above still apply there); code that never runs on a
+uvicorn server loop (CLI, scheduler, a job body the worker runs in a thread or
+subprocess, connectors, scripts); a line the diff does not add or change.

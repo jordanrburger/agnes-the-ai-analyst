@@ -34,9 +34,12 @@ def detail(plugin_id: str,
 
 ## `def` or `async def`
 
-An HTTP handler that does blocking work (reads app-state, touches files,
-builds a large response) and needs nothing from the running loop is a plain
-`def`, which FastAPI runs in the threadpool. A cheap handler, one that awaits
+An HTTP handler that does blocking work (reads app-state, touches files) and
+needs nothing from the running loop is a plain `def`, which FastAPI runs in the
+threadpool; FastAPI still serializes its return value on the loop, so a large
+materialized response is encoded in the thread and returned as a `Response`.
+Before converting an `async def` handler, check that no code awaits it
+directly. A cheap handler, one that awaits
 something, needs the running loop (`asyncio.create_task`), sets a `ContextVar`
 later code reads, or is a WebSocket endpoint stays `async def` and offloads
 every blocking or CPU-heavy step. Replacing a body parameter with a raw
