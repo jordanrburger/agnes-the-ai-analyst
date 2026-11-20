@@ -411,8 +411,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-5-5. Leave blank to use the latest Haiku while the switch above is on; "
-        "with it off, the CLI's own default answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "for example claude-haiku-5-5. Leave blank to use the latest Haiku, which must be enabled in the project. "
+        "An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
     },
