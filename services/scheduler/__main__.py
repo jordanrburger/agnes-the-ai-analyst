@@ -2553,12 +2553,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     product_events_scheds = _product_events_schedules()
     if product_events_scheds is not None:
-        for name, sched in zip(
+        for name, event_sched in zip(
             ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
         ):
-            if sched is None:
+            if event_sched is None:
                 continue
-            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+            jobs.append((name, event_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     ops_export_sched = _ops_export_schedule()
     if ops_export_sched is not None:
