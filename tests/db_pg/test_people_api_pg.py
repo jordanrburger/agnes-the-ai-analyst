@@ -2035,7 +2035,9 @@ class TestPeopleGroups:
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         card = _card_groups(world, "analyst@test.com", world.petra)
         assert [(g["label"], g["origin"]) for g in card["groups"]] == [("Finance", "agnes"), ("Sales EMEA", "okta")]
-        assert all(set(g) == {"id", "label", "origin", "unlisted"} for g in card["groups"])
+        assert all(
+            set(g) == {"id", "label", "origin", "unlisted", "unit_path", "include_below"} for g in card["groups"]
+        )
         loner = _card_groups(world, "loner@test.com", world.analyst)
         assert loner["in_directory"] is False
         assert [g["label"] for g in loner["groups"]] == ["Finance"]

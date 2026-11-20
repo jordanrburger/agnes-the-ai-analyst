@@ -34,6 +34,12 @@ export function unitProblem(error: unknown): UnitProblem {
       return { field: undefined, message: 'The People section is switched off on this instance.' }
     if (error.status === 409 && typeof error.detail === 'string')
       return { field: 'name', message: 'A group with this name already exists.' }
+    if (code === 'super_admin_required' || error.detail === 'super_admin_required')
+      return {
+        field: undefined,
+        message:
+          'This group holds rights only a super admin grants, so only a super admin can change its unit.',
+      }
     if (error.status === 403)
       return { field: undefined, message: 'Only an admin can create groups from a unit.' }
   }

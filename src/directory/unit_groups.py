@@ -1,27 +1,62 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import sqlalchemy as sa
 
 from src.directory.changes import record
+from src.service_accounts import SERVICE_ACCOUNT_KIND
 
 DIRECTORY_SOURCE = "directory"
 SAMPLE = 20
 SWITCH = "unit_groups"
 
-_PEOPLE = """people AS (
-  SELECT p.id AS person_id, p.user_id, lower(p.primary_email) AS email, p.status,
-         COALESCE(a.source, 'directory') AS source,
+Guard = Callable[[list[str]], None]
+_guard: ContextVar[Guard | None] = ContextVar("unit_group_guard", default=None)
+
+
+def _has_path(alias: str) -> str:
+    return f"(CASE WHEN jsonb_typeof({alias}.unit_path) = 'array' THEN jsonb_array_length({alias}.unit_path) > 0 ELSE false END)"
+
+
+def _path(alias: str) -> str:
+    return f"ARRAY(SELECT jsonb_array_elements_text({alias}.unit_path))"
+
+
+_UNIT_ONLY = f"(NOT {_has_path('a')} AND nullif(btrim(a.unit), '') IS NOT NULL)"
+
+_PEOPLE = f"""known AS (
+  SELECT DISTINCT {_path("o")} AS path FROM user_org_attributes o WHERE {_has_path("o")}
+),
+leaves AS (
+  SELECT b.leaf, count(*) AS n, min(b.prefix) AS lo, max(b.prefix) AS hi
+  FROM (
+    SELECT DISTINCT k.path[d] AS leaf, k.path[1:d] AS prefix
+    FROM known k CROSS JOIN LATERAL generate_subscripts(k.path, 1) AS d
+  ) b
+  GROUP BY b.leaf
+),
+people AS (
+  SELECT p.id AS person_id, p.user_id, p.status,
+         p.user_id IS NOT NULL AND u.kind IS DISTINCT FROM :service AS member,
          CASE
-           WHEN jsonb_typeof(a.unit_path) = 'array' AND jsonb_array_length(a.unit_path) > 0
-             THEN ARRAY(SELECT jsonb_array_elements_text(a.unit_path))
-           WHEN nullif(btrim(a.unit), '') IS NOT NULL THEN ARRAY[a.unit]
+           WHEN {_has_path("a")} THEN {_path("a")}
+           WHEN NOT {_UNIT_ONLY} THEN NULL
+           WHEN l.leaf IS NULL THEN ARRAY[a.unit]
+           WHEN l.n = 1 THEN l.lo
+           ELSE nullif(l.lo[1:(
+             SELECT coalesce(max(i), 0) FROM generate_series(1, least(cardinality(l.lo), cardinality(l.hi))) AS i
+             WHERE l.lo[1:i] = l.hi[1:i]
+           )], '{{}}')
          END AS path
   FROM directory_people p
   LEFT JOIN user_org_attributes a ON a.email = lower(p.primary_email)
-  WHERE (CAST(:ids AS text[]) IS NULL OR p.id = ANY(CAST(:ids AS text[])))
+  LEFT JOIN users u ON u.id = p.user_id
+  LEFT JOIN leaves l ON l.leaf = a.unit AND {_UNIT_ONLY}
+  WHERE CAST(:ids AS text[]) IS NULL OR p.id = ANY(CAST(:ids AS text[])) OR {_UNIT_ONLY}
 )"""
 
 _GROUPS = """groups AS (
@@ -31,15 +66,31 @@ _GROUPS = """groups AS (
 )"""
 
 _DESIRED = """desired AS (
-  SELECT pe.user_id, pe.email, pe.source, g.group_id
+  SELECT pe.user_id, g.group_id
   FROM people pe JOIN groups g
-    ON pe.user_id IS NOT NULL AND pe.path IS NOT NULL AND pe.status IS DISTINCT FROM 'departed'
+    ON pe.member AND pe.path IS NOT NULL AND pe.status IS DISTINCT FROM 'departed'
    AND CASE WHEN g.include_below
             THEN pe.path[1:cardinality(g.path)] = g.path
             ELSE pe.path = g.path END
 )"""
 
 _WITH = f"WITH {_PEOPLE}, {_GROUPS}, {_DESIRED}"
+
+
+@contextmanager
+def guarded(check: Guard) -> Iterator[None]:
+    token = _guard.set(check)
+    try:
+        yield
+    finally:
+        _guard.reset(token)
+
+
+def _check(rows: Iterable[Any]) -> None:
+    check = _guard.get()
+    changed = sorted({r[1] for r in rows})
+    if check is not None and changed:
+        check(changed)
 
 
 def enabled_switch() -> bool:
@@ -59,10 +110,12 @@ def _reconcile(
     group_ids: Collection[str] | None,
     log: bool,
     cause: str | None = None,
+    causes: Mapping[str, str] | None = None,
 ) -> tuple[int, int]:
     params: dict[str, Any] = {
         "ids": sorted(person_ids) if person_ids is not None else None,
         "gids": sorted(group_ids) if group_ids is not None else None,
+        "service": SERVICE_ACCOUNT_KIND,
     }
     gone = conn.execute(
         sa.text(
@@ -87,8 +140,9 @@ def _reconcile(
         ),
         params,
     ).all()
+    _check([*gone, *added])
     if log and (gone or added):
-        _log(conn, joined=added, left=gone, cause=cause)
+        _log(conn, joined=added, left=gone, cause=cause, causes=causes)
     return len(added), len(gone)
 
 
@@ -99,6 +153,7 @@ def _log(
     left: Iterable[Any],
     cause: str | None,
     known: dict[str, tuple[str, str]] | None = None,
+    causes: Mapping[str, str] | None = None,
 ) -> None:
     joined = list(joined)
     left = list(left)
@@ -108,7 +163,8 @@ def _log(
         r[0]: (r[1], r[2])
         for r in conn.execute(
             sa.text(
-                "SELECT p.user_id, lower(p.primary_email), COALESCE(a.source, 'directory') FROM directory_people p "
+                "SELECT p.user_id, lower(p.primary_email), COALESCE(a.filled_from->>'unit', a.source, 'directory') "
+                "FROM directory_people p "
                 "LEFT JOIN user_org_attributes a ON a.email = lower(p.primary_email) WHERE p.user_id = ANY(:u)"
             ),
             {"u": users},
@@ -132,17 +188,23 @@ def _log(
                     "kind": kind,
                     "before": ref if kind == "group_left" else None,
                     "after": ref if kind == "group_joined" else None,
-                    "source": cause or source,
+                    "source": cause or (causes or {}).get(email) or source,
                 }
             )
     record(conn, rows)
 
 
-def sync_members(conn: sa.Connection, person_ids: Iterable[str], *, log: bool = True) -> None:
+def sync_members(
+    conn: sa.Connection,
+    person_ids: Iterable[str],
+    *,
+    log: bool = True,
+    causes: Mapping[str, str] | None = None,
+) -> None:
     wanted = sorted(set(person_ids))
     if not wanted or not _any_group(conn):
         return
-    _reconcile(conn, person_ids=wanted, group_ids=None, log=log)
+    _reconcile(conn, person_ids=wanted, group_ids=None, log=log, causes=causes)
 
 
 def sync_group(conn: sa.Connection, group_id: str, *, cause: str = "admin") -> tuple[int, int]:
@@ -156,6 +218,7 @@ def drop_account(conn: sa.Connection, user_id: str, person_id: str) -> None:
     ).all()
     if not gone:
         return
+    _check(gone)
     person = conn.execute(
         sa.text(
             "SELECT lower(p.primary_email), COALESCE(a.source, 'directory') FROM directory_people p "
@@ -173,7 +236,7 @@ def drop_account(conn: sa.Connection, user_id: str, person_id: str) -> None:
 
 
 def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> dict[str, Any]:
-    params = {"ids": None, "path": list(unit_path), "below": include_below}
+    params = {"ids": None, "path": list(unit_path), "below": include_below, "service": SERVICE_ACCOUNT_KIND}
     matching = f"""WITH {_PEOPLE},
       hit AS (
         SELECT pe.* FROM people pe
@@ -183,7 +246,7 @@ def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> d
       )"""
     counts = conn.execute(
         sa.text(
-            f"{matching} SELECT count(*) FILTER (WHERE user_id IS NOT NULL), count(*) FILTER (WHERE user_id IS NULL), count(*) FROM hit"
+            f"{matching} SELECT count(*) FILTER (WHERE member), count(*) FILTER (WHERE user_id IS NULL), count(*) FROM hit"
         ),
         params,
     ).one()
@@ -192,7 +255,7 @@ def preview(conn: sa.Connection, unit_path: list[str], include_below: bool) -> d
         for r in conn.execute(
             sa.text(
                 f"{matching} SELECT COALESCE(nullif(u.name, ''), u.email) FROM hit h JOIN users u ON u.id = h.user_id "
-                "ORDER BY 1 LIMIT :n"
+                "WHERE h.member ORDER BY 1 LIMIT :n"
             ),
             {**params, "n": SAMPLE},
         ).all()
@@ -235,3 +298,35 @@ def definitions() -> dict[str, dict[str, Any]]:
     if not use_pg():
         return {}
     return unit_groups_repo().list_all()
+
+
+def accounts_for_emails(conn: sa.Connection, emails: Iterable[str]) -> dict[str, str]:
+    wanted = sorted({e for e in emails if e})
+    if not wanted:
+        return {}
+    rows = conn.execute(
+        sa.text(
+            """WITH wanted AS (SELECT DISTINCT unnest(CAST(:emails AS text[])) AS email),
+            held AS (
+              SELECT DISTINCT ON (w.email) w.email, p.user_id, lower(p.primary_email) AS primary_email
+              FROM wanted w
+              JOIN directory_identities i ON i.kind IN ('email', 'alias') AND lower(i.value) = w.email
+              JOIN directory_people p ON p.id = i.person_id
+              ORDER BY w.email, i.kind = 'email' DESC
+            ),
+            paired AS (
+              SELECT w.email, h.email IS NOT NULL AS held, h.user_id AS linked,
+                     (SELECT v.id FROM users v WHERE lower(v.email) = COALESCE(h.primary_email, w.email)
+                      ORDER BY v.id LIMIT 1) AS matched
+              FROM wanted w LEFT JOIN held h ON h.email = w.email
+            )
+            SELECT pa.email, u.id
+            FROM paired pa
+            JOIN users u ON u.id = COALESCE(pa.linked, pa.matched)
+            WHERE u.kind IS DISTINCT FROM :service
+              AND (pa.linked IS NOT NULL OR NOT pa.held
+                   OR NOT EXISTS (SELECT 1 FROM directory_people o WHERE o.user_id = pa.matched))"""
+        ),
+        {"emails": wanted, "service": SERVICE_ACCOUNT_KIND},
+    ).all()
+    return {r[0]: r[1] for r in rows}

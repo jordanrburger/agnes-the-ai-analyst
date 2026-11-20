@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -168,6 +168,7 @@ def build_plan(
     skip_guards: Collection[str] = (),
     rows_received: int | None = None,
     unit_groups: Collection[dict[str, Any]] = (),
+    unit_accounts: Mapping[str, str] | None = None,
 ) -> Plan:
     current = {email: stored_row(row) for email, row in state.rows.items()}
     incoming_by_email = {row["email"]: row for row in incoming}
@@ -252,7 +253,7 @@ def build_plan(
         invalid=invalid_emails or [],
         skip=skip_guards,
     )
-    effects = unit_group_effects(changes, unit_groups, elsewhere)
+    effects = unit_group_effects(changes, unit_groups, elsewhere, unit_accounts)
     guards.extend(_unit_group_guards(effects, skip_guards))
     notices = _notices(
         rows=rows,
@@ -405,8 +406,12 @@ def _unit_matches(path: list[str] | None, group: dict[str, Any]) -> bool:
 
 
 def unit_group_effects(
-    changes: list[dict[str, Any]], groups: Collection[dict[str, Any]], elsewhere: Collection[str] = ()
+    changes: list[dict[str, Any]],
+    groups: Collection[dict[str, Any]],
+    elsewhere: Collection[str] = (),
+    accounts: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
+    paired = accounts or {}
     found: list[dict[str, Any]] = []
     unit_changes = []
     for change in changes:
@@ -416,26 +421,29 @@ def unit_group_effects(
         gone = change["kind"] == "removed" and change["email"] not in elsewhere
         if change["kind"] == "removed" and not gone:
             continue
-        unit_changes.append((change["email"], (unit or {}).get("before"), None if gone else (unit or {}).get("after")))
+        unit_changes.append((change["email"], None if gone else (unit or {}).get("after")))
     for group in groups:
         members: dict[str, str] = dict(group["emails"])
+        current = set(members.values())
         leaving: set[str] = set()
-        joining = 0
-        for email, before, after in unit_changes:
-            was = _unit_matches(before, group)
+        joining: set[str] = set()
+        for email, after in unit_changes:
+            account = members.get(email) or paired.get(email)
+            if not account:
+                continue
             now = _unit_matches(after, group)
-            if email in members and not now:
-                leaving.add(members[email])
-            elif now and not was and email not in members:
-                joining += 1
+            if account in current and not now:
+                leaving.add(account)
+            elif now and account not in current:
+                joining.add(account)
         if leaving or joining:
             found.append(
                 {
                     "group_id": group["group_id"],
                     "name": group["name"],
-                    "members": len(set(members.values())),
+                    "members": len(current),
                     "leaving": len(leaving),
-                    "joining": joining,
+                    "joining": len(joining),
                 }
             )
     return sorted(found, key=lambda g: (g["name"], g["group_id"]))

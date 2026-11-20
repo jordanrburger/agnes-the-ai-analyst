@@ -11,9 +11,9 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.directory.derive import HOLDING_EDIT_SQL, derive
+from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.directory.main_source import apply_main_renames
 from src.directory.pairing import recompute_departure
-from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
     _lock_all,
     _ranked_imports,
@@ -341,6 +341,12 @@ class DirectoryImportsPgRepository:
 
         with self._engine.connect() as conn:
             return members_by_group(conn)
+
+    def unit_group_accounts(self, emails: Iterable[str]) -> dict[str, str]:
+        from src.directory.unit_groups import accounts_for_emails
+
+        with self._engine.connect() as conn:
+            return accounts_for_emails(conn, emails)
 
     def create(
         self,

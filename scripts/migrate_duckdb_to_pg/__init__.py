@@ -77,6 +77,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "directory_scim_resources": ["source", "scim_id"],
     "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
+    "unit_groups": ["group_id"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],

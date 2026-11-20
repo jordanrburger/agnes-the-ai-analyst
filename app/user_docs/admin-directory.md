@@ -504,6 +504,16 @@ carries in the import. Then grant the group access like any other group.
 - Admins see each join and leave, with the group and the source that caused it,
   in the directory's changes (`agnes directory changes`, `group_joined` and
   `group_left`).
+- A person whose record names only their unit, without the path above it,
+  counts where People shows them: in the one branch with that unit name. When
+  two branches share the name, they are in neither group until the record says
+  which.
+- A service account is never a member, even when it is paired with a person.
+- With super admin mode on, a group that holds a right only a super admin
+  grants (transcripts, the audit log, memory curation) is protected: only a
+  super admin can re-point it or make a directory change that adds or removes
+  its members, such as editing someone's unit, linking an account or applying
+  an import. Anyone else gets `super_admin_required`, and nothing changes.
 
 ## Sources of people
 

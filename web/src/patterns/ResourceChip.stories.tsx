@@ -212,6 +212,19 @@ export const Group: Story = {
   render: () => <AgentPanel />,
 }
 
+export const GroupBare: Story = {
+  render: () => (
+    <section aria-labelledby="person-groups">
+      <h3 id="person-groups">Groups</h3>
+      <ResourceGroup label="Groups" bare>
+        <ResourceChip kind="group" name="Sales EMEA" href="#sales-emea" />
+        <ResourceChip kind="group" name="Finance" href="#finance" />
+        <ResourceChip kind="group" name="Prague office" href="#prague" />
+      </ResourceGroup>
+    </section>
+  ),
+}
+
 export const NarrowContainer: Story = {
   render: () => (
     <div style={{ width: 360, resize: 'horizontal', overflow: 'auto' }}>

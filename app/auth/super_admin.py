@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -404,6 +405,32 @@ def guard_membership_change(group: dict, actor: dict, conn: Any = None) -> None:
     if is_super_admin_group(group):
         guard_super_admin_change(actor, conn)
     guard_protected_group(group, actor, conn)
+
+
+UNIT_GROUP_PROTECTED_MESSAGE = (
+    "This change would add or remove members of a unit group that holds rights only a super admin grants "
+    "(transcripts, the audit log or memory curation), so only a super admin can make it."
+)
+
+
+def unit_group_member_check(actor: Any) -> Callable[[list[str]], None]:
+    def check(group_ids: list[str]) -> None:
+        if not super_admin_mode() or _actor_is_super_admin(actor, None):
+            return
+        from src.repositories import user_groups_repo
+
+        groups = [group for group_id in group_ids if (group := user_groups_repo().get(group_id))]
+        if protected_group_ids(groups):
+            raise super_admin_refusal(UNIT_GROUP_PROTECTED_MESSAGE)
+
+    return check
+
+
+async def guard_unit_group_members(user: Any = Depends(get_current_user)) -> AsyncIterator[None]:
+    from src.directory.unit_groups import guarded
+
+    with guarded(unit_group_member_check(user)):
+        yield
 
 
 def is_super_admin_group(group: dict) -> bool:

@@ -12,11 +12,12 @@ PRAGUE = ["Co", "Sales", "Prague"]
 OPS = ["Co", "Ops"]
 
 
-def _features(tmp_path, **flags) -> None:
+def _features(tmp_path, access=None, **flags) -> None:
     from app import instance_config
 
     base = {"directory": True, "people": True, "unit_groups": True, "service_accounts_v2": True}
-    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": {**base, **flags}}))
+    config = {"features": {**base, **flags}, **({"access": access} if access else {})}
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump(config))
     instance_config._instance_config = None
 
 
@@ -46,6 +47,15 @@ def _members(client, admin, group_id) -> set[str]:
     assert r.status_code == 200, r.text
     assert {m["source"] for m in r.json()} <= {"directory"}
     return {m["email"].split("@")[0] for m in r.json()}
+
+
+def _group_events(client, admin, email) -> list[tuple[str, str, str]]:
+    changes = client.get("/api/directory/changes", params={"since": "2026-01-01T00:00:00Z"}, headers=admin).json()
+    return [
+        (c["kind"], (c["before"] or c["after"])["group"], c["source"])
+        for c in reversed(changes["data"])
+        if c["email"] == email and c["kind"].startswith("group_")
+    ]
 
 
 def _upsert(client, admin, rows, mode="upsert", accept=()):
@@ -112,10 +122,25 @@ def test_moving_leaving_and_returning_follow_the_directory(tmp_path, monkeypatch
         ("ops0@example.com", "group_joined"),
     }
 
+    ops = _create(client, admin, "Ops", OPS).json()["id"]
     assert _upsert(client, admin, [{"email": "sales1@example.com"}], mode="delete")[1].status_code == 200
     assert "sales1" not in _members(client, admin, group)
-    assert _upsert(client, admin, [{"email": "sales1@example.com", "unit_path": SALES}])[1].status_code == 200
-    assert "sales1" in _members(client, admin, group)
+    assert _upsert(client, admin, [{"email": "sales1@example.com", "unit_path": OPS}])[1].status_code == 200
+    assert ("sales1" in _members(client, admin, ops), "sales1" in _members(client, admin, group)) == (True, False)
+    assert [e[:2] for e in _group_events(client, admin, "sales1@example.com")] == [
+        ("group_joined", "Sales below"),
+        ("group_left", "Sales below"),
+        ("group_joined", "Ops"),
+    ]
+
+    moved_by_admin = client.patch(
+        "/api/admin/directory/people/sales0@example.com", json={"unit_path": OPS}, headers=admin
+    )
+    assert moved_by_admin.status_code == 200, moved_by_admin.text
+    assert _group_events(client, admin, "sales0@example.com")[-2:] == [
+        ("group_left", "Sales below", "admin"),
+        ("group_joined", "Ops", "admin"),
+    ]
 
 
 def test_an_account_joins_when_it_pairs_with_the_person(tmp_path, monkeypatch, pg_engine):
@@ -195,3 +220,89 @@ def test_relinking_a_person_moves_the_membership_and_removing_the_source_goes_th
     removed = client.delete(SOURCE, headers=admin)
     assert removed.status_code == 200, removed.text
     assert _members(client, admin, group) == set()
+
+
+def test_a_unit_only_record_follows_the_branch_people_places_it_in(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Sales below", SALES).json()["id"]
+    users_repo().create(id="u-bo", email="bo@example.com", name="bo")
+    assert _upsert(client, admin, [{"email": "bo@example.com", "unit": "Sales"}])[1].status_code == 200
+    assert "bo" in _members(client, admin, group)
+    preview = client.post("/api/admin/unit-groups/preview", json={"unit_path": SALES}, headers=admin).json()
+    assert ("bo" in preview["sample"], preview["would_join"]) == (True, 7)
+
+    assert _upsert(client, admin, [{"email": "x@example.com", "unit_path": ["Other", "Sales"]}])[1].status_code == 200
+    assert "bo" not in _members(client, admin, group)
+
+
+def test_a_service_account_paired_with_a_person_never_joins(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
+    users_repo().create_service_account(id="u-svc", email="svc@example.com", name="svc")
+    plan, applied = _upsert(
+        client,
+        admin,
+        [{"email": "svc@example.com", "unit_path": OPS}, {"email": "nobody@example.com", "unit_path": OPS}],
+    )
+    assert applied.status_code == 200, applied.text
+    assert "unit_group_access" not in {n["code"] for n in plan["notices"]}
+    assert _members(client, admin, group) == {"ops0", "ops1"}
+    preview = client.post("/api/admin/unit-groups/preview", json={"unit_path": OPS}, headers=admin).json()
+    assert (preview["would_join"], preview["without_account"], "svc" in preview["sample"]) == (2, 1, False)
+
+
+def _protected(tmp_path, monkeypatch, pg_engine):
+    from app.auth.jwt import create_access_token
+    from src.repositories import resource_grants_repo, users_repo
+
+    client, admin, rows = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
+    resource_grants_repo().create(group, "transcript_access", "transcript_access", assigned_by="admin1")
+    users_repo().create(id="u-boss", email="boss@example.com", name="Boss")
+    _features(tmp_path, access={"super_admin_enabled": True, "super_admins": ["boss@example.com"]})
+    boss = {"Authorization": f"Bearer {create_access_token('u-boss', 'boss@example.com')}"}
+    return client, admin, boss, group
+
+
+def _refused(response) -> None:
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    assert (detail if isinstance(detail, str) else detail["error"]) == "super_admin_required"
+
+
+def test_only_a_super_admin_repoints_a_unit_group_with_protected_rights(tmp_path, monkeypatch, pg_engine):
+    client, admin, boss, group = _protected(tmp_path, monkeypatch, pg_engine)
+    url = f"/api/admin/unit-groups/{group}"
+    assert client.patch(url, json={"unit_path": SALES, "dry_run": True}, headers=admin).status_code == 200
+    _refused(client.patch(url, json={"unit_path": SALES}, headers=admin))
+    assert _members(client, admin, group) == {"ops0", "ops1"}
+    assert client.patch(url, json={"unit_path": SALES}, headers=boss).status_code == 200
+    assert "sales0" in _members(client, admin, group)
+
+
+def test_a_content_admin_cannot_move_a_person_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
+    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
+    _refused(client.patch("/api/admin/directory/people/admin@test.com", json={"unit_path": OPS}, headers=admin))
+    assert _members(client, admin, group) == {"ops0", "ops1"}
+    record = client.get("/api/admin/directory/people/admin@test.com", headers=admin).json()
+    assert record["edits"] == []
+
+
+def test_a_content_admin_cannot_pair_an_account_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
+    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
+    assert _upsert(client, admin, [{"email": "vacant@example.com", "unit_path": OPS}])[1].status_code == 200
+    _refused(
+        client.post("/api/admin/directory/people/vacant@example.com/link", json={"user_id": "admin1"}, headers=admin)
+    )
+    assert _members(client, admin, group) == {"ops0", "ops1"}
+
+
+def test_a_content_admin_cannot_import_a_person_into_a_protected_unit_group(tmp_path, monkeypatch, pg_engine):
+    client, admin, _, group = _protected(tmp_path, monkeypatch, pg_engine)
+    _, applied = _upsert(client, admin, [{"email": "admin@test.com", "unit_path": OPS}])
+    _refused(applied)
+    assert _members(client, admin, group) == {"ops0", "ops1"}

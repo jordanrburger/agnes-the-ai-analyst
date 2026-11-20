@@ -1619,6 +1619,8 @@ Only with the `unit_groups` switch on (and the People section, which the directo
 - /api/admin/unit-groups/preview — `POST {unit_path, include_below?}` writes nothing: `would_join`, a `sample` of at most 20 names and `without_account`.
 - /api/admin/unit-groups/{group_id} — `GET` one unit group; `PATCH {unit_path?, include_below?, dry_run?}` points it at another unit and recomputes the members (`joined`, `left`), or with `dry_run` answers the `preview` and writes nothing. `404 unit_group_not_found`.
 
+With super admin mode on, only a super admin re-points a unit group that holds a right only a super admin grants, and only a super admin makes a directory change (an edit, a link, an import, the main source) that would add or remove members of such a group; anyone else gets `403 super_admin_required`. A service account paired with a person is never a member.
+
 ### `/api/admin/super-admins` — Super admins
 
 Only with the `super_admin` switch on (`access.super_admin_enabled` plus at least one email in `access.super_admins`); otherwise adding and removing answer 403. CLI `agnes admin super-admin list|add|remove`; deliberately not an MCP tool.

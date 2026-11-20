@@ -13,7 +13,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
-import { GROUP_UNITS_KEY, OVERVIEW_KEY, accessApi, type UnitChoice } from './api'
+import { GROUP_UNITS_KEY, MEMBERS_KEY, OVERVIEW_KEY, accessApi, type UnitChoice } from './api'
 import { ChangeUnitDialog } from './ChangeUnitDialog'
 import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
@@ -362,6 +362,7 @@ export function useAccessByGroup({
             }}
             save={(choice: UnitChoice) => client.repointUnitGroup(selected.id, choice, false)}
             onSaved={(result) => {
+              void queryClient.invalidateQueries({ queryKey: [...MEMBERS_KEY, selected.id] })
               void refresh()
               toast.success(
                 `${groupName(selected)} now follows the new unit: ${pluralize(result.joined, 'account')} joined, ${result.left} left`,
