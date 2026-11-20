@@ -19,6 +19,7 @@ from app.api.data_apps import (
     _reject_linked,
     _require_app_editor,
     _require_owner_can_author,
+    is_reserved_draft_branch,
     require_data_app_authoring,
 )
 from app.auth.data_app_viewer import can_view_data_app
@@ -175,7 +176,7 @@ def resolve_code_ref(row: dict, ref: str | None, *, user_id: str) -> ResolvedRef
         from src.repositories import data_app_deployments_repo
 
         try:
-            record = data_app_deployments_repo().get(row["id"], deployment_id) if deployment_id else None
+            record = data_app_deployments_repo().get(_app_row(row)["id"], deployment_id) if deployment_id else None
         except RequiresPostgresBackend:
             record = None
         sha = (record or {}).get("sha") or ""
@@ -452,7 +453,7 @@ class _BodyTooLarge(Exception):
 
 def _authorize_commit(slug: str, user: dict = Depends(require_data_app_authoring)) -> tuple[dict, dict]:
     row = _gate(slug, user)
-    if not row.get("is_draft") or not row.get("parent_app_id"):
+    if not row.get("is_draft") or not row.get("parent_app_id") or is_reserved_draft_branch(row.get("draft_branch")):
         raise HTTPException(status_code=409, detail="not_a_draft")
     parent = data_apps_repo().get(row["parent_app_id"])
     if not parent:

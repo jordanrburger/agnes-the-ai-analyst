@@ -122,19 +122,25 @@ def test_ref_deployment_resolves_to_its_sha(api_env, client_as_user, monkeypatch
     first = _rev(data_dir, "wac", "main")
     _commit_on(data_dir, "wac", "main", {"app.py": "2"}, "second")
 
+    from src.repositories import data_apps_repo
+
+    app_id = data_apps_repo().get_by_slug("wac")["id"]
+
     class _Deployments:
-        def get(self, app_id, deployment_id):
-            if deployment_id == "dep1":
-                return {"id": "dep1", "app_id": app_id, "sha": first}
+        def get(self, for_app, deployment_id):
+            if deployment_id == "dep1" and for_app == app_id:
+                return {"id": "dep1", "app_id": for_app, "sha": first}
             return None
 
         def list_for_app(self, app_id, limit=20):
             return []
 
     monkeypatch.setattr(repos, "data_app_deployments_repo", lambda: _Deployments())
-    r = client_as_user.get("/api/data-apps/wac/code/tree", params={"ref": "deployment:dep1"})
-    assert r.status_code == 200, r.text
-    assert r.json()["sha"] == first
+    client_as_user.post("/api/data-apps/wac/drafts", json={"branch": "zs"})
+    for slug in ("wac", "wac--zs"):
+        r = client_as_user.get(f"/api/data-apps/{slug}/code/tree", params={"ref": "deployment:dep1"})
+        assert r.status_code == 200, (slug, r.text)
+        assert r.json()["sha"] == first
     r = client_as_user.get("/api/data-apps/wac/code/tree", params={"ref": "deployment:other"})
     assert r.status_code == 404
 
@@ -229,6 +235,31 @@ def test_commit_refuses_unsafe_paths(api_env, client_as_user, reloads, path):  #
     assert r.status_code == 400, r.text
     assert r.json()["detail"] in ("invalid_path", "env_file_refused")
     assert reloads == []
+
+
+def test_drafts_on_main_or_agnes_live_are_refused(api_env, client_as_user, reloads):  # noqa: F811
+    from src.repositories import data_apps_repo
+
+    data_dir = api_env["data_dir"]
+    _seed_app_with_commit(data_dir, slug="wr")
+    for branch in ("main", "agnes-live"):
+        r = client_as_user.post("/api/data-apps/wr/drafts", json={"branch": branch})
+        assert r.status_code == 400 and r.json()["detail"] == "invalid_branch", branch
+    parent = data_apps_repo().get_by_slug("wr")
+    for branch in ("main", "agnes-live"):
+        data_apps_repo().create_draft(
+            parent_app_id=parent["id"], slug=f"wr--{branch}", branch=branch, owner_user_id=parent["owner_user_id"]
+        )
+    base = _rev(data_dir, "wr", "main")
+    for draft in ("wr--main", "wr--agnes-live"):
+        r = _commit(client_as_user, draft, base, [{"op": "put", "path": "a.js", "part": "f0"}], {"f0": b"x"})
+        assert r.status_code == 409 and r.json()["detail"] == "not_a_draft", draft
+        r = client_as_user.post(f"/api/data-apps/{draft}/code/update", json={"base": base, "main": base})
+        assert r.status_code == 409 and r.json()["detail"] == "not_a_draft", draft
+        r = client_as_user.post(f"/api/data-apps/wr/drafts/{draft}/publish", json={})
+        assert r.status_code == 400 and r.json()["detail"] == "not_a_draft", draft
+    assert client_as_user.delete("/api/data-apps/wr/drafts/wr--main").status_code == 204
+    assert _rev(data_dir, "wr", "main") == base and reloads == []
 
 
 def test_commit_on_moved_head_conflicts_only_on_touched_paths(api_env, client_as_user, reloads):  # noqa: F811

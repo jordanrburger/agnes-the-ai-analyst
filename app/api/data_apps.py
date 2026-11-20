@@ -166,6 +166,13 @@ def _is_git_valid_branch(branch: str) -> bool:
     )
 
 
+RESERVED_DRAFT_BRANCHES = frozenset({"main", "agnes-live"})
+
+
+def is_reserved_draft_branch(branch: str | None) -> bool:
+    return (branch or "").strip().lower() in RESERVED_DRAFT_BRANCHES
+
+
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
 
@@ -3867,7 +3874,11 @@ async def create_draft(
     _reject_linked(parent)
     if parent.get("is_draft"):
         raise HTTPException(status_code=400, detail="parent_is_draft")
-    if not _BRANCH_RE.match(payload.branch) or not _is_git_valid_branch(payload.branch):
+    if (
+        not _BRANCH_RE.match(payload.branch)
+        or not _is_git_valid_branch(payload.branch)
+        or is_reserved_draft_branch(payload.branch)
+    ):
         raise HTTPException(status_code=400, detail="invalid_branch")
     # Before the row and the branch exist: this call ends in a push credential
     # for the PARENT's owner, and a refusal after the write would leave an
@@ -3992,10 +4003,11 @@ async def _teardown_draft(
         from src.data_apps import tables_service
         from src.data_apps.git_repos import delete_branch
 
-        try:
-            delete_branch(parent_slug, draft["draft_branch"])
-        except ValueError:
-            pass
+        if not is_reserved_draft_branch(draft.get("draft_branch")):
+            try:
+                delete_branch(parent_slug, draft["draft_branch"])
+            except ValueError:
+                pass
 
         try:
             tables_service.purge_all_for_app(
@@ -4057,7 +4069,11 @@ def _load_draft_for_publish(slug: str, draft_slug: str, user: dict):
     draft = repo.get_by_slug(draft_slug)
     if draft is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if not draft.get("is_draft") or draft.get("parent_app_id") != parent["id"]:
+    if (
+        not draft.get("is_draft")
+        or draft.get("parent_app_id") != parent["id"]
+        or is_reserved_draft_branch(draft.get("draft_branch"))
+    ):
         raise HTTPException(status_code=400, detail="not_a_draft")
     return repo, parent, draft
 
@@ -4088,6 +4104,7 @@ def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> t
     "/{slug}/drafts/{draft_slug}/publish",
     response_model=PublishDraftOut,
     responses={202: {"model": PublishDraftOut}},
+    dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def publish_draft(
     slug: str,
