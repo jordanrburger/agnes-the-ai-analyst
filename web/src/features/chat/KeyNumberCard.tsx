@@ -1,6 +1,7 @@
 import { Button, Tooltip } from '@keboola/design'
 import { ChartColumn, Copy, Pin } from '@keboola/design/icons'
 import { ChatCaption, ChatKeyNumber } from '../../patterns/ChatBlocks'
+import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
 import { keyNumberText } from './keyNumber'
 import { PIN_COPY } from './pinHome'
@@ -20,13 +21,14 @@ export const KeyNumberCard = ({
   pin: AnswerPin | undefined
 }) => {
   const { pinned, pinning, pinNow } = usePinAnswer()
-  const { shown, exact } = keyNumberText(value, column)
+  const { shown, unit, exact, compacted } = keyNumberText(value, column)
   const pinLabel = pinned ? PIN_COPY.pinned : PIN_COPY.label
   return (
     <ChatKeyNumber
       label={`${title}: ${exact}`}
+      unit={unit}
       value={
-        shown === exact ? (
+        !compacted ? (
           shown
         ) : (
           <Tooltip tooltip={exact} placement="top" triggerAsChild>
@@ -43,14 +45,17 @@ export const KeyNumberCard = ({
             <>
               {pin &&
                 (pinned ? (
-                  <Button
-                    variant="invisible"
-                    size="icon-xs"
-                    aria-label={pinLabel}
-                    disabledReason="Already pinned to Home"
-                  >
-                    <Pin aria-hidden />
-                  </Button>
+                  <Tooltip tooltip={pinLabel} placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label={pinLabel}
+                      className="chat-key__pinned"
+                      onClick={() => toast.success(PIN_COPY.already)}
+                    >
+                      <Pin aria-hidden />
+                    </Button>
+                  </Tooltip>
                 ) : (
                   <Tooltip tooltip={pinLabel} placement="top" triggerAsChild>
                     <Button

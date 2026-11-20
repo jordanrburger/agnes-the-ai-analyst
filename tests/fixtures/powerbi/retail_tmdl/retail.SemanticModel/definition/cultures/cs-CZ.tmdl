@@ -1,0 +1,5 @@
+cultureInfo cs-CZ
+	translations
+		model Model
+			table Sales
+				caption: Prodeje

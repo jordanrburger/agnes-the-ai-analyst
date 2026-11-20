@@ -114,7 +114,7 @@ export const ConnectionOfferCard = ({
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
       <Button
-        variant="secondary"
+        variant="primary"
         size="small"
         disabled={busy}
         onClick={() => openConnect(current.href ?? '')}

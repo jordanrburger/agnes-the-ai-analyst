@@ -1417,6 +1417,130 @@ writable fields on every deployment shape. The panel's read-only
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
+### Several single-process api replicas
+
+A role split that needs more than one process for the api role runs it as
+several api replicas with one uvicorn process each, not as one container with
+`uvicorn --workers N`. Behind one upstream, the workers of a single container
+share a listening socket and Caddy reuses its most recently used keep-alive
+connections, so a few processes carry most requests and the rest idle; a
+request on a busy process waits for that process's GIL after every database
+round trip, so latency rises with total load even while the container has CPU
+to spare. Separate replicas let Caddy choose a process per request.
+
+- **Name the replicas `api1` … `apiN`** next to the `worker` and `gateway`
+  services, as `docker-compose.mtier.yml` does. `agnes-auto-upgrade.sh` takes
+  the rolling path when the compose configuration defines `worker`, `gateway`
+  and at least one service named `api` followed by digits: it recreates
+  `worker` and `gateway`, then each `api<N>` replica on its own, starting the
+  next only after the previous one answers `/readyz`, and then converges the
+  remaining services. Without that shape it recreates everything at once. On that rolling path, after the last replica is ready and before the
+  remaining services, it converges each proxy (`caddy`, `caddy-mtier`) on
+  its own (Compose leaves an unchanged proxy running) and waits until it
+  answers its admin endpoint (`127.0.0.1:2019` inside the container, as the
+  shipped Caddyfiles leave it); a proxy with the admin API turned off stops
+  the rollout there.
+- **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1` and
+  `WEB_CONCURRENCY=1` (uvicorn reads `WEB_CONCURRENCY` when `--workers` is
+  absent), and drop a `--workers N` inherited from the old service's command
+  or set it to `--workers 1`. Check that each container runs one serving
+  process.
+- **Retire the old container**: when the replicas replace an existing `api`
+  service, note its container id (`docker compose ps -q api`) before changing
+  the compose files. These steps are for the base `caddy` service; the
+  `mtier` profile writes its replicas into `Caddyfile.mtier`, which
+  `caddy-mtier` reads only at start (`--force-recreate` it after an edit).
+  Retire it in this order: every replica answers
+  `/readyz`, the `caddy` service was recreated with the new
+  `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
+  an auto-upgrade run includes Caddy only when the `tls` profile is set in
+  `COMPOSE_PROFILES` or `certs/fullchain.pem`, `certs/privkey.pem` in the
+  state directory and the Caddyfile are all non-empty, and its own Caddyfile
+  comparison does not notice a change confined to `AGNES_API_UPSTREAM`), and
+  each proxy handler of the running Caddy dials what it should: every API
+  handler exactly the replicas, the gateway handlers the gateway, none
+  `api:8000` (one line per handler:
+  `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
+  with `PRINT_UPSTREAMS` set to the snippet below), then stop the
+  old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
+  to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
+  still answering the `api` and `app` aliases with the previous image. While
+  both generations run, both hold database pools, so check Postgres
+  connection headroom for the overlap first.
+
+  ```bash
+  PRINT_UPSTREAMS='
+  import json, sys
+  def walk(o):
+      if isinstance(o, dict):
+          if o.get("handler") == "reverse_proxy":
+              print(sorted(u["dial"] for u in o.get("upstreams", [])))
+          for v in o.values():
+              walk(v)
+      elif isinstance(o, list):
+          for v in o:
+              walk(v)
+  walk(json.load(sys.stdin))
+  '
+  ```
+- **Going back to one container** is the reverse: restore the `api` service,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, apply,
+  wait until the restored container itself is ready (`docker compose exec -T
+  api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
+  reach the replicas), recreate the proxy if the run did not
+  (`docker compose --profile tls up -d --no-deps caddy`), check that its API
+  handlers dial only `api:8000`, and only then stop and remove the `api<N>`
+  containers by name, which `up -d` leaves running on the `api` alias. That
+  path recreates Caddy in one batch with the other changed services, so
+  expect the proxy to refuse connections for several seconds.
+- **List the replicas in the proxy's upstream** and turn on passive health
+  checks, both on the `caddy` service:
+  `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
+  `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
+  picks the replica with the fewest requests in flight (`lb_policy
+  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  that long a replica after a transport failure (a refused connection, or a
+  connection reset before the response headers; an HTTP error status alone
+  does not count), so a restarting replica stops drawing new requests after
+  its first failure. Within `lb_try_duration` the main proxies retry on
+  another replica a request of any method whose connection could not be
+  opened, and a GET whose upstream failed after connecting but before the
+  response headers; Caddy's load balancer does not fail a POST that was
+  already sent over to another replica. The parquet
+  download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  (off), and with the default single upstream `least_conn` has nothing to
+  choose from, so a deployment without replicas behaves as before.
+- **Keep the internal addresses reachable.** Give every replica the network
+  alias `api` on the default network, so callers that address `api:8000`
+  reach a replica chosen by Docker DNS for each new connection, and `app` on
+  `agnes-dataapps-internal` when hosted data apps are on (see above). The
+  process that answers `app` on the default network (the gateway, in a split
+  that retires `app`) keeps that alias, because the kai engine callbacks and
+  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
+  sweep then finds no chat manager and drafts nothing; point it at the
+  gateway if that job matters. Services that waited for `api` wait for
+  `api1`.
+- **Divide the limits**: each replica's `cpus` and `mem_limit` is its share of
+  the former single container (for example 10 replicas of 1 CPU and 2.8 GiB
+  for one container of 10 CPU and 28 GiB). Each replica opens its own database
+  pool with the same settings each uvicorn worker had, so in steady state the
+  ceiling of Postgres connections stays the same for the same number of
+  processes.
+- **Metrics stay per process**: replicas are labelled by their container
+  hostname and process id, as workers were.
+
+Long-lived requests (MCP streams, server-sent events) count as requests in
+flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
+connector at `/api/mcp/http` is stateless, so any replica serves any request.
+The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
+keeps each session in the memory of the process that opened the stream, so
+the proxy sends both to the gateway upstream with the other surfaces that
+must reach one process; behind `uvicorn --workers N` those posts land on a
+random worker and fail with 404. A deployment with several gateway processes
+needs affinity for these two paths as well. WebSockets and chat go to the gateway as
+before.
+
 ### Coordination backend
 
 `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`
@@ -1938,23 +2062,30 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     unit. The backup and its verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
-  `worker` + `gateway` services alongside 2+ named `api` replicas in the
-  resolved compose config). Before serving adoption it prepares the required
+  `worker` + `gateway` services alongside at least one service named `api`
+  followed by digits in the resolved compose config). Before serving adoption it prepares the required
   Docker sandbox, updates and probes `apps-runner` when Docker chat uses it,
   and runs the candidate's existing Postgres pre-migration guard. Any failed
   preparation aborts before replacing gateway/API replicas. It then recreates
   `worker`+`gateway`, followed by the `api` replicas one at a time,
   waiting for each to report `/readyz` ready before touching the next. A
-  hard failure of the initial `worker`+`gateway` recreate, or any single
-  replica that never becomes ready within the bounded timeout, **aborts the
-  whole rollout** (webhook alert, non-zero exit) without touching the
-  remaining replicas, which stay on the previous image and keep serving.
+  hard failure of the initial `worker`+`gateway` recreate, a replica whose
+  recreate fails, or any single replica that never becomes ready within the
+  bounded timeout, **aborts the
+  whole rollout** (logged, non-zero exit, and a webhook alert when
+  `WEBHOOK_URL` is set) without touching the
+  remaining replicas, which stay on the previous image and keep serving; the
+  next tick resumes the unfinished rollout of the replicas. After the last replica it
+  converges the remaining services with `docker compose up -d`.
   Single-container deployments use the same applicable preparation and
   pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
-  separate `worker` container.
+  separate `worker` container (the jobs probe needs `SCHEDULER_API_TOKEN`,
+  and the defer cap still applies). Both probes call `localhost:8000` on the
+  host; when nothing answers there, as on a split whose services publish no
+  host port, they fail open and the upgrade does not defer.
 - **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
@@ -2190,7 +2321,9 @@ the chat surfaces to gateway-role upstreams:
   broker surfaces, OTLP among them, stay on the api replicas;
 - the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
-  session, and the `/admin/chat` pages.
+  session, and the `/admin/chat` pages;
+- the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,
+  whose session lives in the memory of the process that opened the stream.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed

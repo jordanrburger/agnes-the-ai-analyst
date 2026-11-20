@@ -9900,6 +9900,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
         },
+        "ossie_0_3_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "ossie_0_3_enabled", False),
+            "hint": "Accept semantic models written in the Apache Ossie 0.3.0 schema. 0.2.0 models keep working.",
+        },
         "dataset_links_enabled": {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "dataset_links_enabled", False),

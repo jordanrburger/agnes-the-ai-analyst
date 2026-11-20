@@ -31,16 +31,21 @@ export function ChatCaption({
 export function ChatKeyNumber({
   label,
   value,
+  unit,
   caption,
 }: {
   label: string
   value: ReactNode
+  unit?: ReactNode
   caption: ReactNode
 }) {
   return (
     <section className="chat-key" aria-label={label}>
       {caption}
-      <span className="chat-key__value">{value}</span>
+      <span className="chat-key__value">
+        {value}
+        {unit && <span className="chat-key__unit">{unit}</span>}
+      </span>
     </section>
   )
 }

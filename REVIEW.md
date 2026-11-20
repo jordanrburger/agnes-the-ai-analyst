@@ -152,7 +152,16 @@ can open — `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`, `DATABASE_URL`,
 `AGNES_COORDINATION_BACKEND`, `AGNES_REDIS_URL`, `JWT_SECRET_KEY`,
 `SESSION_SECRET`, `AGNES_BOOTSTRAP_TOKEN` — when the PR description says why a
 new one cannot live in the store; an existing value keeping the sources it
-already has; environment reads in `cli/` (the analyst's laptop) and `tests/`.
+already has; environment reads in `cli/` (the analyst's laptop) and `tests/`;
+an input of the instance module's first-boot seed for a setting that already
+exists, when it is written into the `instance.yaml` overlay only while that
+file does not exist yet, adds no `.env` line, and its key is listed as
+`first-boot-seed` in
+[`docs/CONFIGURATION.md` → "Config ownership map"](docs/CONFIGURATION.md#config-ownership-map).
+Such an input gives a new instance its day-1 value and nothing else: no later
+apply can re-assert it, and the setting is changed afterwards the way it
+always was. An input that is written on every boot, or that introduces a
+setting, is still flagged.
 
 ## 4. Paved paths
 

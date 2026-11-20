@@ -90,7 +90,7 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview, canPreview } from './ArtifactPreview'
+import { ArtifactPreview, canPreview, isScreenshot } from './ArtifactPreview'
 import { GRID_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
 import {
   AddContentSystemPanel,
@@ -1365,7 +1365,9 @@ export function ArtifactsFiltersPage({
   const thumbFor = useThumbs(
     client,
     JSON.stringify(KEYS.list(query)),
-    list.data?.pages.map((page) => page.data) ?? [],
+    list.data?.pages.map((page) =>
+      page.data.filter((row) => !(row.is_space && isScreenshot(row))),
+    ) ?? [],
     GRID_CARD_WIDTH,
     thumbsOn,
     refreshList,
