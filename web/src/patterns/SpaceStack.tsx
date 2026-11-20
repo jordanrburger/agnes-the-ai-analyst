@@ -4,7 +4,6 @@ import './SpaceStack.css'
 export interface SpaceStackCover {
   id: string
   title: string
-  picture?: string | null
 }
 
 export interface SpaceStackProps {
@@ -25,43 +24,13 @@ export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
         <span className="space-folder__back" />
         <span className="space-folder__papers">
           {shown.map((cover, index) => (
-            <span
-              key={cover.id}
-              className="space-folder__paper page-sheet"
-              data-slot={index}
-              data-picture={cover.picture ? '' : undefined}
-            >
-              {cover.picture ? (
-                <img
-                  src={cover.picture}
-                  srcSet={
-                    cover.picture.startsWith('data:')
-                      ? undefined
-                      : `${cover.picture}&w=480 480w, ${cover.picture} 1200w`
-                  }
-                  sizes={
-                    cover.picture.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'
-                  }
-                  width={1200}
-                  height={630}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                />
-              ) : (
-                <>
-                  <span className="page-sheet__heading" />
-                  <span className="page-sheet__lines">
-                    {sheetLines(cover.id, 3).map((width, line) => (
-                      <span
-                        key={line}
-                        className="page-sheet__line"
-                        style={{ width: `${width}%` }}
-                      />
-                    ))}
-                  </span>
-                </>
-              )}
+            <span key={cover.id} className="space-folder__paper page-sheet" data-slot={index}>
+              <span className="page-sheet__heading" />
+              <span className="page-sheet__lines">
+                {sheetLines(cover.id, 3).map((width, line) => (
+                  <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
+                ))}
+              </span>
             </span>
           ))}
         </span>

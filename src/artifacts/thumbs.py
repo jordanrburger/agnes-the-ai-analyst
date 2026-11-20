@@ -14,7 +14,7 @@ from src.artifacts import covers
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SIZES = (480, 240)
+DEFAULT_SIZES = (720, 480, 240)
 MIN_WIDTH = 64
 MAX_WIDTH = 1200
 MAX_SIZES = 4

@@ -1903,8 +1903,8 @@ fetches in the manifest, no active password, not trashed; otherwise the row
 closes `skipped_*`. A result is used only when the page loaded (status below
 400, ready, not timed out, no `401`/`403` sub-request) and the screenshot is not
 near-uniform; any other result recycles the container and retries up to twice
-more (30 s, then 2 min), then `failed`. A usable picture is made a 1200x630
-JPEG and stored at `artifacts/{id}/v{n}/rendered-{lease}.jpg`, then one
+more (30 s, then 2 min), then `failed`. A usable picture is scaled to 1200 px
+wide and cut or padded at the bottom to a 1200x900 (4:3) JPEG and stored at `artifacts/{id}/v{n}/rendered-{lease}.jpg`, then one
 transaction locks the artifact row and the lease, re-checks every condition and
 records it; on any change the file is deleted and the row closes
 `discarded_changed`. The row, the grant and the stored picture are bound to the
@@ -1939,8 +1939,8 @@ host and port, and a browser container with the render containers' limits
 (`render.browser_*`, read-only root, capabilities dropped, `no-new-privileges`,
 tmpfs, `init` so killed browsers are reaped) whose main process only sleeps.
 Each shot runs the render driver as a new process (`docker exec`, under
-`timeout -s KILL`), so every render gets a new browser at 1280x800, light
-scheme. The runner throws the container, proxy and network away after any
+`timeout -s KILL`), so every render gets a new browser at 1024x768, the 4:3 shape of a card, in the
+light scheme. The runner throws the container, proxy and network away after any
 problem (error, timeout, crash, a status of 400 or more, no screenshot), after
 `render.previews.recycle_after_renders` shots or
 `render.previews.recycle_after_minutes`, or when the reader host or limits
