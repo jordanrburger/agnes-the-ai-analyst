@@ -4615,36 +4615,48 @@ def create_app() -> FastAPI:
             return rendered[1]
         return None
 
+    def _retire_openapi_build(build: _Future[bytes]) -> None:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is build:
+                openapi_build = None
+
     def _render_openapi(build: _Future[bytes]) -> None:
-        nonlocal openapi_rendered, openapi_build
+        nonlocal openapi_rendered
         build.set_running_or_notify_cancel()
         try:
             schema = app.openapi()
             body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
-            openapi_rendered = (schema, body)
-            build.set_result(body)
-        except BaseException as exc:
+        except Exception as exc:
+            _retire_openapi_build(build)
             build.set_exception(exc)
-        finally:
-            with openapi_build_lock:
-                if openapi_build is build:
-                    openapi_build = None
+            return
+        except BaseException:
+            _retire_openapi_build(build)
+            build.set_exception(RuntimeError("OpenAPI schema render aborted"))
+            raise
+        openapi_rendered = (schema, body)
+        _retire_openapi_build(build)
+        build.set_result(body)
 
-    def _start_or_join_openapi_build() -> _Future[bytes]:
+    def _start_or_join_openapi_build() -> bytes | _Future[bytes]:
         nonlocal openapi_build
         with openapi_build_lock:
             if openapi_build is None:
-                openapi_build = _Future()
-                threading.Thread(
-                    target=_render_openapi, args=(openapi_build,), name="openapi-render", daemon=True
-                ).start()
+                body = _current_openapi_body()
+                if body is not None:
+                    return body
+                build: _Future[bytes] = _Future()
+                threading.Thread(target=_render_openapi, args=(build,), name="openapi-render", daemon=True).start()
+                openapi_build = build
             return openapi_build
 
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
         body = _current_openapi_body()
         if body is None:
-            body = await asyncio.shield(asyncio.wrap_future(_start_or_join_openapi_build()))
+            pending = _start_or_join_openapi_build()
+            body = pending if isinstance(pending, bytes) else await asyncio.shield(asyncio.wrap_future(pending))
         return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
