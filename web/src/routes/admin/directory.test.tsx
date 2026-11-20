@@ -263,6 +263,9 @@ describe('Admin → Directory tabs', () => {
   })
 
   it('lists people who left on Review with the end of their grace period', async () => {
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ detail: { error: 'directory_sync_off', message: 'off' } }, 409),
+    )
     handlers.set('GET /api/admin/directory/departed', () =>
       json({
         data: [
@@ -274,7 +277,8 @@ describe('Admin → Directory tabs', () => {
             departed_at: '2026-11-10T08:00:00Z',
             grace_ends_at: '2026-12-10T08:00:00Z',
             past_grace: false,
-            providers: [{ source: 'sync:okta', account_status: 'deleted' }],
+            providers: [],
+            sources: [{ source: 'hr', state: 'removed' }],
           },
         ],
         has_more: false,
