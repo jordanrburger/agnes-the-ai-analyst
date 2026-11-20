@@ -4089,6 +4089,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "workflow_template_get": "exempt:static",
     "workflow_recipients_preview": "workflow.recipients.preview",
     "workflow_validate": "exempt:ui_support",
+    "workflow_edit_preview": "exempt:ui_support",
     "workflow_import_bpmn": "exempt:ui_support",
     "workflow_list": "artifact.read",
     "workflow_show": "artifact.read",
