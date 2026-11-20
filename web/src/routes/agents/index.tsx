@@ -1066,6 +1066,7 @@ function AgentsRoute() {
       : null
   const adminHint =
     !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
+  const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
   const notices =
     adminHint || chatNotice ? (
       <>
