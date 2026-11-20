@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { toast } from '../../patterns/toast'
 import type { ChatApi } from './api'
 import type { TranscriptState } from './model'
 import { WORKFLOW_SESSIONS_MESSAGE, tellParent, type DesignerConversation } from './workflowPropose'
@@ -26,9 +25,6 @@ export interface WorkflowDesigner {
 
 export const EARLIER_CONVERSATION_NOTE =
   'This is an earlier conversation with the designer. You can read it, but it cannot continue.'
-
-const REPLACED_TOAST =
-  'This designer conversation could no longer continue, so a new one was started. The old one is under Show earlier conversation.'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -131,7 +127,6 @@ export function useWorkflowSession(
       (session) => {
         if (live.current.status !== 'resolving') return
         setState({ status: 'ready', ...session })
-        toast.info(REPLACED_TOAST)
       },
       (error: unknown) => {
         if (live.current.status === 'resolving')
