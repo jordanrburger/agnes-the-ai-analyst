@@ -3,7 +3,7 @@ import type { StatusTone } from './statusWords'
 
 export type FlowTone = 'trigger' | 'agent' | 'action' | 'person' | 'flow'
 
-export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group'
+export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group' | 'slot'
 
 export type FlowGlyph =
   | 'agent'
@@ -22,6 +22,7 @@ export type FlowGlyph =
   | 'artifact'
   | 'page'
   | 'locked'
+  | 'add'
 
 export interface FlowNodeSpec {
   id: string

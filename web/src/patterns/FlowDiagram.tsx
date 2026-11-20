@@ -33,6 +33,7 @@ import {
   FileText,
   File,
   Lock,
+  PlusIcon,
 } from '@keboola/design/icons'
 import {
   useEffect,
@@ -93,6 +94,7 @@ const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: b
   artifact: FileText,
   page: File,
   locked: Lock,
+  add: PlusIcon,
 }
 
 interface CardData extends Record<string, unknown> {

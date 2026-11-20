@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diagramModel, overlayFor, stepAnchor, WORKFLOW_LANES } from './diagram'
+import { diagramModel, nodeForIssue, overlayFor, stepAnchor, WORKFLOW_LANES } from './diagram'
 import { summarizeSteps } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
@@ -178,6 +178,155 @@ describe('diagramModel', () => {
     expect(stepAnchor('Decide › Ask')).toBe('workflow-step-Decide_20_E2_80_BA_20Ask')
     expect(stepAnchor('a_b')).not.toBe(stepAnchor('a__b'))
     expect(stepAnchor('a b')).not.toBe(stepAnchor('a-b'))
+  })
+})
+
+const EVERY_LIST = {
+  do: [
+    { draft: { agent: 'a', title: 'Draft summary' } },
+    {
+      route: {
+        switch: [
+          { when: true, do: [{ send: { call: 'slack.post_message', approval: 'person' } }] },
+          { default: [{ log: { agent: 'b' } }] },
+        ],
+      },
+    },
+    { fan: { fork: { left: { do: [{ one: { agent: 'a' } }] }, right: { agent: 'c' } } } },
+    { again: { for: { max_iterations: 2, do: [{ work: { agent: 'b' } }] } } },
+    { fix: { rework: { max_repeats: 2, do: [{ redo: { agent: 'b' } }] } } },
+    { bundle: { do: [{ inner: { agent: 'b' } }] } },
+  ],
+}
+
+describe('editing addresses', () => {
+  const idOf = (model: ReturnType<typeof diagramModel>, key: string, gate = false) =>
+    [...model.info].find(([, i]) => i.stepKey === key && Boolean(i.gate) === gate)![0]
+
+  it('offers a slot first, between and last in every kind of list, and none inside a single-step branch', () => {
+    const { slots } = diagramModel(EVERY_LIST)
+    expect(slots.map((s) => [s.list.owner, s.list.part, s.after])).toEqual([
+      [null, 'do', null],
+      [null, 'do', 'draft'],
+      ['route', 'case:0', null],
+      ['route', 'case:0', 'send'],
+      ['route', 'default', null],
+      ['route', 'default', 'log'],
+      [null, 'do', 'route'],
+      ['left', 'do', null],
+      ['left', 'do', 'one'],
+      [null, 'do', 'fan'],
+      ['again', 'do', null],
+      ['again', 'do', 'work'],
+      [null, 'do', 'again'],
+      ['fix', 'do', null],
+      ['fix', 'do', 'redo'],
+      [null, 'do', 'fix'],
+      ['bundle', 'do', null],
+      ['bundle', 'do', 'inner'],
+      [null, 'do', 'bundle'],
+    ])
+    expect(slots[0]).toMatchObject({ id: 'slot::do:^', label: 'Add a step at the start' })
+    expect(slots[1]).toMatchObject({
+      id: 'slot::do:draft',
+      label: 'Add a step after “Draft summary”',
+    })
+    expect(slots[2]?.id).toBe('slot:route:case:0:^')
+    expect(slots[10]?.label).toBe('Add a step at the start of “Again”')
+  })
+
+  it('has no default slot when the default ends the workflow', () => {
+    const { slots } = diagramModel({
+      do: [
+        {
+          pick: {
+            switch: [{ when: 'a == 1', do: [{ one: { agent: 'a' } }] }, { default: 'end' }],
+          },
+        },
+      ],
+    })
+    expect(slots.some((s) => s.list.part === 'default')).toBe(false)
+  })
+
+  it('draws the slots as nodes on the way between steps only in edit mode', () => {
+    const plain = diagramModel(EVERY_LIST)
+    expect(plain.nodes.some((n) => n.shape === 'slot')).toBe(false)
+    expect(plain.edges.some((e) => e.from.startsWith('slot:') || e.to.startsWith('slot:'))).toBe(
+      false,
+    )
+    const model = diagramModel(EVERY_LIST, { edit: true })
+    const next = (from: string) => model.edges.filter((e) => e.from === from).map((e) => e.to)
+    const prev = (to: string) => model.edges.filter((e) => e.to === to).map((e) => e.from)
+    expect(model.nodes.filter((n) => n.shape === 'slot').map((n) => n.id)).toEqual(
+      plain.slots.map((s) => s.id),
+    )
+    expect(next(model.nodes[0]!.id)).toEqual(['slot::do:^'])
+    expect(next('slot::do:^')).toEqual([idOf(model, 'draft')])
+    expect(model.edges.find((e) => e.to === 'slot:route:case:0:^')?.label).toBe('Always')
+    expect(prev('slot::do:route')).toEqual(['slot:route:case:0:send', 'slot:route:default:log'])
+    expect(model.nodes.find((n) => n.id === 'slot:again:do:^')?.parent).toBe(idOf(model, 'again'))
+    expect(model.nodes.find((n) => n.id === 'slot:left:do:one')?.parent).toBe(idOf(model, 'fan'))
+  })
+
+  it('makes groups and the start selectable only in edit mode', () => {
+    const plain = diagramModel(EVERY_LIST)
+    const model = diagramModel(EVERY_LIST, { edit: true })
+    for (const key of ['fan', 'again', 'fix']) {
+      expect(plain.nodes.find((n) => n.id === idOf(plain, key))?.openable).toBeUndefined()
+      expect(model.nodes.find((n) => n.id === idOf(model, key))?.openable).toBe(true)
+    }
+    expect(plain.nodes[0]?.openable).toBeUndefined()
+    expect(model.nodes[0]?.openable).toBe(true)
+  })
+
+  it('records each step at the path the validator reports it under', () => {
+    const model = diagramModel(EVERY_LIST)
+    const at = (key: string) => model.info.get(idOf(model, key))?.validatorPath
+    expect(at('draft')).toBe('do[0].draft')
+    expect(at('route')).toBe('do[1].route')
+    expect(at('send')).toBe('do[1].route.switch[0].do[0].send')
+    expect(model.info.get(idOf(model, 'send', true))?.validatorPath).toBe(
+      'do[1].route.switch[0].do[0].send',
+    )
+    expect(at('log')).toBe('do[1].route.switch[1].default[0].log')
+    expect(at('one')).toBe('do[2].fan.fork.left.do[0].one')
+    expect(at('right')).toBe('do[2].fan.fork.right')
+    expect(at('work')).toBe('do[3].again.for.do[0].work')
+    expect(at('redo')).toBe('do[4].fix.rework.do[0].redo')
+    expect(at('inner')).toBe('do[5].bundle.do[0].inner')
+  })
+
+  it('finds the card of the deepest step an issue falls inside', () => {
+    const model = diagramModel(EVERY_LIST)
+    expect(nodeForIssue(model, 'do[0].draft.agent')).toBe(idOf(model, 'draft'))
+    expect(nodeForIssue(model, 'do[1].route.switch[0].when')).toBe(idOf(model, 'route'))
+    expect(nodeForIssue(model, 'do[1].route.switch[0].do[0].send.input.channel')).toBe(
+      idOf(model, 'send'),
+    )
+    expect(nodeForIssue(model, 'do[1].route.switch[0].do[0].send.approval')).toBe(
+      idOf(model, 'send', true),
+    )
+    expect(nodeForIssue(model, 'do[1].route.switch[0].do[0].sender')).toBe(idOf(model, 'route'))
+    expect(nodeForIssue(model, 'do[3].again.for.max_iterations')).toBe(idOf(model, 'again'))
+    expect(nodeForIssue(model, 'do[2].fan.fork.left.do')).toBe(idOf(model, 'fan'))
+    expect(nodeForIssue(model, 'do[5].bundle.do')).toBeNull()
+    expect(nodeForIssue(model, 'bindings.channel')).toBeNull()
+  })
+
+  it('shows a step title on its card and in its path, and falls back to the name', () => {
+    const g = graphOf({
+      do: [
+        { draft: { agent: 'a', title: '  Draft summary ' } },
+        { send: { call: 'slack.post_message', approval: 'person', title: 'Tell finance' } },
+        { pick: { title: 'Is it urgent?', switch: [{ default: 'end' }] } },
+        { plain: { agent: 'a', title: '   ' } },
+      ],
+    })
+    expect(g.byTitle('Draft summary').kindLabel).toBe('Agent')
+    expect(g.info.get(g.byTitle('Draft summary').id)?.path).toBe('Draft summary')
+    expect(g.byTitle('Person approves').detail).toBe('before Tell finance')
+    expect(g.byTitle('Is it urgent?').shape).toBe('pill')
+    expect(g.byTitle('Plain')).toBeTruthy()
   })
 })
 
