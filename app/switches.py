@@ -6510,8 +6510,14 @@ SWITCHES: tuple[Switch, ...] = (
             "the principal the caller acts as: a person asking is that person, a schedule runs as the agent's "
             "owner, and the app's data identity (owner, viewer or service account) decides whose reach applies, "
             "always narrowed by the agent's own scope. Every read is audited as `data_app.agent_view_read` "
-            "without the rows. Off: both routes answer `404 agent_data_app_access_disabled`. Postgres only. "
-            "Read on every request."
+            "without the rows. An app can also declare actions an agent calls through Agnes (`POST "
+            "/api/data-apps/{slug}/actions/{action}/call`), which calls the app with a signed viewer assertion "
+            "and the identity headers the app declares, set from the verified person and never by the agent, "
+            "audited as `data_app.agent_action_call`. The owner or an Admin who reaches the app turns agent "
+            "access on per app and may limit it to chosen agents (`403 agent_not_allowed` for the others). The "
+            "switch covers the agent access routes, the views, actions and agent info of the CLI and MCP tools, "
+            "and the Ask bar's reads. Off: all of them answer `404 agent_data_app_access_disabled`. Postgres "
+            "only. Read on every request."
         ),
     ),
     Switch(
@@ -6530,8 +6536,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Open in Agnes: a hosted data app opens inside the Agnes page (left menu kept) at "
             "`/apps/view/{slug}`, from the app page's menu, instead of only in its own tab. The page "
             "shows the app in a frame under the per-app preview cookie that `POST "
-            "/api/data-apps/{slug}/preview-grant` sets, renewed before it expires, and lists the app's "
-            "declared tabs when agent access is on. A person who can chat also gets an Ask bar at the "
+            "/api/data-apps/{slug}/preview-grant` sets, renewed before it expires. A person who can chat also gets an Ask bar at the "
             "bottom of that page whose answers appear in a panel on the same page (the `data-app-ask` "
             "chat profile, which also needs `agent_data_app_access`). Off: no menu item and the page "
             "answers as not found. Read on every page load."

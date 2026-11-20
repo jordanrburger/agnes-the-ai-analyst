@@ -440,8 +440,11 @@ def run_action(
     identity = resolve_acting_identity(row, caller)
     person_id, _scope, agent_id = _caller_person(caller)
     person = _active_user(person_id)
-    headers = build_viewer_headers(row, person, "agent_action", getattr(caller, "session_id", None))
-    headers.update(_identity_headers(declaration, person, agent_id, identity))
+    mapped = _identity_headers(declaration, person, agent_id, identity)
+    headers = build_viewer_headers(
+        row, person, "agent_action", getattr(caller, "session_id", None), identity_headers=mapped
+    )
+    headers.update(mapped)
     url = f"http://agnes-dataapp-{row['slug']}:8888{path}"
     options: dict[str, Any] = {"headers": headers}
     if action.method == "DELETE":

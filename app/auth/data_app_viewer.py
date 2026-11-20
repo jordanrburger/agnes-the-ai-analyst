@@ -221,7 +221,12 @@ def viewer_via(user: Mapping[str, Any], via_preview: bool) -> str:
     return "pat" if user.get("token_type") == "pat" else "session"
 
 
-def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> str | None:
+def mint_viewer_assertion(
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    via: str,
+    identity_headers: Mapping[str, str] | None = None,
+) -> str | None:
     """The per-app-signed identity assertion, or ``None`` when the row has no
     ``service_token_id`` yet (a never-deployed app — cannot be ``running``,
     so this is defensive; there is no secret the container could hold).
@@ -253,6 +258,8 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     }
     if user.get("name"):
         payload["name"] = user["name"]
+    if identity_headers:
+        payload["hdr"] = dict(identity_headers)
     if len(groups) > _MAX_GROUPS_IN_ASSERTION:
         payload["groups_truncated"] = True
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
@@ -342,11 +349,12 @@ def build_viewer_headers(
     via: str,
     chat_session_id: str | None = None,
     credential_claims: Mapping[str, Any] | None = None,
+    identity_headers: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
     headers: dict[str, str] = {}
-    assertion = mint_viewer_assertion(row, user, via)
+    assertion = mint_viewer_assertion(row, user, via, identity_headers)
     if assertion:
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):

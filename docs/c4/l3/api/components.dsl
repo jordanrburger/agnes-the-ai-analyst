@@ -98,6 +98,8 @@ group "Marketplace, store and library" {
 
 group "Data apps" {
     apiDataApps = component "Hosted data apps" "The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker." "FastAPI"
+    apiDataAppViews = component "Agent access to data apps" "What an agent may read of, and do through, a hosted app: the per-app opt-in with the agents allowed, the app's description and declared views read from its deployed version, one rule that picks the acting identity from the app's data identity (owner, the person asking, or a bound service account) always narrowed by the agent's own scope, and the declared actions an agent calls through Agnes with a signed viewer assertion and the identity headers the app declares, which the agent cannot set. Every read and call is audited without rows, parameters or answers." "FastAPI"
+    apiNavPins = component "Menu pins" "Per-person pins of an app or one declared tab of an app on the left menu, listed only while the person can still open the app." "FastAPI"
     apiDataAppTables = component "Data app tables write-back" "App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then records the view rebuild it owes and queues it as a data-app-tables-rebuild job instead of rebuilding in the request; an append refreshes on a debounce timer. The only data-apps module that writes parquet." "Python, DuckDB"
 }
 

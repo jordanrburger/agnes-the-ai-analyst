@@ -709,7 +709,18 @@ class TestAgentAccessRoutes:
         assert seen["url"] == "http://agnes-dataapp-demo:8888/api/accounts/A/entries"
         assert seen["headers"]["x-user-role"] == "AGENT"
         assert seen["headers"]["x-user-code"] == "owner@test.com"
-        assert "x-agnes-viewer" in seen["headers"]
+        import jwt as pyjwt
+
+        from app.auth.data_app_viewer import derive_viewer_secret
+
+        claims = pyjwt.decode(
+            seen["headers"]["x-agnes-viewer"],
+            derive_viewer_secret("demo", "tok"),
+            algorithms=["HS256"],
+            audience="data-app:demo",
+        )
+        assert claims["hdr"] == {"x-user-code": "owner@test.com", "x-user-role": "AGENT"}
+        assert claims["via"] == "agent_action"
         assert json.loads(seen["body"]) == {"amount": 12.5}
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):

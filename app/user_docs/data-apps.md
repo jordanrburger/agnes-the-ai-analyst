@@ -730,7 +730,10 @@ adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
 (`owner`, `person` or `service_account`) in it. The agent cannot set any of
-these headers; Agnes writes them from the verified identity. Header names start
+these headers; Agnes writes them from the verified identity, and repeats the values in
+the `hdr` claim of the signed `X-Agnes-Viewer` assertion, so an app that wants to be
+sure verifies the assertion with its `AGNES_VIEWER_SECRET` instead of trusting a bare
+header, because every hosted app shares one network. Header names start
 with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
 need at least one header.
 
