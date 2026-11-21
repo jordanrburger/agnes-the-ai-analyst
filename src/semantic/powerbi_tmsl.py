@@ -137,9 +137,7 @@ def _dataset(table: dict[str, Any]) -> dict[str, Any]:
     return dataset
 
 
-def _metrics(
-    table: dict[str, Any], taken: set[str], notes: list[str], skipped: list[dict[str, str]]
-) -> list[dict[str, Any]]:
+def _metrics(table: dict[str, Any], taken: set[str], notes: list[str]) -> list[dict[str, Any]]:
     table_name = str(table["name"])
     metrics: list[dict[str, Any]] = []
     for measure in table.get("measures") or []:
@@ -149,7 +147,6 @@ def _metrics(
         name = str(measure["name"])
         if not expression:
             notes.append(f"measure {name!r} on {table_name!r} has no expression and was skipped")
-            skipped.append({"name": name, "dataset": table_name})
             continue
         if name in taken:
             renamed = f"{name} ({table_name})"
@@ -209,10 +206,7 @@ def _relationships(model: dict[str, Any], included: set[str]) -> tuple[list[dict
 
 
 def _model_stash(
-    model: dict[str, Any],
-    excluded: list[dict[str, str]],
-    left_out: list[dict[str, Any]],
-    skipped_measures: list[dict[str, str]],
+    model: dict[str, Any], excluded: list[dict[str, str]], left_out: list[dict[str, Any]]
 ) -> dict[str, Any]:
     powerbi: dict[str, Any] = {}
     for key in ("roles", "perspectives", "expressions", "queryGroups"):
@@ -227,8 +221,6 @@ def _model_stash(
         powerbi["excluded_tables"] = excluded
     if left_out:
         powerbi["relationships_not_modelled"] = left_out
-    if skipped_measures:
-        powerbi["measures_skipped"] = skipped_measures
     return powerbi
 
 
@@ -247,7 +239,6 @@ def _convert(parsed: Any, name: str | None) -> ConvertResult:
     datasets: list[dict[str, Any]] = []
     metrics: list[dict[str, Any]] = []
     excluded: list[dict[str, str]] = []
-    skipped_measures: list[dict[str, str]] = []
     taken: set[str] = set()
     for table in model.get("tables") or []:
         if not isinstance(table, dict) or not table.get("name"):
@@ -257,7 +248,7 @@ def _convert(parsed: Any, name: str | None) -> ConvertResult:
             excluded.append({"name": str(table["name"]), "reason": reason})
             continue
         datasets.append(_dataset(table))
-        metrics.extend(_metrics(table, taken, notes, skipped_measures))
+        metrics.extend(_metrics(table, taken, notes))
     if not datasets:
         raise PowerBiModelError("the model has no tables Agnes can describe")
     relationships, left_out = _relationships(model, {d["name"] for d in datasets})
@@ -274,7 +265,7 @@ def _convert(parsed: Any, name: str | None) -> ConvertResult:
         document["relationships"] = relationships
     if metrics:
         document["metrics"] = metrics
-    stash = _model_stash(model, excluded, left_out, skipped_measures)
+    stash = _model_stash(model, excluded, left_out)
     if stash:
         document["custom_extensions"] = [_stash({"powerbi": stash})]
     return ConvertResult(document=document, notes=notes)

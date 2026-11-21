@@ -52,14 +52,13 @@ def not_joinable(document: dict[str, Any], dataset_name: Any) -> list[str]:
 
 
 def import_notes(document: dict[str, Any]) -> list[str]:
-    payload = powerbi_payload(document)
+    for ext in document.get("custom_extensions") or []:
+        if isinstance(ext, dict) and "relationships_not_modelled" in str(ext.get("data") or ""):
+            break
+    else:
+        return []
     notes: list[str] = []
-    for measure in payload.get("measures_skipped") or []:
-        if isinstance(measure, dict):
-            notes.append(
-                f"Measure {measure.get('name')!r} on {measure.get('dataset')!r} has no expression and was not imported."
-            )
-    for rel in payload.get("relationships_not_modelled") or []:
+    for rel in powerbi_payload(document).get("relationships_not_modelled") or []:
         if isinstance(rel, dict):
             reason = str(rel.get("reason", "unusable")).replace("_", " ")
             notes.append(

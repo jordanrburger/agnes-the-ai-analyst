@@ -51,8 +51,7 @@ export function modelNotice(overview: SemanticModelOverview, isAdmin: boolean) {
     overview.is_imported &&
     overview.sync_mode !== 'detached' &&
     !overview.detach_available
-  const importNotes = overview.import_notes ?? []
-  if (!invalid && !needsPostgres && importNotes.length === 0) return undefined
+  if (!invalid && !needsPostgres) return undefined
   return (
     <>
       {invalid && (
@@ -62,16 +61,6 @@ export function modelNotice(overview: SemanticModelOverview, isAdmin: boolean) {
           <ul>
             {overview.validation_errors.map((err, i) => (
               <li key={i}>{String(err)}</li>
-            ))}
-          </ul>
-        </Note>
-      )}
-      {importNotes.length > 0 && (
-        <Note tone="neutral">
-          <strong>Not everything from the source could be imported.</strong>
-          <ul>
-            {importNotes.map((note, i) => (
-              <li key={i}>{note}</li>
             ))}
           </ul>
         </Note>
