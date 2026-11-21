@@ -70,9 +70,9 @@ describe('the link language in the reading frame', () => {
         hash: '#totals',
       }),
     ).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1&utm_source=mail&lang=en#totals')
-    expect(await embedSrc(api, artifact, 2, null, { reading: true, pageId: 'ap_1', lang: 'cs' })).toBe(
-      'http://reader.example.com/p/s1/pages/ap_1/v/2/embed?c=code&view=1&lang=cs',
-    )
+    expect(
+      await embedSrc(api, artifact, 2, null, { reading: true, pageId: 'ap_1', lang: 'cs' }),
+    ).toBe('http://reader.example.com/p/s1/pages/ap_1/v/2/embed?c=code&view=1&lang=cs')
   })
 
   it('leaves the language off outside reading and drops a malformed one', async () => {
