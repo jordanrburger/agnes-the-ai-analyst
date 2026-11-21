@@ -223,7 +223,9 @@ class Artifact(Base):
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
-        Index("ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")),
+        Index(
+            "ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")
+        ),
         CheckConstraint(
             "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifacts_last_edited_original"
         ),
@@ -622,6 +624,7 @@ class ArtifactMetricUsage(Base):
 
 
 class ArtifactVisit(Base):
+
     __tablename__ = "artifact_visits"
 
     id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True)

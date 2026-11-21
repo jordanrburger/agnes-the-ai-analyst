@@ -6,6 +6,7 @@ import {
   AUTH_HEADER_HELP,
   DEFAULT_INSTRUCTION,
   DIGEST_ITEMS,
+  GOOGLE_CHAT_OFF,
   SURFACE_LABELS,
   SURFACE_NOT_CONFIGURED,
   SURFACE_NOT_LINKED,
@@ -192,7 +193,13 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
                     key={s}
                     value={s}
                     disabled={state !== 'ready'}
-                    description={<SurfaceNote surface={s} state={state} />}
+                    description={
+                      s === 'google_chat' && !draft.surfaces?.google_chat ? (
+                        GOOGLE_CHAT_OFF
+                      ) : (
+                        <SurfaceNote surface={s} state={state} />
+                      )
+                    }
                   >
                     {SURFACE_LABELS[s]}
                   </RadioGroup.Item>

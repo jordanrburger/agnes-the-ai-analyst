@@ -150,7 +150,8 @@ def _person(user: Any) -> str:
 def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Your channels, your default (``default_channel_id``), the surfaces an
     agent channel can deliver to right now (``surfaces``) and why one is not
-    (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+    (``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /
+    ``not_configured``; ``google_chat`` only while Google Chat is on),
     and the per-user channel cap."""
     return w.list_channels(_person(user))
 

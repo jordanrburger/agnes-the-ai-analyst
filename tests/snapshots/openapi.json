@@ -265912,7 +265912,7 @@
     },
     "/api/me/artifact-watch-channels": {
       "get": {
-        "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),\nand the per-user channel cap.",
+        "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /\n``not_configured``; ``google_chat`` only while Google Chat is on),\nand the per-user channel cap.",
         "operationId": "list_watch_channels_api_me_artifact_watch_channels_get",
         "parameters": [
           {

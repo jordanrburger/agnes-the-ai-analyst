@@ -71,6 +71,8 @@ export const SURFACE_NOT_LINKED: Record<PushSurface, { text: string; href: strin
   },
 }
 
+export const GOOGLE_CHAT_OFF = 'Google Chat is turned off on this instance.'
+
 export const SURFACE_NOT_REACHABLE =
   "Agnes can't reach you in Google Chat. Ask your admin to check the Google Chat setup."
 

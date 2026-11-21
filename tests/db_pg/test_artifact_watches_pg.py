@@ -1237,82 +1237,107 @@ def test_watched_artifacts_are_flagged_and_filterable_in_the_list(env):
     assert [r["id"] for r in only] == [a["id"]] and total == 1
 
 
-def _google_chat(monkeypatch, state):
-    monkeypatch.setattr("src.google_chat.sender.status_for", lambda uid: state)
+@pytest.fixture
+def google_chat(env, monkeypatch):
+    import httpx
 
+    from app import switches
+    from src.google_chat import client, sender
+    from src.google_chat.secrets import StoredKey
+    from src.personal_agent import delivery
+    from tests.db_pg.test_google_chat_pg import FakeGoogle
 
-def test_google_chat_is_offered_only_when_it_is_on_and_reaches_the_user(env, monkeypatch, pg_engine):
-    import src.artifacts.watches as w
-    from src.artifacts.errors import ArtifactError
-
-    _agent(pg_engine)
-    _google_chat(monkeypatch, None)
-    assert "google_chat" not in w.surface_status(READER)
-    with pytest.raises(ArtifactError) as off:
-        w.create_channel(
-            READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
-        )
-    assert off.value.code == "surface_unavailable" and "Google Chat" in off.value.message
-
-    for state, shown in (
-        ("not_configured", "not_configured"),
-        ("opted_out", "not_linked"),
-        ("not_reachable", "not_reachable"),
-    ):
-        _google_chat(monkeypatch, state)
-        assert w.surface_status(READER)["google_chat"] == shown
-        with pytest.raises(ArtifactError) as refused:
-            w.create_channel(
-                READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
-            )
-        assert refused.value.code == "surface_unavailable" and "Google Chat" in refused.value.message
-
-    _google_chat(monkeypatch, "ready")
-    assert w.list_channels(READER)["surface_status"]["google_chat"] == "ready"
-    made = w.create_channel(
-        READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
+    fake = FakeGoogle()
+    fake.directory = {"id": "111", "primaryEmail": f"{READER}@example.com", "emails": []}
+    fake.key["current"] = None
+    fake.key["switch"] = False
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: fake.key["switch"] if name == "google_chat_notifications" else real(name),
     )
-    assert made["deliver_to"] == "google_chat"
+    monkeypatch.setattr(sender, "stored_key", lambda: fake.key["current"])
+    monkeypatch.setattr(client, "access_token", lambda stored, scope: "token")
+    monkeypatch.setattr(
+        client, "http_client", lambda: httpx.Client(transport=httpx.MockTransport(fake.handle), follow_redirects=False)
+    )
+    monkeypatch.setattr(delivery, "own_hosts", lambda: frozenset())
+    fake.ready_key = StoredKey(info={"client_email": "sa@example.iam.gserviceaccount.com"}, fingerprint="f1")
+    return fake
 
 
-def test_relay_to_google_chat_sent_unreachable_and_failed(env, monkeypatch, pg_engine):
-    import app.artifacts.watch_delivery as d
+def _google_chat_channel():
     import src.artifacts.watches as w
-    from src.google_chat import sender
-    from src.repositories import artifact_watches_repo
 
-    _google_chat(monkeypatch, "ready")
-    _agent(pg_engine)
-    ch = w.create_channel(
+    return w.create_channel(
         READER, name="gc", target_kind="agent", agent="policy-bot", instruction="Assess.", deliver_to="google_chat"
     )
+
+
+def test_google_chat_is_offered_only_when_it_is_on_and_reaches_the_user(google_chat, pg_engine):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import user_preferences_repo
+
+    _agent(pg_engine)
+
+    def refused(shown):
+        assert w.surface_status(READER).get("google_chat") == shown
+        with pytest.raises(ArtifactError) as exc:
+            _google_chat_channel()
+        assert exc.value.code == "surface_unavailable" and "Google Chat" in exc.value.message
+
+    assert "google_chat" not in w.surface_status(READER)
+    refused(None)
+    google_chat.key["switch"] = True
+    refused("not_configured")
+    google_chat.key["current"] = google_chat.ready_key
+    user_preferences_repo().set_google_chat_notifications(READER, False)
+    refused("not_linked")
+
+    user_preferences_repo().set_google_chat_notifications(READER, True)
+    assert w.list_channels(READER)["surface_status"]["google_chat"] == "ready"
+    assert _google_chat_channel()["deliver_to"] == "google_chat"
+    assert google_chat.calls == []
+
+
+def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine):
+    import httpx
+
+    import app.artifacts.watch_delivery as d
+    from src.repositories import artifact_watches_repo, user_preferences_repo
+
+    google_chat.key["switch"] = True
+    google_chat.key["current"] = google_chat.ready_key
+    _agent(pg_engine)
+    ch = _google_chat_channel()
     job = _finished_run(pg_engine, ch["id"])
     payload = {"channel_id": ch["id"], "job_id": job["id"], "status": "completed"}
-    calls = []
 
-    def _send(result):
-        def fake(uid, text, *, request_id=None, rebind=False):
-            calls.append((uid, text, request_id))
-            return result
-
-        return fake
-
-    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.SENT, sender.SENT)))
     assert d.relay_agent_result_outcome(payload) == d.RELAY_DELIVERED
-    uid, text, request_id = calls[0]
-    assert uid == READER and text.startswith("Artifact watch — gc") and "business class" in text
-    assert request_id and job["id"] in request_id
+    [post] = google_chat.posts
+    assert post["body"]["text"].startswith("Artifact watch — gc") and "business class" in post["body"]["text"]
+    assert job["id"] in post["params"]["requestId"]
     assert artifact_watches_repo().get_channel(ch["id"])["failure_count"] == 0
 
-    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.NOT_LINKED, "opted_out")))
+    user_preferences_repo().set_google_chat_notifications(READER, False)
     assert d.relay_agent_result_outcome(payload) == d.RELAY_PERMANENT
     row = artifact_watches_repo().get_channel(ch["id"])
-    assert row["failure_count"] == 1 and "Google Chat" in row["last_error"]
+    assert row["failure_count"] == 1 and row["last_error"] == (
+        "could not deliver your agent's answer to Google Chat: "
+        "Google Chat messages are turned off in your notification settings"
+    )
 
-    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.FAILED, "unavailable")))
+    user_preferences_repo().set_google_chat_notifications(READER, True)
+    google_chat.post_error = httpx.ConnectError("down")
+    assert d.relay_agent_result_outcome(payload) == d.RELAY_RETRY
+
+    google_chat.post_error = None
+    google_chat.post_status = google_chat.dm_status = 404
     assert d.relay_agent_result_outcome(payload) == d.RELAY_RETRY
     row = artifact_watches_repo().get_channel(ch["id"])
-    assert row["failure_count"] == 2 and "Google Chat" in row["last_error"]
+    assert row["failure_count"] == 3 and "Google Chat" in row["last_error"]
 
 
 def test_a_redirecting_receiver_is_a_failure_that_names_its_status(env, monkeypatch):

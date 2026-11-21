@@ -468,14 +468,24 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
-def send_google_chat(user_id: str, text: str, request_id: str) -> str:
-    from src.google_chat.sender import NOT_LINKED, SENT, send_dm
+GOOGLE_CHAT_GONE = frozenset({"opted_out", "inactive", "not_in_directory", "inactive_in_workspace"})
+GOOGLE_CHAT_WHY = {
+    "opted_out": "Google Chat messages are turned off in your notification settings",
+    "disabled": "Google Chat is turned off on this instance",
+    "not_configured": "Google Chat is not set up on this instance",
+    "key_invalid": "Google Chat is not set up on this instance",
+}
+
+
+def send_google_chat(user_id: str, text: str, request_id: str) -> tuple[str, str]:
+    from src.google_chat.sender import SENT, send_dm
 
     result = send_dm(user_id, text, request_id=request_id)
     if result.status == SENT:
-        return RELAY_DELIVERED
+        return RELAY_DELIVERED, ""
     logger.warning("artifact-watch: google_chat send to %s not delivered (%s)", user_id, result.reason)
-    return RELAY_PERMANENT if result.status == NOT_LINKED else RELAY_RETRY
+    why = GOOGLE_CHAT_WHY.get(result.reason, "Agnes cannot reach you there")
+    return (RELAY_PERMANENT if result.reason in GOOGLE_CHAT_GONE else RELAY_RETRY), why
 
 
 def notify_in_app(user_id: str, payload: dict) -> bool:
@@ -571,9 +581,10 @@ def relay_agent_result_outcome(payload: dict) -> str:
             },
         )
         return RELAY_DELIVERED if stored else RELAY_RETRY
+    why = ""
     try:
         if deliver_to == "google_chat":
-            outcome = send_google_chat(user_id, text, f"agnes-watch-{payload.get('job_id') or channel['id']}")
+            outcome, why = send_google_chat(user_id, text, f"agnes-watch-{payload.get('job_id') or channel['id']}")
         else:
             sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
             outcome = RELAY_DELIVERED if sent else RELAY_RETRY
@@ -582,7 +593,7 @@ def relay_agent_result_outcome(payload: dict) -> str:
         outcome = RELAY_RETRY
     if outcome != RELAY_DELIVERED:
         name = w.SURFACE_NAMES.get(deliver_to, deliver_to)
-        _fail(channel["id"], f"could not deliver your agent's answer to {name}")
+        _fail(channel["id"], f"could not deliver your agent's answer to {name}" + (f": {why}" if why else ""))
     return outcome
 
 
