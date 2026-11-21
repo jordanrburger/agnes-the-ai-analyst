@@ -21,6 +21,7 @@ enum APIError: Error, Equatable {
     let code =
       detail?["code"]?.stringValue
       ?? detail?["kind"]?.stringValue
+      ?? detail?["error"]?.stringValue
       ?? json?["error"]?.stringValue
       ?? detail?.stringValue
     let message = detail?["message"]?.stringValue ?? json?["message"]?.stringValue ?? detail?.stringValue
@@ -41,6 +42,12 @@ enum APIError: Error, Equatable {
     default:
       return .server(status: status, code: code, message: message)
     }
+  }
+
+  var isFeatureOff: Bool {
+    guard case .server(let status, let code, _) = self else { return false }
+    if status == 404 { return true }
+    return status == 403 && (code?.contains("disabled") ?? false)
   }
 
   var userMessage: String {
