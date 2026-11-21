@@ -24,6 +24,7 @@ struct ArtifactScreen: View {
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
+  @State private var tapToken = 0
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -70,11 +71,7 @@ struct ArtifactScreen: View {
     .overlay(alignment: .top) {
       if opener.resolving || checking { ResolvingBadge() }
     }
-    .onDisappear {
-      opener.cancel()
-      pageCheck?.cancel()
-      checking = false
-    }
+    .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -105,9 +102,17 @@ struct ArtifactScreen: View {
     LoadKey(pageID: pageID, version: pinnedVersion, attempt: attempt)
   }
 
-  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
+  private func stopPendingTaps() {
+    tapToken += 1
     pageCheck?.cancel()
+    pageCheck = nil
     checking = false
+    opener.cancel()
+  }
+
+  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
+    stopPendingTaps()
+    let token = tapToken
     if id == nil, version == nil, homeIsIndex {
       UIApplication.shared.open(link)
       return
@@ -144,7 +149,7 @@ struct ArtifactScreen: View {
       } catch {
         outcome = .failure(error)
       }
-      guard !Task.isCancelled, app.loginRevision == revision, app.session != nil else { return }
+      guard !Task.isCancelled, tapToken == token, app.loginRevision == revision, app.session != nil else { return }
       checking = false
       pageCheck = nil
       switch outcome {
@@ -170,6 +175,7 @@ struct ArtifactScreen: View {
   }
 
   private func openArtifact(_ link: ArtifactLink, url: URL) {
+    stopPendingTaps()
     guard let push else {
       UIApplication.shared.open(url)
       return
@@ -195,6 +201,7 @@ struct ArtifactScreen: View {
         selection: Binding(
           get: { pageID },
           set: { selected in
+            stopPendingTaps()
             pinnedVersion = nil
             pageID = selected
           })
