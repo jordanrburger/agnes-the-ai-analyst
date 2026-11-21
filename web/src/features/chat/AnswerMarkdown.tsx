@@ -2,6 +2,7 @@ import { splitSealedBlocks, withholdOpenTail } from '@keboola/design'
 import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
+import { diagramViewerHost, diagramViewerAction } from '../../patterns/ProseBlocks'
 import { useMemo, type ReactNode } from 'react'
 import { AnswerChart } from './AnswerChart'
 import { AnswerGridTable } from './AnswerGridTable'
@@ -10,6 +11,8 @@ import { SealedBlock, type BlockComponents } from './SealedBlock'
 import { useStreamSealing } from './streamSealing'
 import { stripTrailerFences } from './trailerFences'
 import { fenceRawSvg } from './rawSvgFence'
+import { repairIconTokens } from './iconTokens'
+import { diagramFullScreenOn } from '../../patterns/diagramFullScreen'
 import { ChatViewBlock, ChatViewPending } from './genui/ChatViewBlock'
 import { fencedViewOf, hasOpenView, splitViews, viewKeyOf, type ViewSplit } from './genui/fence'
 import { VIEW_LANGUAGE } from './genui/schema'
@@ -42,8 +45,10 @@ export const AnswerMarkdown = ({
   )
   const caretMoment = next && streaming ? 'writing' : undefined
   const sealing = useStreamSealing()
+  const fullScreen = diagramFullScreenOn()
+  const diagramActions = fullScreen ? diagramViewerAction : undefined
   const { sealed, tail } = useMemo(() => {
-    const stripped = stripTrailerFences(text)
+    const stripped = repairIconTokens(stripTrailerFences(text))
     const answer = rawSvg ? fenceRawSvg(stripped) : stripped
     return sealing ? splitSealedBlocks(answer) : { sealed: [], tail: answer }
   }, [text, sealing, rawSvg])
@@ -91,6 +96,7 @@ export const AnswerMarkdown = ({
               source={part.text}
               caret={at === parts.length - 1 ? caret : undefined}
               components={blocks}
+              diagramActions={diagramActions}
             />
           ),
         ),
@@ -102,7 +108,13 @@ export const AnswerMarkdown = ({
       chart ? (
         <AnswerChart key={`sealed-${index}`} spec={chart} />
       ) : (
-        <SealedBlock key={`sealed-${index}`} source={block} caret={caret} components={blocks} />
+        <SealedBlock
+          key={`sealed-${index}`}
+          source={block}
+          caret={caret}
+          components={blocks}
+          diagramActions={diagramActions}
+        />
       ),
     )
   })
@@ -119,6 +131,7 @@ export const AnswerMarkdown = ({
           sortable
           allowSvgFences
           diagramDownload
+          diagramActions={diagramActions}
           caret={index === tailPieces.length - 1 ? caretMoment : undefined}
           components={blocks}
         >
@@ -128,7 +141,10 @@ export const AnswerMarkdown = ({
     ),
   )
   return (
-    <Markdown.Root headingScale={next ? 'compact' : undefined}>
+    <Markdown.Root
+      headingScale={next ? 'compact' : undefined}
+      className={fullScreen ? diagramViewerHost : undefined}
+    >
       {items}
       {pendingView && <ChatViewPending />}
     </Markdown.Root>
