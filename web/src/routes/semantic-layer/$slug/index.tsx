@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { ConfirmAction, IndexPage, SectionTabs } from '../../../patterns'
+import { ConfirmAction, IndexPage, Note, SectionTabs } from '../../../patterns'
 import { semanticOverviewApi } from '../../../features/semantic-model-overview/api'
 import {
   modelActions,
@@ -210,11 +210,15 @@ function SemanticModelOverviewRoute() {
               </p>
             )}
             {shown === 'relationships' && (data?.import_notes?.length ?? 0) > 0 && (
-              <ul className="tw:mt-3 tw:list-disc tw:pl-5 tw:text-xs tw:text-muted-foreground">
-                {data?.import_notes.map((note, i) => (
-                  <li key={i}>{note}</li>
-                ))}
-              </ul>
+              <div className="tw:mt-3">
+                <Note tone="neutral">
+                  <ul>
+                    {data?.import_notes.map((note, i) => (
+                      <li key={i}>{note}</li>
+                    ))}
+                  </ul>
+                </Note>
+              </div>
             )}
           </>
         ),
