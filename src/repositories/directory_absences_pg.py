@@ -43,9 +43,11 @@ class DirectoryAbsencesPgRepository:
                 if person_id is None:
                     unmatched.add(row["email"])
                     continue
-                incoming[(person_id, row["start_date"], row["end_date"])] = (
-                    row["start_half_day"],
-                    row["end_half_day"],
+                key = (person_id, row["start_date"], row["end_date"])
+                seen = incoming.get(key)
+                incoming[key] = (
+                    row["start_half_day"] and (seen is None or seen[0]),
+                    row["end_half_day"] and (seen is None or seen[1]),
                 )
             keys = sorted(incoming)
             bound = {

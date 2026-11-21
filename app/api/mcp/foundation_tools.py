@@ -10559,14 +10559,12 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def admin_directory_absences_import(
-        source: str, rows: list[dict[str, Any]] | None = None, dry_run: bool = False
-    ) -> dict:
+    async def admin_directory_absences_import(source: str, rows: list[dict[str, Any]], dry_run: bool = False) -> dict:
         """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. A row that overlaps the window is kept whole; a row wholly outside it is dropped. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
 
         Args:
             source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
-            rows: The absence rows; an empty list clears the source's absences.
+            rows: The absence rows, required; an empty list clears the source's absences.
             dry_run: Count what the import would do and write nothing.
 
         Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
@@ -10575,7 +10573,7 @@ def register_foundation_tools(
             r = await c.put(
                 f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
                 headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
-                json={"rows": rows or [], "dry_run": dry_run},
+                json={"rows": rows, "dry_run": dry_run},
                 timeout=300,
             )
             _raise_for_status_with_detail(r)
@@ -10584,7 +10582,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: str = "everyone",
+        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,

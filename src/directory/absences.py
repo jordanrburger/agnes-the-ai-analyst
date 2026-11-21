@@ -129,7 +129,7 @@ def away_by_email(emails: Iterable[str] | None = None) -> dict[str, dict[str, An
     if wanted == []:
         return {}
     try:
-        found = directory_absences_repo().periods(on, wanted)
+        found = directory_absences_repo().periods(window(on)[0], wanted)
     except RequiresPostgresBackend:
         return {}
     shown: dict[str, dict[str, Any]] = {}

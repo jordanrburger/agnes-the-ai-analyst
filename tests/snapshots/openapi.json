@@ -99,7 +99,7 @@
             "items": {
               "$ref": "#/components/schemas/AbsenceRow"
             },
-            "maxItems": 100000,
+            "maxItems": 20000,
             "title": "Rows",
             "type": "array"
           }

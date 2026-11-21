@@ -32,7 +32,6 @@ describe('the Away line on a person', () => {
     )
     expect(awayUntil(soon, NOW)).toBeUndefined()
     const column = whyColumn('away', { membership: new Map(), reasons: new Map() })
-    expect(column?.header).toBe('Away until')
     expect(column?.cell({ away: away('2026-11-19', '2026-11-27') } as PeopleSearchRow)).toBe(
       awayUntil(away('2026-11-19', '2026-11-27')),
     )

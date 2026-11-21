@@ -2429,3 +2429,22 @@ class TestAbsences:
         _set_switches(tmp_path, people=False)
         plain = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=analyst).json()
         assert "away" not in plain
+
+    def test_halves_of_one_day_make_a_whole_day_and_a_stretch_keeps_its_first_day(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "end_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "start_half_day": True},
+            {"email": "petra@test.com", "start_date": day(-5), "end_date": day(-1)},
+            {"email": "petra@test.com", "start_date": day(0), "end_date": day(2)},
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        mine = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=viewer).json()
+        assert (mine["away"]["start_half_day"], mine["away"]["end_half_day"]) == (False, False)
+        petra = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=viewer).json()
+        assert (petra["away"]["start_date"], petra["away"]["end_date"]) == (day(-5), day(2))

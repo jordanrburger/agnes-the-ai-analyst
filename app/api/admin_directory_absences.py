@@ -49,7 +49,7 @@ class AbsenceRow(BaseModel):
 
 class AbsencesImport(BaseModel):
     rows: list[AbsenceRow] = Field(
-        max_length=100_000,
+        max_length=20_000,
         description="The source's approved absences. They replace what the source held inside the window; an empty list clears it.",
     )
     dry_run: bool = Field(default=False, description="Count what the import would do and write nothing.")

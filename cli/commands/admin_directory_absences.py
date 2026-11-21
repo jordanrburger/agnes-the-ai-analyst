@@ -36,7 +36,7 @@ def _keep(row: dict) -> dict:
             continue
         if isinstance(value, str):
             value = value.strip()
-            if not value:
+            if not value and name != "status":
                 continue
         kept[name] = value
     return kept
