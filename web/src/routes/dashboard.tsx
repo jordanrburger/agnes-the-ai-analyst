@@ -136,6 +136,7 @@ function DashboardRoute() {
         enabled={!!bootstrap.home?.monitored_indicators}
         onAsk={onTrack}
         brand={brand}
+        viewerId={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
         query={{
           numbers: search.monitoring_numbers,
           finding: search.monitoring_finding,

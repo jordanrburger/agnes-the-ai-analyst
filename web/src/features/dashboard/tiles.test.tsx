@@ -954,4 +954,112 @@ describe('Monitoring review regressions', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(requests).toBe(2))
   })
+
+  it('leads a flagged number with what Agnes found and drafts a note to its artifact owner', async () => {
+    const source = { kind: 'artifact', artifact_id: 'churn-report', query_name: 'churned_accounts' }
+    const explanation = 'Churned accounts rose to 4 in November. '.repeat(10).trim()
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'One number needs attention',
+        evaluated_at: new Date().toISOString(),
+        observations: [
+          {
+            indicator_id: 'i1',
+            source,
+            status: 'ready',
+            value: 4,
+            previous: 3,
+            period: '2026-11',
+            series: [
+              { period: '2026-09', value: 3 },
+              { period: '2026-10', value: 3 },
+              { period: '2026-11', value: 4 },
+            ],
+          },
+        ],
+        assessments: [
+          {
+            indicator_id: 'i1',
+            status: 'attention',
+            headline: 'Above its usual range: 4 accounts left',
+            explanation,
+            evidence: [],
+          },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Your numbers',
+      scope: 'personal',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [{ id: 'i1', name: 'Churned accounts', source }],
+    }
+    const finding = {
+      id: 'f1',
+      set_id: 's1',
+      indicator_id: 'i1',
+      evaluation_id: 'e1',
+      status: 'open',
+      headline: 'Above its usual range: 4 accounts left',
+      explanation,
+      attention_revision: 1,
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/monitoring/brief') return json({ ...brief([set]), findings: [finding] })
+      if (path === '/api/v1/monitoring/findings') return json({ data: [finding] })
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path.startsWith('/api/v1/monitoring/evaluations/')) return json(evaluation)
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      if (path === '/api/artifacts')
+        return json({
+          data: [{ id: 'churn-report', owner_name: 'Petra Novak', owner_user_id: 'u2' }],
+        })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          viewerId="u1"
+          onAsk={() => undefined}
+          query={{ finding: 'f1' }}
+          onQuery={() => undefined}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    const found = await screen.findByRole('region', { name: 'What Agnes found' })
+    expect(found).toHaveTextContent('Needs attention')
+    expect(screen.getByText('Above its usual range: 4 accounts left')).toBeInTheDocument()
+    expect(screen.queryByText(/Only for you/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Tell someone' }))
+    expect(await screen.findByLabelText('To')).toHaveValue('Petra Novak')
+    expect(screen.getByLabelText('Message')).toHaveValue(
+      'Hi Petra, a heads-up on Churned accounts. Above its usual range: 4 accounts left. Do you know what’s behind it?',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tell someone' })).toHaveFocus())
+  })
 })
