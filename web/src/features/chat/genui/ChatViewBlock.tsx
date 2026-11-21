@@ -55,6 +55,8 @@ import {
 import { AppLink } from '../../../patterns/AppLink'
 import { DeltaChip, type DeltaMovement, type DeltaTone } from '../../../patterns/DeltaChip'
 import { Markdown } from '../../../patterns/markdown'
+import { diagramViewerAction } from '../../../patterns/ProseBlocks'
+import { diagramFullScreenOn } from '../../../patterns/diagramFullScreen'
 import { Note } from '../../../patterns/Note'
 import { DialogShell } from '../../../patterns/DialogShell'
 import { Segmented } from '../../../patterns/Segmented'
@@ -1197,7 +1199,11 @@ const NOTE_TONE = { info: 'neutral', warning: 'warn', estimate: 'neutral' } as c
 function One({ block, ctx }: { block: ViewBlock; ctx: Ctx }): ReactNode {
   switch (block.type) {
     case 'text':
-      return <Markdown.Block>{block.text}</Markdown.Block>
+      return (
+        <Markdown.Block diagramActions={diagramFullScreenOn() ? diagramViewerAction : undefined}>
+          {block.text}
+        </Markdown.Block>
+      )
     case 'metrics':
       return <Metrics block={block} />
     case 'chart':
