@@ -87,9 +87,10 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
-from app.chat.card_answers import Answered, CardAnswers
+from app.chat.card_answers import Answered, CardAnswers, mark_sending
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -2781,6 +2782,7 @@ class ChatManager:
     def _drop_run_dispatch(self, chat_id: str) -> None:
         for key in [k for k in self._run_dispatch if k[0] == chat_id]:
             del self._run_dispatch[key]
+        self._card_answers.session_closed(chat_id)
 
     @contextlib.asynccontextmanager
     async def _proven_cancel_target(
@@ -9679,6 +9681,8 @@ class ChatManager:
         if not getattr(live, "channel_seat", False):
             await append_frame(live.chat_id, frame)
         self._push.card_resolved(live, frame)
+        if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+            self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -10786,10 +10790,16 @@ class ChatManager:
                 fingerprint=fingerprint,
             )
 
+        card = (chat_id, "approval", request_id)
+        replayed = await self._card_answers.replay(
+            card, sender=sender_email or "", key=idempotency_key, fingerprint=fingerprint
+        )
+        if replayed is not None:
+            return self._answered_delivery(chat_id, request_id, "approval", replayed)
         if not self._runs_here(chat_id):
             return await route()
         answered = await self._card_answers.answer(
-            (chat_id, "approval", request_id),
+            card,
             sender=sender_email or "",
             key=idempotency_key,
             fingerprint=fingerprint,
@@ -10804,6 +10814,8 @@ class ChatManager:
     def _answered_delivery(self, chat_id: str, request_id: str, kind: str, answered: Answered) -> Delivery:
         if answered.verdict == ANSWER_CONFLICT:
             return Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
+        if answered.verdict == ANSWER_BUSY:
+            return Delivery(DeliveryOutcome.FAILED, "answers_busy")
         if answered.verdict != ANSWER_TAKEN:
             return answered.result
         live = self._live.get(chat_id)
@@ -10895,6 +10907,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
+                mark_sending()
                 await inbound.publish_control(
                     chat_id,
                     "approval",
@@ -11988,6 +12001,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
+                mark_sending()
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 
@@ -12080,10 +12094,16 @@ class ChatManager:
                 fingerprint=fingerprint,
             )
 
+        card = (chat_id, "question", request_id)
+        replayed = await self._card_answers.replay(
+            card, sender=sender_email or "", key=idempotency_key, fingerprint=fingerprint
+        )
+        if replayed is not None:
+            return self._answered_delivery(chat_id, request_id, "question", replayed)
         if not self._runs_here(chat_id):
             return await route()
         answered = await self._card_answers.answer(
-            (chat_id, "question", request_id),
+            card,
             sender=sender_email or "",
             key=idempotency_key,
             fingerprint=fingerprint,
@@ -12153,6 +12173,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
+                mark_sending()
                 await inbound.publish_control(
                     chat_id,
                     "question",
@@ -12208,6 +12229,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
+                mark_sending()
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 

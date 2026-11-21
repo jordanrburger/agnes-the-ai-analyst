@@ -7805,6 +7805,132 @@ def test_a_definite_refusal_frees_the_card_but_an_in_flight_answer_is_never_evic
     asyncio.run(_run())
 
 
+def test_an_answer_cancelled_before_anything_was_written_frees_the_card(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        await live._stdin_lock.acquire()
+        waiting = asyncio.create_task(manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x"))
+        assert await _wait_until(
+            lambda: manager._card_answers._get((s.id, "approval", "appr-1")) is not None, timeout=2
+        )
+        waiting.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiting
+        live._stdin_lock.release()
+        retried = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert retried.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_a_resolved_card_drops_its_unconfirmed_hold_but_keeps_a_delivered_result_for_replay(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "question", "ques-1")
+        delivered = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        _open_card(live, "approval", "appr-1")
+        real_handle = live.handle
+
+        class _StalledStdin:
+            def write(self, b):
+                return None
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(stdin=_StalledStdin())
+        held = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert (held.outcome, held.reason) == (DeliveryOutcome.FAILED, None)
+        assert manager._card_answers._get((s.id, "approval", "appr-1")) is not None
+        live.handle = real_handle
+        live.pending_approvals.pop("appr-1")
+        live.pending_questions.pop("ques-1")
+        await manager._broadcast(live, {"type": "approval_resolved", "request_id": "appr-1", "decision": "timeout"})
+        await manager._broadcast(live, {"type": "question_resolved", "request_id": "ques-1", "decision": "dismissed"})
+        assert manager._card_answers._get((s.id, "approval", "appr-1")) is None
+        replay = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        assert replay == delivered
+
+        manager._drop_run_dispatch(s.id)
+        manager._live.pop(s.id)
+        after_stop = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        assert after_stop == delivered and after_stop.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_answers_beyond_the_in_flight_bound_are_refused_and_an_open_hold_is_never_evicted():
+    async def _run():
+        from app.chat.card_answers import BUSY, FIRST, TAKEN, CardAnswers, mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        book = CardAnswers(limit=1, pending_limit=1)
+        release = asyncio.Event()
+        accepted = Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+        unconfirmed = Delivery(DeliveryOutcome.FAILED)
+
+        async def stalled():
+            await release.wait()
+            return accepted
+
+        async def sent_unconfirmed():
+            mark_sending()
+            return unconfirmed
+
+        async def ok():
+            return accepted
+
+        held = await book.answer(
+            ("c", "approval", "h"), sender="u", key=None, fingerprint="1", deliver=sent_unconfirmed
+        )
+        assert held.verdict == FIRST
+        for i in range(3):
+            await book.answer(("c", "approval", f"x{i}"), sender="u", key=None, fingerprint="1", deliver=ok)
+        again = await book.answer(("c", "approval", "h"), sender="v", key=None, fingerprint="2", deliver=ok)
+        assert again.verdict == TAKEN
+
+        blocking = asyncio.create_task(
+            book.answer(("c", "approval", "b"), sender="u", key=None, fingerprint="1", deliver=stalled)
+        )
+        await asyncio.sleep(0)
+        busy = await book.answer(("c", "approval", "n"), sender="u", key=None, fingerprint="1", deliver=ok)
+        assert busy.verdict == BUSY
+        release.set()
+        assert (await blocking).verdict == FIRST
+        assert (
+            await book.answer(("c", "approval", "n"), sender="u", key=None, fingerprint="1", deliver=ok)
+        ).verdict == FIRST
+
+        book.card_closed("c", "h")
+        assert (
+            await book.answer(("c", "approval", "h"), sender="v", key=None, fingerprint="2", deliver=ok)
+        ).verdict == FIRST
+
+    asyncio.run(_run())
+
+
 def test_a_resend_after_a_lost_response_returns_the_first_result_and_a_changed_body_is_refused(
     manager: ChatManager,
 ):
