@@ -27,6 +27,7 @@ export function passwordApi(api: ApiClient) {
     )
   return {
     requestReset: (email: string) => post('/auth/password/reset', { email }),
+    requestSetup: (email: string) => post('/auth/password/setup/request', { email }),
     confirmReset: (body: {
       email: string
       token: string

@@ -12,6 +12,14 @@
   says, so the first screen matches Home on every instance. Log out also offers
   **Stay signed in**.
 
+### Fixed
+- **Request access shows its result on the sign-in page.** Sending a setup
+  link used to leave the browser on a page of raw text; it now says "Check your
+  email" in the panel, with a way back to sign in. A sign-in started from a
+  link keeps its destination when you switch between signing in and requesting
+  access, and password reset and account setup ask before leaving with a
+  password typed.
+
 ### Removed
 - **`instance.hide_login_features` and `AGNES_INSTANCE_HIDE_LOGIN_FEATURES`.**
   The sign-in page no longer has feature cards to hide, so the setting is gone

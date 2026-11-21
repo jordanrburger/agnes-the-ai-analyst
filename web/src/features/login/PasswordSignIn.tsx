@@ -1,8 +1,12 @@
-import { Button } from '@keboola/design'
-import { useState } from 'react'
+import { Button, setSubmitError, useAppForm } from '@keboola/design'
+import { useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import { SignInDivider } from '../../patterns/SignInPage'
+import { follow, passwordApi } from '../password/api'
 import { GoogleIcon } from './GoogleIcon'
+import type { PasswordOutcomeMessage } from './passwordForms'
 import { requiredText, useNativeForm } from './useNativeForm'
 
 export type PasswordMode = 'signin' | 'signup'
@@ -22,19 +26,23 @@ export function passwordHead(mode: PasswordMode, brand: string) {
 }
 
 export function PasswordSignIn({
+  api,
   mode,
   next,
   csrfToken,
   googleUrl,
+  onRequested,
 }: {
+  api: ApiClient
   mode: PasswordMode
   next: string
   csrfToken: string
   googleUrl: string | null
+  onRequested: (outcome: PasswordOutcomeMessage | null) => void
 }) {
   const [email, setEmail] = useState('')
   return mode === 'signup' ? (
-    <RequestAccessForm email={email} onEmailChange={setEmail} />
+    <RequestAccessForm api={api} email={email} onEmailChange={setEmail} onRequested={onRequested} />
   ) : (
     <>
       <SignInForm next={next} csrfToken={csrfToken} email={email} onEmailChange={setEmail} />
@@ -53,14 +61,22 @@ export function PasswordSignIn({
   )
 }
 
-export function passwordFootnote(mode: PasswordMode) {
+export function passwordPageHref(next: string, mode: PasswordMode) {
+  const params = new URLSearchParams()
+  if (mode === 'signup') params.set('tab', 'signup')
+  if (next) params.set('next', next)
+  const query = params.toString()
+  return query ? `/login/password?${query}` : '/login/password'
+}
+
+export function passwordFootnote(mode: PasswordMode, next: string) {
   return mode === 'signup' ? (
     <>
-      Already have a password? <AppLink href="/login/password">Sign in</AppLink>
+      Already have a password? <AppLink href={passwordPageHref(next, 'signin')}>Sign in</AppLink>
     </>
   ) : (
     <>
-      First time here? <AppLink href="/login/password?tab=signup">Request access</AppLink>
+      First time here? <AppLink href={passwordPageHref(next, 'signup')}>Request access</AppLink>
     </>
   )
 }
@@ -105,6 +121,8 @@ function SignInForm({
             <field.PasswordField
               label="Password"
               autoComplete="current-password"
+              allowPasswordToggle
+              passwordToggleLabel="Password"
               action={<AppLink href="/auth/password/reset">Forgot password?</AppLink>}
             />
           )}
@@ -117,15 +135,30 @@ function SignInForm({
   )
 }
 
-function RequestAccessForm({ email, onEmailChange }: EmailProps) {
-  const { form, formProps } = useNativeForm({
-    action: '/auth/password/setup/request',
-    label: 'Request access',
+function RequestAccessForm({
+  api,
+  email,
+  onEmailChange,
+  onRequested,
+}: EmailProps & {
+  api: ApiClient
+  onRequested: (outcome: PasswordOutcomeMessage | null) => void
+}) {
+  const client = useMemo(() => passwordApi(api), [api])
+  const form = useAppForm({
     defaultValues: { email },
+    canSubmitWhenInvalid: true,
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        onRequested(follow(await client.requestSetup(value.email)))
+      } catch (err) {
+        setSubmitError(formApi, humanError(err))
+      }
+    },
   })
   return (
     <form.AppForm>
-      <form.FormBody {...formProps}>
+      <form.FormBody aria-label="Request access" className="tw:w-full">
         <form.AppField
           name="email"
           validators={{ onSubmit: requiredText('Enter your email address') }}
@@ -141,9 +174,10 @@ function RequestAccessForm({ email, onEmailChange }: EmailProps) {
             />
           )}
         </form.AppField>
-        <Button type="submit" variant="primary" size="large" block>
+        <form.SubmitErrorAlert />
+        <form.SubmitButton variant="primary" size="large" block>
           Send setup link
-        </Button>
+        </form.SubmitButton>
       </form.FormBody>
     </form.AppForm>
   )

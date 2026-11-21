@@ -1,13 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
 import { usePasswordLoginOptions } from '../../features/login/api'
 import {
   PasswordSignIn,
   passwordFootnote,
   passwordHead,
   passwordMode,
+  passwordPageHref,
 } from '../../features/login/PasswordSignIn'
+import type { PasswordOutcomeMessage } from '../../features/login/passwordForms'
 import { validateLoginSearch } from '../../features/login/search'
-import { SignInPage } from '../../patterns/SignInPage'
+import { SignInBackLink, SignInPage } from '../../patterns/SignInPage'
 
 export const Route = createFileRoute('/login/password')({
   validateSearch: validateLoginSearch,
@@ -19,7 +22,16 @@ function PasswordLoginRoute() {
   const { next = '', error = '', tab } = Route.useSearch()
   const options = usePasswordLoginOptions(api, next, error)
   const mode = passwordMode(tab)
-  const head = passwordHead(mode, bootstrap.instance.name || 'Agnes')
+  const [requested, setRequested] = useState<PasswordOutcomeMessage | null>(null)
+  const [requestedIn, setRequestedIn] = useState(mode)
+  if (requestedIn !== mode) {
+    setRequestedIn(mode)
+    setRequested(null)
+  }
+  const target = options.data?.next ?? ''
+  const head = requested
+    ? { title: requested.title, description: requested.message }
+    : passwordHead(mode, bootstrap.instance.name || 'Agnes')
   return (
     <SignInPage
       loading={options.isPending}
@@ -30,14 +42,20 @@ function PasswordLoginRoute() {
           ? 'Sign-in options could not be loaded. Reload the page to try again.'
           : (options.data?.error ?? null)
       }
-      footnote={passwordFootnote(mode)}
+      footnote={requested ? null : passwordFootnote(mode, target)}
     >
-      <PasswordSignIn
-        mode={mode}
-        next={options.data?.next ?? ''}
-        csrfToken={bootstrap.csrf_token}
-        googleUrl={options.data?.google_url ?? null}
-      />
+      {requested ? (
+        <SignInBackLink href={passwordPageHref(target, 'signin')}>Back to sign in</SignInBackLink>
+      ) : (
+        <PasswordSignIn
+          api={api}
+          mode={mode}
+          next={target}
+          csrfToken={bootstrap.csrf_token}
+          googleUrl={options.data?.google_url ?? null}
+          onRequested={setRequested}
+        />
+      )}
     </SignInPage>
   )
 }

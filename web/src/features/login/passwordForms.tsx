@@ -2,6 +2,7 @@ import { setSubmitError, useAppForm } from '@keboola/design'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { flashToast } from '../../patterns/toast'
 import { follow, passwordApi } from '../password/api'
 import { PASSWORD_HELP, checkConfirmation, checkNewPassword } from './passwordChecks'
@@ -49,6 +50,9 @@ export function ResetRequestForm({
             />
           )}
         </form.AppField>
+        <form.Subscribe selector={(state) => !state.isDefaultValue && !state.isSubmitting}>
+          {(dirty) => <LeaveGuard dirty={dirty} />}
+        </form.Subscribe>
         <form.SubmitErrorAlert />
         <form.SubmitButton variant="primary" size="large" block>
           Send reset link
@@ -106,6 +110,8 @@ export function NewPasswordForm({
             <field.PasswordField
               label="New password"
               autoComplete="new-password"
+              allowPasswordToggle
+              passwordToggleLabel="New password"
               help={PASSWORD_HELP}
               autoFocus
             />
@@ -116,9 +122,17 @@ export function NewPasswordForm({
           validators={{ onSubmit: checkConfirmation(() => form.getFieldValue('password')) }}
         >
           {(field) => (
-            <field.PasswordField label="Confirm new password" autoComplete="new-password" />
+            <field.PasswordField
+              label="Confirm new password"
+              autoComplete="new-password"
+              allowPasswordToggle
+              passwordToggleLabel="Confirm new password"
+            />
           )}
         </form.AppField>
+        <form.Subscribe selector={(state) => !state.isDefaultValue && !state.isSubmitting}>
+          {(dirty) => <LeaveGuard dirty={dirty} />}
+        </form.Subscribe>
         <form.SubmitErrorAlert />
         <form.SubmitButton variant="primary" size="large" block>
           Save password
@@ -186,6 +200,8 @@ export function PasswordSetupForm({
             <field.PasswordField
               label="Password"
               autoComplete="new-password"
+              allowPasswordToggle
+              passwordToggleLabel="Password"
               help={PASSWORD_HELP}
             />
           )}
@@ -194,8 +210,18 @@ export function PasswordSetupForm({
           name="confirm_password"
           validators={{ onSubmit: checkConfirmation(() => form.getFieldValue('password')) }}
         >
-          {(field) => <field.PasswordField label="Confirm password" autoComplete="new-password" />}
+          {(field) => (
+            <field.PasswordField
+              label="Confirm password"
+              autoComplete="new-password"
+              allowPasswordToggle
+              passwordToggleLabel="Confirm password"
+            />
+          )}
         </form.AppField>
+        <form.Subscribe selector={(state) => !state.isDefaultValue && !state.isSubmitting}>
+          {(dirty) => <LeaveGuard dirty={dirty} />}
+        </form.Subscribe>
         <form.SubmitErrorAlert />
         <form.SubmitButton variant="primary" size="large" block>
           Finish setup

@@ -58,7 +58,14 @@ describe('PasswordSignIn', () => {
   it('keeps one h1 and one main with the password form', async () => {
     inRouter(
       <SignInPage title="Sign in with password">
-        <PasswordSignIn mode="signin" next="" csrfToken="token" googleUrl={null} />
+        <PasswordSignIn
+          api={{} as ApiClient}
+          mode="signin"
+          next=""
+          csrfToken="token"
+          googleUrl={null}
+          onRequested={vi.fn()}
+        />
       </SignInPage>,
     )
     await screen.findByRole('heading', { level: 1 })
