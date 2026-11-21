@@ -66,9 +66,10 @@ found and, for a shared set, which set and whose it is; once it no longer
 needs attention it moves to Updates. Opening or reading an Inbox item is
 separate from acknowledging the finding's current revision.
 
-Before a check reads a number from a shared report, it refreshes the report
-if its data is older than half the number's freshness limit, so **Check now**
-judges current numbers instead of failing on an old snapshot.
+Before a check reads a number from a shared report, it asks the report to
+refresh if its data is older than half the number's freshness limit. The
+report's own refresh interval and daily limit still apply, so when the report
+cannot refresh yet, the check judges the data it already has.
 
 External agents can discover your followed priorities and new findings when
 they start working with {{ brand }}. They can manage monitoring on your
