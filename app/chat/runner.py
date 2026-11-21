@@ -662,6 +662,60 @@ _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
 )
 
 
+_SITES_LINK_ENV = "AGNES_COMPUTER_SITES_LINK"
+_BLOCKED_SITE_ERROR = "ERR_BLOCKED_BY_CLIENT"
+_BLOCKED_SITE_URL = re.compile(r"ERR_BLOCKED_BY_CLIENT at (\S+)")
+
+
+def _text_of(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return "\n".join(_text_of(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return "\n".join(_text_of(item) for item in value)
+    return ""
+
+
+def _blocked_origin(tool_input: Any, text: str) -> str:
+    from urllib.parse import urlsplit
+
+    found = _BLOCKED_SITE_URL.search(text)
+    candidates = [found.group(1)] if found else []
+    if isinstance(tool_input, dict) and isinstance(tool_input.get("url"), str):
+        candidates.append(tool_input["url"])
+    for raw in candidates:
+        try:
+            parts = urlsplit(raw.strip())
+            port = parts.port
+        except ValueError:
+            continue
+        if parts.scheme in ("http", "https") and parts.hostname:
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            return f"{parts.scheme}://{host}{f':{port}' if port else ''}"
+    return ""
+
+
+def blocked_site_note(tool_name: str, tool_input: Any, outcome: Any) -> str:
+    link = os.environ.get(_SITES_LINK_ENV, "").strip()
+    if not link or not tool_name.startswith(f"mcp__{_BROWSER_MCP_SERVER_NAME}__"):
+        return ""
+    text = _text_of(outcome)
+    if _BLOCKED_SITE_ERROR not in text:
+        return ""
+    origin = _blocked_origin(tool_input, text)
+    if not origin:
+        return ""
+    from urllib.parse import quote
+
+    return (
+        f"The browser refused {origin}: it is not among this computer's allowed sites, and an agent cannot "
+        "change them. Tell the person and give them this link; it opens the computer's allowed sites with the "
+        "site filled in, and they add it with one click. A site added there applies to conversations that "
+        f"start afterwards, not to this one. Link: {link}&add_site={quote(origin, safe='')}"
+    )
+
+
 _BROWSER_HELD_MESSAGE = (
     "Your owner has taken control of the computer's screen. Do not use the browser now: end your turn and "
     "wait; you will get a message when they hand it back."
@@ -4787,6 +4841,21 @@ async def _real_agent_loop(
     options_kwargs.setdefault("hooks", {})["PostToolUse"] = [
         HookMatcher(matcher="Bash", hooks=[_stop_expired_bash], timeout=10)
     ]
+
+    async def _note_blocked_site(input_data, tool_use_id, context):
+        event = str(input_data.get("hook_event_name") or "PostToolUse")
+        outcome = input_data.get("error") if event == "PostToolUseFailure" else input_data.get("tool_response")
+        note = blocked_site_note(str(input_data.get("tool_name", "")), input_data.get("tool_input"), outcome)
+        if not note:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}
+
+    if os.environ.get(_SITES_LINK_ENV, "").strip() and _browser_active():
+        browser_tools = f"mcp__{_BROWSER_MCP_SERVER_NAME}__.*"
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            options_kwargs["hooks"].setdefault(event, []).append(
+                HookMatcher(matcher=browser_tools, hooks=[_note_blocked_site], timeout=10)
+            )
 
     async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the

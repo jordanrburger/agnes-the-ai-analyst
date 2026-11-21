@@ -47350,6 +47350,8 @@ export interface components {
             secret_card: components["schemas"]["SecretCardOut"];
         };
         SecretValueBody: {
+            token_kind?: ("service" | "personal") | null;
+            token_owner?: string | null;
             value: string;
         };
         SecretsRequest: {

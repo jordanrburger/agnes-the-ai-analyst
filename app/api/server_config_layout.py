@@ -5379,6 +5379,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.diagram_full_screen": {
+        "label": "Open diagrams full screen",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A diagram or chart in a chat answer or on a guide page opens on the whole screen, fitted to it, with "
+        "zoom in, zoom out and dragging to move it. Off, diagrams keep their own full-screen toggle.",
+        "control": "toggle",
+    },
     "features.person_initials_avatars": {
         "label": "Initials avatars for people",
         "area": "look",
@@ -7471,6 +7480,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 50,
     },
+    "features.computer_site_link": {
+        "label": "Link to allow a blocked site",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "advanced",
+        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
+        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
+        "and the agent browser.",
+        "control": "toggle",
+    },
     "computers.backend": {
         "label": "Computer backend",
         "area": "server",
@@ -8722,6 +8741,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
             "features.computer_teach_enabled",
             "features.computer_screens_enabled",
             "features.computer_snapshots_enabled",
+            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},

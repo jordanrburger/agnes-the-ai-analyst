@@ -133504,6 +133504,37 @@
       },
       "SecretValueBody": {
         "properties": {
+          "token_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "personal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose token the value is: `service` (a team's or a technical account's) or `personal` (one person's). Recorded in the audit log only.",
+            "title": "Token Kind"
+          },
+          "token_owner": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who owns the token: the person, team or technical account. Recorded in the audit log only, never stored with the secret.",
+            "title": "Token Owner"
+          },
           "value": {
             "minLength": 1,
             "title": "Value",
@@ -252566,7 +252597,7 @@
         ]
       },
       "put": {
-        "description": "Set or rotate ONE secret, leaving the others untouched \u2014 owner, Admin or collaborator.\n\nThe value is write-only: no endpoint ever returns it. A running app keeps\nthe previous value until it is redeployed (``redeploy_required``).",
+        "description": "Set or rotate ONE secret, leaving the others untouched \u2014 owner, Admin or collaborator.\n\nThe value is write-only: no endpoint ever returns it. A running app keeps\nthe previous value until it is redeployed (``redeploy_required``).\n``token_kind`` and ``token_owner`` say whose token the value is; the audit\nentry records them with the name and whether a stored value was replaced,\nnever the value. ``422 token_owner_contains_secret`` when the owner field\nholds the value.",
         "operationId": "set_data_app_secret_api_data_apps__slug__secrets__name__put",
         "parameters": [
           {

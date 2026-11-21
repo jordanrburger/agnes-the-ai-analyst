@@ -11,6 +11,8 @@ the app's own tables; the apps appear in the Library with a detail page.
 - `apps-deploy` deploys a pushed commit to the runner (not drivable locally).
 - `apps-tables` declares an app-owned table and appends rows to it.
 - `apps-page` lists apps in the Library and opens the detail page.
+- `apps-secret-card` sets an app's secret from the web chat through the
+  `agent_secret_offer` card (`kind data_app_secret`).
 
 ## How to get to it (user POV)
 
@@ -70,6 +72,24 @@ Preconditions:
 - **Delete.** `cli app delete verify-bi --yes` prints `Deleted: verify-bi`;
   `cli app list` no longer lists it.
 
+- **Secret card in chat.** Needs a real chat turn (the stub engine never calls
+  a tool): launch with `AGNES_VERIFY_AUTH=real`, `AGNES_DATA_APPS_ENABLED=true`,
+  an `ANTHROPIC_API_KEY`, a Fernet `AGNES_VAULT_KEY`, the `apps_runner` sidecar
+  on the host (`uvicorn services.apps_runner.api:app` with `APPS_RUNNER_TOKEN`
+  and `CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox`), `APPS_RUNNER_URL`,
+  `AGNES_INTERNAL_URL=http://host.docker.internal:<port>`, `AGNES_CLI_DIST_DIR`
+  (`uv build --wheel`) and a `chat` overlay in `$DATA_DIR/state/instance.yaml`
+  (`provider: docker`, a built `agnes-chat-sandbox:*` image, a
+  `docker_network` you created, `docker_egress_mode: open`). `cli app create
+  hr-sync "HR directory sync"`, then in `/chat` ask for its `KBC_TOKEN`: the
+  answer runs `data_app_secrets_list` and `agent_secret_offer` and shows
+  `HR directory sync: KBC_TOKEN` / `Not set yet.` with `button "Open secure
+  form"`. The form takes the token kind (service recommended), its owner and
+  the value; Save toasts `KBC_TOKEN saved.` and offers `Deploy now` (or
+  `Redeploy now` for a running app). `cli app secrets ls hr-sync` lists the
+  name, `audit_log` has `data_app.secret_set` with `rotated`, `token_kind` and
+  `token_owner`, and `pg_dump` of the database holds no line with the value.
+
 ## Gotchas
 
 - `apps-deploy` is not drivable locally and is reported as failed: the
@@ -83,3 +103,8 @@ Preconditions:
 - The git credential URL holds a bearer token: keep it out of evidence files.
 - The chat path (draft, preview pane, publish) needs both the chat engine and
   the runner; with the stub engine it is not reachable either.
+- The first chat sandbox start can be killed (`exit_code=137`, `crash 1 of 3`)
+  under `docker_mem_limit: 1g` while the laptop is busy; the manager restarts
+  it and the turn completes, a few minutes later.
+- `Deploy now` on the secret card answers `This app has no code yet…` until a
+  commit is pushed; the redeploy success path needs a deployable app.

@@ -907,6 +907,8 @@ class CopilotBridge:
         return {"session_id": self.native_session_id or "", **fields}
 
     async def post_tool(self, data: dict, context: dict) -> dict | None:
+        from app.chat import runner
+
         args = data.get("toolArgs")
         args = args if isinstance(args, dict) else {}
         requested = str(data.get("toolName", ""))
@@ -921,7 +923,12 @@ class CopilotBridge:
         outcome = data.get("error") if failed else data.get("toolResult")
         fields = {"tool_name": name, "tool_input": args, ("error" if failed else "tool_response"): outcome}
         hooked = await self.plugin_hooks.run(event, name, self.hook_fields(**fields))
-        added = "\n\n".join(part for part in (hooked.context, self.instructions_for(name, args or {}, data)) if part)
+        parts = (
+            hooked.context,
+            self.instructions_for(name, args or {}, data),
+            runner.blocked_site_note(name, args, outcome),
+        )
+        added = "\n\n".join(part for part in parts if part)
         return {"additionalContext": added} if added else None
 
     def instructions_for(self, name: str, args: dict, data: dict) -> str:
