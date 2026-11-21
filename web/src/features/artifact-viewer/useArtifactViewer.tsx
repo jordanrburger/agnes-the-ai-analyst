@@ -2006,18 +2006,16 @@ export function useArtifactViewer(
         />
       )}
 
-      {watching && (
-        <WatchChannelDialog
-          open
-          quick
-          onOpenChange={setWatching}
-          client={api}
-          agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
-          canManage={manage}
-          artifact={{ id, title: data.title || 'Untitled artifact' }}
-          onWatched={() => toast.success('Watching')}
-        />
-      )}
+      <WatchChannelDialog
+        open={watching}
+        quick
+        onOpenChange={setWatching}
+        client={api}
+        agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+        canManage={manage}
+        artifact={{ id, title: data.title || 'Untitled artifact' }}
+        onWatched={() => toast.success('Watching')}
+      />
     </>
   ) : null
 
