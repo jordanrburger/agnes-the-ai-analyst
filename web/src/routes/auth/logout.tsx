@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useSignInBrand } from '../../features/login/api'
 import { LogoutForm } from '../../features/login/LogoutForm'
 import { SignInPage } from '../../patterns/SignInPage'
 
@@ -7,14 +8,17 @@ export const Route = createFileRoute('/auth/logout')({
 })
 
 function LogoutRoute() {
-  const { bootstrap } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const signIn = useSignInBrand(api)
   return (
     <SignInPage
+      loading={signIn.pending}
+      logoSvg={signIn.logoSvg}
       title="Log out?"
       description={
         <>
-          Sign out of {bootstrap.instance.name || 'Agnes'} on this browser as{' '}
-          <strong>{bootstrap.user.email ?? ''}</strong>.
+          Sign out of {signIn.name} on this browser as <strong>{bootstrap.user.email ?? ''}</strong>
+          .
         </>
       }
     >

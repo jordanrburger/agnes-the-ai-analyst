@@ -1,5 +1,6 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { useLoginOptions } from '../../features/login/api'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { signInName, useLoginOptions } from '../../features/login/api'
 import { useGreeting } from '../../features/login/greeting'
 import { ProviderButtons } from '../../features/login/ProviderButtons'
 import { validateLoginSearch } from '../../features/login/search'
@@ -11,16 +12,27 @@ export const Route = createFileRoute('/login/')({
 })
 
 function LoginRoute() {
-  const { api, bootstrap } = Route.useRouteContext()
+  const { api } = Route.useRouteContext()
   const { next = '', error = '' } = Route.useSearch()
   const options = useLoginOptions(api, next, error)
   const greeting = useGreeting()
+  const navigate = useNavigate()
   const data = options.data
-  const brand = bootstrap.instance.name || 'Agnes'
+  const brand = signInName(data)
   const providers = data?.providers ?? []
+  const only = providers.length === 1 ? providers[0]!.name : null
+  const single = only === 'password' || only === 'email'
+  useEffect(() => {
+    if (!single) return
+    void navigate({
+      to: only === 'password' ? '/login/password' : '/login/email',
+      search: { ...(next ? { next } : {}), ...(error ? { error } : {}) },
+      replace: true,
+    })
+  }, [single, only, next, error, navigate])
   return (
     <SignInPage
-      loading={options.isPending}
+      loading={options.isPending || single}
       logoSvg={data?.logo_svg ?? ''}
       title={greeting}
       description={`Sign in to continue to ${brand}.`}

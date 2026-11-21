@@ -40822,6 +40822,7 @@ export interface components {
             allowed_domains: string[];
             error: string | null;
             google_url: string | null;
+            instance_name: string;
             logo_svg: string;
             next: string;
             operator: string;
