@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import './RangeChart.css'
 
 const RANGE_PERIODS = 6
@@ -51,6 +52,7 @@ export function RangeChart({
   const top = Math.max(...values)
   const bottom = Math.min(...values)
   const at = (v: number) => `${(y(v) / H) * 100}%`
+  const placed = (v: number, left?: string): CSSProperties => ({ left, top: at(v) })
   const bandStart = range ? x(Math.max(0, last - range.periods)) : PAD
   return (
     <figure className="range-chart">
@@ -84,14 +86,14 @@ export function RangeChart({
         <span
           className="range-chart__dot"
           data-alert={alert || undefined}
-          style={{ left: `calc(52px + (100% - 52px) * ${x(last) / W})`, top: at(values[last]!) }}
+          style={placed(values[last]!, `calc(52px + (100% - 52px) * ${x(last) / W})`)}
           aria-hidden="true"
         />
-        <span className="range-chart__axis" style={{ top: at(top) }} aria-hidden="true">
+        <span className="range-chart__axis" style={placed(top)} aria-hidden="true">
           {format(top)}
         </span>
         {bottom !== top && (
-          <span className="range-chart__axis" style={{ top: at(bottom) }} aria-hidden="true">
+          <span className="range-chart__axis" style={placed(bottom)} aria-hidden="true">
             {format(bottom)}
           </span>
         )}

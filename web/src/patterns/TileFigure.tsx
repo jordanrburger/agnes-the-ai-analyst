@@ -1,6 +1,9 @@
-import { useId, useState, type PointerEvent } from 'react'
+import { useId, useState, type CSSProperties, type PointerEvent } from 'react'
 import { rangeOf } from './RangeChart'
 import './TileFigure.css'
+
+const percent = (value: number) => `${value}%`
+const box = (style: CSSProperties) => style
 
 export type TileShape = 'goal' | 'rate' | 'lower' | 'count' | 'money' | 'trend'
 
@@ -71,7 +74,7 @@ function Tip({ data, index, left }: { data: TileFigureData; index: number; left:
     <span
       className="tile-figure__tip"
       data-side={left > 70 ? 'end' : left < 30 ? 'start' : undefined}
-      style={{ left: `${left}%` }}
+      style={box({ left: percent(left) })}
       aria-hidden="true"
     >
       {period && <span className="tile-figure__tip-period">{periodName(period)}</span>}
@@ -137,13 +140,13 @@ function Line({
       {scrub.index !== null && (
         <span
           className="tile-figure__cursor"
-          style={{ left: `${(at / last) * 100}%` }}
+          style={box({ left: percent((at / last) * 100) })}
           aria-hidden="true"
         />
       )}
       <span
         className="tile-figure__dot"
-        style={{ left: `${(at / last) * 100}%`, top: `${(y(values[at]!) / H) * 100}%` }}
+        style={box({ left: percent((at / last) * 100), top: percent((y(values[at]!) / H) * 100) })}
         aria-hidden="true"
       />
       {scrub.index !== null && <Tip data={data} index={at} left={(at / last) * 100} />}
@@ -178,10 +181,10 @@ function Bars({
         {band && (
           <span
             className="tile-figure__bars-band"
-            style={{
+            style={box({
               bottom: pct(band.low),
               height: `calc(${pct(band.high)} - ${pct(band.low)})`,
-            }}
+            })}
           />
         )}
         {values.map((v, i) => (
@@ -189,7 +192,7 @@ function Bars({
             key={i}
             className="tile-figure__bar"
             data-on={i === at ? '' : undefined}
-            style={{ height: pct(v) }}
+            style={box({ height: pct(v) })}
           />
         ))}
         {scrub.index !== null && (
@@ -239,7 +242,10 @@ function Goal({ data, alert, wide }: { data: TileFigureData; alert?: boolean; wi
             aria-valuenow={Math.round(goalRatio(data) * 100)}
             aria-label={data.goalText ?? 'Progress to goal'}
           >
-            <span className="tile-figure__fill" style={{ width: `${goalRatio(data) * 100}%` }} />
+            <span
+              className="tile-figure__fill"
+              style={box({ width: percent(goalRatio(data) * 100) })}
+            />
           </div>
         )}
       </div>

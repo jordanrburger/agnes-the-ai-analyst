@@ -353,6 +353,10 @@
   color: var(--ds-text-primary);
 }
 
+.metric-tile__state[data-flush] {
+  margin: 0;
+}
+
 .metric-tile__state-plan {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -395,7 +399,6 @@
   color: var(--ds-text-muted);
 }
 
-
 .metric-tile__why {
   margin: 6px 0 0;
   font-size: var(--fs-13, 13px);
@@ -405,6 +408,10 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.metric-tile__why .metric-tile__why-link {
+  display: inline;
 }
 
 .metric-tile__skeleton-value {

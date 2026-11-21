@@ -91,12 +91,7 @@ export function TellSomeone({
         >
           Continue in chat
         </Button>
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          onClick={() => setOpen(false)}
-        >
+        <Button type="button" variant="invisible" size="small" onClick={() => setOpen(false)}>
           Cancel
         </Button>
       </span>

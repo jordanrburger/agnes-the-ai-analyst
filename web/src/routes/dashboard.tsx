@@ -117,9 +117,7 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
-      lead={
-        <DayLead client={client} home={home} layout={layout} />
-      }
+      lead={<DayLead client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer

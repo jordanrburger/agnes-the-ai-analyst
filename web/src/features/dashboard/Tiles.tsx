@@ -1174,25 +1174,21 @@ export function Tiles({
     const order = list.map((p) => p.id)
     unpin.mutate(pin, {
       onSuccess: () =>
-        toast(
-          `Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`,
-          '',
-          {
-            action: {
-              label: 'Undo',
-              onClick: () =>
-                void client
-                  .repin(pin)
-                  .then((restored) =>
-                    client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
-                  )
-                  .then((data) =>
-                    queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
-                  )
-                  .catch(() => toast.error('Could not put the tile back.')),
-            },
+        toast(`Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`, '', {
+          action: {
+            label: 'Undo',
+            onClick: () =>
+              void client
+                .repin(pin)
+                .then((restored) =>
+                  client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
+                )
+                .then((data) =>
+                  queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
+                )
+                .catch(() => toast.error('Could not put the tile back.')),
           },
-        ),
+        }),
       onError: () => toast.error('Could not remove the tile. Try again.'),
     })
   }

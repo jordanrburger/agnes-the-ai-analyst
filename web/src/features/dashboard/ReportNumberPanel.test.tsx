@@ -31,7 +31,12 @@ describe('a number from an agent’s report', () => {
 
   it('offers asking about the report only to people who can chat, under the instance name', () => {
     const { unmount } = render(
-      <ReportNumberPanel number={number} agentName="Invoice lookup" onClose={() => {}} brand="Ava" />,
+      <ReportNumberPanel
+        number={number}
+        agentName="Invoice lookup"
+        onClose={() => {}}
+        brand="Ava"
+      />,
     )
     expect(screen.getByRole('button', { name: 'Ask Ava about it' })).toBeInTheDocument()
     unmount()

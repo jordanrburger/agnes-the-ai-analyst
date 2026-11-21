@@ -559,12 +559,15 @@ export function MonitoringHome({
           ? 'Couldn’t read this number at the last check'
           : null
     return (
-      <p className="metric-tile__why" data-problem={problem ? '' : undefined} key={entry.indicator.id}>
+      <p
+        className="metric-tile__why"
+        data-problem={problem ? '' : undefined}
+        key={entry.indicator.id}
+      >
         <ButtonInline
           variant="link-reverse"
           color="muted"
-          className="tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
-          style={{ display: 'inline' }}
+          className="metric-tile__why-link tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
           title={text}
           onClick={() => openEntry(entry, alias ? entry.indicator.name : displayName)}
         >
@@ -863,7 +866,7 @@ export function MonitoringHome({
   const panelSubtitle = opened ? (
     <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
       {numberStatus ? (
-        <span className="metric-tile__state" data-tone={numberStatus.tone} style={{ margin: 0 }}>
+        <span className="metric-tile__state" data-tone={numberStatus.tone} data-flush="">
           <span className="metric-tile__state-dot" aria-hidden="true" />
           {numberStatus.label}
         </span>
@@ -984,7 +987,9 @@ export function MonitoringHome({
           }
           closeLabel="Close"
         >
-          {linked.isPending && <StateView state="loading" message={`Loading what ${brand} found`} />}
+          {linked.isPending && (
+            <StateView state="loading" message={`Loading what ${brand} found`} />
+          )}
           {linked.isError && (
             <SectionFailed
               title="This check is no longer available. Your access to its sources may have changed."
