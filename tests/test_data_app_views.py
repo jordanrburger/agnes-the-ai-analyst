@@ -825,6 +825,8 @@ class TestAgentAccessRoutes:
 
         monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
         monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
+        logged: list[dict] = []
+        monkeypatch.setattr("app.api.data_apps_views.log_safe", lambda **kwargs: logged.append(kwargs))
         h = _auth("u1", "owner@test.com")
         _open(api, h)
         r = api.post(
@@ -835,6 +837,9 @@ class TestAgentAccessRoutes:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
+        refusal = [e for e in logged if e["action"] == "data_app.agent_action_call"]
+        assert refusal and refusal[0]["params"]["refusal"] == "app_waking" and refusal[0]["result"] == "denied"
+        assert refusal[0]["params"]["action"] == "post-entry" and "parameters" not in refusal[0]["params"]
 
     def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
         _switch(monkeypatch, True)

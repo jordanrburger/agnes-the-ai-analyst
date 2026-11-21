@@ -359,13 +359,15 @@ async def call_data_app_action(
                 await _trigger_wake(row)
             state, ready = await run_in_threadpool(_settle_woken_app, slug, user)
             if not (ready and state == "running"):
-                log_safe(
-                    user_id=caller_user_id,
-                    action="data_app.agent_action_call",
-                    resource=f"data_app:{slug}",
-                    params={**base_params, "refusal": "app_waking"},
-                    result="denied",
-                    client_kind=client_kind,
+                await run_in_threadpool(
+                    lambda: log_safe(
+                        user_id=caller_user_id,
+                        action="data_app.agent_action_call",
+                        resource=f"data_app:{slug}",
+                        params={**base_params, "refusal": "app_waking"},
+                        result="denied",
+                        client_kind=client_kind,
+                    )
                 )
                 raise HTTPException(
                     status_code=409,
