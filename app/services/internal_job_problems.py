@@ -94,6 +94,15 @@ def run_failures(kind: str, result: Mapping[str, Any]) -> list[str]:
     return failures
 
 
+def _deferred_work(kind: str, result: Mapping[str, Any]) -> bool:
+    if kind != "knowledge-digests":
+        return False
+    return any(
+        isinstance(s, Mapping) and str(s.get("reason") or "").startswith(_DEFERRED_PREFIX)
+        for s in _listed(result, "stale")
+    )
+
+
 def outcome_problems(kind: str, result: Any = None, error: str | None = None) -> list[Any] | None:
     from app.services.service_problems import Problem
 
@@ -105,7 +114,7 @@ def outcome_problems(kind: str, result: Any = None, error: str | None = None) ->
         return None
     failures = run_failures(kind, result)
     if not failures:
-        return []
+        return None if _deferred_work(kind, result) else []
     count = len(failures)
     title = f"The last run finished with {count} error{'s' if count != 1 else ''}"
     return [Problem(PROBLEM_KEY, title, _detail("; ".join(failures)) or None)]

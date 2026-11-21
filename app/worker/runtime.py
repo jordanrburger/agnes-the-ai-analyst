@@ -1233,6 +1233,8 @@ async def _drain_in_flight(
         timeout,
         sorted(in_flight),
     )
+    deadline = time.monotonic() + timeout
+    drained_outcomes: list[tuple[str, dict[str, Any]]] = []
     futures = [entry.handler_future for entry in in_flight.values()]
     _done, pending = await asyncio.wait(futures, timeout=timeout)
     for job_id, entry in in_flight.items():
@@ -1346,7 +1348,7 @@ async def _drain_in_flight(
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=None, error=str(exc))
-                        await to_thread_drain_on_cancel(report_internal_outcome, entry.kind_name, error=str(exc))
+                        drained_outcomes.append((entry.kind_name, {"error": str(exc)}))
                 elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
                     pass
                 else:
@@ -1368,7 +1370,7 @@ async def _drain_in_flight(
                         await _maybe_continue_facts_extraction_in_flight(job_id, handler_result)
                     if mutated:
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=handler_result, error=None)
-                        await to_thread_drain_on_cancel(report_internal_outcome, entry.kind_name, result=handler_result)
+                        drained_outcomes.append((entry.kind_name, {"result": handler_result}))
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -1384,6 +1386,19 @@ async def _drain_in_flight(
                 await entry.hb_task
         finally:
             obs_metrics.end_job_running(entry.kind_name, entry.lane)
+    await _report_drained_outcomes(drained_outcomes, deadline, worker_id)
+
+
+async def _report_drained_outcomes(outcomes: list[tuple[str, dict[str, Any]]], deadline: float, worker_id: str) -> None:
+    for index, (kind_name, outcome) in enumerate(outcomes):
+        if time.monotonic() >= deadline:
+            logger.warning(
+                "worker %s: shutdown budget spent; %d internal job outcome(s) not reported to the admins",
+                worker_id,
+                len(outcomes) - index,
+            )
+            return
+        await to_thread_drain_on_cancel(report_internal_outcome, kind_name, **outcome)
 
 
 async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:

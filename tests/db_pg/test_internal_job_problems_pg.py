@@ -115,6 +115,79 @@ def test_the_digest_pass_reports_failed_digests_but_not_deferred_ones(env, monke
     assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
     assert _open(env) == ["internal-job:knowledge-digests"]
 
+    others_fine = {**deferred, "generated": ["monthly"]}
+    monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: others_fine)
+    assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
+    assert _open(env) == ["internal-job:knowledge-digests"]
+
+    no_llm = {
+        "generated": [],
+        "stale": [{"slug": s, "reason": "LLM not configured: no ai block"} for s in ("weekly", "monthly")],
+        "errors": [{"slug": "*", "error": "llm_unconfigured: no ai block"}],
+    }
+    monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: no_llm)
+    assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
+    [item] = [i for i in _items(env) if not i["resolved_at"]]
+    assert "llm_unconfigured" in item["body"] and "weekly" not in item["body"] and "monthly" not in item["body"]
+
     monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: {"generated": ["weekly"], "errors": []})
     assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
     assert _open(env) == []
+
+
+def test_a_job_finished_during_the_shutdown_drain_is_reported_after_every_job_is_saved(env, monkeypatch):
+    import time
+
+    from app.worker import runtime
+    from src.repositories import jobs_repo
+
+    order: list[str] = []
+    real_complete = jobs_repo().complete
+
+    def complete(job_id, *args, **kwargs):
+        order.append(f"saved:{job_id}")
+        return real_complete(job_id, *args, **kwargs)
+
+    def report(kind_name, **outcome):
+        order.append(f"reported:{kind_name}")
+        real_report(kind_name, **outcome)
+
+    real_report = runtime.report_internal_outcome
+    monkeypatch.setattr(runtime, "report_internal_outcome", report)
+    repo = jobs_repo()
+    monkeypatch.setattr(repo, "complete", complete)
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: repo)
+
+    claimed = []
+    for kind in ("knowledge-packaging", "graph-record-reconcile"):
+        repo.enqueue(kind, {}, max_attempts=1, idempotency_key=kind)
+        claimed.append(repo.claim_next(kinds=[kind], worker_id="test"))
+    broken = {"built": [], "errors": [{"corpus_id": "col_b", "error": "disk full"}]}
+
+    async def drain():
+        entries = {}
+        for job, result in zip(claimed, (broken, {"status": "ran", "kinds": []}), strict=True):
+            future = asyncio.get_running_loop().create_future()
+            future.set_result(result)
+            entries[job["id"]] = runtime._InFlightJob(
+                job_id=job["id"],
+                kind_name=job["kind"],
+                worker_id="test",
+                lease_token=job["lease_token"],
+                retry_in_seconds=None,
+                handler_future=future,
+                hb_task=asyncio.create_task(asyncio.Event().wait()),
+                lane="light",
+                started_at=time.monotonic(),
+            )
+        await runtime._drain_in_flight(entries, "test", budget_s=30)
+
+    asyncio.run(drain())
+    first, second = (job["id"] for job in claimed)
+    assert order == [
+        f"saved:{first}",
+        f"saved:{second}",
+        "reported:knowledge-packaging",
+        "reported:graph-record-reconcile",
+    ]
+    assert _open(env) == [PACKAGING]
