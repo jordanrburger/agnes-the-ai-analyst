@@ -1229,7 +1229,7 @@ export function KnowledgeMapExplorer({
   )
   const options = results.length + (term && onAsk ? 1 : 0)
   const newest = panels[panels.length - 1]
-  const lastPanel = newest ? `${newest.key}:${newest.title}` : null
+  const lastPanel = newest ? `${newest.key}:${newest.title}:${selectedId ?? ''}` : null
   const lastTitle = useRef<HTMLHeadingElement>(null)
   const hadPanel = useRef(false)
   useEffect(() => {

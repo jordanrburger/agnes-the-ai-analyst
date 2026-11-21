@@ -207,8 +207,15 @@ export function refusedByViewAs(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'view_as_read_only'
 }
 
+export function graphUnavailable(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.code === 'requires_postgres_backend') return true
+  const detail = error.detail as { error?: unknown } | null | undefined
+  return typeof detail === 'object' && detail !== null && detail.error === 'graph_disabled'
+}
+
 export function retryKnowledgeRead(failures: number, error: unknown): boolean {
-  return failures < 1 && !refusedByViewAs(error)
+  return failures < 1 && !refusedByViewAs(error) && !graphUnavailable(error)
 }
 
 export function knowledgeApi(api: ApiClient) {
