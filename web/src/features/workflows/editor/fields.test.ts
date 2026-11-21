@@ -146,15 +146,29 @@ describe('a destination that takes several bindings', () => {
   const definition = {
     bindings: { ops: { email: 'ops@example.com' }, sales: { email: 'sales@example.com' } },
   }
-  const ctx = { ...CTX, definition, contracts: new Map([[EMAIL.name, EMAIL]]) }
+  const DUPLICATE = 'Ops is both in To and in Cc.'
+  const ctx = {
+    ...CTX,
+    definition,
+    contracts: new Map([[EMAIL.name, EMAIL]]),
+    problems: (key: string) => (key === 'input.to' ? [DUPLICATE] : []),
+  }
 
   it('picks bindings with toggles and writes a list, keeping values it does not offer', () => {
     const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
     const [control] = fieldControls(INPUTS, body, ctx)
     const [summary, ops, sales] = control!.fields
     expect(summary).toMatchObject({ kind: 'readonly', label: 'To' })
-    expect(ops).toMatchObject({ kind: 'toggle', label: 'Ops (ops@example.com)' })
-    expect(sales).toMatchObject({ kind: 'toggle', label: 'Sales (sales@example.com)' })
+    expect(ops).toMatchObject({
+      kind: 'toggle',
+      label: 'Ops (ops@example.com)',
+      problems: [DUPLICATE],
+    })
+    expect(sales).toMatchObject({
+      kind: 'toggle',
+      label: 'Sales (sales@example.com)',
+      problems: [],
+    })
     expect(control!.read(body)).toEqual({ [ops!.name]: true, [sales!.name]: false })
     expect(control!.write!({ [ops!.name]: true, [sales!.name]: true }, body)).toEqual([
       'cfo@example.com',

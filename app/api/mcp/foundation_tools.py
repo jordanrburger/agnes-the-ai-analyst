@@ -21519,6 +21519,7 @@ def register_foundation_tools(
         definition: dict[str, Any] | None = None,
         yaml: str | None = None,
         scope_for: list[str] | None = None,
+        made_on_version: int | None = None,
     ) -> dict:
         """Apply edit operations to a workflow and check the result without saving it — Editors only.
 
@@ -21542,6 +21543,8 @@ def register_foundation_tools(
             definition:   Start from this definition instead of the version's.
             yaml:         Start from this YAML text instead of the version's.
             scope_for:    Up to 5 step names whose references in scope to return.
+            made_on_version: When replaying operations written against an older version on a newer one, that
+                          older version: a case edit whose decision's cases changed in between is skipped.
 
         Returns ``{"base_version", "head_version", "definition", "valid", "errors", "warnings", "yaml",
         "changes": {"steps": [{"name", "change"}], "other"}, "ops": [{"index", "applied", "reason",
@@ -21549,7 +21552,14 @@ def register_foundation_tools(
         Mirrors ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        optional = {"base_version": base_version, "definition": definition, "yaml": yaml, "scope_for": scope_for}
+        made_on = None if made_on_version is None else {"version": made_on_version, "count": len(ops)}
+        optional = {
+            "base_version": base_version,
+            "definition": definition,
+            "yaml": yaml,
+            "scope_for": scope_for,
+            "made_on": made_on,
+        }
         payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
 

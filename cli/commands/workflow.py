@@ -199,6 +199,13 @@ def workflow_edit_preview(
     version: int | None = typer.Option(
         None, "--version", min=1, help="The version the edits start from; the newest by default."
     ),
+    made_on: int | None = typer.Option(
+        None,
+        "--made-on",
+        min=1,
+        help="The older version the operations were written against; a case edit whose decision's cases "
+        "changed since is skipped.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Preview edits to a workflow without saving them.
@@ -214,6 +221,8 @@ def workflow_edit_preview(
         typer.echo(f"Error: {ops_file} holds a JSON list of edit operations.", err=True)
         raise typer.Exit(1)
     payload: dict[str, Any] = {"ops": ops, **({"base_version": version} if version else {})}
+    if made_on:
+        payload["made_on"] = {"version": made_on, "count": len(ops)}
     resp = api_post(f"/api/workflows/{artifact_id}/edits/preview", json=payload)
     if resp.status_code != 200:
         _fail(resp)

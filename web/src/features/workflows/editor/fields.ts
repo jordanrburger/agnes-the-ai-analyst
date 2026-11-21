@@ -438,12 +438,13 @@ function bindingListControl(
   const others = list(current)
     .filter((item) => typeof item !== 'string' || !known.has(item))
     .map((item) => plainValue(key, item, ctx.definition))
+  const problems = ctx.problems(key)
   if (options.length === 0)
     return readonly(
       key,
       base.label,
       others.length > 0 ? others.join(', ') : 'None chosen yet',
-      noBindingsHelp(base.help, options),
+      [noBindingsHelp(base.help, options), ...problems].join(' '),
     )
   const names = options.map((_, index) => fieldName(`${key}-${index}`))
   const chosen = (values: FormValues): string => {
@@ -462,12 +463,12 @@ function bindingListControl(
         label: base.label,
         value: chosen,
         help: base.help,
-        problems: ctx.problems(key),
       },
       ...options.map((option, index): FormField => ({
         kind: 'toggle',
         name: names[index]!,
         label: option.label,
+        problems: index === 0 ? problems : NO_PROBLEMS,
       })),
     ],
     read: (source) => {
