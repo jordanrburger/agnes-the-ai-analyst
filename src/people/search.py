@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.directory.absences import away_by_email
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
@@ -29,7 +30,7 @@ from src.repositories import (
 from src.service_accounts import is_person
 from src.user_identity import normalize_email
 
-VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage")
+VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage", "away")
 
 
 def _is_active(u: dict[str, Any]) -> bool:
@@ -307,6 +308,10 @@ def search(
     for r in agent_rows:
         if gaps is not None and r["key"] in gaps.agents:
             r["coverage_reason"] = gaps.agents[r["key"]]
+    away = away_by_email([r["email"] for r in people]) if people else {}
+    for r in people:
+        r["away"] = away.get(r["email"])
+    away_now = [r for r in people if r["away"] and r["away"]["today"]]
     covered = [r for r in found if "coverage_reason" in r]
     response["view_counts"] = {
         "everyone": len(people),
@@ -315,6 +320,7 @@ def search(
         "agents": len(agent_rows),
         "operations": sum(1 for r in people if operations.get(r["user_id"] or "")),
         "coverage": len(covered) if gaps is not None else None,
+        "away": len(away_now),
     }
     if view == "agents":
         matched = agent_rows
@@ -322,6 +328,8 @@ def search(
         matched = [r for r in people if "operations_count" in r]
     elif view == "coverage":
         matched = covered
+    elif view == "away":
+        matched = away_now
     elif view == "leads":
         matched = [r for r in people if r["_lead"]]
     elif view == "my_unit" and not own_scopes:

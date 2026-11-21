@@ -305,7 +305,9 @@ class TestArtifactThumbsSmoke:
         row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
         assert row["thumb"]["widths"] == [720, 480, 240]
         assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
-        bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
+        bundle = c.get(
+            "/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h
+        )
         assert bundle.status_code == 200, bundle.text
         assert set(bundle.json()) == {artifact_id}
         assert bundle.headers["cache-control"] == "private, no-cache"
@@ -831,6 +833,11 @@ class TestPeopleAndCapabilitiesSmoke:
                 headers=admin,
             ),
             "history": c.get("/api/admin/directory/sources/hr/imports", headers=admin),
+            "absences": c.put(
+                "/api/admin/directory/sources/hr/absences",
+                json={"rows": [{"email": "analyst@test.com", "start_date": "2026-01-05", "end_date": "2026-01-09"}]},
+                headers=admin,
+            ),
         }
         if seeded_app_both["backend"] == "duckdb":
             for r in reads.values():
@@ -856,6 +863,7 @@ class TestPeopleAndCapabilitiesSmoke:
             "main_preview",
             "only",
             "notices",
+            "absences",
         ):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert reads["resolve"].status_code in (200, 404), reads["resolve"].text

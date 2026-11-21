@@ -2317,3 +2317,134 @@ def test_the_mcp_group_tools_read_as_the_person_and_leave_unlisted_groups_out(tm
             asyncio.run(mcp_http.mcp.call_tool("directory_group", {"group_id": world.ids.secret}))
     finally:
         mcp_http._current_token.reset(reset)
+
+
+class TestAbsences:
+    URL = "/api/admin/directory/sources/hr/absences"
+
+    @staticmethod
+    def _day(offset: int) -> str:
+        from src.directory.absences import today
+
+        return (today() + timedelta(days=offset)).isoformat()
+
+    def test_an_import_replaces_the_window_of_its_source_and_deletes_old_absences(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        import sqlalchemy as sa
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO directory_absences (source, person_id, start_date, end_date) "
+                    "SELECT 'payroll', id, CAST(:s AS date), CAST(:e AS date) FROM directory_people "
+                    "WHERE lower(primary_email) = 'petra@test.com'"
+                ),
+                [{"s": day(-50), "e": day(-40)}, {"s": day(5), "e": day(6)}],
+            )
+        first = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "Petra@Test.com", "start_date": day(-2), "end_date": day(3), "reason": "Dentist"},
+                    {"email": "analyst@test.com", "start_date": day(10), "end_date": day(12)},
+                    {"email": "admin@test.com", "start_date": day(40), "end_date": day(45)},
+                    {"email": "nobody@test.com", "start_date": day(1), "end_date": day(2)},
+                    {"email": "admin@test.com", "start_date": day(1), "end_date": day(1), "status": "Pending"},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert first.status_code == 200, first.text
+        counts = ("received", "stored", "outside_window", "not_approved", "unmatched", "removed", "expired")
+        assert {k: first.json()[k] for k in counts} == dict(zip(counts, (5, 2, 1, 1, 1, 0, 1), strict=True))
+        assert first.json()["unmatched_emails"] == ["nobody@test.com"]
+
+        def stored():
+            with pg_engine.connect() as conn:
+                return sorted(
+                    (r[0], r[1], r[2].isoformat())
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT a.source, lower(p.primary_email), a.start_date FROM directory_absences a "
+                            "JOIN directory_people p ON p.id = a.person_id"
+                        )
+                    ).all()
+                )
+
+        before = stored()
+        assert before == sorted(
+            [
+                ("hr", "petra@test.com", day(-2)),
+                ("hr", "analyst@test.com", day(10)),
+                ("payroll", "petra@test.com", day(5)),
+            ]
+        )
+        rows = [{"email": "analyst@test.com", "start_date": day(10), "end_date": day(12)}]
+        dry = client.put(self.URL, json={"rows": rows, "dry_run": True}, headers=_auth(admin_token)).json()
+        assert (dry["dry_run"], dry["stored"], dry["removed"]) == (True, 1, 1)
+        assert stored() == before
+        done = client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).json()
+        assert (done["stored"], done["removed"]) == (1, 1)
+        assert stored() == sorted([("hr", "analyst@test.com", day(10)), ("payroll", "petra@test.com", day(5))])
+
+    def test_people_shows_who_is_away_today_and_who_is_away_soon(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        r = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "petra@test.com", "start_date": day(-1), "end_date": day(2)},
+                    {"email": "petra@test.com", "start_date": day(3), "end_date": day(4), "end_half_day": True},
+                    {"email": "analyst@test.com", "start_date": day(5), "end_date": day(7)},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        card = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=analyst).json()
+        assert card["away"] == {
+            "start_date": day(-1),
+            "end_date": day(4),
+            "start_half_day": False,
+            "end_half_day": True,
+            "today": True,
+        }
+        lines = client.get(
+            "/api/directory/reporting-lines", params={"depth": 2, "highlight": "away"}, headers=analyst
+        ).json()
+        nodes = {n["email"]: n for n in lines["nodes"]}
+        assert lines["highlight_total"] == 1
+        assert nodes["petra@test.com"]["highlight_match"] and not nodes["analyst@test.com"]["highlight_match"]
+        assert nodes["analyst@test.com"]["away"]["today"] is False
+        listed = client.get("/api/directory/people", params={"view": "away"}, headers=analyst).json()
+        assert [row["key"] for row in listed["data"]] == ["petra@test.com"]
+        assert listed["view_counts"]["away"] == 1
+        _set_switches(tmp_path, people=False)
+        plain = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=analyst).json()
+        assert "away" not in plain
+
+    def test_halves_of_one_day_make_a_whole_day_and_a_stretch_keeps_its_first_day(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "end_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "start_half_day": True},
+            {"email": "petra@test.com", "start_date": day(-5), "end_date": day(-1)},
+            {"email": "petra@test.com", "start_date": day(0), "end_date": day(2)},
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        mine = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=viewer).json()
+        assert (mine["away"]["start_half_day"], mine["away"]["end_half_day"]) == (False, False)
+        petra = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=viewer).json()
+        assert (petra["away"]["start_date"], petra["away"]["end_date"]) == (day(-5), day(2))

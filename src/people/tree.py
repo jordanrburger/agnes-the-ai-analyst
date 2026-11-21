@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.directory.absences import away_by_email, away_today
 from src.directory.names import display_name
 from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
 from src.people.hidden import hidden_people
@@ -289,6 +290,13 @@ def _with_attributes(nodes: list[dict[str, Any]]) -> None:
             node["unit_path"] = attrs.get("unit_path")
 
 
+def _with_away(nodes: list[dict[str, Any]]) -> None:
+    emails = [n["email"] for n in nodes if n["kind"] == "person"]
+    found = away_by_email(emails) if emails else {}
+    for node in nodes:
+        node["away"] = found.get(node["email"]) if node["kind"] == "person" else None
+
+
 def _needs(graph: _Graph, ids: list[str], caller_id: str) -> None:
     from app.services.agent_activity import run_states_for_owner
 
@@ -429,6 +437,8 @@ def _highlight(
         matches = _coverage(graph, caller_id, admin, agents_visible, reasons)
     elif highlight == "access_group":
         matches = {nid for nid in (PERSON + email for email in group_members or ()) if nid in graph.ids}
+    elif highlight == "away":
+        matches = {nid for nid in (PERSON + email for email in away_today()) if nid in graph.ids}
     else:
         matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
     if unit:
@@ -622,6 +632,7 @@ def reporting_lines(
             }
         )
     _with_attributes(nodes)
+    _with_away(nodes)
     return {
         "nodes": nodes,
         "root_ids": top,

@@ -1334,6 +1334,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_import_revert",
     "admin_directory_sources",
     "admin_directory_source_remove",
+    "admin_directory_absences_import",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -2447,6 +2448,7 @@ DIRECTORY_TOOL_NAMES = frozenset(
         "admin_directory_import_revert",
         "admin_directory_sources",
         "admin_directory_source_remove",
+        "admin_directory_absences_import",
     }
 )
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
@@ -9893,7 +9895,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def directory_person(email: str = "") -> dict:
-        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know. Each person (the card, ``manager``, ``reports``) carries ``status``: ``active``, ``deactivated`` (their account is deactivated; they are no longer active and hold no Responsibilities) or ``not_reported`` (their identity provider's directory sync stopped reporting them; ``not_reported_by`` names the provider, ``not_reported_since`` says when). Nobody is hidden for it, so a deactivated or not-reported manager is still named.
+        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know. Each person (the card, ``manager``, ``reports``) carries ``status``: ``active``, ``deactivated`` (their account is deactivated; they are no longer active and hold no Responsibilities) or ``not_reported`` (their identity provider's directory sync stopped reporting them; ``not_reported_by`` names the provider, ``not_reported_since`` says when). Nobody is hidden for it, so a deactivated or not-reported manager is still named. With the People section on, the card also carries ``away``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them.
 
         Args:
             email: The person's email, or empty for your own card.
@@ -10562,20 +10564,41 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_absences_import(source: str, rows: list[dict[str, Any]], dry_run: bool = False) -> dict:
+        """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. A row that overlaps the window is kept whole; a row wholly outside it is dropped. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
+
+        Args:
+            source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
+            rows: The absence rows, required; an empty list clears the source's absences.
+            dry_run: Count what the import would do and write nothing.
+
+        Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json={"rows": rows, "dry_run": dry_run},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: str = "everyone",
+        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
         cursor: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today.
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) or ``coverage`` (people and agents with a gap, each with ``coverage_reason``).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10677,7 +10700,7 @@ def register_foundation_tools(
         reveal_offset: int = 0,
         access_group: list[str] | str = "",
     ) -> dict:
-        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are. Each person node also carries ``away``, as ``directory_search`` describes it, and ``highlight`` ``away`` lights up who is away today.
 
         Args:
             focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
@@ -10685,7 +10708,7 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
