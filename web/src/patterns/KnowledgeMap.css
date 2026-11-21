@@ -413,7 +413,7 @@
   overflow-wrap: anywhere;
 }
 
-.knowledge-explorer__panel-title:focus {
+.knowledge-explorer__panel-title:focus:not(:focus-visible) {
   outline: none;
 }
 

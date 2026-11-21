@@ -131,13 +131,17 @@ const VIEW_AS_MAP =
   "The map isn't available while viewing as someone else. Their own view of it isn't affected. Exit view-as to see yours."
 const GRAPH_OFF =
   "The map isn't turned on for this workspace yet. Ask an administrator to turn on the knowledge graph."
+const GRAPH_UNSUPPORTED =
+  "The map isn't available on this workspace's setup. It needs the Postgres database, so ask an administrator about moving to it."
 const VIEW_AS_SEARCH = "Search isn't available while viewing as someone else."
 const VIEW_AS_CONNECTIONS = "Connections aren't available while viewing as someone else."
 
 export function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
   if (overview || !error) return {}
   if (refusedByViewAs(error)) return { blocked: VIEW_AS_MAP }
-  if (graphUnavailable(error)) return { blocked: GRAPH_OFF }
+  const unavailable = graphUnavailable(error)
+  if (unavailable === 'off') return { blocked: GRAPH_OFF }
+  if (unavailable === 'unsupported') return { blocked: GRAPH_UNSUPPORTED }
   return { failed: 'The map could not be loaded. Reload the page to try again.' }
 }
 
