@@ -329,7 +329,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       : onTarget || (good === 'up' ? value >= goalTarget : value <= goalTarget)
         ? ('good' as const)
         : ('bad' as const)
-  const planRatio = !planTone || !goalTarget ? undefined : proximity(value, goalTarget, good)
+  const planRatio = !planTone || !goalTarget ? undefined : proximity(value, goalTarget)
   return {
     stale,
     previous,
@@ -546,8 +546,7 @@ export function fixPrompt({
 
 export const CLOSE_TO_TARGET = 0.95
 
-function proximity(value: number, target: number, good: string | null) {
-  if (value > 0 && target > 0) return good === 'down' ? target / value : value / target
+function proximity(value: number, target: number) {
   return 1 - Math.abs(value - target) / Math.abs(target)
 }
 

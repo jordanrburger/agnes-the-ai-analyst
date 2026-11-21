@@ -46,7 +46,13 @@ type SetRow = components['schemas']['MonitoringSetOut']
 type Finding = components['schemas']['MonitoringFindingOut']
 type Evaluation = components['schemas']['MonitoringEvaluationOut']
 type Entry = { set: SetRow; indicator: Indicator }
-type PinRemoval = { name: string; pinId?: string; setId?: string; unsure?: boolean }
+type PinRemoval = {
+  name: string
+  pinId?: string
+  setId?: string
+  unsure?: boolean
+  followedIn?: string
+}
 type Opened = {
   set: SetRow
   indicator?: Indicator
@@ -894,7 +900,7 @@ export function MonitoringHome({
     </span>
   ) : undefined
   const snapshotChanges = comparisons(observation)
-  const openedPin = opened?.indicator?.source.home_pin_id ?? shownPin
+  const ownPin = opened?.indicator?.source.home_pin_id
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
@@ -917,14 +923,27 @@ export function MonitoringHome({
                 href: sourceHref(opened.indicator.source)!,
               }
             : null,
-          openedPin
+          !ownPin && shownPin
+            ? {
+                label: 'Unpin from Home',
+                danger: true,
+                separator: true,
+                onSelect: () =>
+                  setRemoving({
+                    pinId: shownPin,
+                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
+                    followedIn: opened.set.name,
+                  }),
+              }
+            : null,
+          ownPin
             ? {
                 label: 'Unpin and stop checking',
                 danger: true,
                 separator: true,
                 onSelect: () =>
                   setRemoving({
-                    pinId: openedPin,
+                    pinId: ownPin,
                     name: shownName ?? opened.indicator?.name ?? opened.set.name,
                   }),
               }
@@ -1228,9 +1247,11 @@ export function MonitoringHome({
         }
         body={
           removing?.pinId
-            ? removing.unsure
-              ? 'This removes the number from Home and stops any automatic tracking of it.'
-              : 'This removes the number from Home and stops its automatic tracking.'
+            ? removing.followedIn
+              ? `This removes the pin and its own automatic check. You still follow “${removing.followedIn}”, so the number stays on Home until you stop following it.`
+              : removing.unsure
+                ? 'This removes the number from Home and stops any automatic tracking of it.'
+                : 'This removes the number from Home and stops its automatic tracking.'
             : 'This removes every number in this set from Home and stops their automatic tracking.'
         }
         confirmLabel={removing?.pinId ? 'Unpin' : 'Unpin all numbers'}
