@@ -10,8 +10,8 @@ Two job kinds (registered in ``app/worker/kinds.py``):
   run of the user's agent for an agent channel.
 - ``artifact-watch-relay`` — when that agent run finishes, hands its answer
   to where the channel says: an in-app notification (the answer itself is in
-  the user's session history either way), or the user's linked Telegram,
-  Slack or Google Chat, through the senders those already use.
+  the user's session history either way), or the user's linked Telegram or
+  Slack, through the senders those bots already use.
 
 An agent run is dispatched exactly like a scheduled one
 (``app/api/agent_schedules.py``): an ``agent_response`` job whose
@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -46,6 +46,7 @@ TRIGGER = "artifact_watch"
 #: What one relayed message may carry. Telegram's hard limit is 4096; Slack
 #: renders far more but a digest answer longer than this belongs in the app.
 MAX_RELAY_CHARS = 3500
+GOOGLE_CHAT_RELAY_RETRIES = 3
 RELAY_DELIVERED = "delivered"
 RELAY_RETRY = "retry"
 RELAY_PERMANENT = "permanent"
@@ -508,7 +509,20 @@ def notify_in_app(user_id: str, payload: dict) -> bool:
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
-    relay_agent_result_outcome(payload)
+    if relay_agent_result_outcome(payload) != RELAY_RETRY:
+        return
+    channel = _repo().get_channel(payload.get("channel_id") or "")
+    attempt = int(payload.get("attempt") or 0) + 1
+    if channel is None or channel.get("deliver_to") != "google_chat" or attempt > GOOGLE_CHAT_RELAY_RETRIES:
+        return
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        w.RELAY_JOB_KIND,
+        {**payload, "attempt": attempt},
+        run_after=datetime.now(UTC) + timedelta(seconds=60 * 2**attempt),
+        idempotency_key=f"{w.RELAY_JOB_KIND}:{payload.get('job_id')}:{attempt}",
+    )
 
 
 RELAY_SOURCES_READABLE = "readable"
@@ -594,6 +608,8 @@ def relay_agent_result_outcome(payload: dict) -> str:
     if outcome != RELAY_DELIVERED:
         name = w.SURFACE_NAMES.get(deliver_to, deliver_to)
         _fail(channel["id"], f"could not deliver your agent's answer to {name}" + (f": {why}" if why else ""))
+        if outcome == RELAY_PERMANENT:
+            _repo().disable_channel(channel["id"])
     return outcome
 
 

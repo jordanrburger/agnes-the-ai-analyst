@@ -3361,7 +3361,10 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     instance" when the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
     `not_reachable` / `not_configured`). A Google Chat answer that cannot be
-    sent is recorded as a failure naming Google Chat, like Telegram and Slack. Needs agent profiles turned on (`409
+    sent is recorded as a failure naming Google Chat, like Telegram and Slack,
+    and is tried again a few times with growing waits; when Google Chat can
+    never reach the person (messages turned off, account inactive or not in
+    the Workspace directory) the channel pauses at once. Needs agent profiles turned on (`409
     agent_profiles_disabled` otherwise). No agent yet? The form offers
     *Create a watcher agent*: it opens the agent builder on a fresh agent in a
     new tab (`/agents?new=1` — the builder has no prefill, so the form shows

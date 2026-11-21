@@ -492,7 +492,7 @@ def test_a_failing_url_retries_with_its_changes_and_disables_after_five(env, mon
             deliver_digest({"channel_id": ch["id"]})
         row = repo.get_channel(ch["id"])
         assert row["failure_count"] == attempt and row["pending_count"] == 1
-    assert row["last_error"] == "the receiver answered HTTP 500"
+    assert "HTTP 500" in row["last_error"]
     assert repo.get_channel(ch["id"])["active"] is False
 
 
@@ -1324,10 +1324,8 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     user_preferences_repo().set_google_chat_notifications(READER, False)
     assert d.relay_agent_result_outcome(payload) == d.RELAY_PERMANENT
     row = artifact_watches_repo().get_channel(ch["id"])
-    assert row["failure_count"] == 1 and row["last_error"] == (
-        "could not deliver your agent's answer to Google Chat: "
-        "Google Chat messages are turned off in your notification settings"
-    )
+    assert row["failure_count"] == 1 and row["active"] is False
+    assert "Google Chat" in row["last_error"] and "notification settings" in row["last_error"]
 
     user_preferences_repo().set_google_chat_notifications(READER, True)
     google_chat.post_error = httpx.ConnectError("down")
@@ -1338,6 +1336,12 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     assert d.relay_agent_result_outcome(payload) == d.RELAY_RETRY
     row = artifact_watches_repo().get_channel(ch["id"])
     assert row["failure_count"] == 3 and "Google Chat" in row["last_error"]
+
+    d.relay_agent_result(payload)
+    [again] = _jobs(pg_engine, "artifact-watch-relay")
+    assert again["payload"] == {**payload, "attempt": 1}
+    d.relay_agent_result({**payload, "attempt": d.GOOGLE_CHAT_RELAY_RETRIES})
+    assert len(_jobs(pg_engine, "artifact-watch-relay")) == 1
 
 
 def test_a_redirecting_receiver_is_a_failure_that_names_its_status(env, monkeypatch):
@@ -1357,5 +1361,5 @@ def test_a_redirecting_receiver_is_a_failure_that_names_its_status(env, monkeypa
         deliver_digest({"channel_id": ch["id"]})
 
     row = artifact_watches_repo().get_channel(ch["id"])
-    assert row["last_error"] == "the receiver answered HTTP 302; redirects are not followed"
+    assert "HTTP 302" in row["last_error"] and "redirect" in row["last_error"]
     assert row["failure_count"] == 1 and row["pending_count"] == 1

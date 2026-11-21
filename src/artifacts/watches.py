@@ -6,7 +6,7 @@ Two objects, both owned by one user and invisible to the artifact's owner:
   for every artifact they watch: a URL (a signed ``artifacts.changed`` POST)
   or one of their own agents, run with a standing instruction under the
   user's identity, whose answer is relayed to Agnes (session + in-app
-  notification), Telegram, Slack or Google Chat — whichever reaches the user.
+  notification), Telegram or Slack — whichever the user has linked.
 - A **watch** is one artifact routed into one channel, for a subset of the
   change kinds (the owner-webhook vocabulary).
 
@@ -193,11 +193,8 @@ def telegram_status(user_id: str) -> str:
 def surface_status(user_id: str) -> dict[str, str]:
     """Why each place an agent's answer can go is (un)available for this
     user: ``ready``, ``not_linked`` (the bot is set up, this account is not
-    connected — Telegram on the profile page, Slack with ``/agnes link``,
-    Google Chat messages turned off in the user's settings),
-    ``not_reachable`` (Google Chat is set up but cannot reach this user) or
-    ``not_configured`` (the instance has no such bot). Google Chat is left
-    out while it is turned off for the instance."""
+    connected — Telegram on the profile page, Slack with ``/agnes link``)
+    or ``not_configured`` (the instance has no such bot)."""
 
     def _one(configured: bool, linked: Any) -> str:
         if not configured:
@@ -219,8 +216,7 @@ def available_surfaces(user_id: str) -> dict[str, bool]:
     """Where an agent channel's answer can reach this user. Only surfaces
     Agnes can already PUSH to exist here: Telegram needs the bot configured
     and the account linked (``/profile`` -> Telegram); Slack needs the bot
-    configured and the account bound (``/agnes link`` in Slack); Google Chat
-    needs it on for the instance and the user reachable there."""
+    configured and the account bound (``/agnes link`` in Slack)."""
     return {name: state == "ready" for name, state in surface_status(user_id).items()}
 
 

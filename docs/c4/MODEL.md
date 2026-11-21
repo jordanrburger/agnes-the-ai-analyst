@@ -2707,7 +2707,7 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
   - → `slack` Slack — Artifact watch digests [HTTPS]
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
-  - → `googleChat` Google Chat — Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
+  - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
   - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
