@@ -21776,8 +21776,9 @@ def register_foundation_tools(
         """Revoke an instance workflow's job grant — admins with a full-surface credential only.
 
         A live run started by a person afterwards is refused with the reason, a scheduled live run's step refuses
-        to start the job, and readiness turns red until a job is granted again. A test run is still accepted: it
-        simulates the job step and starts no job.
+        to start the job, and readiness turns red until a job is granted again. A test run still starts and starts
+        no job, but its job step fails with job_not_granted, because the step checks the grant before it is
+        simulated.
 
         Args:
             artifact_id: The instance workflow's artifact id, share id, or reader link.
