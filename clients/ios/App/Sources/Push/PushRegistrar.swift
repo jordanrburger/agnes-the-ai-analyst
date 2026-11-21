@@ -30,7 +30,7 @@ final class PushRegistrar {
   private(set) var remoteRegistrationFailed = false
   private(set) var binding: PushBinding?
 
-  @ObservationIgnored var onUnauthorized: () -> Void = {}
+  @ObservationIgnored var onUnauthorized: (Int) -> Void = { _ in }
 
   @ObservationIgnored private let system: PushSystem
   @ObservationIgnored private let makeBackend: (AuthSession) -> PushBackend?
@@ -41,6 +41,7 @@ final class PushRegistrar {
   @ObservationIgnored private var context: Context?
   @ObservationIgnored private var deviceToken: String?
   @ObservationIgnored private var registeredToken: String?
+  @ObservationIgnored private var inFlightToken: String?
   @ObservationIgnored private var registerTask: Task<Void, Never>?
 
   init(
@@ -71,6 +72,7 @@ final class PushRegistrar {
     registerTask = nil
     context = Context(session: session, revision: revision)
     registeredToken = nil
+    inFlightToken = nil
     unavailable = false
     explainerVisible = false
     remoteRegistrationFailed = false
@@ -90,6 +92,7 @@ final class PushRegistrar {
     context = nil
     binding = nil
     registeredToken = nil
+    inFlightToken = nil
     unavailable = false
     explainerVisible = false
     store.wipe()
@@ -105,6 +108,7 @@ final class PushRegistrar {
     switch status {
     case .authorized:
       system.registerForRemoteNotifications()
+      reassertRegistration()
     case .notDetermined:
       explainerVisible = !explained
     case .denied:
@@ -151,7 +155,13 @@ final class PushRegistrar {
     let token = data.map { String(format: "%02x", $0) }.joined()
     deviceToken = token
     remoteRegistrationFailed = false
-    guard token != registeredToken else { return }
+    guard token != registeredToken, token != inFlightToken else { return }
+    scheduleRegistration()
+  }
+
+  private func reassertRegistration() {
+    guard deviceToken != nil, inFlightToken == nil else { return }
+    registeredToken = nil
     scheduleRegistration()
   }
 
@@ -173,6 +183,7 @@ final class PushRegistrar {
       let backend = makeBackend(context.session)
     else { return }
     registerTask?.cancel()
+    inFlightToken = token
     registerTask = Task { [weak self] in
       await self?.register(token: token, environment: environment, backend: backend, context: context)
     }
@@ -185,6 +196,7 @@ final class PushRegistrar {
   private func register(
     token: String, environment: String, backend: PushBackend, context: Context
   ) async {
+    defer { if isCurrent(context) { inFlightToken = nil } }
     var attempt = 0
     while isCurrent(context) {
       let delay: UInt64
@@ -204,7 +216,7 @@ final class PushRegistrar {
         return
       } catch APIError.unauthorized {
         guard isCurrent(context) else { return }
-        onUnauthorized()
+        onUnauthorized(context.revision)
         return
       } catch let error as APIError {
         guard let wait = Self.retryDelay(for: error, attempt: attempt) else { return }

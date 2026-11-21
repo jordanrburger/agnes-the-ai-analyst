@@ -140,7 +140,16 @@ enum Retraction {
       guard let session = card.sessionID, seen.insert(session).inserted else { continue }
       ordered.append(session)
     }
-    return Array(ordered.prefix(maxSessionChecks))
+    return ordered
+  }
+
+  static func nextBatch(_ sessions: [String], checkedAt: [String: Int]) -> [String] {
+    let ranked = sessions.enumerated().sorted { left, right in
+      let leftStamp = checkedAt[left.element] ?? -1
+      let rightStamp = checkedAt[right.element] ?? -1
+      return leftStamp != rightStamp ? leftStamp < rightStamp : left.offset < right.offset
+    }
+    return ranked.prefix(maxSessionChecks).map(\.element)
   }
 
   static func settled(sessions: Set<String>, in delivered: [DeliveredCard]) -> [String] {

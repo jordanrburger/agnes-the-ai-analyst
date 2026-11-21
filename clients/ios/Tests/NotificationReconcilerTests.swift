@@ -55,6 +55,25 @@ final class NotificationReconcilerTests: XCTestCase {
     XCTAssertEqual(asked, ["idle", "busy"])
   }
 
+  func testForegroundChecksRotateSoEveryConversationIsReached() async {
+    let tray = FakeTray()
+    tray.cards = (0..<12).map { card("n\($0)", session: "s\($0)", request: nil) }
+    let reconciler = NotificationReconciler(tray: tray)
+    var asked: [String] = []
+    await reconciler.reconcile(settled: { session in
+      asked.append(session)
+      return false
+    })
+    XCTAssertEqual(asked.count, Retraction.maxSessionChecks)
+    asked = []
+    await reconciler.reconcile(settled: { session in
+      asked.append(session)
+      return session == "s11"
+    })
+    XCTAssertEqual(Array(asked.prefix(2)), ["s10", "s11"])
+    XCTAssertEqual(tray.removed, ["n11"])
+  }
+
   func testOnlyARetractPayloadIsRecognised() {
     XCTAssertEqual(
       RetractPayload(userInfo: ["agnes_kind": "retract", "request_id": "r1", "chat_id": "s1"]),

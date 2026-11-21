@@ -195,7 +195,10 @@ While signed in and allowed, every launch and foreground calls
 origin, the token id and the environment. `503 push_not_enabled` marks push
 unavailable for that instance and login (a new sign-in tries again); other
 failures retry a bounded number of times, honoring `Retry-After` on `429`; a
-result that arrives after the login changed is dropped.
+result that arrives after the login changed is dropped. Every foreground
+repeats the (idempotent) `PUT` for the current login unless one is already in
+flight, so a registration of a previous account that the server committed late
+is overwritten on the next foreground.
 
 Sign-out and 401 first drop the local binding, the delivered notifications and
 the app icon badge, then, independently, `DELETE /api/v1/me/push-devices/{id}`
@@ -218,7 +221,8 @@ and `chat_id` removes the delivered notifications whose `request_id` matches;
 if a notification of that conversation carries no `request_id`, it is removed
 when the conversation's turn has ended. On every foreground the app also
 checks each conversation that still has a delivered approval or question
-notification (up to ten) with `GET /api/chat/sessions/{id}/status` and removes
+notification (up to ten per foreground, the least recently checked first, so
+every conversation is reached) with `GET /api/chat/sessions/{id}/status` and removes
 them when its `state` is `idle` (a card only waits inside a running turn) or
 the conversation answers `404`. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.

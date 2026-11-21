@@ -73,7 +73,7 @@ final class AppModel {
       phase = .signedOut(notice: nil)
       _ = push.endLocally()
     }
-    push.onUnauthorized = { [weak self] in self?.expire() }
+    push.onUnauthorized = { [weak self] revision in self?.expireIfCurrent(revision) }
   }
 
   var session: AuthSession? {
@@ -125,12 +125,7 @@ final class AppModel {
         return
       }
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
-      path = NavigationPath()
-      tab = .needsYou
-      needsYou = NeedsYouModel()
-      phase = .signedIn(session)
-      loginRevision += 1
-      push.begin(session: session, revision: loginRevision)
+      adopt(session)
       Task { await push.refresh() }
     } catch WebSignIn.Failure.cancelled {
       return
@@ -139,6 +134,15 @@ final class AppModel {
     } catch {
       signInError = PhoneText.signInFailed
     }
+  }
+
+  func adopt(_ session: AuthSession) {
+    path = NavigationPath()
+    tab = .needsYou
+    needsYou = NeedsYouModel()
+    phase = .signedIn(session)
+    loginRevision += 1
+    push.begin(session: session, revision: loginRevision)
   }
 
   func signOut() async {
@@ -154,6 +158,11 @@ final class AppModel {
       guard !confirmed, let self, self.loginRevision == revision, case .signedOut = self.phase else { return }
       self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
     }
+  }
+
+  func expireIfCurrent(_ revision: Int) {
+    guard revision == loginRevision else { return }
+    expire()
   }
 
   func expire() {
@@ -212,7 +221,7 @@ final class AppModel {
     guard let api else { return }
     let revision = loginRevision
     let model = needsYou
-    let count = await model.reload(api: api, onUnauthorized: { [weak self] in self?.expire() })
+    let count = await model.reload(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let count, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(count)
   }

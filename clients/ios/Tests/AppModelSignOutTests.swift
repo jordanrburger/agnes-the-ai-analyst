@@ -71,6 +71,26 @@ final class AppModelSignOutTests: XCTestCase {
     XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.signOutNotConfirmed))
   }
 
+  func testAStaleUnauthorizedAnswerDoesNotSignOutTheNextAccount() async {
+    let hang = HangingTeardown()
+    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
+    let first = model.loginRevision
+    await model.signOut()
+    let next = AuthSession(
+      origin: "https://agnes.example.com", token: "other", tokenID: "tok-2", email: "b@example.com",
+      expiresAt: nil)
+    model.adopt(next)
+
+    model.expireIfCurrent(first)
+    XCTAssertEqual(model.session, next)
+
+    model.expireIfCurrent(model.loginRevision)
+    XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.sessionExpired))
+    while hang.calls == 0 { await Task.yield() }
+    hang.finish(true)
+    await model.teardownTask?.value
+  }
+
   func testAnExpiredLoginDoesNotCallTheServer() {
     let hang = HangingTeardown()
     let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))

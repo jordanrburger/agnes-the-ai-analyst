@@ -12,6 +12,8 @@ final class NotificationReconciler {
   typealias SettledCheck = @MainActor (String) async -> Bool
 
   let tray: NotificationTray
+  private var checkedAt: [String: Int] = [:]
+  private var serial = 0
 
   init(tray: NotificationTray) {
     self.tray = tray
@@ -30,9 +32,13 @@ final class NotificationReconciler {
 
   func reconcile(settled: SettledCheck) async {
     let delivered = await tray.delivered()
+    let sessions = Retraction.cardSessions(in: delivered)
+    checkedAt = checkedAt.filter { sessions.contains($0.key) }
     var done: Set<String> = []
-    for session in Retraction.cardSessions(in: delivered) where await settled(session) {
-      done.insert(session)
+    for session in Retraction.nextBatch(sessions, checkedAt: checkedAt) {
+      serial += 1
+      checkedAt[session] = serial
+      if await settled(session) { done.insert(session) }
     }
     let identifiers = Retraction.settled(sessions: done, in: delivered)
     if !identifiers.isEmpty { tray.remove(identifiers) }
