@@ -20,7 +20,7 @@ export const Route = createFileRoute('/login/email')({
 })
 
 function EmailLoginRoute() {
-  const { api, bootstrap } = Route.useRouteContext()
+  const { api } = Route.useRouteContext()
   const { next = '', sent = false, error = '' } = Route.useSearch()
   const options = useLoginOptions(api, next, error)
   const [result, setResult] = useState<MagicLinkSent | null>(null)
