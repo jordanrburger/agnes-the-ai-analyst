@@ -139,6 +139,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
+import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { lastUserText, transcriptReducer } from './transcriptReducer'
@@ -815,6 +816,14 @@ export const ChatPage = ({
     if (stuck) onCannotContinue?.()
   }, [stuck, onCannotContinue])
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
+  const canConnectMine =
+    agentChatSetup &&
+    !canConnect &&
+    chatId !== null &&
+    (row?.agent_is_default ??
+      railRow?.is_default ??
+      (panelInParent ? pageAgent?.is_default : undefined)) === true &&
+    !readOnly
   const picked = usePickedConnections(agentChatSetup, chatId, session.state)
   useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
 
@@ -1505,7 +1514,7 @@ export const ChatPage = ({
       mediaUpload={mediaUpload}
       maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
-      canConnect={canConnect}
+      connect={canConnect ? 'agent' : canConnectMine ? 'mine' : null}
       wide={showLanding && mode === 'generic'}
       dragActive={drop.isDragActive}
       idlePlaceholder={
@@ -1545,10 +1554,11 @@ export const ChatPage = ({
     />
   )
   const connectionPicker =
-    tool === 'connection' && canConnect ? (
+    tool === 'connection' && (canConnect || canConnectMine) ? (
       <ConnectionPickerDialog
         client={chatConnectionsClient}
         agentName={agent.label}
+        mine={!canConnect}
         session={session.ensureChat}
         onPicked={picked.add}
         onClose={() => setTool(null)}
@@ -1784,9 +1794,22 @@ export const ChatPage = ({
           >
             <ToolsNote
               key={chatId}
-              chatId={chatId}
               snapshot={session.toolsNote}
               isDefaultAgent={isDefault}
+              onConnect={
+                agentChatSetup
+                  ? (sourceId, fallbackHref) => {
+                      const page = sameOriginParent() ?? window
+                      chatConnectionsClient.card({ sourceId }, chatId).then(
+                        (card) =>
+                          page.location.assign(
+                            card.kind === 'connect' && card.href ? card.href : fallbackHref,
+                          ),
+                        () => page.location.assign(fallbackHref),
+                      )
+                    }
+                  : undefined
+              }
             />
             {discuss.subject && (
               <DiscussSubject

@@ -34740,6 +34740,7 @@ export interface components {
             tools_hidden_unavailable?: number | null;
             tools_label?: string | null;
             tools_limited?: components["schemas"]["ToolsetLimitedTool"][] | null;
+            tools_scope?: ("all" | "selected") | null;
             tools_unavailable?: components["schemas"]["ToolsetUnavailableTool"][] | null;
             ws_ticket: string;
             ws_url: string;

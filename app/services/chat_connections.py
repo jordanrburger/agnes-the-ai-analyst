@@ -169,9 +169,23 @@ def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
     return library_connection_href(source_id)
 
 
+def agent_display_name(agent: dict[str, Any] | None) -> str | None:
+    if agent is None:
+        return None
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
+    return agent.get("name")
+
+
 def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> dict[str, Any]:
     agent = context.agent or {}
-    base = {"agent_id": agent.get("id"), "agent_name": agent.get("name"), "session_id": context.session_id}
+    base = {
+        "agent_id": agent.get("id"),
+        "agent_name": agent_display_name(context.agent),
+        "session_id": context.session_id,
+    }
     if offer is None:
         return {
             **base,
