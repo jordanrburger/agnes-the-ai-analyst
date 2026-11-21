@@ -87,7 +87,7 @@ reader link, and the Safari button opens it in Safari. Reading in the app is
 read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link in an artifact that leads to another site opens in Safari. If an
 artifact does not load, press **Try again**. An artifact protected with a
-password opens in the app only for its owner, its Editors and admins; anyone else sees a
+password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
 
 ## Opening apps

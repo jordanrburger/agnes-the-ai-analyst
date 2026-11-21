@@ -83,10 +83,10 @@ struct ArtifactScreen: View {
 
   private func refused(status: Int, signIn: Bool) {
     webLoaded = false
-    if (status == 401 && !signIn) || ((status == 401 || status == 403) && info?.passwordActive == true) {
-      protected = true
-    } else if status == 401 {
+    if signIn {
       failure = PhoneText.artifactSignInAgain
+    } else if status == 401 || (status == 403 && info?.passwordActive == true) {
+      protected = true
     } else {
       failure = PhoneText.artifactFailed
     }
