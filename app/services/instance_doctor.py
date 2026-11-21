@@ -82,8 +82,6 @@ CHECK_NAMES = (
 _BRANDING_FILLER_WORDS = frozenset(
     {
         "login",
-        "sign",
-        "in",
         "agnes",
         "portal",
         "analyst",
@@ -348,7 +346,9 @@ async def check_branding(app) -> dict:
     # filler-word check runs. Plain \w+ would fix that but also treats a
     # run of underscores as an identifying "word", passing a name that is
     # really just punctuation.
-    remainder = [w for w in re.findall(r"[^\W_]+", title) if w.lower() not in _BRANDING_FILLER_WORDS]
+    _, separator, operator_part = title.partition(" — ")
+    identity = operator_part if separator else title
+    remainder = [w for w in re.findall(r"[^\W_]+", identity) if w.lower() not in _BRANDING_FILLER_WORDS]
     if not remainder:
         leaked.append("Agnes")
     if leaked or not title:
