@@ -82,6 +82,8 @@ CHECK_NAMES = (
 _BRANDING_FILLER_WORDS = frozenset(
     {
         "login",
+        "sign",
+        "in",
         "agnes",
         "portal",
         "analyst",
