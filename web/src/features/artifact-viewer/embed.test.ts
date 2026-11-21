@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { documentHash } from './arrival'
-import { embedSrc } from './embed'
+import { embedSrc, pageFrameKey, readingFrameKey } from './embed'
 
 function fakeApi(codes: Record<string, string>) {
   const POST = vi.fn().mockResolvedValue({ data: { codes, expires_in: 120 }, error: undefined })
@@ -56,5 +56,40 @@ describe('embedSrc', () => {
         hash: documentHash('#agnes-passage=<x>'),
       }),
     ).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1')
+  })
+})
+
+describe('the link language in the reading frame', () => {
+  it('puts the language on the reading embed of a version and a Page next to the tags', async () => {
+    const { api } = fakeApi({ '2': 'code' })
+    expect(
+      await embedSrc(api, artifact, 2, null, {
+        reading: true,
+        lang: 'en',
+        utm: [['utm_source', 'mail']],
+        hash: '#totals',
+      }),
+    ).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1&utm_source=mail&lang=en#totals')
+    expect(await embedSrc(api, artifact, 2, null, { reading: true, pageId: 'ap_1', lang: 'cs' })).toBe(
+      'http://reader.example.com/p/s1/pages/ap_1/v/2/embed?c=code&view=1&lang=cs',
+    )
+  })
+
+  it('leaves the language off outside reading and drops a malformed one', async () => {
+    const { api } = fakeApi({ '2': 'code' })
+    expect(await embedSrc(api, artifact, 2, 1, { lang: 'en' })).toBe(
+      'http://reader.example.com/p/s1/v/2/embed?c=code&vs=1',
+    )
+    expect(await embedSrc(api, artifact, 2, null, { reading: true, lang: 'en"><x' })).toBe(
+      'http://reader.example.com/p/s1/v/2/embed?c=code&view=1',
+    )
+  })
+
+  it('loads the frame again when only the language changes', () => {
+    expect(readingFrameKey(2, null, 0, 'en')).not.toBe(readingFrameKey(2, null, 0, 'cs'))
+    expect(readingFrameKey(2, null, 0, 'en')).not.toBe(readingFrameKey(2, null, 0, null))
+    expect(readingFrameKey(2, 1, 0, null)).not.toBe(readingFrameKey(2, null, 0, null))
+    expect(pageFrameKey('ap_1', 3, 0, 'en')).not.toBe(pageFrameKey('ap_1', 3, 0, 'cs'))
+    expect(pageFrameKey('ap_1', 3, 0, 'en')).not.toBe(pageFrameKey('ap_1', 3, 0, null))
   })
 })

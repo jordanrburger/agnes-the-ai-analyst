@@ -138,3 +138,15 @@ export function utmTags(search: string): [string, string][] {
     return value && value.length <= 100 && !UTM_UNSAFE.test(value) ? [[name, value]] : []
   })
 }
+
+const LANG_RE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/
+
+export function validLanguage(value: string | null | undefined): value is string {
+  return typeof value === 'string' && LANG_RE.test(value)
+}
+
+export function linkLanguage(search: string): string | null {
+  const values = new URLSearchParams(search).getAll('lang')
+  const value = values.length === 1 ? values[0] : null
+  return validLanguage(value) ? value : null
+}

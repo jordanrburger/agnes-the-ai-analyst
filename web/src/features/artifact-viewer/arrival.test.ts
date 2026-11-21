@@ -3,6 +3,7 @@ import {
   arrivalVersion,
   documentHash,
   hasArrival,
+  linkLanguage,
   passageLink,
   readArrival,
   reviewHref,
@@ -145,5 +146,25 @@ describe('utmTags', () => {
     ])
     expect(utmTags('?utm_source=a&utm_source=b')).toEqual([['utm_source', 'a']])
     expect(utmTags('')).toEqual([])
+  })
+})
+
+describe('linkLanguage', () => {
+  it('takes one valid language tag from the link', () => {
+    expect(linkLanguage('?lang=en')).toBe('en')
+    expect(linkLanguage('?version=2&lang=pt-BR&utm_source=mail')).toBe('pt-BR')
+    expect(linkLanguage('?lang=zh-Hant-TW')).toBe('zh-Hant-TW')
+  })
+
+  it('ignores a missing, repeated or malformed language', () => {
+    expect(linkLanguage('')).toBeNull()
+    expect(linkLanguage('?lang=')).toBeNull()
+    expect(linkLanguage('?lang=en&lang=cs')).toBeNull()
+    expect(linkLanguage('?lang=e')).toBeNull()
+    expect(linkLanguage('?lang=en_US')).toBeNull()
+    expect(linkLanguage('?lang=en%22%3E%3Cscript%3E')).toBeNull()
+    expect(linkLanguage('?lang=1en')).toBeNull()
+    expect(linkLanguage('?lang=en-a-b-c-d')).toBeNull()
+    expect(linkLanguage('?lang=abcdefghi')).toBeNull()
   })
 })
