@@ -20,7 +20,9 @@ export interface DesignerQuestion {
 
 const IGNORE = () => undefined
 const SURFACE =
-  'tw:flex tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
+  'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
+const PHONE_SIZE = 'tw:w-full tw:h-[min(640px,85dvh)]'
+const WIDE_SIZE = 'tw:w-[min(420px,calc(100vw-48px))] tw:h-[min(640px,calc(100dvh-48px))]'
 
 export function DesignerBubble({
   artifactId,
@@ -100,16 +102,23 @@ export function DesignerBubble({
   )
   const mounted = view !== 'closed'
   const open = view === 'open'
+  const docked = phone && open
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = box.current
+    if (!element) return
+    if (docked || clearRight <= 0) element.style.removeProperty('right')
+    else element.style.right = `${Math.max(24, clearRight)}px`
+  }, [docked, clearRight])
   useToastsAtTop(open)
   return (
     <div
-      style={{
-        position: 'fixed',
-        zIndex: 40,
-        bottom: phone && open ? 0 : 24,
-        right: phone && open ? 0 : Math.max(24, clearRight),
-        left: phone && open ? 0 : undefined,
-      }}
+      ref={box}
+      className={
+        docked
+          ? 'tw:fixed tw:z-40 tw:inset-x-0 tw:bottom-0'
+          : 'tw:fixed tw:z-40 tw:bottom-6 tw:right-6'
+      }
     >
       {mounted && (
         <section
@@ -118,13 +127,8 @@ export function DesignerBubble({
           role="dialog"
           aria-labelledby={titleId}
           tabIndex={-1}
-          className={SURFACE}
+          className={`${SURFACE} ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : WIDE_SIZE}`}
           onKeyDown={onKeyDown}
-          style={{
-            display: open ? undefined : 'none',
-            width: phone ? '100%' : 'min(420px, calc(100vw - 48px))',
-            height: phone ? 'min(640px, 85dvh)' : 'min(640px, calc(100dvh - 48px))',
-          }}
         >
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
             <AgnesSparkle size={16} />
