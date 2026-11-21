@@ -56,13 +56,17 @@ export function SignInPage({
   const [surface, setSurface] = useState<Rgb | null>(null)
   useEffect(() => {
     const node = page.current
-    if (!node || !dark) return
+    if (!node || !dark || !logoSrc) return
     const style = getComputedStyle(node)
     setSurface(
       cssColourRgb(wide ? style.backgroundColor : style.getPropertyValue('--ds-surface').trim()),
     )
-  }, [wide, dark])
-  const logoPlate = dark ? (ink && surface && contrast(ink, surface) >= 3 ? null : 'light') : plate
+  }, [wide, dark, logoSrc])
+  const logoPlate = dark
+    ? ink && surface && contrast(ink, surface) >= PLAIN_LOGO_CONTRAST
+      ? null
+      : 'light'
+    : plate
   return (
     <div ref={page} className={wide ? 'sign-in-page sign-in-page--split' : 'sign-in-page'}>
       {wide ? null : (
@@ -126,14 +130,20 @@ export function SignInPage({
   )
 }
 
+const PLAIN_LOGO_CONTRAST = 4.5
+
 function cssColourRgb(colour: string): Rgb | null {
   if (!colour) return null
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   if (!ctx) return null
   ctx.fillStyle = colour
   ctx.fillRect(0, 0, 1, 1)
-  const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data
-  return a ? [r, g, b] : null
+  try {
+    const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data
+    return a ? [r, g, b] : null
+  } catch {
+    return null
+  }
 }
 
 const WIDE = '(min-width: 1024px)'
