@@ -2020,6 +2020,13 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
 
         for path, message in instance_definition.issues(raw):
             walk.error(instance_definition.CODE, path, message)
+        budget = raw.get("budget")
+        if not isinstance(budget, dict) or budget.get("usd") is None:
+            walk.warn(
+                "budget_cap_missing",
+                "budget.usd",
+                "readiness refuses to activate a workflow without a dollar cap: add budget.usd",
+            )
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

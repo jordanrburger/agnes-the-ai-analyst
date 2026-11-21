@@ -503,6 +503,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
 
     assert c.post("/api/workflows", json=body, headers=user).status_code == 404
     assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
+    uncapped = {"yaml": _INSTANCE_YAML.replace("  usd: 1\n", ""), "instance": True}
+    warned = c.post("/api/workflows/validate", json=uncapped, headers=admin).json()
+    assert warned["valid"] and "budget_cap_missing" in {w["code"] for w in warned["warnings"]}, warned
     assert users_repo().get_by_email("agnes@system.local") is None
     refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
     assert refused.status_code == 422, refused.text
@@ -514,6 +517,15 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
     assert {"activate", "pause", "resume", "deactivate", "start_run", "test_run"} <= set(shown["instance_operations"])
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+    stack = _auth(_stack_pat("admin1"))
+    for refused in (
+        c.post("/api/workflows/validate", json=body, headers=stack),
+        c.get(f"/api/workflows/{wf}", headers=stack),
+    ):
+        detail = refused.json()["detail"]
+        assert (refused.status_code, detail.get("reason")) == (403, "stack_surface_credential"), refused.text
+        assert "agnes init --as-admin" in detail["message"]
+    assert "Instance workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
 
     account_id = str(uuid.uuid4())
     users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
@@ -565,6 +577,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert check_job_start(wf, app_id, "sync") == "service_account_changed"
     assert c.delete(grant_path, headers=admin).status_code == 204
     assert check_job_start(wf, app_id, "sync") == "job_not_granted"
+    ungranted = c.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+    assert (ungranted.status_code, ungranted.json()["detail"]["error"]) == (409, "job_not_granted"), ungranted.text
+    assert "agnes workflow grant-job" in ungranted.json()["detail"]["message"]
 
     switch["on"] = True
     from src.db_pg import get_engine
@@ -591,6 +606,27 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
     stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
     assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text
+
+
+def _stack_pat(user_id: str) -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, users_repo
+
+    token_id = str(uuid.uuid4())
+    email = users_repo().get_by_id(user_id)["email"]
+    token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
 
 
 _ROOT = {"owner": None, "part": "do"}
@@ -691,6 +727,8 @@ def test_an_edit_preview_starts_from_a_version_or_a_text_and_bounds_its_input(st
         ({"ops": [], "scope_for": ["Read me"]}, 422, None),
         ({"ops": [{"op": "delete", "step": "../x"}]}, 422, None),
         ({"ops": [{"op": "rename", "step": "read"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd", "vaule": 2}]}, 422, None),
     ):
         r = c.post(path, json=body, headers=tok)
         assert r.status_code == status, (body if len(str(body)) < 200 else status, r.text[:300])

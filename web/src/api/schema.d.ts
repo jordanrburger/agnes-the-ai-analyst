@@ -52914,6 +52914,7 @@ export interface components {
         WorkflowCheckOut: {
             code: string;
             fix_actor?: string | null;
+            fix_in_definition?: boolean;
             fix_link?: string | null;
             fix_text?: string | null;
             fix_url: string;
@@ -53059,6 +53060,11 @@ export interface components {
             name?: string | null;
             reason?: string | null;
         };
+        WorkflowEditOperationOut: {
+            description: string;
+            fields: string[];
+            op: string;
+        };
         WorkflowEditPreviewIn: {
             base_version?: number | null;
             definition?: {
@@ -53118,7 +53124,7 @@ export interface components {
             field: string;
             op: "set";
             step?: string | null;
-            value?: unknown;
+            value: unknown;
         };
         WorkflowEditSetBinding: {
             name: string;
@@ -53147,6 +53153,8 @@ export interface components {
             kinds: {
                 [key: string]: components["schemas"]["WorkflowEditorKind"];
             };
+            operations?: components["schemas"]["WorkflowEditOperationOut"][];
+            slot?: string;
             unavailable_actions?: components["schemas"]["WorkflowEditorUnavailableAction"][];
             workflow: components["schemas"]["WorkflowEditorPart"];
         };
@@ -53262,6 +53270,7 @@ export interface components {
         };
         WorkflowListResponse: {
             data: components["schemas"]["WorkflowListItem"][];
+            note?: string | null;
             truncated: boolean;
         };
         WorkflowPauseOut: {
@@ -140497,6 +140506,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                q?: string | null;
+                active?: boolean | null;
+                mine?: boolean;
             };
             header?: {
                 authorization?: string | null;
