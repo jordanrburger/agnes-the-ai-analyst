@@ -412,6 +412,7 @@ export function workflowsApi(api: ApiClient) {
       id: string,
       from?: { fromStep: string; seedRunId: string },
       input?: Record<string, unknown>,
+      idempotencyKey?: string,
     ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/test-runs', {
@@ -419,6 +420,7 @@ export function workflowsApi(api: ApiClient) {
           body: {
             ...(from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {}),
             ...(input ? { input } : {}),
+            ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
           },
         }),
       ),

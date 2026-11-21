@@ -32,6 +32,7 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
+import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import { UserMessage, type Viewer } from './UserMessage'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
@@ -60,6 +61,7 @@ export interface TranscriptProps {
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  workflowRunCards?: WorkflowRunCardClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
@@ -134,6 +136,7 @@ export const Transcript = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  workflowRunCards,
   fileChips,
   citations,
   paneErrored,
@@ -310,6 +313,7 @@ export const Transcript = ({
           settingsChanges={settingsChanges}
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
+          workflowRunCards={workflowRunCards}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}

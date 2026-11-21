@@ -43,6 +43,9 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
+import type { WorkflowRunCardClient } from '../workflow-run-card/api'
+import { WorkflowRunCard } from '../workflow-run-card/RunCard'
+import { runCardOf } from '../workflow-run-card/runCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -103,6 +106,7 @@ export const AssistantMessage = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  workflowRunCards,
   chatId,
   fileChips,
   citations,
@@ -128,6 +132,7 @@ export const AssistantMessage = ({
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  workflowRunCards?: WorkflowRunCardClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -481,6 +486,13 @@ export const AssistantMessage = ({
                       client={chatConnections}
                     />,
                   ]
+                : []
+            })}
+          {workflowRunCards &&
+            steps.flatMap((part) => {
+              const card = runCardOf(part)
+              return card
+                ? [<WorkflowRunCard key={part.tool_use_id} card={card} client={workflowRunCards} />]
                 : []
             })}
           {scheduleProposals &&

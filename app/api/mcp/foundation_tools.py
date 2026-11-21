@@ -1790,6 +1790,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_approvals",
     "workflow_tasks",
     "workflow_run",
+    "workflow_run_offer",
     "workflow_test_run",
     "workflow_form",
     "workflow_form_submit",
@@ -2288,6 +2289,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_form",
         "workflow_form_submit",
         "workflow_form_runs",
+        "workflow_run_offer",
         "workflow_readiness",
         "workflow_activate",
         "workflow_deactivate",
@@ -21652,7 +21654,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Run A Workflow")
     async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:
-        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority.
+        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority. It needs the person's own credential, so in a chat call ``workflow_run_offer`` instead: the person starts the run with one click.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
@@ -21663,6 +21665,47 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
+
+    @tool(read_only=True)
+    async def workflow_run_offer(artifact_id: str) -> dict:
+        """Show the person a Run card in this chat for one workflow, so they start the run themselves with one click.
+
+        Call it when the person asks you to run, start or test a workflow (find its id with ``workflow_list``
+        first). You never start the run: the card shows the workflow's title, its active version, what it does,
+        its form fields when it starts from a form and its budget cap, with **Run** and **Test run**; the person's
+        click starts it with their own rights. In your reply say in one short sentence what the card does and do
+        not repeat its contents. Afterwards, when the person asks how it went, call this again: ``started_live``
+        and ``started_test`` name the runs the card started, and ``workflow_run_show`` reads one.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+
+        Returns ``{"status": "shown", "run_card": ...}``. ``{"status": "refused", "reason", "message"}`` when the
+        person may start neither a live nor a test run (not activated, paused, activated again needed, not
+        theirs, a deputy, an instance workflow and they are not an admin): tell them the ``message``.
+        ``{"status": "link", "link", "message"}`` where no card can show (Slack, Teams, Telegram): give them the
+        ``link`` to the workflow's page, where they start it. Free and read-only. Mirrors
+        ``GET /api/workflows/{id}/run-card``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        status, data = await _wallet_call("GET", f"/api/workflows/{_path_segment(artifact_id)}/run-card")
+        if status != 200:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            reason = detail.get("error") if isinstance(detail, dict) else data.get("error")
+            message = detail.get("message") if isinstance(detail, dict) else None
+            return {"status": "denied", "reason": reason or f"http_{status}", "message": message}
+        refusal = data.get("refusal")
+        if isinstance(refusal, dict):
+            return {"status": "refused", "reason": refusal.get("code"), "message": refusal.get("message")}
+        if data.get("delivery") == "link":
+            return {
+                "status": "link",
+                "link": data.get("link") or data.get("href"),
+                "title": data.get("title"),
+                "message": "This chat cannot show the Run card. Give the person this link to the workflow's page, "
+                "where they start the run themselves.",
+            }
+        return {"status": "shown", "run_card": data}
 
     @tool(read_only=False, title="Run A Workflow Test")
     async def workflow_test_run(
