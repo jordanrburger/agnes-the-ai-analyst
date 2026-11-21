@@ -124,12 +124,17 @@ struct AppListView: View {
             AppRowView(row: row, loader: loader, openable: target != nil)
           }
           .disabled(target == nil)
-          .accessibilityHint(target == nil ? PhoneText.appUnavailable(row.stateLabel) : PhoneText.appOpensInSafari)
+          .accessibilityHint(hint(row, target: target))
           .listRowBackground(Paper.surface)
           .opacity(model.refreshing ? 0.5 : 1)
         }
       }
     }
+  }
+
+  private func hint(_ row: DataAppSummary, target: URL?) -> String {
+    if target != nil { return PhoneText.appOpensInSafari }
+    return row.reachable ? PhoneText.appNotHttps : PhoneText.appUnavailable(row.stateLabel)
   }
 
   private func openURL(_ row: DataAppSummary) -> URL? {

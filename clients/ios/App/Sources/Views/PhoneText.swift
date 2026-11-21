@@ -75,6 +75,10 @@ enum PhoneText {
   static let artifactNoVersion = "This artifact has no published version yet."
   static let artifactNoReader = "This instance does not show artifacts outside the web yet."
   static let appOpensInSafari = "Opens in Safari."
+  static let appNotHttps = "This app's address does not use https, so it cannot be opened from the iPhone."
+  static let artifactProtected =
+    "This artifact is protected with a password. Open it in Safari to unlock and read it."
+  static let artifactSignInAgain = "The reader did not accept this sign-in. Try again, or open it in Safari."
   static let justNow = "just now"
   static let yesterday = "yesterday"
   static let space = "Space"

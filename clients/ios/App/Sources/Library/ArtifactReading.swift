@@ -2,7 +2,9 @@ import AgnesCore
 import Foundation
 
 enum ArtifactReading {
-  static func embedURL(readerURL: String, version: Int, pageID: String?, code: EmbedCode) -> URL? {
+  static func embedURL(
+    readerURL: String, version: Int, pageID: String?, code: EmbedCode, fragment: String? = nil
+  ) -> URL? {
     guard version > 0, !code.code.isEmpty,
       var components = URLComponents(string: readerURL),
       components.scheme?.lowercased() == "https",
@@ -23,7 +25,9 @@ enum ArtifactReading {
     if code.purpose == .view { items.append(URLQueryItem(name: "view", value: "1")) }
     components.percentEncodedQueryItems = items
     components.fragment = nil
-    return components.url
+    guard let url = components.url else { return nil }
+    guard let fragment, !fragment.isEmpty, !fragment.contains("#") else { return url }
+    return URL(string: url.absoluteString + "#" + fragment) ?? url
   }
 
   static func readerHost(_ readerURL: String?) -> String? {
@@ -46,7 +50,7 @@ enum ArtifactReading {
 enum ReaderNavigation: Equatable {
   case allow
   case cancel
-  case showPage(String?)
+  case showPage(String?, fragment: String?)
   case openOutside(URL)
 }
 
@@ -96,8 +100,11 @@ struct ReaderPolicy: Equatable {
     if onHost, let shareID {
       let parts = url.path.split(separator: "/").map(String.init)
       if parts.count >= 2, parts[0] == "p", parts[1] == shareID {
-        if parts.count == 2 { return .showPage(nil) }
-        if parts.count >= 4, parts[2] == "pages", !parts[3].isEmpty { return .showPage(parts[3]) }
+        let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
+        if parts.count == 2 { return .showPage(nil, fragment: fragment) }
+        if parts.count >= 4, parts[2] == "pages", !parts[3].isEmpty {
+          return .showPage(parts[3], fragment: fragment)
+        }
       }
     }
     return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel

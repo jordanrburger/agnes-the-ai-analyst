@@ -29,6 +29,11 @@ final class ArtifactReadingTests: XCTestCase {
       ArtifactReading.embedURL(readerURL: "https://artifacts.example.com/p/s1", version: 2, pageID: "pg_1", code: embed)?
         .absoluteString,
       "https://artifacts.example.com/p/s1/pages/pg_1/v/2/embed?c=abc")
+    XCTAssertEqual(
+      ArtifactReading.embedURL(
+        readerURL: "https://artifacts.example.com/p/s1", version: 2, pageID: nil, code: embed, fragment: "q3-costs"
+      )?.absoluteString,
+      "https://artifacts.example.com/p/s1/v/2/embed?c=abc#q3-costs")
     XCTAssertNil(ArtifactReading.embedURL(readerURL: "http://artifacts.example.com/p/s1", version: 1, pageID: nil, code: embed))
     XCTAssertNil(ArtifactReading.embedURL(readerURL: "https://artifacts.example.com/p/s1", version: 0, pageID: nil, code: embed))
   }
@@ -49,8 +54,8 @@ final class ArtifactReadingTests: XCTestCase {
     }
     XCTAssertEqual(decide(initial.absoluteString, user: false), .allow)
     XCTAssertEqual(decide(initial.absoluteString + "#intro"), .allow)
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2"), .showPage("pg_2"))
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2#costs"), .showPage("pg_2", fragment: "costs"))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil))
     let versions = URL(string: "https://artifacts.example.com/p/s1/versions")!
     XCTAssertEqual(decide(versions.absoluteString), .openOutside(versions))
     XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openOutside(URL(string: "https://artifacts.example.com/p/other")!))

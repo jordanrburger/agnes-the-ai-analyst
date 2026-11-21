@@ -70,6 +70,7 @@ struct ArtifactInfo: Equatable, Sendable {
   let title: String
   let headVersion: Int?
   let readerURL: String?
+  var passwordActive = false
 
   static func decode(_ value: JSONValue) -> ArtifactInfo? {
     guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
@@ -77,7 +78,8 @@ struct ArtifactInfo: Equatable, Sendable {
       id: id,
       title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
       headVersion: value["head_version"]?.intValue,
-      readerURL: nonEmpty(value["url"]?.stringValue))
+      readerURL: nonEmpty(value["url"]?.stringValue),
+      passwordActive: value["password_active"]?.boolValue ?? false)
   }
 }
 

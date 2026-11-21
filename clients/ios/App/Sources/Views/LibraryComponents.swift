@@ -19,7 +19,7 @@ final class CoverLoader {
 
   func load(_ raw: String) async -> UIImage? {
     if let image = cached(raw) { return image }
-    guard !failed.contains(raw) else { return nil }
+    guard !failed.contains(raw), api.isOnInstance(raw) else { return nil }
     guard let data = try? await api.imageData(raw), let image = UIImage(data: data) else {
       if !Task.isCancelled { failed.insert(raw) }
       return nil

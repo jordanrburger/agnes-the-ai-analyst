@@ -270,6 +270,10 @@ struct AgnesAPI: ConversationBackend {
     return (value.arrayValue ?? []).compactMap(DataAppSummary.decode)
   }
 
+  func isOnInstance(_ raw: String) -> Bool {
+    resolve(raw).map { RedirectGuard.sameOrigin($0, origin) } ?? false
+  }
+
   func resolve(_ raw: String) -> URL? {
     guard let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
       url.scheme?.lowercased() == "https", url.user == nil, url.password == nil
@@ -278,13 +282,11 @@ struct AgnesAPI: ConversationBackend {
   }
 
   func imageData(_ raw: String) async throws -> Data {
-    guard let url = resolve(raw) else { throw APIError.invalidResponse }
+    guard let url = resolve(raw), RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
     request.timeoutInterval = timeout
     request.setValue("image/*", forHTTPHeaderField: "Accept")
-    if let token, url.host?.lowercased() == origin.host?.lowercased(), url.port == origin.port {
-      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    }
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     let (data, response): (Data, URLResponse)
     do {
       (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)

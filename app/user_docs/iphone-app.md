@@ -86,7 +86,9 @@ between its **Home Page** and its other Pages, the share button shares its
 reader link, and the Safari button opens it in Safari. Reading in the app is
 read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link in an artifact that leads to another site opens in Safari. If an
-artifact does not load, press **Try again**.
+artifact does not load, press **Try again**. An artifact protected with a
+password opens in the app only for its owner, its Editors and admins; anyone else sees a
+note with **Open in Safari**, where they unlock it with the password.
 
 ## Opening apps
 
@@ -96,7 +98,9 @@ it in Safari. The first time, Safari may ask you to sign in to this instance:
 the app's sign-in is not shared with Safari, so you sign in there once, the
 same way as on your computer. An app
 that is stopped, failed or not deployed yet is shown greyed out with its
-state and cannot be opened until its owner deploys it again.
+state and cannot be opened until its owner deploys it again. A linked app
+whose address does not start with `https` is also shown greyed out: the
+iPhone app opens only `https` addresses, so open that app from your computer.
 
 The **Artifacts** and **Apps** tabs appear only when artifacts or apps are on
 for this instance.

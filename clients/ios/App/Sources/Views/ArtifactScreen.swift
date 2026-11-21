@@ -14,12 +14,18 @@ struct ArtifactScreen: View {
   @State private var embedURL: URL?
   @State private var webLoaded = false
   @State private var failure: String?
+  @State private var protected = false
+  @State private var fragment: String?
   @State private var attempt = 0
 
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
-      if let failure {
+      if protected {
+        ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
+          if let link = currentReaderLink { UIApplication.shared.open(link) }
+        }
+      } else if let failure {
         ListMessage(title: nil, message: failure, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain) {
           attempt += 1
         }
@@ -32,6 +38,7 @@ struct ArtifactScreen: View {
               webLoaded = false
               failure = PhoneText.artifactFailed
             },
+            onRefused: refused,
             onPage: showPage
           )
           .opacity(webLoaded ? 1 : 0)
@@ -61,11 +68,27 @@ struct ArtifactScreen: View {
     .task(id: LoadKey(pageID: pageID, attempt: attempt)) { await load() }
   }
 
-  private func showPage(_ id: String?, link: URL) {
-    if id == nil || pages.contains(where: { $0.id == id }) {
-      pageID = id
-    } else {
+  private func showPage(_ id: String?, fragment: String?, link: URL) {
+    guard id == nil || pages.contains(where: { $0.id == id }) else {
       UIApplication.shared.open(link)
+      return
+    }
+    self.fragment = fragment
+    if pageID == id {
+      attempt += 1
+    } else {
+      pageID = id
+    }
+  }
+
+  private func refused(status: Int, signIn: Bool) {
+    webLoaded = false
+    if (status == 401 && !signIn) || ((status == 401 || status == 403) && info?.passwordActive == true) {
+      protected = true
+    } else if status == 401 {
+      failure = PhoneText.artifactSignInAgain
+    } else {
+      failure = PhoneText.artifactFailed
     }
   }
 
@@ -91,8 +114,11 @@ struct ArtifactScreen: View {
 
   private func load() async {
     failure = nil
+    protected = false
     webLoaded = false
     embedURL = nil
+    let fragment = self.fragment
+    self.fragment = nil
     do {
       if info == nil {
         async let detail = api.artifact(id: route.id)
@@ -113,7 +139,8 @@ struct ArtifactScreen: View {
       let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
       guard !Task.isCancelled else { return }
       guard
-        let url = ArtifactReading.embedURL(readerURL: readerURL, version: version, pageID: page?.id, code: code)
+        let url = ArtifactReading.embedURL(
+          readerURL: readerURL, version: version, pageID: page?.id, code: code, fragment: fragment)
       else {
         failure = PhoneText.artifactFailed
         return
@@ -160,10 +187,11 @@ struct ReaderWebView: UIViewRepresentable {
   let policy: ReaderPolicy
   let onFinish: () -> Void
   let onFail: () -> Void
-  let onPage: (String?, URL) -> Void
+  let onRefused: (Int, Bool) -> Void
+  let onPage: (String?, String?, URL) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(policy: policy, onFinish: onFinish, onFail: onFail, onPage: onPage)
+    Coordinator(policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage)
   }
 
   func makeUIView(context: Context) -> WKWebView {
@@ -181,9 +209,11 @@ struct ReaderWebView: UIViewRepresentable {
     context.coordinator.policy = policy
     context.coordinator.onFinish = onFinish
     context.coordinator.onFail = onFail
+    context.coordinator.onRefused = onRefused
     context.coordinator.onPage = onPage
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
+    context.coordinator.refusing = false
     view.load(URLRequest(url: url))
   }
 
@@ -197,17 +227,31 @@ struct ReaderWebView: UIViewRepresentable {
     var policy: ReaderPolicy
     var onFinish: () -> Void
     var onFail: () -> Void
-    var onPage: (String?, URL) -> Void
+    var onRefused: (Int, Bool) -> Void
+    var onPage: (String?, String?, URL) -> Void
     var loaded: URL?
+    var refusing = false
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
-      onPage: @escaping (String?, URL) -> Void
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, URL) -> Void
     ) {
       self.policy = policy
       self.onFinish = onFinish
       self.onFail = onFail
+      self.onRefused = onRefused
       self.onPage = onPage
+    }
+
+    func webView(
+      _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+      guard navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse,
+        !(200..<300).contains(http.statusCode)
+      else { return .allow }
+      refusing = true
+      onRefused(http.statusCode, http.value(forHTTPHeaderField: "WWW-Authenticate") != nil)
+      return .cancel
     }
 
     func webView(
@@ -223,8 +267,8 @@ struct ReaderWebView: UIViewRepresentable {
         return .allow
       case .cancel:
         return .cancel
-      case .showPage(let id):
-        onPage(id, url)
+      case .showPage(let id, let fragment):
+        onPage(id, fragment, url)
         return .cancel
       case .openOutside(let target):
         UIApplication.shared.open(target, options: [:], completionHandler: nil)
@@ -237,11 +281,11 @@ struct ReaderWebView: UIViewRepresentable {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-      if (error as NSError).code != NSURLErrorCancelled { onFail() }
+      if !refusing, (error as NSError).code != NSURLErrorCancelled { onFail() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-      if (error as NSError).code != NSURLErrorCancelled { onFail() }
+      if !refusing, (error as NSError).code != NSURLErrorCancelled { onFail() }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
