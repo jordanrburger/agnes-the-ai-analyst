@@ -98,6 +98,12 @@ or a personal access token you create on your profile page. `validate --instance
 warns when `budget.usd` is missing, because readiness refuses to activate a
 workflow without it.
 
+The same is possible from an MCP client: `workflow_dsl`, `workflow_validate`
+and `workflow_create` take `instance`, and `workflow_grant_job` and
+`workflow_revoke_job` grant and revoke the job. Use a personal access token
+with the full data-read surface for that client; a connector signed in through
+the browser has the narrower surface and is refused.
+
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
 way. Without a job grant, or with one for another job, starting a run is refused
 with the reason, before anything runs. On the workflow's page under **Workflows** an admin has the same
