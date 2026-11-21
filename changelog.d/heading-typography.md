@@ -1,8 +1,8 @@
 ### Changed
 - **Headings no longer touch the text under them.** A page subtitle now starts
-  12 px under the page title and a section's detail line 4 px under the
-  section title, and the Log out page separates its title, its text and its
-  button.
+  12 px under the page title, a section's detail line 4 px under the section
+  title, and the search in a list beside its record 12 px under the list's
+  title. The Log out page separates its title, its text and its button.
 
 ### Internal
 - The layout gate now fails any page where the first line under an `h1`, `h2`

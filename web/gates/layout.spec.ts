@@ -62,6 +62,16 @@ test.describe('layout: detection', () => {
     expect(defects.map((d) => d.kind)).toEqual(['heading-gap'])
   })
 
+  test('heading-typography: a search field or an image glued under a heading is reported', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="width:420px"><h2 style="font-size:16px;line-height:1.3;margin:0">Configure your AI tool</h2><input placeholder="Search tools" style="margin:2px 0 0;border:1px solid #ccc;width:300px"><h2 style="font-size:16px;line-height:1.3;margin:24px 0 0">Preview</h2><img alt="" width="200" height="80" style="display:block;margin:0;background:#ddd" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['heading-gap', 'heading-gap'])
+  })
+
   test('heading-typography: a heading set apart from its text, with actions beside it, is clean', async ({
     page,
   }) => {

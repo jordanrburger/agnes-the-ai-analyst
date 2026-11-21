@@ -135,6 +135,36 @@ export async function findLayoutDefects(
 
       const HEADINGS = 'h1, h2, h3'
       const OUT_OF_FLOW = new Set(['absolute', 'fixed'])
+      const FIELDS =
+        'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]'
+      const PICTURES = 'img, svg, iframe, video, canvas'
+      const CONTROLS_DRAWN_WHEN_FILLED =
+        'button, [role="button"], [role="checkbox"], [role="radio"], [role="switch"], input[type="checkbox"], input[type="radio"]'
+
+      const drawn = (el: Element): boolean => {
+        const style = getComputedStyle(el)
+        return (
+          !/rgba\(.*,\s*0\)$|transparent/.test(style.backgroundColor) ||
+          style.boxShadow !== 'none' ||
+          ['top', 'right', 'bottom', 'left'].some((side) => sideDrawn(style, side))
+        )
+      }
+
+      const boxRects = (container: Element): DOMRect[] =>
+        [
+          container,
+          ...container.querySelectorAll(`${FIELDS}, ${PICTURES}, ${CONTROLS_DRAWN_WHEN_FILLED}`),
+        ]
+          .filter(
+            (el) =>
+              (el.matches(FIELDS) ||
+                el.matches(PICTURES) ||
+                (el.matches(CONTROLS_DRAWN_WHEN_FILLED) && drawn(el))) &&
+              visible(el) &&
+              !clippedAway(el, container),
+          )
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 1 && r.height > 1)
 
       const textUnder = (
         heading: Element,
@@ -144,7 +174,7 @@ export async function findLayoutDefects(
         for (let anchor: Element = heading; ;) {
           for (let next = anchor.nextElementSibling; next; next = next.nextElementSibling) {
             if (!visible(next) || OUT_OF_FLOW.has(getComputedStyle(next).position)) continue
-            const under = contentRects(next, () => false).filter(
+            const under = [...contentRects(next, () => false), ...boxRects(next)].filter(
               (r) => r.right > span.left && r.left < span.right && r.bottom > span.bottom,
             )
             if (under.length > 0) return { block: next, top: Math.min(...under.map((r) => r.top)) }

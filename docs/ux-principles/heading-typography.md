@@ -12,7 +12,7 @@
 
 **Enforcement:**
 
-- spa: the gap is measured in the browser on every gated page by the `heading-gap` check of `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`, detector in `web/gates/lib/layout.ts`). It reads the heading's last line and the first line under it with `getBoundingClientRect`, so an inline style that beats a margin class fails exactly like a missing margin; the spec's `heading-typography` fixtures prove a glued subtitle fails and a heading with actions beside it passes. A finding is fixed in the pattern that draws the heading, as every layout finding is. The type scale and sentence case: review only.
+- spa: the gap is measured in the browser on every gated page by the `heading-gap` check of `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`, detector in `web/gates/lib/layout.ts`). It reads the heading's last line and the first line of text under it, or the box of a field, a filled button or an image, with `getBoundingClientRect`, so an inline style that beats a margin class fails exactly like a missing margin; the spec's `heading-typography` fixtures prove a glued subtitle fails and a heading with actions beside it passes. A finding is fixed in the pattern that draws the heading, as every layout finding is. The type scale and sentence case: review only.
 - jinja: review only. No page is a Jinja template any more (D66); the Artifacts reader host's own pages (D65) are reviewed by hand.
 
 **Known gaps:**
@@ -21,3 +21,4 @@
 - Dialogs, menus and popovers render in a portal outside `#agnes-spa`, which the gate does not read.
 - Titles drawn as a `p`, `div` or `span` (`Note` headings, `setting-group__title`, `section-empty__title`) and `h4`–`h6` are not measured.
 - The gate measures each page in the state its gate record seeds; an error, empty or loading state that the seed does not reach is not measured.
+- No feedback at edit time: the post-edit check (`web/scripts/ux-check-file.ts`) reads source, and a gap only exists once the page is rendered, so a glued heading shows up when `pnpm --dir web gates:layout` runs locally or in CI's frontend gates.
