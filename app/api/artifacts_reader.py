@@ -4823,7 +4823,10 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             # browsers carry the fragment across a redirect whose Location
             # has none, so the thread stays focused. Nothing is recorded
             # for the number asked for.
-            redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
+            redirect = RedirectResponse(
+                viewer_links.with_lang(f"/p/{ctx.share_id}/review", viewer_links.lang_from(request.query_params)),
+                status_code=302,
+            )
             apply_chrome_headers(redirect)
             return redirect
         forward = _viewer_forward(request, ctx, viewer_links.Place(version=v, comments=True))
