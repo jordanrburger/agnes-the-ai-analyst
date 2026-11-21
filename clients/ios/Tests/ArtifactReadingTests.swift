@@ -54,8 +54,12 @@ final class ArtifactReadingTests: XCTestCase {
     }
     XCTAssertEqual(decide(initial.absoluteString, user: false), .allow)
     XCTAssertEqual(decide(initial.absoluteString + "#intro"), .allow)
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2#costs"), .showPage("pg_2", fragment: "costs"))
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/s1/pages/pg_2#costs"), .showPage("pg_2", fragment: "costs", version: nil))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil, version: nil))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/s1/pages/pg_2/v/3"), .showPage("pg_2", fragment: nil, version: 3))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/v/2#top"), .showPage(nil, fragment: "top", version: 2))
     let versions = URL(string: "https://artifacts.example.com/p/s1/versions")!
     XCTAssertEqual(decide(versions.absoluteString), .openOutside(versions))
     XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openArtifact(ArtifactLink(ref: .share("other"))))

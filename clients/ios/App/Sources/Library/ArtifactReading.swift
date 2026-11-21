@@ -50,7 +50,7 @@ enum ArtifactReading {
 enum ReaderNavigation: Equatable {
   case allow
   case cancel
-  case showPage(String?, fragment: String?)
+  case showPage(String?, fragment: String?, version: Int?)
   case openArtifact(ArtifactLink)
   case openOutside(URL)
 }
@@ -101,15 +101,8 @@ struct ReaderPolicy: Equatable {
       return .allow
     }
     guard request.userActivated else { return .cancel }
-    if onHost, let shareID {
-      let parts = url.path.split(separator: "/").map(String.init)
-      if parts.count >= 2, parts[0] == "p", parts[1] == shareID {
-        let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
-        if parts.count == 2 { return .showPage(nil, fragment: fragment) }
-        if parts.count >= 4, parts[2] == "pages", !parts[3].isEmpty {
-          return .showPage(parts[3], fragment: fragment)
-        }
-      }
+    if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+      return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
     return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
   }

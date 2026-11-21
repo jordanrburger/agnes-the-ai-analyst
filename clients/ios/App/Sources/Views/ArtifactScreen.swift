@@ -88,20 +88,24 @@ struct ArtifactScreen: View {
         }
       }
     }
-    .task(id: LoadKey(pageID: pageID, attempt: attempt)) {
-      let key = LoadKey(pageID: pageID, attempt: attempt)
+    .task(id: loadKey) {
+      let key = loadKey
       guard shown != key else { return }
       if await load() { shown = key }
     }
-    .onChange(of: pageID) { _, _ in pinnedVersion = nil }
   }
 
-  private func showPage(_ id: String?, fragment: String?, link: URL) {
+  private var loadKey: LoadKey {
+    LoadKey(pageID: pageID, version: pinnedVersion, attempt: attempt)
+  }
+
+  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
     guard id == nil || pages.contains(where: { $0.id == id }) else {
       UIApplication.shared.open(link)
       return
     }
     self.fragment = fragment
+    pinnedVersion = version
     if pageID == id {
       attempt += 1
     } else {
@@ -130,7 +134,15 @@ struct ArtifactScreen: View {
 
   private var contentsMenu: some View {
     Menu {
-      Picker(PhoneText.contents, selection: $pageID) {
+      Picker(
+        PhoneText.contents,
+        selection: Binding(
+          get: { pageID },
+          set: { selected in
+            pinnedVersion = nil
+            pageID = selected
+          })
+      ) {
         Text(PhoneText.homePage).tag(String?.none)
         ForEach(pages) { page in
           Text(page.title).tag(Optional(page.id))
@@ -153,6 +165,7 @@ struct ArtifactScreen: View {
     protected = false
     webLoaded = false
     embedURL = nil
+    shown = nil
     let fragment = self.fragment
     self.fragment = nil
     do {
@@ -217,6 +230,7 @@ struct ArtifactScreen: View {
 
 private struct LoadKey: Equatable {
   let pageID: String?
+  let version: Int?
   let attempt: Int
 }
 
@@ -243,7 +257,7 @@ struct ReaderWebView: UIViewRepresentable {
   let onFinish: () -> Void
   let onFail: () -> Void
   let onRefused: (Int, Bool) -> Void
-  let onPage: (String?, String?, URL) -> Void
+  let onPage: (String?, String?, Int?, URL) -> Void
   let onArtifact: (ArtifactLink, URL) -> Void
 
   func makeCoordinator() -> Coordinator {
@@ -287,14 +301,14 @@ struct ReaderWebView: UIViewRepresentable {
     var onFinish: () -> Void
     var onFail: () -> Void
     var onRefused: (Int, Bool) -> Void
-    var onPage: (String?, String?, URL) -> Void
+    var onPage: (String?, String?, Int?, URL) -> Void
     var onArtifact: (ArtifactLink, URL) -> Void
     var loaded: URL?
     var refusing = false
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
-      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, URL) -> Void,
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL) -> Void,
       onArtifact: @escaping (ArtifactLink, URL) -> Void
     ) {
       self.policy = policy
@@ -329,8 +343,8 @@ struct ReaderWebView: UIViewRepresentable {
         return .allow
       case .cancel:
         return .cancel
-      case .showPage(let id, let fragment):
-        onPage(id, fragment, url)
+      case .showPage(let id, let fragment, let version):
+        onPage(id, fragment, version, url)
         return .cancel
       case .openArtifact(let link):
         onArtifact(link, url)
