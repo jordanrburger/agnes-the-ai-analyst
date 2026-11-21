@@ -34,6 +34,26 @@ row below (`app/worker/kinds_session_topics.py::run_assign` enqueues it under
 a fixed idempotency key once it decides a refit is due), not cron'd, so it
 doesn't appear in `build_jobs()` either.
 
+## Failure alerts for internal jobs
+
+The internal jobs listed in `app/services/internal_job_problems.py::WATCHED` report their outcome as an admin
+service problem (`app/services/service_problems.py::report_problems`, source `internal-job:<kind>`):
+
+- `knowledge-packaging`, `knowledge-digests`;
+- `corporate-memory-improve`, `corporate-memory-check`, `corporate-memory-recheck`, `memory-question-asks`;
+- `knowledge-repository-relabel-sweep`, `corpus-chunks-embed`, `graph-record-reconcile`.
+
+The worker reports when a job of one of these kinds ends `failed` (the handler raised on its last attempt, or
+`reap_exhausted` finalized it after lost leases) and when it ends `done`. `knowledge-digests` reports from
+`POST /api/admin/run-knowledge-digests`, which runs the pass inline.
+
+- A failure opens the `failed` problem. A run that ends `done` with a non-empty `errors` list in its result
+  opens `run_errors` instead.
+- A run whose result has `status` `skipped` or `busy`, or `skipped: lock_held`, changes nothing.
+- Any other finished run reports an empty, complete list, which resolves the open item.
+- Each report is complete, so a source holds at most one open item, and `report_problems` dedupes it per admin.
+- On a DuckDB instance nothing is reported.
+
 ## All scheduler rows
 
 | name | current target | classification | why |
