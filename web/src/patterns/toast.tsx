@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 import { CircleCheck, Info } from '@keboola/design/icons'
 
@@ -35,8 +35,12 @@ function dismissShownErrors(): void {
   shownErrors.clear()
 }
 
+const clearances = new Set<() => void>()
+const BOTTOM_SLACK = 48
+
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description, onClose } = options
+  clearances.forEach((place) => place())
   if (kind === 'success' || kind === 'error') dismissShownErrors()
   const calm =
     (kind === 'success' || kind === 'info') &&
@@ -127,4 +131,31 @@ export function ToastHost() {
     if (flash) show(flash.text, flash.kind)
   }, [])
   return <Toaster position={atTop ? 'top-right' : 'bottom-right'} />
+}
+
+export function useToastClearance(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const html = document.documentElement
+    const place = () => {
+      const { top, bottom } = element.getBoundingClientRect()
+      const docked = top > 0 && bottom >= window.innerHeight - BOTTOM_SLACK
+      const clearance = docked ? Math.min(window.innerHeight - top, window.innerHeight / 2) : 0
+      html.style.setProperty('--toast-clearance', `${Math.max(0, clearance)}px`)
+    }
+    place()
+    html.setAttribute('data-toast-clearance', '')
+    clearances.add(place)
+    const observer = new ResizeObserver(place)
+    observer.observe(element)
+    window.addEventListener('resize', place)
+    return () => {
+      clearances.delete(place)
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      html.removeAttribute('data-toast-clearance')
+      html.style.removeProperty('--toast-clearance')
+    }
+  }, [ref])
 }

@@ -96,6 +96,21 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "search_index": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "pgvector_installed",
+            "postgres_major",
+            "embedding_model",
+            "embedding_dimension",
+            "chunks_total_estimate",
+            "chunks_embedded_estimate",
+            "artifact_sections_embedded_percent",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
     "graph_reads_daily": {
         "columns": [
             "instance",
@@ -420,7 +435,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 7
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 8
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -538,6 +553,48 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
             conn.execute(sa.text("DELETE FROM claims"))
 
     assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["exact_count", "page_sample"])
+def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extension(env, monkeypatch, sampled):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    chunks = (
+        "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) VALUES "
+        "('sx1', 'sxc', 'sxf', 0, 'a', ARRAY[0.1]::real[]), ('sx2', 'sxc', 'sxf', 1, 'b', ARRAY[0.2]::real[]), "
+        "('sx3', 'sxc', 'sxf', 2, 'c', ARRAY[0.3]::real[]), ('sx4', 'sxc', 'sxf', 3, 'd', NULL)"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+        conn.execute(sa.text(chunks))
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    if sampled:
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_SAMPLE_ROWS", 2)
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_MIN_SAMPLE_PERCENT", 100)
+
+    _, (row,) = read_instance_table("search_index")
+
+    with get_engine().connect() as conn:
+        installed = bool(conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first())
+    assert row["pgvector_installed"] is installed and row["postgres_major"] >= 14
+    assert row["chunks_total_estimate"] == 4 and row["chunks_embedded_estimate"] == 3
+    assert row["artifact_sections_embedded_percent"] == 0
+
+
+def test_search_index_of_an_empty_instance_is_all_zero(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+    _, (row,) = read_instance_table("search_index")
+
+    assert row["chunks_total_estimate"] == 0 and row["chunks_embedded_estimate"] == 0
 
 
 def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
@@ -759,11 +816,9 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
         ("product_events", {"enabled": False}),
         ("ops_export", {"include_product_events": False}),
     ],
-    ids=["endpoint", "switch_off", "destination_not_opted_in"],
+    ids=["endpoint", "switch_off", "explicit_off"],
 )
-def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
-    env, section, patch
-):
+def test_product_events_stay_out_of_the_export_with_a_receiver_while_off_or_explicitly_excluded(env, section, patch):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 

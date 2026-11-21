@@ -38,8 +38,8 @@ shows both managers by name, with the email beside it, and a report a manager
 confirmed says "Confirmed by ‹manager›"), the admin edits that differ from what
 the sources say, each with **Release**, and people the directory could not tie
 to exactly one account, each with **Link** (and **Unlink** to take a link back),
-and the people an identity provider reports as having left, with the day they
-drop out of the chart; a row's **Aliases** adds or removes an address that
+and the people who left (no source lists them any more, or an identity provider
+reports them as having left), with the day they drop out of the chart; a row's **Aliases** adds or removes an address that
 reaches the person. **Sync** shows each identity provider, its schedule, its
 last sweep, the age of its change cursor, the people leaving and the ones to
 link, and its last error in the provider's own words. While **Directory sync**
@@ -208,7 +208,14 @@ whole organization as of its export, not a list of changes. A file that holds
 only part of the organization would remove everyone it leaves out, which is
 what the guards are for. Remove a source on purpose with `agnes admin directory
 remove-source <source>`; that is also a plan, applied at once, that you can
-revert. A file the command cannot read as rows, or an import with no source
+revert. Removing a source takes it out of the sources at once, and the people
+it held go the way a person a source stops listing goes: a person no other
+source, directory sync or admin edit holds departs with the grace period and
+shows in the departed list, and a person another source still holds stays
+active. Adding the source again, or reverting its removal, within the grace
+period brings them back. A SCIM source is removed the same way for its people,
+but its token and SCIM users go at once and the removal cannot be reverted:
+add the source again and let your identity provider push everyone. A file the command cannot read as rows, or an import with no source
 name, is refused before anything is sent.
 
 Importing the same file again gives a plan that says **no change**: applying
@@ -237,6 +244,7 @@ import_guard_not_accepted`, listing the guards still open); the plan stays for
 | `mass_removal` | The import removes more than 10 people and more than a fifth of the people the source holds. The source's `mass_removal_threshold` (a percent, 1 to 100) replaces the fifth. |
 | `older_snapshot` | `generated_at` is earlier than the one stored for the source. |
 | `invalid_email` | Some rows have no valid email address; they are left out. |
+| `unit_group_emptied` | With unit groups on, the import would leave a unit group with no members, or take more than a quarter of them (at least 2 people). A renamed unit looks exactly like this. The guard names each group, its members now and how many leave. |
 
 Accept a guard with `--accept CODE` (repeatable) or all of them with `--force`:
 
@@ -244,9 +252,11 @@ Accept a guard with `--accept CODE` (repeatable) or all of them with `--force`:
 agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
-Two **notices** never block: `agent_owner_removed` (a removed person owns
-agents; see Agents without an active owner) and `manager_unknown` (a manager
-named in the file is neither in the directory nor an account).
+Three **notices** never block: `agent_owner_removed` (a removed person owns
+agents; see Agents without an active owner), `manager_unknown` (a manager
+named in the file is neither in the directory nor an account) and, with unit
+groups on, `unit_group_access` (how many people join and leave each unit group
+because of this import).
 
 Only an admin plans and applies an import; an agent run is refused.
 Only an admin can apply it: an agent gets `403` with "Ask an admin to apply
@@ -340,27 +350,33 @@ not destroy each other. Each source keeps its own rows, and the directory
 decides every field of every person on its own:
 
 1. An [admin edit](#admin-edits) wins.
-2. Otherwise the first source in the **source order** that speaks for the
-   field. A source speaks for the columns its file has, and an empty cell in a
-   column it has clears the field instead of passing it on to the next source.
+2. Otherwise the first source in the **source order** that has a value. With a
+   [main source](#main-source) that source is first. An empty value passes to
+   the next source, unless the source [holds the field even when empty](#fields-held-even-when-empty).
 3. Otherwise what directory sync fills in.
 
 So a source that lists only `email` and `title` decides titles and nothing
 else, and removing it, or importing a snapshot that leaves a person out, never
-removes the unit or manager another source gave them. A person leaves the
-directory only when no source, no sync and no admin edit holds them.
+removes the unit or manager another source gave them.
 
-The order is the rank of each imported source: rank 1 is asked first. A new
-source goes last. Change the order in the CLI:
+There is one list in Directory > Sources. The main source is pinned on top;
+below it come imports, jobs and SCIM sources, moved with the arrows beside
+each; at the bottom the group of Okta, Google and Microsoft, which only fill in
+and are ordered among themselves on their own rows. A new source goes last of
+the explicit ones. Change the order in the CLI:
 
 ```bash
 agnes admin directory sources --order hr,lms
+agnes admin directory source update sync:okta --rank 2
 ```
 
-That puts `hr` first and `lms` second; imported sources you leave out follow in
-their old order. The same is `PATCH /api/admin/directory/sources/{source}` with
+That puts `hr` first and `lms` second; sources you leave out follow in their old
+order. `agnes admin directory sources` prints the one list in this order, each
+provider with its rank among the providers and the fields it holds even when
+empty; a provider's rank counts every provider row, connected or not. The same is `PATCH /api/admin/directory/sources/{source}` with
 `{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
-The Sources table in the web shows the order with up and down arrows beside each imported source; a click moves the source one place.
+The `directory.sources.<provider>.rank` key in `instance.yaml` is gone; the order
+is kept on the source rows.
 
 ### Admin edits
 
@@ -448,6 +464,162 @@ marks the source **Stale** when its last import is older:
 `agnes admin directory sources` shows when each source's export was generated
 and when it was imported, so an admin can tell how old the directory is.
 
+## Unit groups
+
+A unit group is an access group made from a unit of the directory. Its members
+are the accounts of the people whose directory record gives the full path of
+that unit, or by default of any unit below it, so "everyone in Sales may read this" is one grant. The members
+follow the directory: the group changes on every import, sync, admin edit,
+departure and account pairing, with no one to maintain it by hand. Creating and
+re-pointing unit groups needs the `unit_groups` rollout switch, on top of the
+People section. A unit group created while the switch was on keeps following
+the directory after it is turned off, until you delete the group, so nobody
+keeps access through a stale membership.
+
+Create one from the CLI, and check it first with `--dry-run`, which shows how
+many accounts would join, a sample of names and how many people in that part of
+the tree have no account yet, and creates nothing:
+
+```bash
+agnes admin group create "Sales" --from-unit "Company/Sales" --dry-run
+agnes admin group create "Sales" --from-unit "Company/Sales"
+agnes admin group create "Sales Prague only" --from-unit "Company/Sales/Prague" --only-this-unit
+```
+
+The unit is a path from the top of the company, the same names `unit_path`
+carries in the import. Then grant the group access like any other group.
+
+- A person who has left (status `departed`) is not a member from the moment
+  they leave, even though they stay on the chart for the grace period. They are
+  members again if they come back.
+- A person without an account yet becomes a member when their account pairs
+  with them.
+- Members cannot be added or removed by hand; {{ brand }} answers
+  `unit_group_members_managed`. Change who sits in the unit instead.
+- Units have no stable id, so a renamed unit looks like everyone leaving it.
+  The `unit_group_emptied` guard stops such an import until you accept it.
+  Afterwards, or instead, point the group at the new name with
+  `agnes admin group repoint "Sales" --to-unit "Company/Revenue" [--dry-run]`;
+  the members are recomputed at once.
+- Admins see each join and leave, with the group and the source that caused it,
+  in the directory's changes (`agnes directory changes`, `group_joined` and
+  `group_left`).
+- Membership depends only on each person's own record. A record that names
+  only the unit (`unit: Sales` with no `unit_path`) is not a member of any unit
+  group, whatever other people's records say, until the directory gives its
+  full path. The preview and the group count these people as `bare_unit_only`,
+  so you can see who is missing.
+- A service account is never a member, even when it is paired with a person.
+- A unit group can't hold a right only a super admin grants: transcript
+  access, audit log access or memory domain curation. Who is in it is decided
+  by whoever edits the directory, so such a right would reach people no super
+  admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
+  for super admins too; grant it to a group whose members you choose.
+
+## Sources of people
+
+By default every source adds people: imports, SCIM, and the directory sync of
+Okta, Google and Microsoft. If one of your sources is the system of record for
+who works at the company (an HR export, a job, a SCIM feed), choose it as the
+**main source**. The directory then lists the people your own sources hold, and
+the identity providers only help.
+
+| Rule | With a main source | Without a main source |
+|---|---|---|
+| Who is in the directory | The main source and every source an admin added: other imports, jobs and SCIM sources, for example a contractors file. Okta, Google and Microsoft add nobody. | As before: directory sync adds people too. |
+| Departure | The highest source in the [source order](#source-order) that holds the person and is not a provider decides. An account disabled in a provider is only a notice under Review. | A person leaves when every source that knows them lets them go. An import or SCIM source that still lists the person keeps them, so an account disabled in a provider is then a notice under Review too. |
+| People only in Okta, Google or Microsoft | Not listed, but kept with their ids, aliases and history. Review lists them under **Only in Okta**, **Only in Google** or **Only in Microsoft**, where you can add them to the directory or ignore them. | Listed. |
+| Field values (unit, manager, title, name) | An admin edit, then the main source, then the other sources in order, then Okta, Google and Microsoft. | The same, without a main source. |
+| An empty field | It means unknown: the next source in order fills it, unless the source [holds the field even when empty](#fields-held-even-when-empty). An admin edit always wins. | The same. |
+| Primary email | From the main source. Confirming it renames nobody; the main source's next write does, for a person it pairs by employee id or alias, and the old address stays as an alias. | From the highest source in the order. |
+| Choosing or changing the main source | A preview first, then a confirmation. | |
+
+Without a main source the directory works much as before, with three
+differences: an empty value means unknown, a person an import or SCIM source
+stops listing departs with the grace period, and an import or SCIM source that
+still lists a person keeps them active. So a person an import lists stays
+active when Okta disables their account, and a SCIM source that ends their
+employment does not depart them while an import still lists them; Review shows
+the provider's notice.
+
+| Setting | Where | Default |
+|---|---|---|
+| Main source of people | Directory > Sources, after a preview | none |
+| Source order | Directory > Sources, one list ([Source order](#source-order)) | order of adding |
+| Fields held even when empty | Per source: unit, manager, title, name | none |
+
+### Main source
+
+In Directory > Sources choose **Main source** and pick an import, API, job or
+SCIM source. {{ brand }} first shows a preview: how many people would leave the
+directory for **Only in Okta, Google or Microsoft** (people who leave and people
+who leave with an admin edit are counted separately), who would return, whose
+departure changes, and whose primary email changes. Confirm the preview to
+apply it; if anything changed since you looked, the confirmation is refused
+with `409` and you preview again. Choose **None** to go back to no main source:
+the people who were only in a provider come back.
+
+```bash
+agnes admin directory main-source show
+agnes admin directory main-source preview hr
+agnes admin directory main-source set hr
+agnes admin directory main-source set --none
+```
+
+`preview` accepts `--none` too, and `set` asks before it applies unless you pass
+`--yes`. Setting the main source is not offered over MCP: the tools
+`admin_directory_main_source` and `admin_directory_main_source_preview` only
+read.
+
+### Fields held even when empty
+
+By default an empty value means unknown and the next source fills the field.
+For a source that is the truth about a field, for example an HR export where an
+empty manager means no manager, open the source's row menu and choose **Fields
+held even when empty**, then tick unit, manager, title or name. An empty value
+from that source then stops the search. An admin edit still wins.
+
+```bash
+agnes admin directory source update hr --held-empty unit,manager_email
+agnes admin directory source update hr --held-empty none
+```
+
+### Only in Okta
+
+While a main source is set, people only a provider knows are not listed and
+nobody is deleted. Review shows them under **Only in Okta**, **Only in Google**
+or **Only in Microsoft**:
+
+- **Add to the directory** lists the person and holds them: you hold the person
+  until you use **Mark as left**. If the main source or another import or SCIM
+  source later lists the person, that source decides from then on: your hold
+  is released, the audit log records it as `directory.review_include` with the
+  source's name, and when that source drops the person they leave like anyone
+  else. Only a person in the list can be added; anyone else answers
+  `409 directory_person_not_only_in_provider`. A person you ignored can still
+  be added.
+- **Ignore** hides the person from the list until the provider's data about them
+  changes.
+
+People search still finds a person who has an account as **Not in the
+directory**. Nothing here changes who can reach what. Over the CLI these are
+`agnes admin directory only-in-provider`; over REST `GET /api/admin/directory/only-in-provider`
+and `PATCH /api/admin/directory/people/{person}` with `included`, `ignored` or `left`.
+These need the People section on (`409 people_disabled` otherwise), as does
+releasing `included` or `ignored` with `DELETE /api/admin/directory/people/{person}/edits/{field}`.
+
+### Disabled in the provider, active in the source
+
+A provider never departs a person while a main source is set. When Okta, Google
+or Microsoft disables an account the source still lists as active, Review shows
+a notice, **Disabled in the provider, active in the source**
+(`agnes admin directory provider-notices`), with each provider's own word
+(disabled, deleted, or suspended for Google). The same notice appears without a
+main source, for a person an import or SCIM source still lists. Fix it in the
+source. A person you
+added with **Add to the directory** leaves through **Mark as left**, which is
+refused while a higher source still holds them.
+
 ## Directory sync
 
 When your instance already reads people's groups from Microsoft Entra, Okta or
@@ -456,12 +628,25 @@ without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
 Admin > Settings, next to the People section). While it is off no identity provider is read,
 SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
-A scheduled sweep lists **everyone** the provider has, not only people who
-signed in. People who never signed in appear in the chart with their manager,
-and when they sign in later they are the same person. The sweep follows the
-provider: a new job title, a renamed unit, a new manager and a new email all
-arrive without anyone filing a correction. Nothing is read when someone opens a
-page.
+People are read in two ways, from the identity provider whose Group Source the
+instance already uses:
+
+- **With each group refresh.** When a person's groups are refreshed, that
+  person's profile is written too: Okta from what the refresh already reads,
+  Entra from the same call, Google with one `users.get`.
+- **In a company-wide pass.** A scheduled pass, on its own interval, lists
+  **everyone** the provider has, not only people who signed in, and follows
+  renames and status changes. People who never signed in appear in the chart
+  with their manager, and when they sign in later they are the same person. A
+  new job title, a renamed unit, a new manager and a new email all arrive
+  without anyone filing a correction.
+
+With directory sync off nothing extra is read: no wider profile, no people
+list, no Google `users.get`. A request never waits for a read. With a custom
+address (`base_url` or `login_url`, see [Settings](#settings)) the group
+refresh reads no profiles; the company-wide pass and photos use the address.
+A read that is refused or fails never stops groups from syncing and never
+signs anyone out.
 
 What is read, per provider:
 
@@ -482,7 +667,8 @@ What is read, per provider:
   than the root (otherwise the primary organization's department), the aliases
   and whether the user is suspended, archived or deleted. Google has no
   changed-since query, so every sweep reads everyone, by default every six
-  hours. It needs the service account key stored on the Google group source.
+  hours. It works with a stored service account key and without one (keyless);
+  see [Permissions](#permissions).
 
 An admin edit and an import win, field by field. The sync fills only what they
 leave empty, so a unit from your HR import stays even when the identity
@@ -490,27 +676,88 @@ provider says otherwise, and an admin edit is never overwritten. An edit holds
 only the field it was made for: the person's other fields keep their source and
 keep updating, and the edit stays when the import that supplied the person no
 longer lists them. When a later import drops a field, the synced value comes
-back by itself. Several providers on one instance: Entra before Okta before
-Google, or the order of their `rank`.
+back by itself. Several providers on one instance are ordered among themselves in
+Directory > Sources.
 
 ### Permissions
 
-Each provider needs one read permission, besides what its Group Source has:
+Each provider needs one read permission for people, besides what its Group
+Source has for groups. The Sync tab, the Directory banner, the group source
+pages, `agnes admin directory sync status` and `admin_directory_sync_status`
+all say it the same way: what still works, the permission, where to grant it
+and what stops without it.
 
-- **Entra**: `User.Read.All` (application, with admin consent) on the app
-  registration, under **API permissions**. It is usually already granted for
-  the Group Source. `ProfilePhoto.Read.All` is needed only for photos, and
-  `User-LifeCycleInfo.Read.All` only for the leave date.
-- **Okta**: `okta.users.read` on the app's **Okta API Scopes** tab, and an
-  admin role that may read users (for example Read-only Administrator), also
-  when the Group Source runs in group membership mode. Okta signs the app in
-  with `private_key_jwt`.
-- **Google**: `https://www.googleapis.com/auth/admin.directory.user.readonly`,
-  added to the service account's domain-wide delegation entry in the Admin
-  console, next to `admin.directory.group.readonly`.
+| Provider | Permission | Where to grant it | Without it |
+|---|---|---|---|
+| Entra | `User.Read.All` (application) | App registrations → API permissions → Microsoft Graph → Application → User.Read.All → Grant admin consent | No titles, managers, units or status changes from Entra; no "Only in Entra" list |
+| Okta | `okta.users.read` | Applications → the Agnes app → Okta API Scopes → Grant | The same for Okta; in group mode, only people in the mirrored groups |
+| Google | `https://www.googleapis.com/auth/admin.directory.user.readonly` | Admin console → Security → API controls → Domain-wide delegation → the client id → add the scope | The same for Google |
 
-Without it the sweep reads nothing and the Sync tab shows the provider's own
-words for the refusal; groups and the import keep working.
+Granting it, per provider:
+
+- **Entra**: open the app registration, then **API permissions → Microsoft
+  Graph → Application → User.Read.All** and choose **Grant admin consent**. It
+  is usually already granted for the Group Source. `ProfilePhoto.Read.All` is
+  needed only for photos, and `User-LifeCycleInfo.Read.All` only for the
+  leave date. With sign-in only (no Group Source app credentials) the People
+  part reads "Not configured: add the Entra Group Source app credentials with
+  User.Read.All." and the Groups part says groups are read at sign-in. When
+  the group refresh is refused as well, the People part says group memberships
+  from Entra stop refreshing too.
+- **Okta**: open **Applications → the Agnes app → Okta API Scopes** and grant
+  `okta.users.read`. The app also needs an admin role that may read users (for
+  example Read-only Administrator, under **Admin roles**), also when the Group
+  Source runs in group membership mode. When Okta refuses the read although
+  `okta.users.read` is granted, the People part names the role, not the scope.
+  Okta signs the app in with `private_key_jwt`. Without `okta.users.read` or
+  the role in group mode, only people in the mirrored groups are read, and the
+  People part is **partial**. When the mirrored groups cannot be read either
+  (an app with no admin role at all), or with a custom address set, nobody is
+  read from Okta and the People part says so, with the permission to grant.
+  In user membership mode the group refresh uses the same token and role, so
+  without them group memberships from Okta stop refreshing too, and the People
+  part says so.
+- **Google**: open **Admin console → Security → API controls → Domain-wide
+  delegation**, find the client id and add
+  `https://www.googleapis.com/auth/admin.directory.user.readonly` next to
+  `admin.directory.group.readonly`. The Sync tab names the client id and the
+  service account.
+
+Google also needs to get a token. With a stored service account key it signs
+its own token. Without a stored key (keyless), the service account must be able
+to sign its own tokens: grant **Service Account Token Creator on the service
+account itself** in Google Cloud console → IAM → Service accounts → the
+account → Permissions → Grant access. Without it Agnes cannot get a Google
+token, so no groups or people are read from Google; the error is
+`signing_not_granted`, shown as a missing permission on both the Groups and
+People parts and audited like the other missing permissions.
+
+What the Sync tab shows before and after:
+
+- **Before.** The People part reads "‹provider› refused the read." and then
+  what still works: "Groups and imports keep working." when the group refresh
+  does not need the permission, or, for Okta in user membership mode and for
+  Entra when its group refresh was refused too, that group memberships stop
+  refreshing too because group sync needs the same permission. Then it says what stops, with the state *missing
+  permission*. A **Grant** line gives the permission and where to grant it, an
+  "In ‹provider›'s words" line quotes the provider's own message (labelled
+  "(groups)" and "(people)" when the two parts differ, and "(groups and
+  people)" when one grant covers both), and a banner at the top
+  of the Directory page says "‹provider› needs ‹permission›" followed by what
+  stops and "Grant ‹permission›: ‹where›", with **Open settings**. The Groups
+  part names a missing group permission the same way, because a failed group
+  refresh records why it failed; when both parts need one, the banner names
+  both. A refusal that comes after the provider issued a token (Okta's role, a
+  Google `403`) never asks for the scope that token already proves.
+- **After the next good read.** The People part reads "Syncing.", the Grant
+  line and the banner are gone, and the group source page agrees. A failed
+  profile read that came with a group refresh shows as "The last profile read
+  with a group refresh failed." and the reason in words, and does not count as
+  the company-wide pass failing; a profile that could not be saved says so
+  instead. The next good company-wide pass clears it too.
+
+After granting there is nothing more to set in {{ brand }}: the next group
+refresh or pass reads again, or press **Sync now**.
 
 ### Settings
 
@@ -528,7 +775,6 @@ directory:
       base_url: https://graph.microsoft.us
       login_url: https://login.microsoftonline.us
       interval_minutes: 60
-      rank: 1
 ```
 
 - `sources.<provider>` is optional. A provider with a Group Source and no entry
@@ -541,20 +787,35 @@ directory:
   calls, so a private network address is refused. Entra's sign-in host differs
   in a sovereign cloud: set `login_url` too. Without `login_url`, Entra signs
   in at the public Microsoft sign-in host, so the client secret never goes to a
-  host that was not named for it. `base_url` and `login_url` apply to directory
-  sync only; the Group Source that decides sign-in access keeps using the
-  provider's public addresses. A saved change link for another address is
-  dropped and the next sweep reads everyone again.
-- `rank` orders the providers when more than one reports the same person.
+  host that was not named for it. `base_url` and `login_url` apply to the
+  company-wide pass and to photos only; the Group Source that decides sign-in
+  access keeps using the provider's public addresses, and with either address
+  set the group refresh reads no profiles. A saved change link for another
+  address is dropped and the next pass reads everyone again. A custom Google
+  `base_url` needs a stored service account key: keyless with a custom address
+  answers `keyless_custom_address`, so a real Google token never goes to a
+  custom host, and the People part says why.
 
 ### Departures
 
-When the provider says a person has left, they are marked at once and People
-shows **Not reported by ‹provider›**. Left means: Entra `accountEnabled` is
-false, or the user is deleted; Okta deprovisioned or deleted; Google
-suspended, archived or deleted. An Okta **suspended** user is on leave and
-stays. When several providers know the person, they have left when every one of
-them says so.
+Without a main source, when the provider says a person has left they are
+marked at once and People shows **Not reported by ‹provider›**. Left means:
+Entra `accountEnabled` is false, or the user is deleted; Okta deprovisioned or
+deleted; Google suspended, archived or deleted. An Okta **suspended** user is on
+leave and stays. When several providers know the person, they have left when
+every one of them says so. An import or SCIM source that still lists the person
+counts as well: while it does, a provider that disables the account does not
+depart them, and Review shows a notice instead.
+
+A person an import or a SCIM source stops listing is not dropped at once: the
+row stays until the grace period ends and the person shows in the departed
+list. Reverting an import, or removing a whole source, works the same way, so a
+revert of a wrong import leaves the people it added in the departed list until
+the grace period ends, unless you revert the revert first.
+
+With a [main source](#main-source) the highest source in the order that holds
+the person and is not a provider decides, and a provider never departs anyone;
+a provider disabling an active person is only a notice under Review.
 
 After `departure_grace_days` (30 by default; `0` means the next sweep) the
 person drops out of the chart, the counts and search. Nothing is deleted: their
@@ -572,8 +833,8 @@ does), then by the primary email, then by an alias. When it cannot decide, it
 merges nothing. Only the source highest in the source order that knows a person
 sets their primary email; a lower source adds its address as an alias instead, so
 two sources that disagree never rename the person back and forth. The record
-waits in **Unmatched** (Review shows **Unmatched** and **Left** only while
-Directory sync is on or a SCIM source exists):
+waits in **Unmatched** (Review shows **Unmatched** only while Directory sync is
+on or a SCIM source exists):
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.
@@ -644,8 +905,12 @@ instead of being remembered as missing. Reporting Lines marks each person with
 
 [Admin → Directory](/admin/directory) lists each provider among the sources,
 after the imports: how many people it reported, when its last sweep finished and
-what it said last. A missing permission shows on its row and at the top of the
-page as "Grant ‹permission› in ‹provider›, then sync again", with **Open
+what it said last. The count of people there is labelled **Known people**
+because **People** is the part that says how profiles are read, next to
+**Groups**. **Last read** is the last company-wide pass; it stays empty until
+the first one runs. A missing permission, or a read of only part of the people,
+shows on its row as "Grant ‹permission›" and at the top of the page as
+"‹provider› needs ‹permission›", both naming the same permission, with **Open
 settings**. **Sync now** sweeps the connected providers at once; `agnes admin
 directory sync status` gives the filled, shadowed and stale counts, the people
 leaving and the people that need a decision.
@@ -676,7 +941,7 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`, and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
+`admin_directory_differences` and `admin_directory_source_rank`, for the main source and the review lists `admin_directory_main_source`, `admin_directory_main_source_preview`, `admin_directory_only_in_provider` and `admin_directory_provider_notices` (read and preview only), and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
 `admin_directory_unlink`, `admin_directory_alias_add`, `admin_directory_alias_remove` and `admin_directory_departed`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
@@ -685,15 +950,15 @@ is recorded in the audit log the same way.
 
 An identity provider, or a service that carries an HR system's data, can push
 people to {{ brand }} over SCIM 2.0. A SCIM source is a source like an import:
-it ranks in the [source order](#source-order), the first source that speaks for
-a field decides it, an admin edit always wins, and directory sync only fills
-what is left. A new SCIM source goes **last** in the order. Add one in the web or from
+it has a place in the [source order](#source-order), the first source with a
+value for a field decides it, an admin edit always wins, and directory sync only
+fills what is left. It can also be the [main source](#main-source). A new SCIM source goes **last** in the order. Add one in the web or from
 the CLI.
 
 ### In the web
 
 Under Admin > Directory, **Add a source** offers **File import** and **SCIM**.
-A SCIM source takes a name and a rank, then shows its address and the token
+A SCIM source takes a name and an optional rank, then shows its address and the token
 once: copy it before you close the panel. Click a source's row, or choose
 **Open** in its menu, for its panel: the rank, the people, the records waiting
 under Review, the last push, the users pushed, the address to copy and **Issue a
@@ -739,9 +1004,11 @@ cannot be created.
   minute (`directory.sources.<name>.rate_limit_per_minute`) and then gets `429`.
   While the People section is off the endpoint answers `503`.
 
-A person who is deactivated by one source and still active in another stays
-active; they leave when every source that holds them says so, and drop out
-after the grace period like any [departure](#departures).
+Without a main source, a person who is deactivated by one source and still
+active in another stays active; they leave when every source that holds them
+says so. With a main source the highest explicit source that holds them
+decides. Either way they drop out after the grace period like any
+[departure](#departures).
 
 ### Matching SCIM users
 
@@ -765,23 +1032,28 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
-| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
-| `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its people depart with the grace period and show in the departed list |
+| `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
 | `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |
 | `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
 | `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
-| `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `PATCH /api/admin/directory/sources/{source}` | admins | Move a source in the source order (`rank`), set the fields it holds even when empty (`held_empty`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `GET /api/admin/directory/main-source` | admins | The main source and the sources that can become it (`eligible`), with how many people each holds |
+| `POST /api/admin/directory/main-source/preview` | admins | Preview choosing a main source (or none): leaving, leaving with an admin edit, returning, departures, primary-email changes; answers a `plan_id` |
+| `PUT /api/admin/directory/main-source` | admins | Confirm a preview with its `plan_id`; `409` when it is stale |
+| `GET /api/admin/directory/only-in-provider` | admins | People only an identity provider knows while a main source is set |
+| `GET /api/admin/directory/provider-notices` | admins | Accounts a provider reports as having left while a source still holds the person active; `departure` marks which providers say so |
 | `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
-| `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
-| `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
+| `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id; `included`, `ignored` or `left` for the review lists |
+| `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit; `included` and `ignored` need the People section on |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
 | `GET /api/admin/directory/unmatched` | admins | The provider records sync could not pair with one person |
 | `POST /api/admin/directory/people/{person}/link` | admins | Link an account (`user_id`) or an unmatched record (`unmatched_id`) to a person |
 | `DELETE /api/admin/directory/people/{person}/link` | admins | Undo a link; `?unmatched_id=` for a provider record |
 | `POST /api/admin/directory/people/{person}/aliases` | admins | Add an alias address |
 | `DELETE /api/admin/directory/people/{person}/aliases/{email}` | admins | Remove an alias |
-| `GET /api/admin/directory/departed` | admins | People the providers report as having left, with their grace period |
+| `GET /api/admin/directory/departed` | admins | People who left the directory, whichever source dropped them, a provider reported them or an admin marked them as left, with their grace period |
 | `GET /api/directory/people/{person}/photo` | anyone signed in | A person's photo through the instance |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |

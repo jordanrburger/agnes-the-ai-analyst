@@ -4,6 +4,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { settingHref } from './DirectorySettings'
 import { DEPARTURE_GRACE_SETTING, scimSourceHref, type ScimSourceConfig } from './scimSources'
+import { partFacts } from './syncParts'
 import {
   settingsHref,
   type DirectorySyncProvider,
@@ -41,7 +42,7 @@ function providerFacts(row: DirectorySyncProvider): Fact[] {
   if (row.cursor_age_seconds !== null && row.cursor_age_seconds !== undefined)
     facts.push({ label: 'Changes read', value: ageText(row.cursor_age_seconds) })
   facts.push({
-    label: 'People',
+    label: 'Known people',
     value: `${pluralize(row.counts.people, 'person', 'people')}${
       row.counts.stale > 0 ? `, ${formatNumber(row.counts.stale)} not reported lately` : ''
     }`,
@@ -61,22 +62,13 @@ function providerFacts(row: DirectorySyncProvider): Fact[] {
         </>
       ),
     })
-  if (row.scope === 'missing')
-    facts.push({
-      label: 'Permission',
-      value: (
-        <>
-          <StatusMark quiet tone="needs-you" /> Grant {row.missing_scope ?? 'the read permission'} ·{' '}
-          <AppLink href={settingsHref(row.provider)}>Open settings</AppLink>
-        </>
-      ),
-    })
+  facts.push(...partFacts(row, row.label))
   if (row.last_error)
     facts.push({
       label: 'Last error',
       value: (
         <>
-          <StatusMark quiet tone="failed" /> {row.last_error_message ?? row.hint ?? row.last_error}
+          <StatusMark quiet tone="failed" /> {row.last_error_message ?? row.last_error}
           {row.last_error_at && (
             <>
               {' · '}

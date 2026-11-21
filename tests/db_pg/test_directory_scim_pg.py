@@ -304,6 +304,43 @@ def test_a_duplicate_employee_number_is_named_and_every_write_records_when_it_ha
     assert scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()["last_event_at"] >= stamped
 
 
+def test_a_scim_delete_keeps_the_row_until_the_grace_period_and_departs_the_person(scim):
+    scim.add_source("entra-scim")
+    driver = scim.driver("entra")
+    assert len(driver.create_all(2)) == 2
+    kept, deleted = driver.people(2)
+    assert driver.delete(deleted) == 204
+    assert (
+        scim.scalar("SELECT count(*) FROM directory_source_rows WHERE source = 'entra-scim' AND removed_at IS NOT NULL")
+        == 1
+    )
+    assert scim.scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=deleted.email) == (
+        "departed"
+    )
+    assert scim.scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=kept.email) == "active"
+    assert scim.call("GET", f"/Users/{driver.ids[deleted.key]}").status_code == 404
+
+
+def test_removing_a_scim_source_departs_its_people_with_the_grace_period_and_adding_it_again_brings_them_back(scim):
+    scim.add_source("entra-scim")
+    driver = scim.driver("entra")
+    assert len(driver.create_all(2)) == 2
+    first = driver.people(2)[0]
+    removed = scim.admin("DELETE", "/api/admin/directory/sources/entra-scim")
+    assert removed.status_code == 200 and removed.json()["removed_count"] == 2
+    assert scim.call("GET", "/Users").status_code in (401, 403)
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources") == 0
+    assert scim.scalar("SELECT count(*) FROM directory_source_rows WHERE removed_at IS NOT NULL") == 2
+    assert scim.scalar("SELECT count(*) FROM directory_people WHERE status = 'departed'") == 2
+    assert scim.admin("GET", "/api/admin/directory/sources/entra-scim").status_code == 404
+    scim.add_source("entra-scim")
+    assert scim.driver("entra").create_all(1)
+    assert scim.scalar("SELECT count(*) FROM directory_source_rows WHERE source = 'entra-scim' AND removed_at IS NULL")
+    assert scim.scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=first.email) == (
+        "active"
+    )
+
+
 def test_a_patch_on_one_email_leaves_the_others_and_a_removed_status_source_returns_the_person(scim):
     scim.add_source("hr-scim")
     created = scim.call(

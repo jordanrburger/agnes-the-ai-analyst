@@ -26,8 +26,11 @@ measurement rather than a model — see
 message row carries the turn's LLM latency as the secret broker measured
 it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
 migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
-spend cap remains deliberately coarser (a two-bucket counter with no model
-attached) and says so. Since the 2026-09-08 LLM observability design every
+spend cap (`app/chat/manager.py` `daily_spend_usd`) is a dollar counter: each
+turn adds its price at its own model and four token kinds (`frame_spend_usd`,
+ledger rates, a settled routed cost as is), stored on the message as
+`chat_messages.spend_usd` (PG-only, migration `0619`) so the restart re-seed
+sums exactly what the counter held. Since the 2026-09-08 LLM observability design every
 call — brokered or server-side — also lands as one priced row in the
 Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
 it with the same table at write time; `GET /api/admin/telemetry/llm-cost`
@@ -36,3 +39,17 @@ that `chat_messages`, `usage_turns` and the exported spans share. Content
 export (spans and the engine's relay) is governed by
 `observability.content_export` in `instance.yaml`, never by an environment
 variable — see `docs/observability.md` → *Content policy*.
+
+## Every Vertex call carries a workload from the vocabulary
+A call to Vertex AI goes out with an `agnes_workload` billing label (`src/llm_vertex_labels.py`),
+and without one its spend cannot be attributed to a part of the application. The
+chat broker passes the workload of the completion it forwards; every other caller (a server-side
+Claude client, Gemini through the Vertex SDK) gets it from the bound `LlmCallContext`, so a new
+server-side Vertex call runs inside `llm_context(workload=...)`. The workload is a name from
+`WORKLOADS` in `src/observability/llm_context.py`. A new kind of work adds its name there and to
+the list in [`docs/observability.md`](../../docs/observability.md) → *LLM call ledger* in the same
+PR, and to `UNROUTED_CALL_SITES` in `connectors/llm/routing.py` when its model does not follow
+`ai.routes`. No check enforces this yet, so review holds it: a workload name that is not in
+`WORKLOADS`, or a new Vertex call with no workload, is a blocking finding. Known gap: completions
+the broker sends to Vertex over the OpenAI-compatible wire (`app/api/broker_openai.py`) carry no
+labels.

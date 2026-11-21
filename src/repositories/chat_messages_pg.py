@@ -65,18 +65,19 @@ def insert_message_on(
     sender_email: Optional[str],
     turn_id: Optional[str],
     client_msg_id: Optional[str],
+    spend_usd: Optional[float] = None,
 ) -> None:
     conn.execute(
         sa.text(
             "INSERT INTO chat_messages "
             "(id, session_id, role, content, tool_calls, parts, tokens_in, "
             "tokens_out, cache_read_tokens, cache_creation_tokens, "
-            "llm_calls, llm_duration_ms, llm_ttfb_ms, "
+            "llm_calls, llm_duration_ms, llm_ttfb_ms, spend_usd, "
             "model, sender_email, turn_id, client_msg_id, created_at) "
             "VALUES (:id, :session_id, :role, :content, "
             "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
             ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
-            ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
+            ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, :spend_usd, "
             ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
         ),
         {
@@ -93,6 +94,7 @@ def insert_message_on(
             "llm_calls": llm_calls,
             "llm_duration_ms": llm_duration_ms,
             "llm_ttfb_ms": llm_ttfb_ms,
+            "spend_usd": spend_usd,
             "model": model,
             "sender_email": sender_email,
             "turn_id": turn_id,
@@ -131,6 +133,7 @@ class ChatMessagePgRepository:
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
         client_msg_id: Optional[str] = None,
+        spend_usd: Optional[float] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
@@ -154,6 +157,7 @@ class ChatMessagePgRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
             )
         except sa.exc.IntegrityError as exc:
             # The partial unique index of migration 0133: this submit id
@@ -204,6 +208,7 @@ class ChatMessagePgRepository:
         sender_email: Optional[str],
         turn_id: Optional[str],
         client_msg_id: Optional[str],
+        spend_usd: Optional[float],
     ) -> None:
         with self._engine.begin() as conn:
             if role == "user":
@@ -228,6 +233,7 @@ class ChatMessagePgRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
             )
 
     @staticmethod
@@ -473,34 +479,38 @@ class ChatMessagePgRepository:
             ).scalar()
         return int(row or 0)
 
-    def daily_anthropic_tokens(self, user_email: str) -> tuple[int, int]:
-        """``(tokens_in, tokens_out)`` for today, the durable source the
-        daily-spend counters re-seed from after a restart.
-
-        ``tokens_in`` folds in ``cache_creation_tokens`` for the reason
-        ``session_total_tokens`` documents — and, critically, so this
-        aggregate agrees with what ``ChatManager._record_daily_tokens``
-        increments the live counter by. The two must define the in-total
-        identically or a counter re-seed would silently move a user's
-        remaining budget.
-        """
+    def daily_usage_by_model(self, user_email: str) -> list[dict]:
         with self._engine.connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 sa.text(
-                    "SELECT COALESCE(SUM(COALESCE(m.tokens_in, 0) + "
-                    "COALESCE(m.cache_creation_tokens, 0)), 0), "
-                    "COALESCE(SUM(m.tokens_out), 0) "
+                    "SELECT m.model, "
+                    "COALESCE(SUM(m.tokens_in) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.tokens_out) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.cache_read_tokens) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.cache_creation_tokens) FILTER (WHERE m.spend_usd IS NULL), 0), "
+                    "COALESCE(SUM(m.spend_usd), 0) "
                     "FROM chat_messages m "
                     "JOIN chat_sessions s ON m.session_id = s.id "
                     "WHERE (s.user_email = :ue OR (s.channel_thread_id IS NOT NULL AND EXISTS ("
                     "SELECT 1 FROM chat_channel_turns t JOIN users u ON u.id = t.actor_user_id "
                     "WHERE t.id = m.turn_id AND lower(u.email) = lower(:ue)))) "
                     "AND DATE_TRUNC('day', m.created_at) = "
-                    "DATE_TRUNC('day', CURRENT_TIMESTAMP)"
+                    "DATE_TRUNC('day', CURRENT_TIMESTAMP) "
+                    "GROUP BY m.model"
                 ),
                 {"ue": user_email},
-            ).first()
-        return int(row[0] or 0), int(row[1] or 0)
+            ).all()
+        return [
+            {
+                "model": row[0],
+                "tokens_in": int(row[1] or 0),
+                "tokens_out": int(row[2] or 0),
+                "cache_read_tokens": int(row[3] or 0),
+                "cache_creation_tokens": int(row[4] or 0),
+                "spend_usd": float(row[5] or 0),
+            }
+            for row in rows
+        ]
 
     def cost_breakdown(
         self,

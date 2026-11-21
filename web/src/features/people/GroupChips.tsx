@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import { Fragment } from 'react'
 import { ResourceChip, ResourceGroup } from '../../patterns'
-import { GROUP_ORIGIN_LABELS, groupHref, type PersonGroup } from './model'
+import { groupHref, groupSourceText, type PersonGroup } from './model'
 
 export function GroupChips({
   groups,
@@ -17,14 +17,14 @@ export function GroupChips({
   const shown = max === undefined ? groups : groups.slice(0, max)
   const hidden = groups.length - shown.length
   return (
-    <ResourceGroup label="Groups">
+    <ResourceGroup label="Groups" bare>
       {shown.map((group) => (
         <Fragment key={group.id}>
           <ResourceChip
             kind="group"
             name={group.label}
             href={groupHref(group.id)}
-            title={`${group.label} · ${GROUP_ORIGIN_LABELS[group.origin]}`}
+            title={`${group.label} · ${groupSourceText(group)}`}
             size={size}
           />
           {group.unlisted && <Badge color="gray-inverse">Unlisted</Badge>}

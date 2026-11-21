@@ -1,0 +1,21 @@
+table Calendar
+	dataCategory: Time
+
+	column DateKey
+		dataType: int64
+		isKey
+		sourceColumn: DATE_KEY
+
+	column Date
+		dataType: dateTime
+		sourceColumn: DT
+
+	hierarchy 'Year Month'
+		level Year
+			column: Year
+		level Month
+			column: Month
+
+	partition Calendar = m
+		mode: import
+		source = let Source = Server in Source

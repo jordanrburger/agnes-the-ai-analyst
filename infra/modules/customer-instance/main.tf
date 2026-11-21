@@ -350,6 +350,7 @@ locals {
         copyright   = try(inst.copyright, "")
         favicon     = try(inst.favicon, "")
         theme       = try(inst.theme, "")
+        slug        = try(inst.instance_slug, "")
         home_route  = var.home_route
       } : k => v if v != null && v != ""
     }
@@ -399,8 +400,35 @@ locals {
   # connector type. base64(yamlencode(...)) — but only when the map is
   # non-empty, so a no-branding VM resolves to "" and the startup script
   # appends nothing.
+  instance_llm_vertex = {
+    for inst in local.all_instances : inst.name => {
+      provider = "vertex"
+      vertex = {
+        project_id = try(inst.llm_vertex.project_id, "")
+        region     = try(inst.llm_vertex.region, "")
+      }
+    }
+  }
+  instance_llm_model = {
+    for inst in local.all_instances : inst.name => {
+      for k, v in { model = try(inst.llm_vertex.model, "") } : k => v if v != ""
+    }
+  }
+  instance_llm_seed = {
+    for inst in local.all_instances : inst.name => {
+      for section, value in {
+        ai = merge(local.instance_llm_vertex[inst.name], local.instance_llm_model[inst.name])
+        chat = merge(
+          { llm = merge(local.instance_llm_vertex[inst.name], local.instance_llm_model[inst.name]) },
+          { for k, v in { vertex_background_model = try(inst.llm_vertex.background_model, "") } : k => v if v != "" },
+          { for k, v in { enabled = true } : k => v if try(inst.llm_vertex.chat_enabled, false) }
+        )
+      } : section => value if try(inst.llm_vertex, null) != null
+    }
+  }
   instance_branding_map = {
     for inst in local.all_instances : inst.name => merge(
+      local.instance_llm_seed[inst.name],
       (length(local.instance_brand_scalars[inst.name]) > 0 || length(try(inst.custom_scripts, [])) > 0) ? {
         instance = merge(
           local.instance_brand_scalars[inst.name],

@@ -70,7 +70,7 @@ def _generic_tags(readable_url: str, origin: str) -> list[tuple[str, str]]:
     image = f"{origin}{CARD_PATH}"
     return [
         ("og:title", f"{brand} · Artifact"),
-        ("og:description", "Sign in to view"),
+        ("og:description", f"Open in {brand}"),
         ("og:url", readable_url),
         ("og:image", image),
         ("og:image:width", str(covers.COVER_WIDTH)),
@@ -101,7 +101,7 @@ def preview_page(artifact: dict[str, Any], *, readable_url: str, origin: str, re
 def _card_png(brand: str) -> bytes:
     from src.artifacts import covers
 
-    return covers.render_card("Sign in to view", None, None, f"{brand} · Artifact")
+    return covers.render_card(f"Open in {brand}", None, None, f"{brand} · Artifact")
 
 
 def card_image() -> Response:

@@ -65,3 +65,20 @@ def test_show_update_and_token_print_their_answers(monkeypatch):
     assert moved.exit_code == 0 and seen == [("/api/admin/directory/sources/idp", {"rank": 2})]
     issued = CliRunner().invoke(admin_directory_source_app, ["token", "idp"])
     assert issued.exit_code == 0 and issued.output.strip().endswith("tok-123")
+
+
+def test_update_sets_held_fields_and_none_clears_them(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_source.api_patch",
+        lambda path, **kw: seen.append((path, kw["json"])) or Reply(200, {}),
+    )
+    first = CliRunner().invoke(admin_directory_source_app, ["update", "sync:okta", "--held-empty", "title,unit"])
+    second = CliRunner().invoke(admin_directory_source_app, ["update", "hr", "--held-empty", "none"])
+    assert first.exit_code == 0 and second.exit_code == 0
+    assert seen == [
+        ("/api/admin/directory/sources/sync%3Aokta", {"held_empty": ["title", "unit"]}),
+        ("/api/admin/directory/sources/hr", {"held_empty": []}),
+    ]
+    assert CliRunner().invoke(admin_directory_source_app, ["update", "hr"]).exit_code == 1
+    assert CliRunner().invoke(admin_directory_source_app, ["update", "hr", "--held-empty", "salary"]).exit_code == 1

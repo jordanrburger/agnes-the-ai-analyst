@@ -902,10 +902,7 @@ On Vertex AI the chat command line does its background work, such as reading a
 web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
 in the project. **Chat → Advanced settings → Model for chat background work on
 Vertex AI** names another model your project has enabled, and applies to the
-next chat session. **Latest Haiku for chat background work on Vertex AI** in the
-same place is on by default; turned off, a blank model falls back to the command
-line's own default, an older Sonnet that answers 404 in a project that has not
-enabled it. It is
+next chat session; left blank, it uses the latest Haiku. It is
 separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
@@ -1590,6 +1587,30 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Adoption page: their numbers count only sessions uploaded from their
   {{ brand }} workspace, not Codex or other folders (see
   [Session telemetry](/documentation/session-telemetry)).
+- [Artifacts](/admin/artifacts): how artifacts are used, exposed and
+  rendered, shown while Artifacts is on. Pick a window of 7, 30 or 90 days;
+  every number says what it counts and when it was read, and a gap says
+  "not measured" rather than 0. **Attention** lists what needs you (a stalled
+  preview queue, an unreachable artifact store, artifacts of deactivated
+  owners, public links without a password or with live data, failing
+  shared-data refreshes, viewer data held by the code review, failed
+  previews); the same conditions show in Needs fixing on the admin overview.
+  **Usage** shows totals (the same as `agnes admin artifacts usage`), recorded
+  version storage (stored artifact and page versions, not the whole bucket),
+  the owners by storage with their kind and state, and the publish surface
+  with its coverage. **Exposure** counts artifacts by who can open them and
+  lists those open outside the company, searchable by owner, email or
+  artifact id (and by title when you can read every artifact); **Turn off public link** ends one
+  link after you give a reason: the old link and its link words stop
+  working for everyone who has them, sharing with groups, people and guests
+  stays, and the owner gets your reason and can turn a new public link on. **Live data** shows data modes, data identities and the code
+  review. **Reading** shows reads, visits and what was never read; visits
+  are kept only as long as their retention. **Services** shows the preview
+  queue now and **Retry failed previews** (at most 500 at a time, with a
+  reason). You see owners, sizes and counts, never content; a title shows
+  only where Artifact handover would show it, everything else is "Hidden
+  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  and the `admin_artifacts_overview` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1751,6 +1772,13 @@ is off nothing is measured. It needs a Postgres-backed instance.
   problem by itself. A run recorded as stopped, for example by a time or budget
   limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
+  An agent's task run (a handoff, or a scheduled task picking its work back up) hands its result to the
+  task's topic, so its own conversation often shows only the message that started it. When such a run
+  delivered its result, the model is shown that result as the run's last answer and judges the run by it;
+  a run that failed after delivering still counts as a failure. The result is read only once the topic has
+  been checked for sensitive content, and until then the run waits. Conversations analysed before this
+  change keep their verdict: their panel says the model was shown the conversation differently, and
+  **Re-extract now** analyses them again, one AI call each.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

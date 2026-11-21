@@ -114,6 +114,43 @@ function mount(url = PATH) {
   )
 }
 
+const missingUsersRead = {
+  state: 'missing_permission',
+  summary: 'Okta refused the read.',
+  missing_permission: 'okta.users.read',
+  where_to_grant: 'Applications → the Agnes app → Okta API Scopes → Grant',
+  without_it: 'No titles, managers or units from Okta',
+}
+
+function oktaRow(over: Record<string, unknown> = {}) {
+  return {
+    provider: 'okta',
+    source: 'sync:okta',
+    label: 'Okta',
+    configured: true,
+    groups: { state: 'ok', summary: 'Syncing.' },
+    people: { state: 'ok', summary: 'Reading.' },
+    last_run_at: '2026-11-14T08:00:00Z',
+    last_success_at: '2026-11-14T08:00:00Z',
+    last_error: null,
+    last_error_at: null,
+    last_error_message: null,
+    last_sweep_at: '2026-11-14T08:00:00Z',
+    cursor_age_seconds: 600,
+    interval_minutes: 60,
+    counts: {
+      people: 3,
+      stale: 0,
+      owned: 0,
+      filled: 0,
+      shadowed: 0,
+      departures_pending: 2,
+      unmatched: 1,
+    },
+    ...over,
+  }
+}
+
 describe('Admin → Directory tabs', () => {
   it('shows Sources and Review but no Sync tab while the People section is off', async () => {
     mount()
@@ -135,9 +172,8 @@ describe('Admin → Directory tabs', () => {
             source: 'sync:okta',
             label: 'Okta',
             configured: true,
-            scope: 'ok',
-            missing_scope: null,
-            hint: null,
+            groups: { state: 'ok', summary: 'Syncing.' },
+            people: { state: 'ok', summary: 'Reading.' },
             last_run_at: '2026-11-14T08:00:00Z',
             last_success_at: '2026-11-14T08:00:00Z',
             last_error: null,
@@ -166,6 +202,57 @@ describe('Admin → Directory tabs', () => {
     expect(screen.getByText(/2 people inside the grace period/)).toBeInTheDocument()
   })
 
+  it('names a missing permission on the Sync tab and in the banner until a good read', async () => {
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ providers: [oktaRow({ people: missingUsersRead })] }),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(await screen.findByText('Okta needs okta.users.read')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Grant okta\.users\.read: Applications → the Agnes app → Okta API Scopes → Grant/,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('okta.users.read: Applications → the Agnes app → Okta API Scopes → Grant'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows one Grant row and one banner step when groups and people need the same grant', async () => {
+    const groupsNeedIt = {
+      ...missingUsersRead,
+      summary: 'Okta refused the group read.',
+      without_it: 'Group memberships from Okta are not refreshed',
+    }
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ providers: [oktaRow({ groups: groupsNeedIt, people: missingUsersRead })] }),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(await screen.findByText('Okta needs okta.users.read')).toBeInTheDocument()
+    expect(screen.getByText('Grant (groups and people)')).toBeInTheDocument()
+    expect(screen.queryByText('Grant (groups)')).not.toBeInTheDocument()
+    expect(screen.getAllByText(/Grant okta\.users\.read: Applications/)).toHaveLength(1)
+  })
+
+  it('labels each part when groups and people need different permissions, and the banner names both', async () => {
+    const missingRole = {
+      ...missingUsersRead,
+      summary: 'Okta refused the group read.',
+      missing_permission: 'the Read-only Administrator role',
+      where_to_grant: 'Applications → the Agnes app → Admin roles',
+      without_it: 'Group memberships from Okta are not refreshed',
+    }
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ providers: [oktaRow({ groups: missingRole, people: missingUsersRead })] }),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(
+      await screen.findByText('Okta needs the Read-only Administrator role and okta.users.read'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Grant (groups)')).toBeInTheDocument()
+    expect(screen.getByText('Grant (people)')).toBeInTheDocument()
+  })
+
   it('shows the Sync tab with one line about the setting while sync is off', async () => {
     handlers.set('GET /api/admin/directory/sync', () =>
       json({ detail: { error: 'directory_sync_off', message: 'off' } }, 409),
@@ -176,6 +263,9 @@ describe('Admin → Directory tabs', () => {
   })
 
   it('lists people who left on Review with the end of their grace period', async () => {
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ detail: { error: 'directory_sync_off', message: 'off' } }, 409),
+    )
     handlers.set('GET /api/admin/directory/departed', () =>
       json({
         data: [
@@ -187,7 +277,8 @@ describe('Admin → Directory tabs', () => {
             departed_at: '2026-11-10T08:00:00Z',
             grace_ends_at: '2026-12-10T08:00:00Z',
             past_grace: false,
-            providers: [{ source: 'sync:okta', account_status: 'deleted' }],
+            providers: [],
+            sources: [{ source: 'hr', state: 'removed' }],
           },
         ],
         has_more: false,

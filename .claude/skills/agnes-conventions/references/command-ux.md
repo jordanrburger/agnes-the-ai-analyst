@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact outline` | an artifact version's stored page lives only on the server and is never pulled locally; text output ends with `source: server`. |
@@ -50,6 +51,7 @@ work — that is worse than not having the flag.
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
 | `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
+| `agnes certified-query run` | the query runs on the server under the caller's identity, and its inputs call MCP tools with the caller's own sign-in, which only the server holds; there is no local copy to run against. Text output ends with `source: server` on stderr. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 | `agnes chat sessions model <chat_id>` | the models an admin allows people to choose and a conversation's choice are server app-state, never pulled locally; the list ends with `source: server`. |
@@ -63,6 +65,7 @@ work — that is worse than not having the flag.
 | `agnes capabilities list\|evidence` and `agnes directory job-description show` | Capabilities, the work awaiting confirmation and a Job Description are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin directory corrections\|orphans` and `agnes admin directory sync status` | correction reports, orphaned agents and directory sync state are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin directory differences` | admin edits and the imported directory sources are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory main-source show\|preview`, `only-in-provider`, `provider-notices` | the main source, its preview and the Review lists are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -213,6 +216,10 @@ next correct step, not just echo the server error:
 - The stdio server (`cli/mcp/server.py`) is intentionally separate (offline
   filesystem access). When a tool exists on both sides, cross-link the
   docstrings and keep parameter names/defaults identical.
+- A write that changes who is in a shared directory may stay CLI and web
+  only when the preview tool says so in its docstring: `agnes admin directory
+  main-source set` and `agnes admin directory source add` are not MCP tools,
+  and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
 

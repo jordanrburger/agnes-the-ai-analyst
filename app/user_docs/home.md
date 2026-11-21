@@ -34,6 +34,8 @@ Click a meeting or an issue to open it in a panel beside Home (the whole screen 
 
 Choose **Customize** to arrange the page in place. Drag a section by its handle, set it to half or full width, or hide it with its eye; hidden sections come back from **Add section**. **Layouts** offers a few starting arrangements. Every change shows a toast with **Undo**, and **Reset** puts the default back.
 
+Home always shows your sections in the order you set. It never moves a section up on its own, even when an agent fails or a meeting is about to start; those show inside their own section instead.
+
 Your arrangement is kept with your account, so it follows you to another browser or device.
 
 ## Pinning a number

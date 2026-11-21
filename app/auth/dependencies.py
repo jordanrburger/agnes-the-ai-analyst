@@ -284,7 +284,10 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
         # (e.g. an MCP session's own context setup) must survive the
         # generic web/cli/scheduler classification below.
         if auto_client_kind() in (None, "web"):
-            set_client_kind(client_kind_from_user(user))
+            kind = client_kind_from_user(user)
+            if kind == "cli" and request is not None and request.headers.get("x-agnes-client") == "mcp":
+                kind = "mcp"
+            set_client_kind(kind)
     except Exception:
         pass
     if request is not None:

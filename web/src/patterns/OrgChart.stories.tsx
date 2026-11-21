@@ -1,8 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { IDENTITY_COLORS } from './identityColors'
 import {
   OrgChart,
   OrgChartChip,
   OrgChartControls,
+  OrgChartDots,
+  OrgChartReserve,
   type OrgChartNode,
   type OrgChartTree,
 } from './OrgChart'
@@ -146,5 +149,53 @@ export const WithControls: Story = {
       />
       <OrgChart {...args} />
     </div>
+  ),
+}
+
+const DOTS = [0, 2].map((slot, index) => ({
+  id: `g${index + 1}`,
+  label: index === 0 ? 'Platform guild' : 'CS leads',
+  main: IDENTITY_COLORS[slot]?.main ?? '',
+  mainDark: IDENTITY_COLORS[slot]?.mainDark ?? '',
+  slot,
+}))
+
+const DOTS_LABEL = 'Groups: Platform guild, CS leads'
+
+export const WithGroupDots: Story = {
+  args: {
+    lensOn: true,
+    exportKey: {
+      title: 'Groups',
+      rows: DOTS.map((dot, index) => ({
+        label: dot.label,
+        main: dot.main,
+        mainDark: dot.mainDark,
+        detail: index === 0 ? '12 members' : '4 members',
+      })),
+    },
+    tree: {
+      ...TREE,
+      nodes: new Map(
+        [...TREE.nodes].map(([id, node], index) => [
+          id,
+          index % 2 === 0
+            ? { ...node, unit: undefined, dots: DOTS, dotsLabel: DOTS_LABEL }
+            : { ...node, unit: undefined, muted: true },
+        ]),
+      ),
+    },
+  },
+}
+
+export const DotsAlone: Story = {
+  render: () => <OrgChartDots dots={DOTS} label={DOTS_LABEL} />,
+}
+
+export const ReservedHeight: Story = {
+  render: () => (
+    <OrgChartReserve>
+      <p>The frame keeps the chart's height while its data loads.</p>
+    </OrgChartReserve>
   ),
 }

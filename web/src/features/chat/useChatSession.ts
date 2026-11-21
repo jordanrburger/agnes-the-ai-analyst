@@ -198,13 +198,29 @@ const turnQuestion = (state: TranscriptState, turnId: string) => {
   return last
 }
 
+const failureShown = (state: TranscriptState, turnId: string) => {
+  const at = state.items.findIndex(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'assistant' &&
+      item.message.turnId === turnId,
+  )
+  if (at === -1) return false
+  for (const item of state.items.slice(at + 1)) {
+    if (item.kind === 'message' && item.message.role === 'user') return false
+    if (item.kind === 'notice' && item.notice.tone !== 'info') return true
+  }
+  return false
+}
+
 const outcomeLine = (
   outcome: string,
   question: string,
   sendAgain: (text: string) => void,
+  shown = false,
 ): StatusLine | null => {
   const text = TURN_OUTCOME_COPY[outcome]
-  if (!text) return null
+  if (!text || (outcome === 'interrupted' && shown)) return null
   return outcome === 'not_answered' && question.trim()
     ? { text, tone: 'info', action: { label: 'Send again', run: () => sendAgain(question) } }
     : { text, tone: 'info' }
@@ -758,8 +774,11 @@ export const useChatSession = ({
         const outcome =
           turn.stop || turn.state === 'stopped'
             ? null
-            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), (text) =>
-                sendAgain(turn.turn_id, text),
+            : outcomeLine(
+                turn.state,
+                turnQuestion(live.current.state, turn.turn_id),
+                (text) => sendAgain(turn.turn_id, text),
+                failureShown(live.current.state, turn.turn_id),
               )
         if (outcome) setLine(outcome)
       },
@@ -998,8 +1017,11 @@ export const useChatSession = ({
     } else {
       const outcome =
         frame.outcome && frame.outcome !== 'stopped'
-          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), (text) =>
-              sendAgain(frame.turn_id, text),
+          ? outcomeLine(
+              frame.outcome,
+              turnQuestion(live.current.state, frame.turn_id),
+              (text) => sendAgain(frame.turn_id, text),
+              failureShown(live.current.state, frame.turn_id),
             )
           : null
       if (outcome) setLine(outcome)

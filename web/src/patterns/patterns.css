@@ -4263,6 +4263,7 @@ p.connection__result {
     grid-template-areas:
       'tile text'
       'sub sub'
+      'tags tags'
       'actions actions';
   }
 
@@ -10907,6 +10908,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 :root[data-look='next'] .tab-strip__item.tab-strip__place.is-active:hover {
   color: var(--ds-state-selected-ink);
   background: var(--ds-state-selected-bg);
+}
+
+:root[data-toast-clearance] [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: calc(var(--toast-clearance, 0px) + 12px);
 }
 
 .toast-icon--success {

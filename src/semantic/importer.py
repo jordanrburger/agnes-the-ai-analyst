@@ -59,7 +59,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
-from src.semantic.document_validation import validate_document
+from src.semantic.document_validation import TRANSLATOR_VERSION, validate_document
 from src.semantic.projection import ProjectionReport, _agnes_payload, project_document
 from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
@@ -357,6 +357,53 @@ def prune_orphan_model_grants(source: str, source_ref: str | None) -> None:
             grants.delete_by_resource("semantic_model", model_id)
 
 
+def stamp_translator_version(model_id: str) -> None:
+    semantic_model_repo().stamp_translator_version(model_id, TRANSLATOR_VERSION)
+
+
+def retranslate_stale() -> int:
+    repo = semantic_model_repo()
+    rewritten = 0
+    for row in repo.list_stale_translator(TRANSLATOR_VERSION):
+        try:
+            if _retranslate_row(repo, row):
+                rewritten += 1
+        except Exception:
+            logger.exception(
+                "Semantic retranslate: model %s could not be re-read; it keeps its stored form.", row["id"]
+            )
+    return rewritten
+
+
+def _retranslate_row(repo: Any, row: dict[str, Any]) -> bool:
+    if row.get("sync_mode") == "detached":
+        return False
+    result = validate_document(row["document"], accept_all_versions=True)
+    if not result.ok or result.parsed is None:
+        logger.warning("Semantic retranslate: model %s no longer validates; it keeps its stored form.", row["id"])
+        return False
+    current = repo.get(row["id"])
+    if current is None or current.get("content_hash") != row["content_hash"] or current.get("sync_mode") == "detached":
+        return False
+    repo.update_document(
+        row["id"],
+        name=row["name"],
+        description=_model_description(result.parsed),
+        document=row["document"],
+        document_json=result.parsed,
+        spec_version=result.spec_version,
+        content_hash=row["content_hash"],
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    projected = effective_scope_documents([(row["id"], result.parsed)], reconcile=False)
+    merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
+    project_document(merged, source=row["source"], source_ref=row.get("source_ref"), partial=True)
+    stamp_translator_version(row["id"])
+    return True
+
+
 def import_documents(source: dict, documents: list[str]) -> ImportReport:
     report = ImportReport()
     repo = semantic_model_repo()
@@ -448,7 +495,11 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             valid_documents.append(document_json)  # type: ignore[arg-type]
             valid_model_ids.append("/".join([src_name, src_ref or "_", slug_key]))
 
-        if existing is not None and existing.get("content_hash") == content_hash:
+        if (
+            existing is not None
+            and existing.get("content_hash") == content_hash
+            and existing.get("translator_version", TRANSLATOR_VERSION) >= TRANSLATOR_VERSION
+        ):
             if status == "valid":
                 report.models_unchanged += 1
             continue
@@ -470,6 +521,7 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             validation_errors=errors,
             validated_at=datetime.now(UTC),
         )
+        stamp_translator_version(model_id)
         if status == "valid":
             report.models_written += 1
 

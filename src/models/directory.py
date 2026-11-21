@@ -28,7 +28,17 @@ from src.db_pg import Base
 
 class OrgSource(Base):
     __tablename__ = "org_sources"
-    __table_args__ = (CheckConstraint("kind IN ('import','admin','sync')", name="ck_org_sources_kind"),)
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('import','admin','sync','scim','idp:entra','idp:okta','idp:google','file','api','job')",
+            name="ck_org_sources_kind",
+        ),
+        Index("uq_org_sources_main", "main", unique=True, postgresql_where=text("main")),
+        CheckConstraint("NOT main OR kind IN ('import','scim')", name="ck_org_sources_main_kind"),
+        CheckConstraint(
+            "held_empty <@ ARRAY['unit','manager_email','title','name']::text[]", name="ck_org_sources_held_empty"
+        ),
+    )
 
     source: Mapped[str] = mapped_column(String, primary_key=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -51,6 +61,12 @@ class OrgSource(Base):
     last_sweep_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_detail: Mapped[str | None] = mapped_column(String, nullable=True)
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    person_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    person_error_detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    person_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    main: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserOrgAttributes(Base):
@@ -198,7 +214,15 @@ class DirectoryIdentity(Base):
 
 class DirectorySourceRow(Base):
     __tablename__ = "directory_source_rows"
-    __table_args__ = (Index("ix_directory_source_rows_person_id", "person_id"),)
+    __table_args__ = (
+        Index("ix_directory_source_rows_person_id", "person_id"),
+        Index(
+            "ix_directory_source_rows_removed",
+            "source",
+            "removed_at",
+            postgresql_where=text("removed_at IS NOT NULL"),
+        ),
+    )
 
     source: Mapped[str] = mapped_column(String, ForeignKey("org_sources.source", ondelete="CASCADE"), primary_key=True)
     person_id: Mapped[str] = mapped_column(
@@ -212,6 +236,7 @@ class DirectorySourceRow(Base):
     external_ids: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     employment_status: Mapped[str | None] = mapped_column(String, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DirectoryScimResource(Base):
@@ -240,7 +265,8 @@ class DirectoryAdminEdit(Base):
     __tablename__ = "directory_admin_edits"
     __table_args__ = (
         CheckConstraint(
-            "field IN ('unit','manager_email','title','name','hidden')", name="ck_directory_admin_edits_field"
+            "field IN ('unit','manager_email','title','name','hidden','included','ignored')",
+            name="ck_directory_admin_edits_field",
         ),
     )
 
@@ -301,7 +327,10 @@ class DirectoryImport(Base):
 class DirectoryChange(Base):
     __tablename__ = "directory_changes"
     __table_args__ = (
-        CheckConstraint("kind IN ('joined', 'left', 'moved', 'manager', 'title')", name="ck_directory_changes_kind"),
+        CheckConstraint(
+            "kind IN ('joined', 'left', 'moved', 'manager', 'title', 'group_joined', 'group_left')",
+            name="ck_directory_changes_kind",
+        ),
         Index("ix_directory_changes_at", "at"),
     )
 
@@ -312,3 +341,16 @@ class DirectoryChange(Base):
     after: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     source: Mapped[str | None] = mapped_column(String, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class UnitGroup(Base):
+    __tablename__ = "unit_groups"
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(unit_path) = 'array' AND jsonb_array_length(unit_path) > 0", name="ck_unit_groups_unit_path"),
+    )
+
+    group_id: Mapped[str] = mapped_column(String, ForeignKey("user_groups.id", ondelete="CASCADE"), primary_key=True)
+    unit_path: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    include_below: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)

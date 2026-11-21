@@ -37,8 +37,8 @@ def test_empty_schema_advertises_no_kwargs_param():
     assert "kwargs" not in (tool.input_schema.get("required") or [])
 
 
-def test_none_schema_advertises_an_empty_object_schema():
-    assert _tool(None).input_schema == {"type": "object", "properties": {}}
+def test_none_schema_advertises_an_open_object_schema():
+    assert _tool(None).input_schema == {"type": "object", "additionalProperties": True}
 
 
 def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
@@ -49,26 +49,55 @@ def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
     assert mutating.annotations.destructive_hint is True
 
 
-def test_arguments_keep_only_schema_properties_and_drop_none():
+def test_an_unadvertised_argument_is_refused_naming_what_the_tool_takes():
     schema = {"type": "object", "properties": {"q": {"type": "string"}, "n": {"type": "integer"}}}
-    assert tg.passthrough_arguments(schema, {"q": "Alice", "n": None, "stray": 1}) == {"q": "Alice"}
-
-
-def test_a_missing_required_argument_is_refused_naming_only_the_field():
-    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
     with pytest.raises(ToolError) as excinfo:
-        tg.passthrough_arguments(schema, {"other": "secret-value"})
-    assert "q" in str(excinfo.value)
-    assert "secret-value" not in str(excinfo.value)
+        tg.passthrough_arguments(schema, {"q": "Alice", "nn": 1}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: nn. It takes q, n. Did you mean n instead of nn?"
 
 
-def test_a_schema_with_a_non_identifier_property_passes_arguments_through():
-    schema = {"type": "object", "properties": {"weird-key": {"type": "string"}}}
-    assert tg.passthrough_arguments(schema, {"weird-key": "v", "x": None}) == {"weird-key": "v", "x": None}
+@pytest.mark.parametrize(
+    ("required", "expected"),
+    [
+        pytest.param("q", "missing required argument(s): q", id="short-name"),
+        pytest.param("q" * 1000, f"missing required argument(s): {'q' * 63}…", id="oversized-name-is-clipped"),
+    ],
+)
+def test_a_missing_required_argument_is_refused_naming_only_the_field(required, expected):
+    schema = {"type": "object", "properties": {required: {"type": "string"}, "n": {}}, "required": [required]}
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments(schema, {"n": "secret-value"}, "lookup")
+    assert str(excinfo.value) == expected
 
 
-def test_an_empty_schema_drops_every_argument():
-    assert tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}) == {}
+def test_a_schema_with_a_non_identifier_property_passes_arguments_through_only_when_open():
+    properties = {"weird-key": {"type": "string"}}
+    open_schema = {"type": "object", "properties": properties, "additionalProperties": True}
+    assert tg.passthrough_arguments(open_schema, {"weird-key": "v", "x": None}, "lookup") == {
+        "weird-key": "v",
+        "x": None,
+    }
+    closed = {"type": "object", "properties": properties, "additionalProperties": False}
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments(closed, {"weird-key": "v", "unknown": "SECRET"}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: unknown. It takes weird-key."
+
+
+def test_an_empty_schema_refuses_any_argument_and_an_open_or_missing_one_does_not():
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: a. It takes no arguments."
+    assert tg.passthrough_arguments(None, {"a": 1}, "lookup") == {"a": 1}
+    assert tg.passthrough_arguments({"type": "object"}, {"a": 1}, "lookup") == {"a": 1}
+    open_schema = {"type": "object", "properties": {"q": {}}, "additionalProperties": True}
+    assert tg.passthrough_arguments(open_schema, {"q": "x", "a": 1}, "lookup") == {"q": "x"}
+    patterned = {
+        "type": "object",
+        "properties": {"x-key": {}},
+        "patternProperties": {"^x-": {}},
+        "additionalProperties": False,
+    }
+    assert tg.passthrough_arguments(patterned, {"x-key": 1, "x-other": 2}, "lookup") == {"x-key": 1, "x-other": 2}
 
 
 def _capture_call_tool_async(monkeypatch):

@@ -14,6 +14,7 @@ import {
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { APPROVAL_RECORD, approvalView, type ApprovalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
+import { PLAN_COPY } from './planCopy'
 import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
 import { QuickPlanCard } from './QuickPlanCard'
@@ -30,6 +31,22 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
 }
 
 const SESSION_LABEL = 'Allow for this chat'
+
+const QUICK_PLAN_RECORD: Partial<Record<ApprovalDecision, string>> = {
+  allow: `You chose ${PLAN_COPY.approveLabel}`,
+  deny: "You didn't start this plan",
+}
+
+const choiceRecord = (decision: ApprovalDecision, view: ApprovalView, quick: boolean) =>
+  quick && view.plan && QUICK_PLAN_RECORD[decision]
+    ? QUICK_PLAN_RECORD[decision]
+    : decision === 'allow'
+      ? `You chose ${view.allowLabel}`
+      : decision === 'allow_session'
+        ? `You chose ${SESSION_LABEL}`
+        : decision === 'deny'
+          ? `You chose ${view.denyLabel}`
+          : APPROVAL_RECORD[decision]
 
 const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
   allow: 'approve',
@@ -49,7 +66,8 @@ const notices = (
   ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
 ]
 
-const shownCode = (view: ApprovalView) => (view.danger || view.cut) && Boolean(view.code)
+const shownCode = (view: ApprovalView) =>
+  (view.danger || view.codeOpen || view.cut) && Boolean(view.code)
 
 const hasDetails = (view: ApprovalView) =>
   Boolean(view.message) ||
@@ -107,13 +125,22 @@ export const ApprovalDecisionView = ({
 }) => {
   const view = approvalView(card, brand)
   if (card.decision) {
-    return (
+    const record = (
       <ToolCallApproval
         status={STATUS[card.decision]}
-        statusLabel={APPROVAL_RECORD[card.decision]}
+        statusLabel={choiceRecord(card.decision, view, quick)}
         density="record"
         title={view.question.replace(/\?$/, '')}
       />
+    )
+    if (!view.plan) return record
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-1">
+        {record}
+        <DetailsToggle label="Show the plan">
+          <AnswerMarkdown text={view.plan} streaming={false} />
+        </DetailsToggle>
+      </div>
     )
   }
   if (quick && view.plan) {

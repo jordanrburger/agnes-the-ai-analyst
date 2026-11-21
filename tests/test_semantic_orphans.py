@@ -121,6 +121,31 @@ class TestFindOrphanedTableBindings:
         result = find_orphaned_table_bindings()
         assert result["orphaned_columns"] == []
 
+    def test_columns_of_a_dataset_that_is_not_linked_to_a_table_are_not_flagged(self, system_db):
+        from src.repositories import semantic_model_repo
+        from src.semantic.projection import column_table_key
+
+        dataset = {"name": "Sales", "source": "unregistered_sales"}
+        document = {"version": "0.2.0.dev0", "semantic_model": [{"name": "retail", "datasets": [dataset]}]}
+        semantic_model_repo().upsert(
+            id="ossie_upload/ss_1/retail",
+            slug="retail",
+            name="retail",
+            description=None,
+            document="",
+            document_json=document,
+            spec_version="0.2.0.dev0",
+            content_hash="h",
+            source="ossie_upload",
+            source_ref="ss_1",
+            status="valid",
+            validation_errors=None,
+            validated_at=None,
+        )
+        _save_column(column_table_key(dataset, "ossie_upload", "ossie_upload/ss_1/retail"), "amount")
+
+        assert find_orphaned_table_bindings()["orphaned_columns"] == []
+
 
 def test_hand_authored_metrics_are_never_flagged():
     """yaml_import / web_upload / manual metrics carry free-text table names

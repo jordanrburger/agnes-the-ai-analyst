@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-DEFAULT_TRANSPORT = "sync"
-
-
-def default_transport() -> str:
-    from app.switches import switch_value
-
-    return "batch" if switch_value("extraction_facts_batch_default") else DEFAULT_TRANSPORT
+DEFAULT_TRANSPORT = "batch"
 
 
 def pass_resolves_to_batch(connection_id: str) -> bool:

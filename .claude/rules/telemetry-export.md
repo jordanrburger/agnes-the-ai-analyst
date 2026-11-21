@@ -1,12 +1,11 @@
 ---
-paths: ["src/ops_export/**", "migrations/versions/**", "connectors/internal/access.py", "app/user_docs/ops-export.md"]
+paths: ["src/ops_export/**", "migrations/versions/**", "app/user_docs/ops-export.md"]
 ---
 
 # Telemetry export: ask before a column or table is exported
 Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
 `src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
-Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/` and its `_ops_table` in
-`connectors/internal/access.py`), changing what an exported column holds, or adding a table to
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/`), changing what an exported column holds, or adding a table to
 `src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
 
 - Ask first, with `AskUserQuestion`, whether the column or table goes to telemetry or stays on the instance. Name

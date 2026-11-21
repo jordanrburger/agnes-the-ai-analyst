@@ -271,6 +271,7 @@ __all__ = [
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
     "sharepoint_facts_docs_repo",
+    "sharepoint_label_observations_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -407,6 +408,7 @@ __all__ = [
     "computers_repo",
     "render_jobs_repo",
     "artifact_previews_repo",
+    "artifacts_overview_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -453,6 +455,7 @@ __all__ = [
     "help_records_repo",
     "directory_corrections_repo",
     "directory_changes_repo",
+    "unit_groups_repo",
     "agent_place_repo",
     "agent_units_repo",
     "agent_responsibilities_repo",
@@ -1181,6 +1184,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "sharepoint_facts_docs": {
         PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
     },
+    "sharepoint_label_observations": {
+        PG: ("src.repositories.sharepoint_label_observations_pg", "SharepointLabelObservationsPgRepository"),
+    },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
     },
@@ -1555,6 +1561,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
+    "artifacts_overview": {PG: ("src.repositories.artifacts_overview_pg", "ArtifactsOverviewPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1689,6 +1696,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
     "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
+    "unit_groups": {PG: ("src.repositories.unit_groups_pg", "UnitGroupsPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
@@ -2400,6 +2408,10 @@ def sharepoint_facts_docs_repo() -> Any:
     return _build("sharepoint_facts_docs")
 
 
+def sharepoint_label_observations_repo() -> Any:
+    return _build("sharepoint_label_observations")
+
+
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
@@ -2919,6 +2931,10 @@ def artifact_previews_repo() -> Any:
     return _build("artifact_previews")
 
 
+def artifacts_overview_repo() -> Any:
+    return _build("artifacts_overview")
+
+
 def computer_logins_repo() -> Any:
     return _build("computer_logins")
 
@@ -3143,6 +3159,10 @@ def help_records_repo() -> Any:
 
 def directory_changes_repo() -> Any:
     return _build("directory_changes")
+
+
+def unit_groups_repo() -> Any:
+    return _build("unit_groups")
 
 
 def directory_corrections_repo() -> Any:

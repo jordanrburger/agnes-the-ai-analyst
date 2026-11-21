@@ -50,7 +50,7 @@ const say = (brand: string) => ({
     'Any background tasks it had started were stopped. Continue picks up where it left off.',
   undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
   undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
-  noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+  noAnswerStopWithAction: `You didn't answer in time, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
   contextExhausted:
     `This conversation has grown too long for the AI model to read, so ${brand} could not answer. ` +
     'Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.',
@@ -161,7 +161,7 @@ export const chatErrorCopy = (
     if (opts.canResume) return words.noAnswerStopWithAction
     return (
       msg ||
-      `No answer provided, so ${brand} stopped here. Reply and it will pick up from this point.`
+      `You didn't answer in time, so ${brand} stopped here. Reply and it will pick up from this point.`
     )
   }
   if (/delivery_failed/i.test(k)) {

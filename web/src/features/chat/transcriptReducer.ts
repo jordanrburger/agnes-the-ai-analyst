@@ -1411,12 +1411,16 @@ const keepUnsent = (
   const known = new Set(
     [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
   )
+  const answered = new Set(
+    loaded.flatMap((m) => (m.role === 'assistant' && m.turnId ? [m.turnId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
       (i.message.status !== undefined ||
         (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
-      !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
+      !(i.message.clientMsgId && known.has(i.message.clientMsgId)) &&
+      !(i.message.role === 'assistant' && i.message.turnId && answered.has(i.message.turnId)),
   )
 }
 

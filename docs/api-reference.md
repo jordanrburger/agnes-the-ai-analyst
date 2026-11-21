@@ -1611,6 +1611,16 @@ With super admin mode on, adding or removing members of `Admin`, `Super Admin` a
 - /api/admin/groups/{group_id}/members
 - /api/admin/groups/{group_id}/members/{user_id}
 
+### `/api/admin/unit-groups` — Unit groups
+
+Only with the `unit_groups` switch on (and the People section, which the directory needs); otherwise every route answers `409 unit_groups_disabled`. A unit group is an access group whose members are the accounts of the people whose own directory record gives the full path of one unit (or, with `include_below`, of a unit below it); a record with only a bare `unit` name never joins. The unit is a `unit_path`, the unit names from the top of the company down; `include_below` (default `true`) takes the unit and every unit below it, `false` that unit only. Members follow the directory on every import, sync, edit, departure and account pairing; a person whose status is `departed` is not a member from that moment, and a person without an account joins when their account pairs. CLI `agnes admin group create <name> --from-unit "Company/Sales" [--only-this-unit] [--dry-run]` and `agnes admin group repoint`; not an MCP tool. The group appears in `GET /api/admin/groups` and `GET /api/directory/groups` with `origin: directory` and its `unit_path` and `include_below`; manual member changes answer `409 unit_group_members_managed`, and delete, rename and grants work as for any group. Each join and leave is recorded as a `group_joined` or `group_left` entry of `GET /api/directory/changes` (admins only). An import that would empty a unit group, or take more than a quarter of its members (at least 2 people), is refused with the guard `unit_group_emptied` until it is applied with that value in `accept`.
+
+- /api/admin/unit-groups — `GET` lists the unit groups; `POST {name, description?, unit_path, include_below?}` creates one and fills it at once (`409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit).
+- /api/admin/unit-groups/preview — `POST {unit_path, include_below?}` writes nothing: `would_join`, a `sample` of at most 20 names, `without_account` and `bare_unit_only` (people whose record names only the unit's last level without its path; they are not members until the directory gives the full path).
+- /api/admin/unit-groups/{group_id} — `GET` one unit group; `PATCH {unit_path?, include_below?, dry_run?}` points it at another unit and recomputes the members (`joined`, `left`), or with `dry_run` answers the `preview` and writes nothing. `404 unit_group_not_found`.
+
+A unit group never holds a right only a super admin grants (`transcript_access`, `audit_log_access`, `memory_domain_curation`): granting one to it answers `409 unit_group_protected_right` for everyone, and a unit group that holds one anyway is not re-pointed (`409 unit_group_protected_right`; with super admin mode on, a content admin gets `403 super_admin_required` first). A service account paired with a person is never a member.
+
 ### `/api/admin/super-admins` — Super admins
 
 Only with the `super_admin` switch on (`access.super_admin_enabled` plus at least one email in `access.super_admins`); otherwise adding and removing answer 403. CLI `agnes admin super-admin list|add|remove`; deliberately not an MCP tool.
@@ -1622,7 +1632,7 @@ Gates with the mode on, each a `403` with a typed `detail` and each today's admi
 
 ### `/api/admin/grants` — Resource grants
 
-- /api/admin/grants — `POST {group_id, resource_type, resource_id, requirement?, scope?}`; `resource_id` is the resource's id (a data package's `pkg_…` id, not its slug). A `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source`, `knowledge_digest`, `marketplace_plugin`, `data_app` or `slack_channel` id that does not exist answers `404 resource_not_found` (a `marketplace_plugin` id is `<marketplace>/<plugin>` and only the marketplace must be registered, a `data_app` id is its slug, a `slack_channel` id is a channel id such as `C0123ABCD`, not the channel's name), and a grant that already exists `409`.
+- /api/admin/grants — `POST {group_id, resource_type, resource_id, requirement?, scope?}`; `resource_id` is the resource's id (a data package's `pkg_…` id, not its slug). A `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source`, `knowledge_digest`, `marketplace_plugin`, `data_app` or `slack_channel` id that does not exist answers `404 resource_not_found` (a `marketplace_plugin` id is `<marketplace>/<plugin>` and only the marketplace must be registered, a `data_app` id is its slug, a `slack_channel` id is a channel id such as `C0123ABCD`, not the channel's name), and a grant that already exists `409`. A `transcript_access`, `audit_log_access` or `memory_domain_curation` grant to a unit group answers `409 unit_group_protected_right` for everyone, super admins included.
 - /api/admin/grants/{grant_id}
 - /api/admin/grants/reconcile-everyone-scope
 - /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only; creating, changing or deleting a grant of `transcript_access` or `audit_log_access` needs a super admin and, while super admin mode is off, is refused for everyone (`super_admin_required`, as an item error in a batch). All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A create naming a `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source`, `knowledge_digest`, `marketplace_plugin`, `data_app` or `slack_channel` id that does not exist writes nothing, and every such create is listed as a `404 resource_not_found` item of the `422` refusal. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
@@ -2199,7 +2209,8 @@ the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
 answer covers both chat engines; on the Docker engine membership is the tool
 list the sandbox's stdio server really registers (`source_name.exposed_name`,
 so two connections may expose the same tool name), and every connected-service
-tool needs approval on an `api` run. CLI:
+tool needs approval on an `api` run, except one an admin marked read-only while
+`chat_passthrough_read_only_autoallow` is on (`asks_approval: false`). CLI:
 `agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
 tool.
 
@@ -3001,6 +3012,9 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
+- /api/admin/sharepoint/connections/{connection_id}/labels/summary
+- /api/admin/sharepoint/connections/{connection_id}/labels/items
+- /api/admin/sharepoint/connections/{connection_id}/labels/probe
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
 - /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
@@ -3513,7 +3527,9 @@ card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off, and
 **Re-read documents**. No MCP tool starts extraction.
 
-`GET …/extraction/status` adds `facts_older_version_documents`, `facts_pass_skipped`
+`GET …/extraction/status` adds `facts_older_version_documents`, `facts_waiting_for_ontology`
+(`true` while extraction is on and no ontology is saved: the crawl's facts pass is skipped, the run
+ends as succeeded and nothing is spent), `facts_pass_skipped`
 (`{at, by, job_id}`, `by` being `trial` or `re-read`, while documents wait after a
 corpus pass was skipped for one in flight, else `null`), `facts_stop`
 (`{reason, limit, at, documents_left}` while a pass stopped at its document limit
@@ -5354,7 +5370,7 @@ DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` 
 ### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
 
 Reads each user's groups from the Okta API with a service app. Admin only (with super admin mode on, `PUT /config`, `POST /key` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
-(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
+(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off).
 
 - /api/admin/group-sources/okta
 - /api/admin/group-sources/okta/config
@@ -5371,7 +5387,7 @@ Reads each user's transitive Entra group memberships from Microsoft Graph with a
 rows and `entra:<object id>` groups the Microsoft sign-in sync writes, so a removal in Entra lands
 within 15 minutes whichever door the person used. Admin only (with super admin mode on, `PUT /config`, `PUT`/`DELETE /client-secret` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). The client secret is a write-only vault row
-(`PUT`/`DELETE /client-secret`) and is never returned. Reference: `docs/auth-group-sources.md`.
+(`PUT`/`DELETE /client-secret`) and is never returned. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off). Reference: `docs/auth-group-sources.md`.
 
 - /api/admin/group-sources/entra
 - /api/admin/group-sources/entra/config
@@ -5395,7 +5411,7 @@ falls back to the keyless path on GCP; `POST /test` lists one address's groups w
 source keeps writing `google_sync` rows and a person Workspace no longer knows is cleared. Admin only (`PUT`
 and `DELETE` routes need a super admin when super admin mode is on); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `google_group_source`: off, every route
-answers `404` and group sync keeps running from the environment variables. Reference: `docs/auth-group-sources.md`.
+answers `404` and group sync keeps running from the environment variables. `GET` also returns `sync_report` (`groups` and `people`, each with `state`, `summary` and, for a missing permission, `missing_permission`, `where_to_grant` and `without_it`; `people` is `null` while the People section is off). Reference: `docs/auth-group-sources.md`.
 
 - /api/admin/group-sources/google
 - /api/admin/group-sources/google/config
@@ -5414,7 +5430,7 @@ row an earlier import from the same source stored; it is the shorthand for plann
 `added_count`, `kept_count`, `removed_count`, `removed_emails` (sorted, at most 200, `removed_truncated`) and `no_change`. Guards are always on
 and refuse with `409 import_guard_not_accepted` (the guards, each with an `accept` value, and the `plan_id`): `empty` (no row names a person with
 an email), `mass_removal` (more than 10 people and more than 20 percent of the source's people, or the source's `mass_removal_threshold`
-percent), `older_snapshot` (`generated_at` before the stored one) and `invalid_email`; `accept: [codes]` in the body imports anyway. With
+percent), `older_snapshot` (`generated_at` before the stored one), `invalid_email` and, with the `unit_groups` switch on, `unit_group_emptied` (the import would empty a unit group or take more than a quarter of its members, at least 2 people); `accept: [codes]` in the body imports anyway. With
 `dry_run: true` it plans only and answers `DirectoryImportDryRun`: `plan_id`, `guards`, `notices`, `would_add`, `would_remove`, `would_keep`,
 `unmatched_count`, `would_add_emails` and `would_remove_emails` (sorted, at most 200, with `would_add_truncated` and
 `would_remove_truncated`). The body also takes `mode` (`replace`, `upsert`, `delete`) and `csv`, `columns` and `unit_path_separator` instead
@@ -5431,12 +5447,14 @@ is the job route: only a service account token with the scope `directory-import:
 with the shorthand's body and guards, channel `job`, and a counts-only answer.
 `DELETE /sources/{source}` removes an imported source and the people it holds as a removal plan applied at once (`plan_id`, `removed_count`,
 `removed_emails`; revertable; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
-`directory.source_remove`. Every row is kept, keyed by the normalized email,
+`directory.source_remove` with `was_main`. Its rows are marked removed, so a person nobody else holds departs with the grace
+period and shows in the Departed list; the source itself is hidden at once and its rows are swept after the grace period. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once, with each field
-decided on its own: an admin edit wins, then the first source in source order that speaks for the field,
-then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry (a
-key sent as `null` is a column with an empty cell and clears the field; a key left out says nothing). A
+decided on its own: an admin edit wins, then the first source in source order that has a value for the field,
+then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry; a key
+sent as `null` or empty means the value is unknown, so the next source fills it unless the source holds that field even
+when empty (`held_empty`), and a key left out says nothing. A
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
@@ -5550,12 +5568,24 @@ empty. A person the provider reports as having left (`accountEnabled` false or r
 deprovisioned or deleted in Okta, suspended, archived or deleted in Google; an Okta suspension is leave and
 stays) is marked at once and drops out of the chart, counts and search after `directory.sync.departure_grace_days`
 (default 30); the records stay.
-`GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
-(`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
-`okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
-`hint`, `last_run_at`, `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`, `last_error`,
-`last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
-`filled`, `shadowed`, `departures_pending`, `unmatched`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+`GET /sync` answers `providers`, always all three in that order, each with `configured`, `groups` and `people`
+(each a part: `state` of `ok`, `partial`, `missing_permission`, `error`, `off` or `not_configured`, a `summary` in words,
+and, when a permission is missing, `missing_permission`, `where_to_grant` and `without_it`, plus `provider_message`, the
+provider's own words), `last_run_at` (the last company-wide pass, `null` before the first), `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`,
+`last_error`, `last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
+`filled`, `shadowed`, `departures_pending`, `unmatched`). `scope`, `missing_scope` and `hint` are gone from the answer.
+The `people` part is the company-wide pass and the profile written with each group refresh (a failed one is "The last
+profile read with a group refresh failed", never the pass's last error); it says when group sync stops too (Okta in
+user mode, Entra when its group refresh was refused as well). The `groups` part is the Group Source's own refresh, which records why a failed
+refresh failed for Okta, Entra and Google; per-person outcomes never make it a failure. A refusal that comes after a
+token was issued (Okta `role_missing`, Google `forbidden`) never reports the token's scope as missing; Okta's people part
+names the Read-only Administrator role instead. Google without a stored key also needs Service Account Token Creator on
+the service account itself (`signing_not_granted`, a missing permission on both parts, recorded and audited like the
+others); keyless with a custom address fails with `keyless_custom_address`.
+The three group-source `GET`s (`/api/admin/group-sources/okta`, `/entra` and `/google`) carry the same two parts as
+`sync_report`. The first time a permission is found missing it is audited as `directory.permission_missing`, and as
+`directory.permission_granted` when the next good read clears it (a permission that takes another's place without proof
+names it in the audit params as `replaces`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
 "limit": 1..500}` sweeps that provider (or every configured one) now and answers per
 provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
 permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such
@@ -5576,12 +5606,49 @@ service of an HR system, pushes people to it over SCIM 2.0. Its settings live un
 instance configuration. `GET /sources/{source}` answers its place in the source order, the endpoint to give the pusher,
 how many users were pushed (`scim_users`), `last_event_at` (the last push) and how many records wait under Review > Unmatched.
 `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
-`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it for good. While the directory is
+`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it: its token and SCIM users go at once, and its people depart with the grace period and show in the Departed list. While the directory is
 switched off on the instance every admin route answers `409 directory_disabled`, and while the People section is off
 `409 people_disabled`. Admin only. Audited as `directory.source_add` and `directory.scim_token_issue`; the pushes are
 audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|update|token`.
 
 - /api/admin/directory/sources/{source}/scim-token
+
+### `/api/admin/directory/main-source` — Main source and Review
+
+One source can be the main source of the directory: it decides who is listed, its departures and its primary email. Only an
+import, an API or job source, or a SCIM source can be it. `GET /main-source` answers `source`, `kind` and the `eligible`
+sources with their `people`. `POST /main-source/preview` (body `source`, `null` for none) writes nothing and answers the
+`plan_id` and the groups `leaving`, `edited_leaving`, `returning`, `departures` and `primary_emails`, each with a `count` and
+a `sample` of at most 20. `PUT /main-source` (body `source` and the preview's `plan_id`) applies exactly that preview and
+answers the counts, `edited_leaving` included; the primary emails do not change on confirm but the next time the main source
+sends each person (an import row or a SCIM push), the old address becoming an alias; `409 main_source_plan_stale` when the directory changed since the preview,
+`404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP; it is `agnes admin directory main-source set`, which previews first and asks. Audited as
+`directory.main_source_read`, `directory.main_source_preview` and `directory.main_source_set`.
+
+`PATCH /sources/{source}` takes `rank` for every kind of source in the one source order, including `sync:entra`,
+`sync:okta` and `sync:google`, and `held_empty` (a list of `unit`, `manager_email`, `title`, `name`): the fields the source
+holds even when it sends them empty. The main source cannot be moved (`409 directory_source_main_pinned`); `admin` and other
+`sync:` names stay `422 directory_source_reserved`. A change of `held_empty` is audited as `directory.source_held_empty`.
+`GET /sources` rows carry `main` and `held_empty`.
+
+`GET /only-in-provider` lists the people an identity provider lists whom the main source does not, and
+`GET /provider-notices` the people a provider reports as having left whom a source still keeps (`held_by`, `admin_held`),
+with or without a main source, both paged with `limit` and `cursor`; each item's `providers` carry `departure`, true for the
+statuses that count as having left. Audited as `directory.only_in_provider_read` and `directory.provider_notices_read`.
+They are decided with `PATCH /people/{person}`: `included` adds a person the list holds to the directory (`false` releases
+it; `409 directory_person_not_only_in_provider` for anyone else), `ignored` ignores one until the provider changes what it
+says (`409 directory_person_not_only_in_provider`), and `left` marks a person an admin keeps as having left
+(`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`). These fields, and releasing `included`
+or `ignored` with `DELETE /people/{person}/edits/{field}`, need the People section on (`409 people_disabled`). When the
+main source or another import or SCIM source starts listing a person an admin added, the hold is released and audited as
+`directory.review_include` with `included: false` and the `source`; that source decides from then on.
+The answer carries `included` and `ignored`. Audited as `directory.review_include`, `directory.review_ignore` and
+`directory.review_left`. CLI: `agnes admin directory only-in-provider|provider-notices` and `person include|ignore|left`; MCP: `admin_directory_only_in_provider`, `admin_directory_provider_notices`, `admin_directory_person_set`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` (the source's own row ended the person's employment) or `left`).
+
+- /api/admin/directory/main-source
+- /api/admin/directory/main-source/preview
+- /api/admin/directory/only-in-provider
+- /api/admin/directory/provider-notices
 
 ### `/api/directory` — Where people sit
 
@@ -5755,12 +5822,12 @@ Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unres
 lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
 defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
 whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
-`GET /api/directory/groups?q=&limit=&cursor=` lists the groups the People section shows, each with `id`, `name` (the Group Key), `label`, `origin` (`google`, `okta`, `microsoft`, `keboola`, `agnes`), `description`, `member_count` and `unlisted`, sorted by label; every word of `q` must appear in the label, name or description. `GET /api/directory/groups/{group_id}?q=&limit=&cursor=` answers one group with the same fields and `members`, a page of at most 100 people (`email`, `user_id`, `name`, `in_directory`, `title`, `unit`, `unit_path`, `status`, `not_reported_by`, `not_reported_since`, `has_photo`) sorted by name, with `q` matching name, email local part, title and unit path. Any signed-in person may read both. Never shown: Everyone, service-account groups, and the Super Admin and other protected groups to anyone but a super admin; groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of members and counts. An unlisted group for anyone else, an excluded group and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. The routes describe the organization and grant nothing; while the People section is switched off they answer `409 people_disabled`. Audited as `directory.groups_read` and `directory.group_read`.
+`GET /api/directory/groups?q=&limit=&cursor=` lists the groups the People section shows, each with `id`, `name` (the Group Key), `label`, `origin` (`google`, `okta`, `microsoft`, `keboola`, `agnes`), `description`, `member_count` and `unlisted`, sorted by label; every word of `q` must appear in the label, name or description. `GET /api/directory/groups/{group_id}?q=&limit=&cursor=` answers one group with the same fields and `members`, a page of 100 people by default and up to 2,000 with `limit`, so one call returns a group of up to 2,000 people whole (`email`, `user_id`, `name`, `in_directory`, `title`, `unit`, `unit_path`, `status`, `not_reported_by`, `not_reported_since`, `has_photo`) sorted by name, with `q` matching name, email local part, title and unit path. Any signed-in person may read both. Never shown: Everyone, service-account groups, and the Super Admin and other protected groups to anyone but a super admin; groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of members and counts. An unlisted group for anyone else, an excluded group and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. The routes describe the organization and grant nothing; while the People section is switched off they answer `409 people_disabled`. Audited as `directory.groups_read` and `directory.group_read`.
 
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
 directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `agnes directory group GROUP [QUERY]`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID]... [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
 job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
 `highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
@@ -5768,9 +5835,9 @@ days and puts the count on the node (`operations_count`); `coverage` marks agent
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
 what the caller may see. `access_group` (with `access_group=<group id>`, found through `GET
-/api/directory/groups`) marks the people of one group; it answers `422 reporting_lines_access_group_required`
-without the id, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
-group page's `404 people_group_not_found` for a group the caller may not see.
+/api/directory/groups`; repeat the parameter for up to 8 groups, whose members are marked together and counted once) marks the people of the group or groups; it answers `422 reporting_lines_access_group_required`
+without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
+group page's `404 people_group_not_found` when any of the groups is one the caller may not see.
 
 - /api/directory/people
 - /api/directory/units
@@ -6036,7 +6103,9 @@ Uncovered tables the `semantic-drafter` identity cannot read are never
 drafted or stamped; `unreadable` counts them.
 
 Returns `{"triggered", "applied", "no_apply_call", "timed_out",
-"skipped_cap", "errored", "remaining", "unreadable"}`. No CLI/MCP surface —
+"skipped_cap", "errored", "remaining", "unreadable"}`. A process without a
+chat manager returns before selecting any table, so all counters, `remaining`
+and `unreadable` included, are 0. No CLI/MCP surface —
 scheduler/admin maintenance trigger, same class as the `/api/admin/run-*`
 jobs below.
 
@@ -7415,6 +7484,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/code-review — `GET [?version=N]` (manage): the security check `viewer`-mode data waits for, for one version (head by default): `{version, state: pending|approved|flagged|needs_admin|error|null, data_released, findings: [{severity, where, trace, why, source: scan|llm}], reviewer (model id, `scan`, or `admin:<id>`), note, policy, requested_at, reviewed_at, automatic (a model is configured and the check is on), author: {user_id, approved, group}, reader_version, readers_message}`. `reader_version` is set when readers see another version than the current one (switch `artifact_reader_version`), and is `null` otherwise; `readers_message` tells an Editor which version readers see and why. `404` for a version that is not live. CLI `agnes artifact code-review`, MCP `artifact_code_review`.
 - /api/artifacts/{artifact_id}/code-review/rerun — `POST {version?}` (manage): a fresh check. An Editor may re-run only a failed (`error`), never-run or stuck (`pending` > 15 min) check — `403 code_review_rerun_forbidden` otherwise, `409 code_review_in_progress` while one runs; an admin may re-run any state. Audited `artifact.code_review.rerun`. CLI `agnes artifact code-review --rerun`, MCP `artifact_code_review(rerun=True)`.
 - /api/admin/artifacts/usage
+- /api/admin/artifacts/overview — `GET ?section=attention|usage|exposure|live_data|reading|services&window=7|30|90&page=N&q=TEXT` (admin, default `attention`, `30`, `1`; `q` searches the exposure list by owner name, email and artifact id, and by title only for an admin who can read every artifact, every word matching; `404 artifacts_disabled` while Artifacts is off): one section of the instance-wide artifacts overview behind Admin > Activity > Artifacts. Counts, sizes, owners and states, never content; a title only where Artifact handover shows it, otherwise `Hidden artifact`. Each section carries `as_of` and `definitions`; `null` means not measured. Totals match `/usage`. Computed live from Postgres and reused per section and window for `artifacts.admin_overview.cache_seconds` (default 60). The exposure list is paged, 20 a page (`outside_total`, `outside_page`). `422 invalid_window`. Audit read `artifact.admin.overview`. CLI `agnes admin artifacts overview [--section] [--window] [--json]`, MCP `admin_artifacts_overview`.
+- /api/admin/artifacts/{artifact_id}/public-link/off — `POST {reason (1-1000 chars)}` (admin, not an agent token): ends the artifact's public link. The share id is replaced, so the old link stops working; visibility becomes `instance` with `instance_audience: shared`, group, people and guest access stay. The owner gets the reason in a notification. `409 invalid_state` without a public link. Audit `artifact.public_link.admin_off` stores the reason's length and a reference. CLI `agnes admin artifacts public-link-off ID --reason`, MCP `admin_artifacts_public_link_off`.
+- /api/admin/artifacts/previews/retry-failed — `POST {reason (1-1000 chars)}` (admin): queues failed previews of current versions again, at most `artifacts.admin_overview.retry_cap` (default 500) per call, atomically → `{requeued, remaining, cap}`. Audit `artifact.preview.admin_retry` stores the counts, the reason's length and a reference. CLI `agnes admin artifacts previews-retry --reason`, MCP `admin_artifacts_previews_retry`.
 - /api/admin/artifacts/summaries — `GET` → `{llm_enabled, locked_by_env, model: {configured, provider, model, endpoint}}` (the model by name only — `endpoint` is an `openai_compat` server's host — never a key); `PUT {llm_enabled}` writes `artifacts.summaries.llm_enabled` to the server-config overlay (live, audited as `instance_config.update` with the diff), `409 field_locked_by_deployment` when `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED` pins it. The one editable leaf of the otherwise-locked `artifacts` section; the panel on `/admin/server-config`.
 - /api/admin/artifacts/code-review/models — `GET` (admin) → `{provider, default_model, current_model, models: [{id, label}], source: provider|curated}`: the options of the security check's model picker on `/admin/server-config` (`artifacts.code_review.model`). Listed live from the provider where it can list (`anthropic`, `openai_compat`); for `vertex`, or when listing fails, the current Claude models, newest first (`connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`, `source: curated`) — never a 500. `provider`/`default_model` are `null` when no AI provider is configured. `?via=chat` lists what the chat model access (`chat.llm`) can call instead, for the personal agent model picker (`personal_agent.model`). Provider and model names only, never a key.
 - /api/admin/artifacts/code-review/test — `POST {model}` (admin; empty = the model in the AI settings) → `{ok, provider, model, latency_ms, reason, detail}`: one tiny structured-output call through the exact client path the security check uses (30 s budget). `reason` is `not_configured` / `setup_failed` / `model_not_found` / `auth` / `quota` / `rate_limited` / `timeout` / `unsupported` / `bad_answer` / `error`, `detail` a plain-language sentence. Always `200`. Audited as `artifact.code_review.model_probe`. The same probe guards `POST /api/admin/server-config`: a changed, non-empty `artifacts.code_review.model` that fails it is refused with `422` and nothing is written (empty and unchanged values are not probed).
@@ -7794,13 +7866,13 @@ Every instance records what people and agents do (metadata only, never content) 
 
 ### `/api/admin/ops-export` — Ops export
 
-Once a day an instance computes the operating aggregates behind the `agnes_ops_*` views (and, unless `ops_export.include_recent` is off, the most recent rows with opaque ids) and writes them to one Keboola Storage bucket, every row tagged with the instance's name. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_ops_export.py`) are `require_admin`. The export is the `ops_export` switch plus the `ops_export` section of `/admin/server-config`; the Storage token is the vault row `ops_export/token`, set below.
+Once a day an instance computes its operating aggregates (and, unless `ops_export.include_recent` is off, the most recent rows with opaque ids) and writes them to one Keboola Storage bucket, every row tagged with the instance's name. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_ops_export.py`) are `require_admin`. The export is the `ops_export` switch plus the `ops_export` section of `/admin/server-config`; the Storage token is the vault row `ops_export/token`, set below.
 
 - /api/admin/ops-export/status — `GET` → `{enabled, state, provisioned_at, endpoint_host, bucket, project_id, instance, token_set, include_recent, interval_hours, window_days, last_attempt_at, last_success_at, last_error_class, consecutive_failures, paused, next_due_at, tables}`. `state` is `disabled`, `not_configured`, `pending`, `ok`, `failing` or `paused` (five failed runs in a row; one probe every 12 hours continues). `tables` maps each table to `{status: ok|failed|missing|skipped, last_success_at, rows, step, error_class, http_status}`; the host only, never the token or a URL path. Audited `ops_export.status.read`. CLI `agnes admin ops-export status`.
 - /api/admin/ops-export/runs — `POST ?days=` (1 to 90) → `202 {job_id}`: queues the `ops-export` job ignoring the schedule; `days` widens the window re-sent for the daily tables and the recent rows. Audited `ops_export.run_requested`. CLI `agnes admin ops-export run`.
 - /api/admin/ops-export/setup — `POST {endpoint, bucket, instance_slug, project_id?, token, interval_hours?}` → `{enabled_by_provision, job_id, status}`: the by-hand twin of the operator's provisioning call, usable once: an instance that is already provisioned answers `409 already_provisioned`, because the destination is then changed only by the operator's provisioning call (`ops_export.endpoint`, `bucket`, `instance_slug` and `project_id` patches through `POST /api/admin/server-config` answer `409 ops_export_destination_locked`, and the export refuses to run, logging `ops_export_push_failed` with `reason=slug_mismatch`, when the overlay's `instance_slug` no longer equals the one recorded at provisioning). `endpoint` must be `https://connection.<stack>` on a `keboola.com` or `keboola.cloud` host (`422 endpoint_refused`), `bucket` looks like `in.c-<name>` (`422 invalid_bucket`), `instance_slug` is lower-case letters, digits and hyphens (`422 invalid_instance_slug`), `project_id` is the Storage project id, digits only (`422 invalid_project_id`) and is required when `token` starts with `kbc_pat_` (a personal access token, sent as `Authorization: Bearer` plus `X-KBC-ProjectId`; `422 project_id_required`). Writes the four settings and the vault token, marks the instance provisioned, queues the first run, and sets `ops_export.enabled: true` only when the instance never stated a value: an explicit `false` answers `409 opted_out` and nothing is written. `409 vault_key_not_configured` when the vault has no key. The token is never returned or audited. Audited `ops_export.setup`. CLI `agnes admin ops-export setup`.
 - /api/admin/ops-export/token — the Storage token, a write-only vault secret (`ops_export/token`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422 project_id_required` for a `kbc_pat_` token while `ops_export.project_id` is unset, `409 vault_key_not_configured`), `DELETE` → `204` and writes `ops_export.enabled: false`, the durable opt-out that no provisioning overwrites. Never returned or audited (`ops_export.token.read|set|clear`). CLI `agnes admin ops-export token set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
-- /auth/llm/provision — `POST {provider: "vertex", vertex: {project_id, region}, request_labels?: {<key>: <value>}, instance_slug?: <slug>, chat_enabled?: true, model?: <model id>, background_model?: <model id>}` with the header `X-Bootstrap-Token: <the instance's AGNES_BOOTSTRAP_TOKEN>` (at least 32 characters, compared in constant time; 3 per minute) → `200 {changed, restart_required}`. Points chat and the main AI provider at a Vertex project without an admin account: it saves `chat.llm.provider`, `chat.llm.vertex.project_id|region`, `ai.provider`, `ai.vertex.project_id|region`, `chat.enabled: true` only when `chat_enabled: true` is sent (only the literal `true` is accepted: `false`, `null` or any other value answers `422`, because turning chat off stays an admin action; an `AGNES_CHAT_ENABLED` environment pin still wins over it). When the server-config overlay already holds `chat.enabled: false`, which only an admin save or a hand edit writes (the static `instance.yaml` default and the first-boot seed never land there), `chat.enabled` is left alone, the other keys still apply and the answer stays `200` (the overlay is read before the save takes its lock, so an admin save of `chat.enabled: false` that lands in the same instant can still be overwritten, as with any two concurrent saves) and, only when `request_labels` is sent (an empty object too), `ai.vertex.request_labels` (merged into the labels already set), and, only when `instance_slug` is sent, `instance.slug` (Vertex calls carry billing labels on every instance, so the call turns nothing on, and a `features.vertex_request_labels` value left in the overlay by an earlier release is ignored and never counts as a difference; the slug is 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen; anything else, `null` included, answers `422`; it becomes the `agnes_instance` label unless `request_labels.agnes_instance` is set), through the same save path as `POST /api/admin/server-config` (its validation, overlay lock, `instance_config.update` audit row and restart rule). Nothing else is writable: unknown keys, a project id that is not a Google Cloud project id, a region that is not a well-formed Vertex region name (syntax only, not whether the region exists), a provider other than `vertex`, more than 27 labels, a label that breaks the Vertex label rules or would be changed on the way to Vertex (a value starting or ending with `-`), or one of the reserved keys `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` answer `422`; whenever a non-empty `request_labels` is sent, the labels merged with those already set must come to at most 27 besides `agnes_instance` (`422 too_many_labels`), because each Vertex call carries at most 32 labels including the five the instance sets itself (`agnes_instance`, `agnes_workload`, `agnes_hostname`, `gcp_project_id`, `gcp_project_number`) and a label past that would be dropped, and a label already set that the runtime would apply over a sent one (a key that differs only by case or stray characters) answers `422 label_conflict`. These checks read the configuration before the save takes its lock, like the `chat.enabled` check above. Both errors come as `{"detail": {"error", "message"}}`. `model` fills `chat.llm.model` and `ai.model`, and `background_model` fills `chat.vertex_background_model`, each only while that key is unset (absent or blank in the effective configuration, static `instance.yaml` plus overlay; the first-boot seed writes none of them). A value already present, set by an admin or an earlier call, is kept. Both take a Claude model id (`claude-` then lowercase letters, digits and hyphens, optionally `@<version>`, at most 100 characters); anything else, `null` included, answers `422`. All three apply live. Only the keys whose effective value differs from the sent one are saved (for `chat`, compared with the overlay, which is what the chat runtime reads); a call whose keys already hold the sent values writes nothing and answers `{changed: false, restart_required: false}`. `restart_required` is true when `chat.enabled` changed, following the server-config restart rule, and false for `chat.llm` (provider, Vertex project or region, model, read on every call), `ai`, `features` and `instance`, which apply live. `restart_required` describes this call's save, not a restart still owed from an earlier one: a caller whose previous response was lost restarts (or checks the running chat) instead of trusting a repeat's `false`. Moving an instance back to its own project is the same call with that project; the call never switches labels off or the provider away from Vertex, which stays an admin edit. `403 {"detail": {"error": "forbidden"}}` for a missing, short or wrong bootstrap token; a body that fails validation answers `422` before the token is checked and writes nothing. Audited `llm.provisioned` (provider, project, region, label keys, the instance slug sent, `chat_enabled` as `not_requested`, `applied`, `already_on` or `skipped_admin_off`, `model` and `background_model` as `not_requested`, `applied` (at least one of its keys filled) or `kept_existing`, never a kept value, outcome) next to the `instance_config.update` diff row.
+- /auth/llm/provision — `POST {provider: "vertex", vertex: {project_id, region}, request_labels?: {<key>: <value>}, instance_slug?: <slug>, chat_enabled?: true, model?: <model id>, background_model?: <model id>}` with the header `X-Bootstrap-Token: <the instance's AGNES_BOOTSTRAP_TOKEN>` (at least 32 characters, compared in constant time; 3 per minute) → `200 {changed, restart_required}`. Points chat and the main AI provider at a Vertex project without an admin account: it saves `chat.llm.provider`, `chat.llm.vertex.project_id|region`, `ai.provider`, `ai.vertex.project_id|region`, `chat.enabled: true` only when `chat_enabled: true` is sent (only the literal `true` is accepted: `false`, `null` or any other value answers `422`, because turning chat off stays an admin action; an `AGNES_CHAT_ENABLED` environment pin still wins over it). When the server-config overlay already holds `chat.enabled: false`, which only an admin save or a hand edit writes (the static `instance.yaml` default never lands there, and the first-boot seed writes only `true`, when the instance module was given `llm_vertex.chat_enabled = true`), `chat.enabled` is left alone, the other keys still apply and the answer stays `200` (the overlay is read before the save takes its lock, so an admin save of `chat.enabled: false` that lands in the same instant can still be overwritten, as with any two concurrent saves) and, only when `request_labels` is sent (an empty object too), `ai.vertex.request_labels` (merged into the labels already set), and, only when `instance_slug` is sent, `instance.slug` (Vertex calls carry billing labels on every instance, so the call turns nothing on, and a `features.vertex_request_labels` value left in the overlay by an earlier release is ignored and never counts as a difference; the slug is 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen; anything else, `null` included, answers `422`; it becomes the `agnes_instance` label unless `request_labels.agnes_instance` is set), through the same save path as `POST /api/admin/server-config` (its validation, overlay lock, `instance_config.update` audit row and restart rule). Nothing else is writable: unknown keys, a project id that is not a Google Cloud project id, a region that is not a well-formed Vertex region name (syntax only, not whether the region exists), a provider other than `vertex`, more than 27 labels, a label that breaks the Vertex label rules or would be changed on the way to Vertex (a value starting or ending with `-`), or one of the reserved keys `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` answer `422`; whenever a non-empty `request_labels` is sent, the labels merged with those already set must come to at most 27 besides `agnes_instance` (`422 too_many_labels`), because each Vertex call carries at most 32 labels including the five the instance sets itself (`agnes_instance`, `agnes_workload`, `agnes_hostname`, `gcp_project_id`, `gcp_project_number`) and a label past that would be dropped, and a label already set that the runtime would apply over a sent one (a key that differs only by case or stray characters) answers `422 label_conflict`. These checks read the configuration before the save takes its lock, like the `chat.enabled` check above. Both errors come as `{"detail": {"error", "message"}}`. `model` fills `chat.llm.model` and `ai.model`, and `background_model` fills `chat.vertex_background_model`, each only while that key is unset (absent or blank in the effective configuration, static `instance.yaml` plus overlay; the first-boot seed writes them only when the instance module was given `llm_vertex` with a model, and a seeded model then counts as set). A value already present, set by an admin or an earlier call, is kept. Both take a Claude model id (`claude-` then lowercase letters, digits and hyphens, optionally `@<version>`, at most 100 characters); anything else, `null` included, answers `422`. All three apply live. Only the keys whose effective value differs from the sent one are saved (for `chat`, compared with the overlay, which is what the chat runtime reads); a call whose keys already hold the sent values writes nothing and answers `{changed: false, restart_required: false}`. `restart_required` is true when `chat.enabled` changed, following the server-config restart rule, and false for `chat.llm` (provider, Vertex project or region, model, read on every call), `ai`, `features` and `instance`, which apply live. `restart_required` describes this call's save, not a restart still owed from an earlier one: a caller whose previous response was lost restarts (or checks the running chat) instead of trusting a repeat's `false`. Moving an instance back to its own project is the same call with that project; the call never switches labels off or the provider away from Vertex, which stays an admin edit. `403 {"detail": {"error": "forbidden"}}` for a missing, short or wrong bootstrap token; a body that fails validation answers `422` before the token is checked and writes nothing. Audited `llm.provisioned` (provider, project, region, label keys, the instance slug sent, `chat_enabled` as `not_requested`, `applied`, `already_on` or `skipped_admin_off`, `model` and `background_model` as `not_requested`, `applied` (at least one of its keys filled) or `kept_existing`, never a kept value, outcome) next to the `instance_config.update` diff row.
 - /auth/ops-export/provision — `POST {endpoint, bucket, instance_slug, project_id?, token, interval_hours?}` with the header `X-Bootstrap-Token: <the instance's AGNES_BOOTSTRAP_TOKEN>` (at least 32 characters, compared in constant time; 3 per minute) → `200 {enabled_by_provision, job_id, status}`, the same body and effect as `/setup`. No account, session or PAT is created. Gates in order: `501 requires_postgres_backend`, `403 forbidden` (missing, short or wrong bootstrap token), `422 endpoint_refused|invalid_bucket|invalid_instance_slug|invalid_project_id|project_id_required`, `409 opted_out`, `409 vault_key_not_configured`. A repeated call re-provisions (rotation, or re-pointing the destination) and returns the current status. The opt-out check, the vault write and the overlay write happen under the overlay write lock, so a concurrent admin save of `enabled: false` is never lost and a refused call changes nothing. Concurrent runs are refused by a durable claim on the state row (`running`), renewed before every Storage step; a run that loses it aborts with `claim_lost`, and one that finds the switch off or the token cleared before a table stops with `ops_export_disabled`. Audited `ops_export.provisioned`.
 
 ### `/api/render-jobs` — Render a page in a headless browser
@@ -8404,6 +8476,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/certified-queries/{query_id}/certification
 - /api/certified-queries/{query_id}/certification/revoke
 - /api/certified-queries/{query_id}/refresh-policy
+- /api/certified-queries/{query_id}/run
 - /api/admin/certified-query-owners/{query_id}
 - /api/admin/certified-queries/{query_id}/check
 
@@ -8490,6 +8563,30 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   means the result was truncated or over the caps.
 - `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
   a `reason` and revokes the non-revoked certifications.
+- `POST /api/certified-queries/{query_id}/run` takes `{params}` and runs the query as the
+  caller, in any certification state: the caller must be able to read the query and every
+  table it reads (404, 403), the parameters bind as for certifying (`422` with the binder's
+  code) and the statement passes the same checks. Each input is admitted for every input
+  before any tool is called, under the caller's authority built as the passthrough call
+  route builds it (an agent session runs on its owner's grants), and fetched with the
+  caller's own sign-in only, never an owner's or another person's (`403 input_forbidden`,
+  `422 input_needs_connection` with `connect_url`); the fetch limits, budget and errors are
+  those of certifying, with `run_kind` `run`. Every run fetches its inputs again; there is
+  no cache. The SQL runs with `query.timeout_s` and returns at most
+  `certified_queries.run_max_rows` rows (default 1000, never more than the `POST /api/query`
+  row ceiling); the rest is cut off with `truncated: true`. The answer is `{id, slug,
+  columns, rows, row_count, truncated, row_scope, certification, check, inputs_meta,
+  source}`, where `row_scope` is the `POST /api/query` disclosure (`{policied_tables,
+  note}` when an access policy filtered the rows of a table the query read, the caller's
+  slice rather than the certified whole; `null` otherwise), `certification` and `check`
+  are those of `GET /api/certified-queries/{query_id}`, `inputs_meta` has `{name,
+  row_count, pages, complete, fetched_at}` per input (`[]` without inputs) and `source`
+  is always `server`. The CLI prints the `row_scope` note on stderr, and `--json` prints
+  the answer unchanged. While `certified_query_mcp_inputs` is off a query with inputs answers
+  `404 feature_disabled` (with `switch`); a query without inputs runs with no tool call.
+  Audited as `certified_query.run` (query id, `definition_hash`, `certification_state`,
+  `rows`, `truncated`, `policied_tables`, input names) and each input call as `mcp.passthrough_call` with
+  `via` `certified_query:<id>` and `run_kind` `run`.
 - `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
   id>"}` (an active user); `DELETE` removes the owner. Admin only.
 
@@ -8522,10 +8619,11 @@ changes to `mismatch` or `error` and when it recovers, not on repeats.
 `POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
 immediate check of the current certification (`404 no_active_certification` when there is none).
 
-Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
+Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`, `.run`,
 `.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
-`certified_queries_list` and `certified_query_get` (the reference result is not returned).
+`certified_queries_list` and `certified_query_get` (the reference result is not returned) and
+run a query with `certified_query_run`.
 
 ### `/api/decisions` — Company decisions
 
@@ -13941,8 +14039,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 An agent can follow an Artifact's latest version as its instructions, in chat
 and in voice calls, instead of its stored prompt. Owner or admin, session token
 or user PAT; any other caller is refused like on the other owner routes.
-Requires `agent_profiles` and the `voice_calls` switch (off: `404
-{"kind": "voice_calls_disabled"}`); Postgres-only
+Requires `agent_profiles` and Artifacts; Postgres-only
 (`501 requires_postgres_backend` on DuckDB). Errors are
 `{"detail": {"error", "message"}}`.
 
@@ -13982,8 +14079,7 @@ default behind the `voice_calls` switch; needs `agent_profiles` and the
 Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. With the
-switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
-and `GET /api/v1/agents/{agent_id}/instruction-artifact` answer
+switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings` answer
 `404 {"kind": "voice_calls_disabled"}` and no Agent Extension is allocated. A
 call already in progress when the switch goes off keeps running, and
 `GET /api/v1/voice/calls/current` still returns it to the caller. A call and

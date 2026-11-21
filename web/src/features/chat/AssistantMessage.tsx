@@ -49,9 +49,10 @@ import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
 import { DocumentResults } from './DocumentResults'
 import { documentLinks } from './foundDocuments'
-import { tableMarkdown } from './toolText'
+import { notConnectedTarget, tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
-import { answerExtras, type AnswerExtra } from './answerTables'
+import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
+import { withoutCurrency } from './keyNumber'
 import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
@@ -63,6 +64,7 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
+const OLDER_COLLAPSE_AFTER_PX = 1200
 
 export interface AssistantIdentity {
   seed: string
@@ -145,18 +147,16 @@ export const AssistantMessage = ({
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
   const segments = resultOnly ? resultSegments(all) : all
-  const extras = useMemo(
-    () =>
-      !next || live || message.id.startsWith('local-')
-        ? new Map<string, AnswerExtra[]>()
-        : answerExtras(
-            segmentsOf(message.parts).flatMap((segment) =>
-              segment.kind === 'steps' ? [segment] : [],
-            ),
-            messageText(message.parts),
-          ),
-    [next, live, message.id, message.parts],
-  )
+  const extras = useMemo(() => {
+    if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
+    const parsed = segmentsOf(message.parts)
+    return live
+      ? settledExtras(parsed)
+      : answerExtras(
+          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
+          messageText(message.parts),
+        )
+  }, [next, live, message.id, message.parts])
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -174,7 +174,10 @@ export const AssistantMessage = ({
   )
   const asked = settledCards.some((card) => card.kind === 'question')
   const processSteps = steps.filter(
-    (part) => !recorded.has(part.tool_use_id) && !(asked && QUESTION_TOOL.test(part.tool)),
+    (part) =>
+      !recorded.has(part.tool_use_id) &&
+      !(asked && QUESTION_TOOL.test(part.tool)) &&
+      !(!live && part.state === 'output-error' && notConnectedTarget(part.result) !== null),
   )
   const recovered = segments.every(
     (segment, index) =>
@@ -218,7 +221,7 @@ export const AssistantMessage = ({
               ? documentLinks(extra.documents)
               : extra.kind === 'table'
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
-                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
+                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
           )
         })
         .filter(Boolean)
@@ -261,17 +264,134 @@ export const AssistantMessage = ({
         }
       />
     ) : null
+  const processAt = segments.findIndex(
+    (segment) =>
+      segment.kind === 'steps' &&
+      segment.parts.some((part) =>
+        processSteps.some((step) => step.tool_use_id === part.tool_use_id),
+      ),
+  )
+  const processBlock = (
+    <>
+      {processSteps.length > 0 && !message.id.startsWith('local-') && (
+        <ChatProcess>
+          <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
+        </ChatProcess>
+      )}
+    </>
+  )
+  const connectAt = live
+    ? -1
+    : segments.findIndex(
+        (segment) =>
+          segment.kind === 'steps' &&
+          segment.parts.some((part) => notConnectedTarget(part.result) !== null),
+      )
+  const connectBlock = (
+    <NotConnectedCards parts={steps} sessionId={chatId} client={chatConnections} />
+  )
+  const segmentView = (segment: (typeof segments)[number], index: number) => {
+    if (segment.kind === 'decision') {
+      const card = decisions[segment.requestId]
+      if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+        return (
+          <TimedOutApprovalCard
+            key={segment.key}
+            title={timedOutTitle(card, decisionHandlers.brand)}
+            onSend={suggest?.onSend}
+            disabled={suggest?.disabled || live}
+            disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
+          />
+        )
+      return card && card.decision !== null ? (
+        <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
+      ) : null
+    }
+    if (segment.kind === 'steps') {
+      const shown = extras.get(segment.key)
+      if (!shown) return null
+      return (
+        <Fragment key={segment.key}>
+          {shown.map((extra) => {
+            if (extra.kind === 'documents')
+              return <DocumentResults key={extra.key} documents={extra.documents} />
+            if (extra.kind === 'table')
+              return (
+                <AnswerDataTable
+                  key={extra.key}
+                  table={extra.table}
+                  name={extra.name}
+                  title={extra.title}
+                />
+              )
+            const candidate = pinToHome ? pinCandidates([extra.part], question)[0] : undefined
+            return (
+              <KeyNumberCard
+                key={extra.key}
+                value={extra.value}
+                column={extra.column}
+                labels={extra.labels}
+                title={tileTitle(withoutCurrency(extra.column), question)}
+                source={extra.source}
+                pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
+              />
+            )
+          })}
+        </Fragment>
+      )
+    }
+    if (card && index === cardSegment) {
+      return (
+        <AnswerCardBody
+          key={segment.key}
+          card={card}
+          text={linkArtifactIds(segment.text, claims)}
+          chooser={identity.name}
+          claims={claims}
+          citations={citations}
+          anchor={message.id}
+        />
+      )
+    }
+    return (
+      <div key={segment.key} data-answer-text>
+        <AnswerMarkdown
+          text={
+            linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
+              .markdown
+          }
+          streaming={live && index === segments.length - 1}
+          rawSvg
+          components={ANSWER_COMPONENTS}
+        />
+      </div>
+    )
+  }
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
+        collapseAfterPx={
+          next
+            ? live || latest
+              ? Number.POSITIVE_INFINITY
+              : OLDER_COLLAPSE_AFTER_PX
+            : live
+              ? undefined
+              : COLLAPSE_AFTER_PX
+        }
         footer={provenance && next ? provenance : undefined}
         actions={
           live ||
           failed ||
+          (!copyText &&
+            segments.every((segment) => segment.kind === 'steps') &&
+            apps.length === 0 &&
+            chipFiles.length === 0 &&
+            !card &&
+            !message.producerRunId) ||
           message.id.startsWith('local-') ||
           message.agentHandoff?.permission ? undefined : (
             <AnswerFooter
@@ -296,91 +416,14 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
-          {processSteps.length > 0 && !message.id.startsWith('local-') && (
-            <ChatProcess>
-              <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
-            </ChatProcess>
-          )}
-          {!live && <NotConnectedCards parts={steps} sessionId={chatId} client={chatConnections} />}
-          {segments.map((segment, index) => {
-            if (segment.kind === 'decision') {
-              const card = decisions[segment.requestId]
-              if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
-                return (
-                  <TimedOutApprovalCard
-                    key={segment.key}
-                    title={timedOutTitle(card, decisionHandlers.brand)}
-                    onSend={suggest?.onSend}
-                    disabled={suggest?.disabled || live}
-                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
-                  />
-                )
-              return card && card.decision !== null ? (
-                <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
-              ) : null
-            }
-            if (segment.kind === 'steps') {
-              const shown = extras.get(segment.key)
-              if (!shown) return null
-              return (
-                <Fragment key={segment.key}>
-                  {shown.map((extra) => {
-                    if (extra.kind === 'documents')
-                      return <DocumentResults key={extra.key} documents={extra.documents} />
-                    if (extra.kind === 'table')
-                      return (
-                        <AnswerDataTable
-                          key={extra.key}
-                          table={extra.table}
-                          name={extra.name}
-                          title={extra.title}
-                        />
-                      )
-                    const candidate = pinToHome
-                      ? pinCandidates([extra.part], question)[0]
-                      : undefined
-                    return (
-                      <KeyNumberCard
-                        key={extra.key}
-                        value={extra.value}
-                        title={tileTitle(extra.column, question)}
-                        source={extra.source}
-                        pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
-                      />
-                    )
-                  })}
-                </Fragment>
-              )
-            }
-            if (card && index === cardSegment) {
-              return (
-                <AnswerCardBody
-                  key={segment.key}
-                  card={card}
-                  text={linkArtifactIds(segment.text, claims)}
-                  chooser={identity.name}
-                  claims={claims}
-                  citations={citations}
-                  anchor={message.id}
-                />
-              )
-            }
-            return (
-              <div key={segment.key} data-answer-text>
-                <AnswerMarkdown
-                  text={
-                    linkBulletSources(
-                      live ? segment.text : linkArtifactIds(segment.text, claims),
-                      [],
-                    ).markdown
-                  }
-                  streaming={live && index === segments.length - 1}
-                  rawSvg
-                  components={ANSWER_COMPONENTS}
-                />
-              </div>
-            )
-          })}
+          {processAt <= 0 && processBlock}
+          {segments.map((segment, index) => (
+            <Fragment key={`at-${segment.key}`}>
+              {index === processAt && index > 0 && processBlock}
+              {segmentView(segment, index)}
+              {index === connectAt && connectBlock}
+            </Fragment>
+          ))}
           {timedOut.map((approval) => (
             <TimedOutApprovalCard
               key={approval.key}

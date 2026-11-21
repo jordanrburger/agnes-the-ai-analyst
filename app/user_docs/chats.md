@@ -7,7 +7,11 @@ order: 30
 
 ## Starting a new chat
 
-Open [New chat](/chat) and type your question. Press **Enter** to send and
+Open [New chat](/chat) and type your question. A new chat opens on the same
+screen as Home: a greeting, the message box, a few suggested questions as
+cards, and **Pick up where you left off** with your three latest chats and a
+link to all of them. On an instance with nothing connected yet, admins see how
+to set it up in a note under the message box. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
@@ -63,8 +67,10 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. See
-  [Agents](/documentation/agents).
+  that agent for its whole life. To switch agents, start a new chat. With
+  agent conversations on there is no picker: a new chat is always with
+  {{ brand }}, and you talk to another agent in its conversation on
+  [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
@@ -227,7 +233,9 @@ one card. Pick an option for each, or several where the question allows it,
 or type your own answer. If you skip one question and answer the others,
 {{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
 carries on with its best judgment. If nobody answers for a long time, it stops and waits
-for your reply.
+for your reply: the chat says you didn't answer in time. Reply with your answer, or type
+"continue", and it picks up from there. Answers you already picked in a card with several questions stay picked
+if you leave the chat and come back before sending.
 
 ### When {{ brand }} asks for permission
 
@@ -495,10 +503,10 @@ Every answer keeps a quiet row of actions in view:
 - **Copy** copies the answer.
 - The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief.
+- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
 - **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 
-With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number has its own Pin to Home in its header.
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 
@@ -675,10 +683,13 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   image. A thumbnail that fails to load says so and can be retried by clicking
   it; an animated GIF shows **Animated** and opens in the preview instead.
   The thumbnails are reduced copies; **Download** gives you the original.
-- **As slides:** a PowerPoint deck opens by itself in a pane next to the
-  conversation, showing the slides. Click a slide to enlarge it, use the
+- **As slides:** a PowerPoint deck shows as a chip in the answer. In the
+  new look, click it to open the slides in a pane next to the conversation; a
+  deck pane you already have open updates to the new deck. In the classic
+  look the deck opens by itself in that pane. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If
-  you close the pane, that deck stays closed, but the next deck still opens.
+  you close the pane in the classic look, that deck stays closed, but the
+  next deck still opens.
   Reopen a deck any time by clicking its name in the chip. When a
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.

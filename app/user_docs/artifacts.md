@@ -613,8 +613,9 @@ reference index; it does not claim to include links written inside Pages.
 ### Spaces in the Artifacts list
 
 Spaces appear first in the default [Artifacts](/artifacts) list. A
-space's cover shows a small stack of the first artifacts in it, and its row
-says how many of its artifacts you can open. An artifact's row names the
+space's cover shows a small stack of the first artifacts in it, each with its
+own cover when it has one you may see, and its row says how many of its
+artifacts you can open. An artifact's row names the
 spaces it sits in.
 
 Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
@@ -866,7 +867,8 @@ what the link shows. The cover comes from one of four places, in this order:
 4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
-Every cover is shown at 1200 by 630 pixels. Upload PNG, JPEG, WebP or GIF
+Every cover is shown at 1200 by 630 pixels; a screenshot Agnes took is 1200 by
+900 (4:3), the shape of a card. Upload PNG, JPEG, WebP or GIF
 files of about 2 MB at most. Setting or clearing a cover does not publish a new
 version. Library tiles show the same image.
 
@@ -890,7 +892,8 @@ uploaded cover hands over to the extracted or generated one.
 
 Cards in the Artifacts grid and on a space's home show a small copy of the
 cover, made when the cover changes. A blurred preview shows first and the
-picture follows. Reloading the page reuses the pictures your browser already
+picture follows. The grid fetches pictures only for the cards on your screen
+and the next row, and the rest as you scroll. Reloading the page reuses the pictures your browser already
 has, so the grid fills in faster. An artifact without an uploaded or extracted
 cover keeps its page sheet. Older artifacts get their small copies in the
 background over the next minutes after an update.
@@ -899,7 +902,7 @@ Only a public link without a password shows a preview. A link that needs
 sign-in or a password shows none. The readable link shows the same preview for
 such a public artifact; for every other artifact, and for a public link that
 has ended or an instance that does not allow outside access, it shows a plain
-{{ brand }} card that says "Sign in to view", without the title, the summary
+{{ brand }} card that says "Open in {{ brand }}", without the title, the summary
 or the owner. A preview that Facebook, Slack, LinkedIn or
 another service has already copied cannot be retracted by {{ brand }}; those
 services refresh it on their own schedule, so choose the cover before you make
@@ -2324,6 +2327,11 @@ copies any of the four. In the command line the Knowledge map is
 - **Present** shows an artifact as slides — choose *Present as slides* in the
   document menu. A deck that runs its own slide controls opens as its
   author built it, and *Present as slides* still works.
+- **On a phone**, a deck of fixed-size slides shows each slide whole, scaled
+  to fit. Held upright, the deck becomes a scrollable stack of full-width
+  slides, with a short hint to turn the phone; the arrows and the slide list
+  scroll to a slide, and the counter follows as you scroll. Turned sideways,
+  it shows one slide at a time.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

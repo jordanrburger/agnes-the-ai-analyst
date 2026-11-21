@@ -1,3 +1,4 @@
+import { TriangleAlert } from '@keboola/design/icons'
 import { AgnesIcon, type AgnesIconName } from './icons/AgnesIcon'
 import { KindGlyph } from './KindGlyph'
 
@@ -184,7 +185,8 @@ const AGNES: Partial<Record<StepKind, AgnesIconName>> = {
   connection: 'connection',
 }
 
-export function StepKindIcon({ kind }: { kind: StepKind }) {
+export function StepKindIcon({ kind, problem = false }: { kind: StepKind; problem?: boolean }) {
+  if (problem) return <TriangleAlert className="chat-step-problem" aria-hidden />
   if (kind === 'definitions') return <KindGlyph kind="definitions" />
   return <AgnesIcon name={AGNES[kind] ?? 'connection'} />
 }
