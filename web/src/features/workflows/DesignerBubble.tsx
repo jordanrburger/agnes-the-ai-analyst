@@ -21,8 +21,10 @@ export interface DesignerQuestion {
 const IGNORE = () => undefined
 const SURFACE =
   'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
-const PHONE_SIZE = 'tw:w-full tw:h-[min(640px,85dvh)]'
-const WIDE_SIZE = 'tw:w-[min(420px,calc(100vw-48px))] tw:h-[min(640px,calc(100dvh-48px))]'
+const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-events-none'
+const PHONE_SIZE = 'tw:w-full tw:h-150'
+const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
+const INSET = 24
 
 export function DesignerBubble({
   artifactId,
@@ -108,16 +110,14 @@ export function DesignerBubble({
     const element = box.current
     if (!element) return
     if (docked || clearRight <= 0) element.style.removeProperty('right')
-    else element.style.right = `${Math.max(24, clearRight)}px`
+    else element.style.right = `${Math.max(0, clearRight - INSET)}px`
   }, [docked, clearRight])
   useToastsAtTop(open)
   return (
     <div
       ref={box}
       className={
-        docked
-          ? 'tw:fixed tw:z-40 tw:inset-x-0 tw:bottom-0'
-          : 'tw:fixed tw:z-40 tw:bottom-6 tw:right-6'
+        docked ? `${FRAME} tw:inset-0` : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
       }
     >
       {mounted && (
@@ -128,7 +128,7 @@ export function DesignerBubble({
           aria-labelledby={titleId}
           tabIndex={-1}
           hidden={!open}
-          className={`${SURFACE} ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : WIDE_SIZE}`}
+          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : WIDE_SIZE}`}
           onKeyDown={onKeyDown}
         >
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
@@ -217,7 +217,7 @@ export function DesignerBubble({
         </section>
       )}
       {!open && clearRight === 0 && (
-        <div className="tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg">
+        <div className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg">
           <Button
             ref={bubble}
             type="button"

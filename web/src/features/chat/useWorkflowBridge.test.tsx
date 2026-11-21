@@ -129,10 +129,9 @@ describe('useWorkflowBridge', () => {
     try {
       fromParent()
       const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
-      const asked = hook.current.workingCopy()
-      const refused = expect(asked).rejects.toBeInstanceOf(WorkingCopyMissing)
+      const asked = hook.current.workingCopy().catch((error: unknown) => error)
       await vi.advanceTimersByTimeAsync(WORKING_COPY_WAIT_MS)
-      await refused
+      expect(await asked).toBeInstanceOf(WorkingCopyMissing)
     } finally {
       vi.useRealTimers()
     }
