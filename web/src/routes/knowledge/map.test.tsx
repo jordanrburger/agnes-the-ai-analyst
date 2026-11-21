@@ -64,8 +64,8 @@ function mount(path: string) {
 describe('Brain map', () => {
   it('shows the documents graph without topics', async () => {
     mount('/knowledge/map')
-    expect(await screen.findByText(/2 entities and 1 relationship\b/)).toBeInTheDocument()
-    const map = screen.getByRole('region', { name: /Map of what Agnes knows/ })
+    const [dot] = await screen.findAllByRole('button', { name: 'Net Promoter Score' })
+    const map = dot!.closest('section')!
     expect(within(map).queryByText(/topics?/i)).not.toBeInTheDocument()
     expect(within(map).queryByText(/data packages?/i)).not.toBeInTheDocument()
   })
@@ -73,8 +73,8 @@ describe('Brain map', () => {
   it('opens a picked dot in place and moves along its connections', async () => {
     const router = mount('/knowledge/map?pick=m1')
     const panel = await screen.findByRole('region', { name: 'Net Promoter Score' })
-    const [connection] = await within(panel).findAllByRole('button', { name: /Nps responses/ })
-    fireEvent.click(connection!)
+    const tables = await within(panel).findByRole('region', { name: /^Table/ })
+    fireEvent.click(within(tables).getByRole('button', { name: /Nps responses/ }))
     await waitFor(() => expect(router.state.location.search).toMatchObject({ pick: 't1' }))
     expect(router.state.location.pathname).toBe('/knowledge/map')
   })

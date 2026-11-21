@@ -98,7 +98,7 @@ export function KnowledgeMapBody({
     const now = historyIndex()
     openedAt.current = null
     if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
-    else onPick({}, 'replace')
+    else onPick({}, 'push')
   }
   return (
     <div className="kmap-page">
