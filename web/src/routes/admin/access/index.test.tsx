@@ -59,6 +59,8 @@ const MANAGED_GROUP = group('g-import', 'Imported finance', {
   description: 'Imported for "Finance"',
 })
 
+const OWNED_GROUPS_ON = { plugins_destination: false, agents_inbox_next: false, owned_groups: true }
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -92,11 +94,13 @@ const SUPER_ADMINS = {
 
 let overview: unknown = OVERVIEW
 let groupList: unknown[] = []
+let memberSearch: Promise<Response> | undefined
 const calls: { url: string; body: unknown }[] = []
 
 beforeEach(() => {
   overview = OVERVIEW
   groupList = []
+  memberSearch = undefined
   calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request =
@@ -144,7 +148,8 @@ beforeEach(() => {
       )
     if (url.pathname === '/api/admin/access-overview') return json(overview)
     if (url.pathname === '/api/admin/super-admins') return json(SUPER_ADMINS)
-    if (url.pathname === '/api/admin/groups/member-search') return json({ matches: [] })
+    if (url.pathname === '/api/admin/groups/member-search')
+      return memberSearch ?? json({ matches: [] })
     if (
       ['/api/admin/groups/g-adm/members', '/api/admin/groups/g-import/members'].includes(
         url.pathname,
@@ -212,6 +217,41 @@ describe('/admin/access by group', () => {
     expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
   })
 
+  it('keeps a grant bound to its group when member search finishes', async () => {
+    const user = userEvent.setup()
+    let finishSearch!: (response: Response) => void
+    memberSearch = new Promise<Response>((resolve) => {
+      finishSearch = resolve
+    })
+    const { history } = mount('/admin/access?q=Finance', OWNED_GROUPS_ON)
+    await user.click(await screen.findByRole('button', { name: 'Grant access' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Grant access to Finance' }),
+    ).toBeInTheDocument()
+
+    finishSearch(json({ matches: [{ group_id: 'g-all' }], matched_people: 1 }))
+    expect(await screen.findByText('Everyone', { exact: true })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Grant access to Finance' })).toBeInTheDocument()
+    expect(history.location.search).toContain('open=g-fin')
+  })
+
+  it.each(['grant', 'edit'])(
+    'does not open a %s dialog without an explicit group',
+    async (dialog) => {
+      mount(`/admin/access?dialog=${dialog}`)
+      await screen.findByText('Finance', { exact: true })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    },
+  )
+
+  it('keeps one full group list with the owned groups switch off', async () => {
+    overview = { ...OVERVIEW, groups: [...OVERVIEW.groups, MANAGED_GROUP] }
+    mount('/admin/access?view=service-managed')
+    expect(await screen.findByRole('link', { name: /^Imported finance/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Finance/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Group views' })).not.toBeInTheDocument()
+  })
+
   it('restores the managed view and a literal quoted search on mobile Back', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (media: string) => ({
@@ -224,6 +264,7 @@ describe('/admin/access by group', () => {
     const q = '"Finance"'
     const { bootstrap, history } = mount(
       '/admin/access' + stringifySearch({ open: MANAGED_GROUP.id, q }),
+      OWNED_GROUPS_ON,
     )
     const back = await screen.findByRole('link', { name: 'Access' })
     window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, history), {
@@ -250,7 +291,7 @@ describe('/admin/access by group', () => {
         },
       ],
     }
-    mount('/admin/access?capability=data_app_authoring&q=Imported')
+    mount('/admin/access?capability=data_app_authoring&q=Imported', OWNED_GROUPS_ON)
     const managedView = await screen.findByRole('radio', { name: /Service-managed/ })
     expect(
       screen.queryByRole('button', { name: 'Let Imported finance build apps' }),

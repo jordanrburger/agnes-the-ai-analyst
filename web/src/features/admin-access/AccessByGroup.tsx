@@ -45,6 +45,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { isUnitGroup } from './unitGroups'
 
 type GroupView = 'groups' | 'service-managed'
+type GroupDialogKind = 'delete' | 'change-unit'
 
 export interface AccessByGroupProps {
   api: ApiClient
@@ -101,8 +102,7 @@ export function useAccessByGroup({
     queryFn: () => client.groupsWithMember(memberTerm),
     enabled: memberTerm.length >= 2,
   })
-  const [deleting, setDeleting] = useState(false)
-  const [changingUnit, setChangingUnit] = useState(false)
+  const [localDialog, setLocalDialog] = useState<{ groupId: string; kind: GroupDialogKind }>()
   const [busy, setBusy] = useState(false)
   const deletingNow = useRef(false)
 
@@ -116,15 +116,19 @@ export function useAccessByGroup({
   )
   const ordered = orderedGroups(groups ?? [])
   const openedGroup = ordered.find((group) => group.id === open)
-  const activeView: GroupView = openedGroup
-    ? openedGroup.service_managed
-      ? 'service-managed'
-      : 'groups'
-    : (view ?? 'groups')
-  const managedCount = ordered.filter((group) => group.service_managed).length
-  const viewGroups = ordered.filter(
-    (group) => Boolean(group.service_managed) === (activeView === 'service-managed'),
-  )
+  const activeView: GroupView = !ownedGroups
+    ? 'groups'
+    : openedGroup
+      ? openedGroup.service_managed
+        ? 'service-managed'
+        : 'groups'
+      : (view ?? 'groups')
+  const managedCount = ownedGroups ? ordered.filter((group) => group.service_managed).length : 0
+  const viewGroups = ownedGroups
+    ? ordered.filter(
+        (group) => Boolean(group.service_managed) === (activeView === 'service-managed'),
+      )
+    : ordered
   const memberMatches = new Set([
     ...(withMember.data?.ids ?? []),
     ...(withMember.data?.people
@@ -141,16 +145,22 @@ export function useAccessByGroup({
           ),
       )
     : viewGroups
+  const implicitGroup = ownedGroups ? visibleGroups[0] : ordered[0]
   const selected: AccessGroup | undefined =
-    openedGroup ?? (!narrow && !open ? visibleGroups[0] : undefined)
+    openedGroup ?? (!narrow && !open ? implicitGroup : undefined)
   const badLink = Boolean(open) && overview.isSuccess && !openedGroup
-  const selectedId = selected?.id
+  const activeLocalDialog = localDialog?.groupId === open ? localDialog?.kind : undefined
   useEffect(() => {
-    setDeleting(false)
-    setChangingUnit(false)
-  }, [selectedId])
+    setLocalDialog((current) => (current?.groupId === open ? current : undefined))
+  }, [open])
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
+
+  const showLocalDialog = (groupId: string, kind: GroupDialogKind) => {
+    setLocalDialog({ groupId, kind })
+    onSearch({ open: groupId })
+  }
+  const closeLocalDialog = () => setLocalDialog(undefined)
 
   const backHref = viewHref(
     '/admin/access',
@@ -222,20 +232,20 @@ export function useAccessByGroup({
   )
 
   const remove = async () => {
-    if (!selected || deletingNow.current) return
+    if (!openedGroup || activeLocalDialog !== 'delete' || deletingNow.current) return
     deletingNow.current = true
     setBusy(true)
     try {
       const done = await confirmOwned.confirmable((confirm) =>
-        client.deleteGroup(selected.id, confirm),
+        client.deleteGroup(openedGroup.id, confirm),
       )
       if (!done) return
       await refresh()
-      toast.success(`${groupName(selected)} deleted`)
-      setDeleting(false)
+      toast.success(`${groupName(openedGroup)} deleted`)
+      closeLocalDialog()
       onSearch({ open: undefined })
     } catch (error) {
-      toast.error(`Could not delete ${groupName(selected)}: ${errorText(error)}`)
+      toast.error(`Could not delete ${groupName(openedGroup)}: ${errorText(error)}`)
     } finally {
       deletingNow.current = false
       setBusy(false)
@@ -265,7 +275,10 @@ export function useAccessByGroup({
           ],
           primaryAction: (
             <PrimaryActionButton
-              action={{ label: 'Grant access', onClick: () => onSearch({ dialog: 'grant' }) }}
+              action={{
+                label: 'Grant access',
+                onClick: () => onSearch({ open: group.id, dialog: 'grant' }),
+              }}
             />
           ),
           menu: [
@@ -274,11 +287,17 @@ export function useAccessByGroup({
               : [
                   {
                     label: 'Edit name and description',
-                    onSelect: () => onSearch({ dialog: 'edit' }),
+                    onSelect: () => onSearch({ open: group.id, dialog: 'edit' }),
                   },
                 ]),
             ...(canRename(group)
-              ? [{ label: 'Delete group', danger: true, onSelect: () => setDeleting(true) }]
+              ? [
+                  {
+                    label: 'Delete group',
+                    danger: true,
+                    onSelect: () => showLocalDialog(group.id, 'delete'),
+                  },
+                ]
               : []),
           ],
         })}
@@ -306,7 +325,11 @@ export function useAccessByGroup({
                   id: 'members',
                   title: 'Members',
                   actions: isUnitGroup(group) ? (
-                    <Button size="small" variant="secondary" onClick={() => setChangingUnit(true)}>
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      onClick={() => showLocalDialog(group.id, 'change-unit')}
+                    >
                       Change unit
                     </Button>
                   ) : undefined,
@@ -401,18 +424,18 @@ export function useAccessByGroup({
         }}
       >
         <ConfirmAction
-          open={deleting}
+          open={activeLocalDialog === 'delete'}
           title={`Delete “${groupName(selected)}”?`}
           body={`${membersText(selected, accountTotal)} ${loses(memberTotal(selected, accountTotal))} the ${pluralize(grantCount(overview.data, selected), 'thing')} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
           confirmLabel="Delete group"
           busyLabel="Deleting…"
           busy={busy}
-          onCancel={() => setDeleting(false)}
+          onCancel={closeLocalDialog}
           onConfirm={() => void remove()}
         />
         {isUnitGroup(selected) && selected.unit_path ? (
           <ChangeUnitDialog
-            open={changingUnit}
+            open={activeLocalDialog === 'change-unit'}
             groupName={groupName(selected)}
             current={{ path: selected.unit_path, includeBelow: selected.include_below !== false }}
             preview={async (choice: UnitChoice) => {
@@ -428,11 +451,11 @@ export function useAccessByGroup({
                 `${groupName(selected)} now follows the new unit: ${pluralize(result.joined, 'account')} joined, ${result.left} left`,
               )
             }}
-            onClose={() => setChangingUnit(false)}
+            onClose={closeLocalDialog}
           />
         ) : null}
         <GroupDialog
-          open={dialog === 'edit' && !isSynced(selected)}
+          open={Boolean(openedGroup) && dialog === 'edit' && !isSynced(selected)}
           mode="rename"
           initial={{ name: selected.name, description: selected.description ?? '' }}
           nameLocked={!canRename(selected)}
@@ -490,10 +513,11 @@ export function useAccessByGroup({
           }}
           onClose={() => onSearch({ dialog: undefined })}
         />
-        {selected && overview.data ? (
+        {openedGroup && overview.data ? (
           <GrantPicker
+            key={openedGroup.id}
             open={dialog === 'grant'}
-            group={selected}
+            group={openedGroup}
             overview={overview.data}
             client={client}
             refresh={refresh}

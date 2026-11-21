@@ -1638,7 +1638,7 @@ A Group with an owner, an admin or a service account, set when the group is crea
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Service-managed group**:
-An Owned group whose owner is a Service account. Access lists these groups under Service-managed.
+An Owned group whose owner is a Service account. When Owned groups are enabled, Access lists these groups under Service-managed.
 _Avoid_: Synced group, system group
 
 **Unit group**:
