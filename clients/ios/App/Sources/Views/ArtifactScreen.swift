@@ -151,7 +151,9 @@ struct ArtifactScreen: View {
       }
       guard let info else { return }
       if let pageID, !pages.contains(where: { $0.id == pageID }) {
-        pages = try await api.artifactPages(id: route.id)
+        let refreshed = try await api.artifactPages(id: route.id)
+        guard !Task.isCancelled, self.pageID == pageID else { return }
+        pages = refreshed
         guard pages.contains(where: { $0.id == pageID }) else {
           failure = PhoneText.artifactPageMissing
           return
