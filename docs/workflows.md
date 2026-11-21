@@ -1325,7 +1325,15 @@ until they expire, since their routes answer `404`.
 ## Instance workflows
 
 Decided by the workflows owner as request T1 (TEAG-411; amends D3 for instance
-workflows only), built behind `agent_workflows_engine`. An Instance Workflow
+workflows only), built behind `agent_workflows_engine`. On 21 Nov 2026 (TEAG-2416)
+the owner amended TEAG-1344 decision Q114: an admin with a full-surface credential
+creates, grants, operates and runs an instance workflow through MCP exactly as
+through the CLI (`workflow_dsl`, `workflow_validate` and `workflow_create` take
+`instance`; `workflow_grant_job` and `workflow_revoke_job`), and a caller without
+one, an agent included, still does nothing with instance workflows. The MCP tools
+call the same REST routes with the caller's own credential, so the routes'
+gates decide: an OAuth connector token and a chat token are `stack`-surface and
+are refused, a full-surface personal access token is accepted. An Instance Workflow
 keeps the instance working, such as a sync a service app runs every few
 minutes.
 
@@ -1354,7 +1362,8 @@ minutes.
   as the actor and `by: instance_admin`. Nothing reads whether `activated_by`
   is still active, so the workflow keeps running when that admin leaves.
 - **Job Grant.** `PUT /api/workflows/{id}/job-grant {app, job}` and `DELETE`
-  (admins; `agnes workflow grant-job` / `revoke-job`; audit
+  (admins with a full-surface credential; `agnes workflow grant-job` / `revoke-job`,
+  MCP `workflow_grant_job` / `workflow_revoke_job`; audit
   `workflow.job_grant`, `workflow.job_revoke`), one per workflow, stored in
   `workflow_job_grants` with the service account the app was bound to.
   `src/workflows/job_grants.py` `check_job_start(artifact_id, app_id, job)`

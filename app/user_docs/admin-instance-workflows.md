@@ -91,6 +91,12 @@ not the one the definition starts, the page says so at the top.
    agnes workflow activate <workflow>
    ```
 
+The same is possible from an MCP client: `workflow_dsl`, `workflow_validate`
+and `workflow_create` take `instance`, and `workflow_grant_job` and
+`workflow_revoke_job` grant and revoke the job. Use a personal access token
+with the full data-read surface for that client; a connector signed in through
+the browser has the narrower surface and is refused.
+
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
 way. On the workflow's page under **Workflows** an admin has the same
 controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
