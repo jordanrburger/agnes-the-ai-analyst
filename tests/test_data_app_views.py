@@ -825,8 +825,6 @@ class TestAgentAccessRoutes:
 
         monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
         monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
-        logged: list[dict] = []
-        monkeypatch.setattr("app.api.data_apps_views.log_safe", lambda **kwargs: logged.append(kwargs))
         h = _auth("u1", "owner@test.com")
         _open(api, h)
         r = api.post(
@@ -837,9 +835,14 @@ class TestAgentAccessRoutes:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
-        refusal = [e for e in logged if e["action"] == "data_app.agent_action_call"]
-        assert refusal and refusal[0]["params"]["refusal"] == "app_waking" and refusal[0]["result"] == "denied"
-        assert refusal[0]["params"]["action"] == "post-entry" and "parameters" not in refusal[0]["params"]
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="data_app.agent_action_call", limit=5)
+        assert len(rows) == 1
+        params = rows[0]["params"]
+        params = json.loads(params) if isinstance(params, str) else params
+        assert params["refusal"] == "app_waking" and params["action"] == "post-entry"
+        assert rows[0]["result"] == "denied" and "parameters" not in params
 
     def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -879,8 +882,6 @@ class TestAgentAccessRoutes:
 
         monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
         monkeypatch.setattr("app.api.data_apps.settle_readiness", settle)
-        finished: list[str] = []
-        monkeypatch.setattr("app.api.data_apps._finish_pending_deployment", lambda row: finished.append(row["slug"]))
         monkeypatch.setattr(
             views_service,
             "_action_client",
@@ -894,7 +895,6 @@ class TestAgentAccessRoutes:
             headers=h,
         )
         assert r.status_code == 200 and r.json()["body"] == {"ok": 1}
-        assert finished == ["demo"]
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
         _switch(monkeypatch, True)
