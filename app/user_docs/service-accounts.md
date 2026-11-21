@@ -139,6 +139,11 @@ owner leaves. Only an admin binds an app or moves it back to its owner or to
 each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
 
+Such an app is a service app: lists mark it **Service app** with the account's
+name, and only an admin shares it with a group or with everyone, after
+confirming that everyone in that group will see what the account may see.
+Binding an app that is already shared asks for the same confirmation.
+
 Deactivating the account revokes the tokens of every app that runs as it, so
 those apps stop reading data. The Deactivate and Delete dialogs name those
 apps before you confirm. Turning the account back on does not restore

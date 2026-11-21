@@ -1743,6 +1743,24 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
                 ),
             },
         )
+    if rt == ResourceType.DATA_APP and payload.resource_id:
+        from src.data_apps.identity import service_account_of
+        from src.repositories import data_apps_repo
+
+        app_row = data_apps_repo().get_by_slug(payload.resource_id, include_trashed=True)
+        if app_row is not None and service_account_of(app_row) is not None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "use_service_app_sharing",
+                    "message": (
+                        "This app runs as a service account, so it is shared through the sharing API, which "
+                        "asks you to confirm that everyone in the group will see what the account may see: "
+                        "PUT /api/sharing/data_app/{slug} with confirm_broad_share, or "
+                        "`agnes app share SLUG --group G --confirm-broad-share`."
+                    ),
+                },
+            )
     if rt == ResourceType.AGENT:
         from app.services.library_sharing import agent_is_ready
         from src.repositories import agents_repo

@@ -12,6 +12,7 @@ import {
   VIEW_DESCRIPTIONS,
   VIEW_IDS,
   VIEW_LABELS,
+  appType,
   inView,
   sortApps,
   splitList,
@@ -41,6 +42,16 @@ const DISABLED_MESSAGE = {
     <>
       An admin can turn them on by adding a <code>data_apps:</code> block with{' '}
       <code>enabled: true</code> to <code>config/instance.yaml</code>.
+    </>
+  ),
+}
+
+const NO_SERVICE_APPS_MESSAGE = {
+  title: 'No service apps',
+  message: (
+    <>
+      An admin runs a hosted app as a service account from the app’s Data identity section. The{' '}
+      <AppLink href="/documentation/service-accounts">Service accounts guide</AppLink> shows how.
     </>
   ),
 }
@@ -83,6 +94,7 @@ function AppsIndexRoute() {
   const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
   const selection: FacetSelection = {
     state: splitList(search.state),
+    type: splitList(search.type),
   }
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
@@ -91,6 +103,9 @@ function AppsIndexRoute() {
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
   const viewCount = (id: ViewId) => all?.filter((row) => inView(id, row, userId)).length
+  const shownViews = VIEW_IDS.filter(
+    (id) => id !== 'service' || view === 'service' || (viewCount('service') ?? 0) > 0,
+  )
 
   const menuFor = (row: DataAppRow): OverflowMenuItem[] => {
     const items: OverflowMenuItem[] = []
@@ -124,7 +139,7 @@ function AppsIndexRoute() {
       }}
       views={
         <ViewTabs
-          views={VIEW_IDS.map((id) => ({
+          views={shownViews.map((id) => ({
             id,
             label: VIEW_LABELS[id],
             count: viewCount(id),
@@ -151,11 +166,17 @@ function AppsIndexRoute() {
             label: 'State',
             values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
           },
+          {
+            key: 'type',
+            label: 'Type',
+            values: (row: DataAppRow) => [appType(row)],
+          },
         ],
         selection,
         onChange: (next: FacetSelection) =>
           update({
             state: (next.state ?? []).join(',') || undefined,
+            type: (next.type ?? []).join(',') || undefined,
           }),
       }}
       display={
@@ -189,7 +210,12 @@ function AppsIndexRoute() {
         rowKey: (r) => r.slug,
         messages: {
           loading: 'Loading apps…',
-          empty: page.data?.enabled === false ? DISABLED_MESSAGE : NO_APPS_MESSAGE,
+          empty:
+            page.data?.enabled === false
+              ? DISABLED_MESSAGE
+              : view === 'service'
+                ? NO_SERVICE_APPS_MESSAGE
+                : NO_APPS_MESSAGE,
           failed: page.error ? 'Failed to load: ' + page.error.message : undefined,
         },
       }}
