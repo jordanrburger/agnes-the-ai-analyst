@@ -33,6 +33,8 @@ export function SignInPage({
   useEffect(() => {
     if (view === shownView.current) return
     shownView.current = view
+    const active = document.activeElement
+    if (active && active !== document.body) return
     titleRef.current?.focus()
   }, [view])
   return (
