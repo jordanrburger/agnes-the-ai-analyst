@@ -94,3 +94,19 @@ def test_a_paused_workflow_is_refused_with_its_reason(svc, seeded_app_both, swit
     assert card["refusal"]["code"] == "workflow_paused"
     assert card["live"]["allowed"] is False and card["test"]["allowed"] is False
     assert _card(client, aid, OWNER, {"offer_id": "nope", "activation_id": None}).status_code == 422
+
+
+def test_a_chat_outside_the_web_gets_a_link_instead_of_the_card(svc, seeded_app_both, switch):
+    from app.auth.access import mint_session_jwt
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    client = seeded_app_both["client"]
+    aid, _activation = _world(svc, MANUAL_FLOW)
+    email = f"{OWNER}@example.com"
+    for surface, delivery in ((Surface.SLACK_DM, "link"), (Surface.WEB, "card")):
+        session = chat_session_repo().create_session(user_email=email, surface=surface)
+        token = {"Authorization": f"Bearer {mint_session_jwt(email, session.id)}"}
+        card = client.get(f"/api/workflows/{aid}/run-card", headers=token).json()
+        assert (card["delivery"], card["yours"], card["owner_name"]) == (delivery, True, None)
+        assert (card["link"] or card["href"]).endswith(f"/workflows/{aid}")

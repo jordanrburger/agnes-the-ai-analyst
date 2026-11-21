@@ -53092,6 +53092,7 @@ export interface components {
             test: components["schemas"]["RunCardRight"];
             title: string;
             version?: number | null;
+            yours: boolean;
         };
         WorkflowSaved: {
             artifact_id: string;

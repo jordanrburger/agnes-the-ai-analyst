@@ -51,7 +51,10 @@ class WorkflowRunCardOut(BaseModel):
     )
     artifact_id: str
     title: str
-    owner_name: str | None = None
+    owner_name: str | None = Field(
+        default=None, description="The owner's name; null for an instance workflow or your own."
+    )
+    yours: bool = Field(default=False, description="True when the person behind the chat owns the workflow.")
     instance: bool = False
     version: int | None = Field(default=None, description="The active version a click runs.")
     activation_id: str | None = None

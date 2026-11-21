@@ -21705,7 +21705,12 @@ def register_foundation_tools(
                 "message": "This chat cannot show the Run card. Give the person this link to the workflow's page, "
                 "where they start the run themselves.",
             }
-        return {"status": "shown", "run_card": data}
+        return {
+            "status": "shown",
+            "run_card": data,
+            "next_step": "The card shows under your reply. Say in one short sentence that the person starts the run "
+            "with Run or Test run on the card; do not repeat what the card shows.",
+        }
 
     @tool(read_only=False, title="Run A Workflow Test")
     async def workflow_test_run(

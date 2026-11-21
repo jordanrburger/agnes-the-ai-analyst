@@ -172631,6 +172631,7 @@
                 "type": "null"
               }
             ],
+            "description": "The owner's name; null for an instance workflow or your own.",
             "title": "Owner Name"
           },
           "refusal": {
@@ -172697,6 +172698,12 @@
             ],
             "description": "The active version a click runs.",
             "title": "Version"
+          },
+          "yours": {
+            "default": false,
+            "description": "True when the person behind the chat owns the workflow.",
+            "title": "Yours",
+            "type": "boolean"
           }
         },
         "required": [

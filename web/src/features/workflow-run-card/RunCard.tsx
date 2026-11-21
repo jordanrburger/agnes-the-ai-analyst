@@ -28,9 +28,11 @@ function headline(card: RunCard): string {
     card.version === null || card.version === undefined ? null : `Version ${card.version}`
   const whose = card.instance
     ? 'Instance workflow'
-    : card.owner_name
-      ? `${card.owner_name}’s`
-      : null
+    : card.yours
+      ? 'Yours'
+      : card.owner_name
+        ? `${card.owner_name}’s`
+        : null
   return [version, whose].filter(Boolean).join(' · ')
 }
 

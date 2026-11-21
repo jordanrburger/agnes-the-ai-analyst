@@ -11,6 +11,7 @@ const card = (extra: Partial<RunCard> = {}): RunCard => ({
   artifact_id: 'wf1',
   title: 'Weekly cloud cost check',
   owner_name: 'Dana',
+  yours: false,
   instance: false,
   version: 3,
   activation_id: 'act1',
@@ -78,6 +79,11 @@ describe('WorkflowRunCard', () => {
       '/workflows/wf1?run=run1',
     )
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+  })
+
+  it('says Yours on the person’s own workflow', () => {
+    renderCard(card({ owner_name: null, yours: true }))
+    expect(screen.getByText('Version 3 · Yours')).toBeInTheDocument()
   })
 
   it('says why a button is off and shows an expired card without buttons', () => {

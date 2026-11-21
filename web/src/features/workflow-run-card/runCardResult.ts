@@ -31,6 +31,7 @@ export const runCardOf = (part: ToolPart): RunCard | null => {
     artifact_id: artifactId,
     title,
     owner_name: text(card.owner_name),
+    yours: card.yours === true,
     instance: card.instance === true,
     version: typeof card.version === 'number' ? card.version : null,
     activation_id: text(card.activation_id),
