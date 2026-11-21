@@ -1,13 +1,22 @@
 import { chatColumn, formatNumber, useLookNext } from '../../patterns'
-import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
-import { useState, type ReactNode, type RefObject } from 'react'
+import {
+  Badge,
+  Button,
+  ContextChip,
+  ModeChip,
+  PROMPT_INPUT_CONTAINER,
+  PromptInput,
+} from '@keboola/design'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
 import { AiBeam } from '../../patterns/motion'
+import { useToastClearance } from '../../patterns/toast'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
 import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
 import { ComposerContextChips } from './ComposerContextChips'
+import { markViewContextSent, usePendingView } from './genui/viewState'
 import { ComposerDialogs } from './ComposerDialogs'
 import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
@@ -63,6 +72,7 @@ export interface ComposerProps {
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
+  wide?: boolean
 }
 
 const placeholderFor = (
@@ -127,9 +137,12 @@ export const Composer = ({
   onDialogChange,
   sendWhileAnswering = false,
   sendHeld = false,
+  wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
+  const shell = useRef<HTMLDivElement | null>(null)
+  useToastClearance(shell)
   const mentions = useMentions(
     api,
     canMentionPeople,
@@ -140,6 +153,7 @@ export const Composer = ({
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
+  const pendingView = usePendingView(chatId)
   const tooLong = lengthOver(value, maxChars)
   const hint =
     tooLong && maxChars !== undefined
@@ -150,8 +164,9 @@ export const Composer = ({
   const locked = readOnly || paused
   return (
     <div
-      style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      ref={shell}
+      style={wide ? undefined : chatColumn}
+      className={`${wide ? '' : 'chat-gutter tw:mx-auto tw:px-4 tw:pb-4 '}tw:w-full ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -240,8 +255,15 @@ export const Composer = ({
           }
           suffix={model}
           attachments={
-            attachments.count > 0 || hasContext ? (
+            attachments.count > 0 || hasContext || pendingView ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
+                {pendingView && (
+                  <ContextChip
+                    label={pendingView.title}
+                    excerpt={pendingView.state}
+                    onRemove={() => markViewContextSent(chatId)}
+                  />
+                )}
                 {hasContext && <ComposerContextChips context={context} />}
                 {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
               </div>

@@ -206,6 +206,9 @@ class Artifact(Base):
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
+    link_words: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_link_words.words", name="fk_artifacts_link_words"), nullable=True
+    )
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -216,6 +219,7 @@ class Artifact(Base):
             initially="DEFERRED",
             use_alter=True,
         ),
+        UniqueConstraint("link_words", name="uq_artifacts_link_words"),
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
@@ -523,6 +527,16 @@ class ArtifactCounter(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     bucket: Mapped[str] = mapped_column(String, primary_key=True)
     value: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+
+class ArtifactLinkWords(Base):
+    __tablename__ = "artifact_link_words"
+    __table_args__ = (Index("ix_artifact_link_words_artifact", "artifact_id"),)
+
+    words: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ArtifactBlobDeletion(Base):

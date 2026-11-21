@@ -269,8 +269,6 @@ class LiveDataService:
         from app.instance_config import get_metric_governance_enabled
 
         if query.parameters:
-            if not reader_params.enabled():
-                return {}
             declared = reader_params.projection(query)
             return {"parameters": declared} if declared is not None else {}
         if not get_metric_governance_enabled():
@@ -1919,6 +1917,15 @@ class LiveDataService:
         if self._time_bound_passed(tables, result.get("computed_at") or result.get("refreshed_at")):
             return _TIME_BOUND_TEXT
         return None
+
+    def manifest_tables(self, manifest: Manifest) -> list[str] | None:
+        tables: set[str] = set()
+        for name in manifest.names:
+            found = self._tables_of(manifest.get(name))
+            if found is None:
+                return None
+            tables.update(str(t) for t in found)
+        return sorted(tables)
 
     def _shared_time_withheld(self, query: Any, row: dict) -> bool:
         if not row.get("object_key"):

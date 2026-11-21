@@ -146,6 +146,11 @@ describe('appMatches', () => {
     expect(appMatches(app(), 'scorecard retention')).toBe(true)
     expect(appMatches(app(), 'scorecard churn')).toBe(false)
   })
+
+  it('ignores accents on either side', () => {
+    expect(appMatches(app({ name: 'Přehled tržeb' }), 'prehled trzeb')).toBe(true)
+    expect(appMatches(app({ name: 'Prehled' }), 'přehled')).toBe(true)
+  })
 })
 
 describe('mergeRows', () => {

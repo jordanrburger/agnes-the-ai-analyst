@@ -1,0 +1,2 @@
+### Added
+- **Import a Power BI model as a semantic source.** With the Ossie 0.3.0 switch on (`semantic_layer.ossie_0_3_enabled`, off by default), an upload source using the `powerbi_tmsl` adapter turns a `model.bim` into a semantic model: tables, columns, measures and active relationships. Roles, perspectives, hierarchies, partitions and hidden state are kept beside it for later steps. Dataset sources are not guessed from Power Query, and an inactive or many-to-many relationship is never offered as a join.

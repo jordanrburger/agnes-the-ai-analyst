@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import typer
 
+from app.api.agent_settings_changes import PLACE_FIELDS
 from app.api.agents_admin import CreateAgentRequest, UpdateAgentRequest
 from app.auth.agent_management import CONTROL_FIELDS
 
@@ -18,6 +19,9 @@ CLI_WIRE = {
     "plugin": "plugins",
     "connection": "connections",
     "surface": "surfaces",
+    "parent_agent": "parent_agent_id",
+    "unit": "unit_path",
+    "backup": "backup_user_id",
 }
 
 CLI_ONLY = {
@@ -25,6 +29,10 @@ CLI_ONLY = {
     "update": {
         "as_json",
         "clear_model",
+        "clear_parent_agent",
+        "clear_unit",
+        "clear_backup",
+        "clear_leads_unit",
         "clear_budget",
         "clear_knowledge",
         "clear_plugins",
@@ -39,14 +47,24 @@ NOT_ON_MCP = {
     "status": "a new agent is ready; drafts belong to the web builder",
     "created_via": "marks a web builder create",
     **{field: "needs a full-surface credential; the connector token is stack-surface" for field in CONTROL_FIELDS},
+    **{
+        field: "an agent's place is set from chat with agent_settings_update, a Settings Change with Undo"
+        for field in PLACE_FIELDS
+    },
     "computer": "from chat the computer is chosen with agent_settings_update, a Settings Change with Undo",
+    "responsibilities": "an agent's Responsibilities are proposed from chat with agent_settings_update, a Settings Change",
 }
 
 NOT_ON_CLI = {
     "created_via": "marks a web builder create",
     "sign_in_modes": "agnes agent sign-ins",
     "action_policy": "agnes agent action-policy",
+    **{
+        field: "set from the agent page or from chat as a Settings Change; agnes directory reads where an agent sits"
+        for field in PLACE_FIELDS
+    },
     "computer": "agnes agent computer assign",
+    "responsibilities": "set from the agent page or from chat as a Settings Change; agnes directory reads them",
 }
 
 NOT_SETTABLE = {"update": {"slug"}, "create": set()}
@@ -103,6 +121,7 @@ CHAT_ONLY = {
     "lifecycle": "duplicate, save as template and delete",
     "template_name": "names the template `lifecycle: save_as_template` saves",
     "template_description": "describes the template `lifecycle: save_as_template` saves",
+    "capabilities": "POST /api/directory/me/capabilities; chat proposes them and the owner applies the Settings Change",
 }
 
 NOT_IN_CHAT = {
@@ -127,7 +146,9 @@ def test_chat_settings_take_the_same_fields_as_the_agent_update():
     rest = set(UpdateAgentRequest.model_fields)
     assert chat - rest - set(CHAT_ONLY) == set(), "chat sends a field the agent update does not accept"
     assert rest - chat - set(NOT_IN_CHAT) == set(), "an agent field has no chat parameter and no recorded reason"
-    assert set(AGENT_FIELDS) == chat & rest - set(SETTINGS), "chat applies a field outside the agent update path"
+    assert set(AGENT_FIELDS) | set(PLACE_FIELDS) | {"responsibilities"} == chat & rest - set(SETTINGS), (
+        "chat applies a field outside the agent update path or the agent's place"
+    )
     assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"
 
 

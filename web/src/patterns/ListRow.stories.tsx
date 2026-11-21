@@ -179,6 +179,28 @@ export const Static: Story = {
   ),
 }
 
+export const Card: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A row drawn as a bordered card (a tree of cards, Reporting lines) is `card`: the design-system Card holds the row, the row does not bleed past it, and hover, pressed and focus stay inside the border.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        card
+        size="large"
+        href="#"
+        title="Petra Svobodová"
+        sub="VP Product · 3 direct reports"
+      />
+    </Column>
+  ),
+}
+
 export const Fold: Story = {
   render: () => (
     <Column>

@@ -13,7 +13,7 @@ import {
   WINDOWS,
 } from './api'
 
-export const VIEWS = ['overview', 'conversations', 'audit'] as const
+export const VIEWS = ['overview', 'conversations', 'audit', 'sensitivity'] as const
 export type View = (typeof VIEWS)[number]
 
 export const FLAGS: readonly FacetFlag[] = [

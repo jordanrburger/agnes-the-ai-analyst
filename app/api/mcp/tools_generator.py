@@ -54,7 +54,7 @@ from src.artifacts.action_dispatch import (
     forward_guarded,
     prepare_guard,
 )
-from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_tool_shape import OPEN_ARGUMENTS_SCHEMA, passthrough_schema_problem
 from src.mcp_images import (
     begin_call_image_audit,
     effective_is_error,
@@ -64,7 +64,14 @@ from src.mcp_images import (
     screen_images,
     with_image_summary,
 )
-from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
+from src.mcp_tooling import (
+    cap_passthrough_result,
+    missing_arguments_message,
+    passthrough_tool_result,
+    schema_is_closed,
+    tool_result_is_error,
+    unknown_arguments_message,
+)
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -132,16 +139,20 @@ def _mcp_param_mismatch(schema: Any, arguments: Mapping[str, Any], headers: Any)
         raise MCPError(code=rejection.code, message=rejection.message, data=rejection.data)
 
 
-def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]], tool_name: str) -> Dict[str, Any]:
     given = dict(arguments or {})
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    properties = properties if isinstance(properties, dict) else {}
+    if not isinstance(properties, dict):
+        return given
+    refusal = unknown_arguments_message(tool_name, schema, given) if schema_is_closed(schema) else None
+    if refusal:
+        raise ToolError(refusal)
     if not all(_safe_ident(name) for name in properties):
         return given
     required = schema.get("required") if isinstance(schema, dict) else None
     missing = sorted(name for name in (required or []) if name in properties and name not in given)
     if missing:
-        raise ToolError(f"missing required argument(s): {', '.join(missing)}")
+        raise ToolError(missing_arguments_message(missing))
     return {name: value for name, value in given.items() if name in properties and value is not None}
 
 
@@ -204,8 +215,6 @@ def _authorize_call(
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
         _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
-    if fresh.get("mutating") and _edge_call_is_active() and not _edge_full_tools():
-        raise EdgeToolNotAllowed(str(fresh.get("exposed_name") or tool_id))
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
@@ -214,7 +223,9 @@ def _authorize_call(
     def validate_request() -> None:
         if row is not None:
             _mcp_param_mismatch(fresh.get("input_schema"), arguments, headers)
-            shaped["arguments"] = passthrough_arguments(fresh.get("input_schema"), arguments)
+            shaped["arguments"] = passthrough_arguments(
+                fresh.get("input_schema"), arguments, str(fresh.get("exposed_name") or tool_id)
+            )
 
     try:
         authority = agent_call_authority(caller, caller_agent_id)
@@ -460,7 +471,7 @@ def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None)
     return MCPTool(
         name=row["exposed_name"],
         description=description,
-        input_schema=schema or {"type": "object", "properties": {}},
+        input_schema=schema or dict(OPEN_ARGUMENTS_SCHEMA),
         annotations=passthrough_annotations(row.get("mutating")),
     )
 
@@ -622,6 +633,12 @@ def _lifted_admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return run_with_gate_state(None, _admin_hidden_tool_names, caller_user_id)
 
 
+def _read_only_names(tools: list[Any]) -> frozenset[str]:
+    return frozenset(
+        tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+    )
+
+
 def _admin_write_tool_names(mcp_instance: MCPServer) -> set[str]:
     try:
         from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
@@ -755,26 +772,11 @@ def _edge_call_is_active() -> bool:
     return current_call_is_edge()
 
 
-def _edge_full_tools() -> bool:
-    from app.auth.mcp_edge_identity import full_tools
-
-    return full_tools()
-
-
-def _read_only_names(tools: list[Any]) -> frozenset[str]:
-    return frozenset(
-        tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
-    )
-
-
-def _edge_permits(read_only: frozenset[str], hidden: set[str]) -> Callable[[str], bool]:
-    from app.auth.mcp_edge_identity import full_tools, load
+def _edge_permits(hidden: set[str]) -> Callable[[str], bool]:
+    from app.auth.mcp_edge_identity import load
 
     allowlist = frozenset(load().tool_allowlist)
-    if full_tools():
-        return lambda name: name not in hidden and (not allowlist or name in allowlist)
-    allowed = (allowlist & read_only) - _admin_hidden_tool_names(None) - hidden
-    return allowed.__contains__
+    return lambda name: name not in hidden and (not allowlist or name in allowlist)
 
 
 def _edge_audit_params(context: Any) -> dict[str, str]:
@@ -865,18 +867,9 @@ def install_passthrough(
             return passthrough_caller_fn()
         return caller_id_fn() if caller_id_fn else None
 
-    def _passthrough_caller() -> Any:
-        caller = _caller()
-        if isinstance(caller, str) and _edge_call_is_active() and not _edge_full_tools():
-            from app.api.mcp_policy import CallerAuthority
-
-            user_id = _active_caller(caller)
-            return CallerAuthority(user_id=user_id) if user_id else None
-        return caller
-
     def _passthrough_tools() -> list[MCPTool]:
         try:
-            caller = _passthrough_caller()
+            caller = _caller()
             caller_agent_id = caller_agent_fn() if caller_agent_fn else None
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
@@ -919,24 +912,17 @@ def install_passthrough(
             hidden |= _admin_write_tool_names(mcp_instance)
         return [tool for tool in tools if tool.name not in hidden] if hidden else tools
 
-    def _edge_visible(tools: list[Any], read_only: frozenset[str]) -> list[Any]:
-        permits = _edge_permits(read_only, _hidden())
+    def _edge_visible(tools: list[Any]) -> list[Any]:
+        permits = _edge_permits(_hidden())
         return [tool for tool in tools if permits(tool.name)]
 
-    def _edge_may_call(name: str, read_only: frozenset[str]) -> bool:
-        return _edge_permits(read_only, _hidden())(name)
+    def _edge_may_call(name: str) -> bool:
+        return _edge_permits(_hidden())(name)
 
     def _list(all_tools: list[Any]) -> list[Any]:
         if _edge_call_is_active():
-            served = all_tools + _passthrough_tools()
-            return _edge_visible(served, _read_only_names(served))
+            return _edge_visible(all_tools + _passthrough_tools())
         return _visible(all_tools) + (_passthrough_tools())
-
-    async def _edge_read_only(name: Optional[str] = None) -> frozenset[str]:
-        served = await sdk_list_tools()
-        if name is None or not _is_foundation(name):
-            served = served + await asyncio.to_thread(_passthrough_tools)
-        return _read_only_names(served)
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
@@ -951,7 +937,7 @@ def install_passthrough(
         try:
             return await _forward_with_gates(
                 arguments=arguments,
-                caller=await asyncio.to_thread(_passthrough_caller),
+                caller=await asyncio.to_thread(_caller),
                 tool_id=row["tool_id"],
                 caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
                 row=row,
@@ -965,7 +951,7 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
-        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name, await _edge_read_only(name)):
+        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name):
             raise EdgeToolNotAllowed(name)
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
@@ -981,16 +967,14 @@ def install_passthrough(
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
         if ctx.method in _INSTRUCTION_METHODS:
-            if _edge_call_is_active() and not _edge_full_tools():
-                return result
             return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result
 
-        read_only = await _edge_read_only() if _edge_call_is_active() else None
+        edge = _edge_call_is_active()
 
         def _hide(tools: list[Any]) -> list[Any]:
-            return _visible(tools) if read_only is None else _edge_visible(tools, read_only)
+            return _edge_visible(tools) if edge else _visible(tools)
 
         if isinstance(result, ListToolsResult):
             return result.model_copy(update={"tools": await asyncio.to_thread(_hide, result.tools)})

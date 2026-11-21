@@ -335,6 +335,16 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Workflows"
     />
   ) : null
+  const peopleRow = can.can_people ? (
+    <Row
+      id="nav-people"
+      href="/people"
+      on={is('people')}
+      icon={icon('group', is('people'))}
+      label="People"
+      extra={tucked ? { role: 'menuitem' } : undefined}
+    />
+  ) : null
   const computersRow = can.can_computers ? (
     <Row
       id="nav-computers"
@@ -596,6 +606,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
+              {!tucked && named && !sectioned ? peopleRow : null}
               {!tucked && named && !sectioned ? computersRow : null}
             </div>
             <div
@@ -608,6 +619,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && can.can_agent_profiles && (sectioned || (lookNext && !named))
                 ? agentsRow
                 : null}
+              {!tucked && (sectioned || (lookNext && !named)) ? peopleRow : null}
               {!tucked && (sectioned || (lookNext && !named)) ? computersRow : null}
               {can.can_artifacts ? (
                 <Row
@@ -658,6 +670,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && !lookNext && can.can_agent_profiles && !named && !sectioned
                 ? agentsRow
                 : null}
+              {!tucked && !lookNext && !named && !sectioned ? peopleRow : null}
               {!tucked && !lookNext && !named && !sectioned ? computersRow : null}
               {named ? (
                 <>
@@ -847,6 +860,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               <>
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
+                {peopleRow}
                 {computersRow}
               </>
             ) : null}

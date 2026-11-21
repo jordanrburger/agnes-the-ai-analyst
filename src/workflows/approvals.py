@@ -541,7 +541,9 @@ class WorkflowApprovalGate:
             if spec.approver_binding:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
-                    raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                    raise _Refused(
+                        f"the approver binding {person_binding_label(ctx, spec.approver_binding)} names nobody Agnes knows"
+                    )
                 if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
                     raise _Refused("the person who started this run cannot approve its actions")
             else:
@@ -790,10 +792,19 @@ def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
     )
 
 
+def person_binding_label(ctx: StepContext, binding: str) -> str:
+    address = binding_value(ctx.bindings, binding, ("role",))
+    return f"{binding!r} ({address})" if address else repr(binding)
+
+
 def person_user_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
+    from src.workflows.role_bindings import role_holder_user_id
 
     value = binding_value(ctx.bindings, binding, ("person",))
+    role = binding_value(ctx.bindings, binding, ("role",))
+    if role is not None:
+        return role_holder_user_id(ctx, binding, role)
     if value is None:
         return None
     repo = users_repo()

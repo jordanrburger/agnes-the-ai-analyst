@@ -74,6 +74,10 @@ searchModels = softwareSystem "Search model server" "Embedding and re-ranking mo
     tags "Vendor" "AI"
 }
 
+sensitivityProvider = softwareSystem "Sensitivity provider" "An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider." {
+    tags "Vendor" "AI"
+}
+
 llmDispatcher = softwareSystem "LLM dispatcher" "Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it." {
     tags "Vendor" "AI"
 }

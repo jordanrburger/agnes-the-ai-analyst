@@ -429,3 +429,49 @@ def test_the_list_filters_by_every_word_of_step_or_question_ignoring_case_and_ac
     assert human_tasks.list_pending(OTHER, q="%") == []
     assert human_tasks.list_pending(OTHER, q="_") == []
     assert len(human_tasks.list_pending(OTHER, limit=1)) == 1
+
+
+ROLE_ASK = ASK.replace("checker: {person: wf-other}", 'checker: {role: "manager:wf-owner@example.com"}')
+
+
+def _own_manager(manager_email: str | None) -> None:
+    from src.db_pg import get_engine
+    from src.directory.derive import ensure_admin_source
+
+    with get_engine().begin() as conn:
+        ensure_admin_source(conn)
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_org_attributes (email, source, manager_email, updated_at) "
+                "VALUES ('wf-owner@example.com', 'admin', :m, now()) "
+                "ON CONFLICT (email) DO UPDATE SET manager_email = :m"
+            ),
+            {"m": manager_email},
+        )
+
+
+def test_a_role_binding_asks_whoever_holds_the_role_and_the_run_records_whom(svc, monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    _own_manager("wf-other@example.com")
+    _, activation = _save(svc, ROLE_ASK)
+    root = _root(activation)
+    assert not _tick(root).done
+    task = _task(root)
+    assert task["assignee_user_id"] == OTHER
+    from src.repositories import audit_repo
+
+    logged, _ = audit_repo().query(action="workflow.role.resolve", limit=10)
+    assert [r["params"]["address"] for r in logged] == ["manager:wf-owner@example.com"]
+    assert logged[0]["params"]["person"] == "wf-other@example.com"
+
+
+def test_a_role_nobody_holds_fails_the_step_and_says_which_address(svc, monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    _own_manager("wf-other@example.com")
+    _, activation = _save(svc, ROLE_ASK)
+    _own_manager(None)
+    root = _root(activation)
+    _tick(root)
+    step = _steps(root)["ask"]
+    assert step["state"] == "failed"
+    assert "manager:wf-owner@example.com" in step["decision"]["error"]

@@ -29,7 +29,7 @@ export interface FacetSource {
 }
 
 const reviews = (roles: ReviewRoles, kind: Kind): boolean => {
-  if (kind === 'memory') return roles.curator
+  if (kind === 'memory') return roles.curator || roles.decisionOwner === true
   if (kind === 'skill') return roles.isAdmin && roles.skillProposals === true
   return roles.isAdmin || roles.metricOwner
 }

@@ -7,8 +7,10 @@ from typing import Any
 
 from src.repositories.client_sessions_pg import IdentityHint, Owner
 from src.service_accounts import HUMAN_KIND, is_service_account
+from src.session_telemetry import claude_code, codex, cowork
 from src.session_telemetry.claude_code import is_claude_code
 from src.session_telemetry.codex import is_codex
+from src.session_telemetry.cowork import is_cowork
 from src.session_telemetry.events import as_id
 from src.session_telemetry.otlp import LogRecord, Span, UndecodableBatch, decode_logs, decode_traces
 
@@ -83,9 +85,11 @@ def claims_from_logs(records: Iterable[LogRecord]) -> dict[tuple[str, str], Sess
     found: dict[tuple[str, str], SessionClaims] = {}
     for record in records:
         if is_claude_code(record.service):
-            sid, client = as_id(record.attrs.get("session.id")), "claude_code"
+            sid, client = as_id(record.attrs.get("session.id")), claude_code.CLIENT
         elif is_codex(record.service):
-            sid, client = as_id(record.attrs.get("conversation.id")), "codex"
+            sid, client = as_id(record.attrs.get("conversation.id")), codex.CLIENT
+        elif is_cowork(record.service):
+            sid, client = as_id(record.attrs.get("session.id")), cowork.CLIENT
         else:
             continue
         if sid:
@@ -98,7 +102,7 @@ def claims_from_spans(spans: Iterable[Span]) -> dict[tuple[str, str], SessionCla
     for span in spans:
         sid = as_id(span.attrs.get("session.id"))
         if is_claude_code(span.service) and sid:
-            _merge(found, _claim("claude_code", sid, span.attrs, span.resource))
+            _merge(found, _claim(claude_code.CLIENT, sid, span.attrs, span.resource))
     return found
 
 

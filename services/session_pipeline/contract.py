@@ -24,6 +24,10 @@ import duckdb
 TICK_DEADLINE: ContextVar[float | None] = ContextVar("session_pipeline_tick_deadline", default=None)
 
 
+class SessionNotSettled(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class ProcessorResult:
     """Per-session outcome surfaced to the runner. items_count is the number

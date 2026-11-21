@@ -500,7 +500,7 @@ def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatc
 
 def test_embed_vs_marks_the_older_side(reader_client, two_versions):
     island = _island(reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2").text)
-    assert island == {"side": "old", "keys": ["Old finding."]}
+    assert island == {"side": "old", "keys": ["Old finding."], "words": {"Old finding.": [[0, 3]]}}
 
 
 @pytest.mark.parametrize("vs", ["", "abc", "1", "0", "99"])

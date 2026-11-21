@@ -1,4 +1,5 @@
 import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
+import { ChatInlineNotice, useLookNext } from '../../patterns'
 import type { ChatApi } from './api'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
@@ -30,6 +31,7 @@ export const UserMessage = ({
   client: ChatApi
   chatId: string | null
 }) => {
+  const next = useLookNext()
   const clientMsgId = message.clientMsgId
   const failed = !message.steering && message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
@@ -46,7 +48,8 @@ export const UserMessage = ({
       blocks.files.length +
       (blocks.run ? 1 : 0) +
       (blocks.about ? 1 : 0) +
-      (blocks.askContext ? 1 : 0) >
+      (blocks.askContext ? 1 : 0) +
+      (blocks.view ? 1 : 0) >
     0
   return (
     <MessageBubble
@@ -76,7 +79,13 @@ export const UserMessage = ({
           />
         )}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
-        {message.stopConfirmed && !message.steering && <ChatNotice tone="info">Stopped</ChatNotice>}
+        {message.stopConfirmed &&
+          !message.steering &&
+          (next ? (
+            <ChatInlineNotice tone="stopped">Stopped</ChatInlineNotice>
+          ) : (
+            <ChatNotice tone="info">Stopped</ChatNotice>
+          ))}
         {message.waiting && !message.stopConfirmed && !failed && (
           <ChatNotice tone="info">Waiting</ChatNotice>
         )}

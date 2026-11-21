@@ -19,7 +19,7 @@ __all__ = [
     "resolve",
 ]
 
-Place = Literal["default", "extract", "remote", "system", "file", "unknown"]
+Place = Literal["default", "extract", "remote", "system", "file", "input", "unknown"]
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
 _SYSTEM_NAME_PREFIXES = ("duckdb_", "sqlite_", "pragma_")
 _FILE_LIKE = re.compile(
@@ -71,9 +71,12 @@ class CatalogView:
     relations: frozenset[tuple[str, str, str]]
     catalogs: Mapping[str, str]
     temp_names: frozenset[str]
+    input_names: frozenset[str] = frozenset()
 
     @classmethod
-    def from_connection(cls, conn, *, extra_default_names: Iterable[str]) -> CatalogView:
+    def from_connection(
+        cls, conn, *, extra_default_names: Iterable[str], input_names: Iterable[str] = ()
+    ) -> CatalogView:
         listed = local_relations(conn)
         default_catalog = str(conn.execute("SELECT current_database()").fetchone()[0]).lower()
         databases = conn.execute("SELECT lower(database_name), type, internal FROM duckdb_databases()").fetchall()
@@ -90,10 +93,13 @@ class CatalogView:
         }
         schemas = {s for (c, s, _n, _k) in listed if c == default_catalog} | {"main"}
         temp_names = frozenset({"_agnes_local_views"})
-        return cls(default_catalog, frozenset(schemas), frozenset(relations), catalogs, temp_names)
+        inputs = frozenset(name.lower() for name in input_names)
+        return cls(default_catalog, frozenset(schemas), frozenset(relations), catalogs, temp_names, inputs)
 
     @classmethod
-    def of_default_names(cls, names: Iterable[str], *, default_catalog: str = "analytics") -> CatalogView:
+    def of_default_names(
+        cls, names: Iterable[str], *, default_catalog: str = "analytics", input_names: Iterable[str] = ()
+    ) -> CatalogView:
         relations = frozenset((default_catalog, "main", name.lower()) for name in names if name)
         return cls(
             default_catalog,
@@ -101,7 +107,18 @@ class CatalogView:
             relations,
             {default_catalog: "default"},
             frozenset({"_agnes_local_views"}),
+            frozenset(name.lower() for name in input_names),
         )
+
+    def input_collision(self) -> str | None:
+        for name in sorted(self.input_names):
+            if (
+                (self.default_catalog, "main", name) in self.relations
+                or name in self.temp_names
+                or name in builtin_relation_names()
+            ):
+                return name
+        return None
 
 
 @dataclass(frozen=True)
@@ -133,6 +150,8 @@ def _place_in(view: CatalogView, catalog: str, schema: str, name: str) -> Place:
 def resolve(ref: RelationRef, view: CatalogView) -> ResolvedRelation:
     catalog, schema, name = ref.catalog, ref.schema, ref.name
     if not catalog and not schema:
+        if name in view.input_names:
+            return ResolvedRelation(ref, "temp", "main", name, "input")
         if _FILE_LIKE.search(name):
             return ResolvedRelation(ref, "", "", name, "file")
         if name in view.temp_names or name.startswith(_SYSTEM_NAME_PREFIXES):

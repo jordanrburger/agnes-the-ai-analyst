@@ -474,8 +474,17 @@
 }
 
 @media (hover: none) {
-  .card-control {
+  .card-control:not(.card-control--select) {
     opacity: 1;
+  }
+
+  .card-control--select {
+    pointer-events: none;
+  }
+
+  [data-selecting] > .card-control--select,
+  .artifact-card[data-selecting] .card-control--select {
+    pointer-events: auto;
   }
 }
 

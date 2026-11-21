@@ -30,6 +30,10 @@ export type WorkflowTemplate = components['schemas']['WorkflowTemplateOut']
 export type WorkflowTemplateList = components['schemas']['WorkflowTemplateListOut']
 export type WorkflowTemplateDetail = components['schemas']['WorkflowTemplateDetailOut']
 export type RecipientsPreview = components['schemas']['RecipientsPreviewOut']
+export type WorkflowJobGrant = components['schemas']['WorkflowJobGrantShown']
+export type WorkflowJobGranted = components['schemas']['WorkflowJobGrantOut']
+export type DataAppRow = components['schemas']['DataAppOut']
+export type AppJob = components['schemas']['DataAppJobOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']
@@ -39,6 +43,8 @@ export type RunCost = components['schemas']['RunCostOut']
 export type RunActivity = components['schemas']['ActivityOut']
 export type NextSchedule = components['schemas']['RunNextScheduleOut']
 export type WorkflowRunCancel = components['schemas']['CancelOut']
+export type WorkflowRerun = components['schemas']['RerunOut']
+export type RerunState = components['schemas']['RerunStateOut']
 
 export interface RunStep {
   id: string

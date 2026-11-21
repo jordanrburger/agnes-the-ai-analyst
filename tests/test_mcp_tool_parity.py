@@ -595,6 +595,8 @@ _TITLE_VERBS = {
     "wait",
     "send",
     "withdraw",
+    "record",
+    "confirm",
 }
 
 

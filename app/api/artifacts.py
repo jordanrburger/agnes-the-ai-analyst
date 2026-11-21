@@ -94,7 +94,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app import instance_config
-from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts import covers, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -543,7 +543,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance", "spaces_first"]
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
@@ -678,6 +678,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def list_artifacts(
     background: BackgroundTasks,
     response: Response,
@@ -752,7 +753,9 @@ def list_artifacts(
     ``is_space``, ``space_member_count`` (every member that isn't trashed,
     including the ones the caller can't open), ``space_locked_count`` (how many
     of those the caller can't open), ``space_preview`` (the titles of a space's
-    first three members the caller can read, in the space's order) and
+    first three members the caller can read, in the space's order),
+    ``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``
+    set under the same rules as a row's own) and
     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
@@ -761,6 +764,8 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
+    if sort == "spaces_first" and not _spaces_on():
+        sort = "updated"
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
@@ -800,11 +805,12 @@ def list_artifacts(
     is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
+    _prefetch_audience(rows)
     for row in rows:
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
             row["access_label"] = signed_in_label
-        row.update(covers.cover_fields(row))
+        row.update(covers.cover_fields(previews.apply_rendered(dict(row), audience=previews.MEMBER)))
         row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0) if governed else 0
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
@@ -825,6 +831,9 @@ def list_artifacts(
             _drop_manager_only(row)
     if _spaces_on():
         _add_space_fields(user, rows, svc)
+    _add_thumbs(user, rows, svc)
+    for row in rows:
+        previews.drop_fields(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -849,6 +858,21 @@ def list_artifacts(
                 }
             )
     return body
+
+
+def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.artifacts import thumbs
+
+    for row in rows:
+        row["thumb"] = None
+    if not rows or not thumbs.enabled():
+        return
+    stored = [row for row in rows if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
 
 
 def _spaces_on() -> bool:
@@ -889,11 +913,47 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
             if row["is_space"]
             else None
         )
+        row["space_preview_items"] = (
+            [
+                {"id": member, "title": str(live[member].get("title") or "Untitled artifact"), "thumb": None}
+                for member in opened[:SPACE_PREVIEW_SIZE]
+            ]
+            if row["is_space"]
+            else None
+        )
         row["spaces"] = [
             {"id": space, "title": str(live[space].get("title") or "Untitled space")}
             for space in summary["memberships"].get(row["id"], [])
             if readable(space)
         ]
+    _add_member_thumbs(user, [item for row in rows for item in row["space_preview_items"] or []], svc, levels)
+
+
+def _prefetch_audience(rows: list[dict]) -> None:
+    from src.artifacts.audience import prefetch_ended_targets
+
+    prefetch_ended_targets(str(row["id"]) for row in rows if row.get("data_mode") == "shared")
+
+
+def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
+    from src.artifacts import thumbs
+
+    if not items or not thumbs.enabled():
+        return
+    summaries = thumbs.summaries_for(item["id"] for item in items)
+    ids = sorted(summaries)
+    if not ids:
+        return
+    heads: dict[str, dict] = {}
+    for start in range(0, len(ids), 1000):
+        heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
+    _prefetch_audience(list(heads.values()))
+    covered = [thumbs.index_cover_row(row) for row in heads.values()]
+    stored = [row for row in covered if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    thumbs.thumb_fields(user, stored, levels, summaries=summaries)
+    found = {row["id"]: row.get("thumb") for row in stored}
+    for item in items:
+        item["thumb"] = found.get(item["id"])
 
 
 def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
@@ -1224,7 +1284,7 @@ def get_artifact(
     user, pub, level = ctx
     seen = as_seen_at(pub, level)
     out = {**svc._decorated(seen), **svc.head_summary(seen)}
-    out.update(svc.cover_view(out))
+    out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     _add_ownership_transfer(out, pub, user)
@@ -1381,7 +1441,7 @@ def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
         return {"level": "everyone"}
     if not groups and not people:
         return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else 0}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
@@ -1431,23 +1491,37 @@ def get_cover(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
     w: int | None = Query(
-        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+        default=None,
+        description="480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width "
+        "(the widths in render.previews.sizes); any other value serves the 1200 one.",
     ),
 ) -> Response:
-    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630 (1200x900 for the screenshot), or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
-    _user, pub, _level = ctx
+    user, pub, level = ctx
+    from src.artifacts import thumbs
+
+    stored = thumbs.stored_copy(user, pub, w, level=level) if w is not None else None
     try:
-        data, content_type = svc.cover_bytes(pub)
+        row = svc.cover_row(pub, audience=previews.MEMBER)
+        if stored is not None:
+            data, content_type = stored, "image/webp"
+        else:
+            data, content_type = svc.cover_bytes(row, audience=previews.MEMBER)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    if w == covers.THUMBNAIL_WIDTH:
+    if stored is None and w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
     from app.artifacts.access import access_end_rows
 
-    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
+    if access_end_rows(str(pub["id"])):
+        cache = "private, no-store"
+    elif covers.cover_source_of(row) == "rendered":
+        cache = "private, no-cache"
+    else:
+        cache = "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
@@ -1505,7 +1579,15 @@ def update_artifact_settings(
         resource=pub["id"],
         params={**fields, **({"end_changes": end_changes} if end_changes else {})},
     )
+    if "instance_audience" in fields:
+        _reconcile_access_requests(pub["id"])
     return updated
+
+
+def _reconcile_access_requests(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1539,6 +1621,7 @@ def set_visibility(
             **({"end_changes": end_changes} if end_changes else {}),
         },
     )
+    _reconcile_access_requests(pub["id"])
     return updated
 
 
@@ -1748,6 +1831,50 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
     return _hide_properties_when_off(version)
+
+
+@router.get(
+    "/{artifact_id}/markdown",
+    response_class=Response,
+    responses={200: {"content": {"text/markdown": {}}}},
+)
+def export_markdown(
+    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Download one live version as Markdown from the app, without a reader-host sign-in.
+
+    The author's own Markdown when it was kept, else a conversion; the head version when
+    ``version`` is omitted. Same body, filename and hourly export counter as the reader
+    host's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security
+    check is refused to readers, as everywhere else.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    from src.artifacts import page_links
+    from src.artifacts.code_review import as_seen_at
+    from src.artifacts.errors import NotFound
+
+    user, pub, level = ctx
+    seen = as_seen_at(pub, level)
+    held = seen.get("head_version") != pub.get("head_version")
+    if version is None:
+        version = seen.get("head_version")
+    if version is None or (held and version > int(seen["head_version"])):
+        raise _translate(NotFound("no such version"))
+    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
+        raise _translate(NotFound(f"no such version: v{version}"))
+    try:
+        filename, content_type, body, kind = svc.export_markdown(pub["id"], version, client_key=human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if kind == "original":
+        body = page_links.rewrite_for_reader(body, seen, svc)
+    response = PlainTextResponse(body, media_type=content_type)
+    response.headers["content-disposition"] = f'attachment; filename="{filename}"'
+    response.headers["x-artifact-markdown-source"] = kind
+    return response
 
 
 @router.patch(

@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -39,6 +40,7 @@ from app.chat import (
     crash_recovery,
     early_admission,
     inbound,
+    memory_state_notes,
     routing,
     runner,
     runtime_handoff,
@@ -143,7 +145,7 @@ from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verifi
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
-from src.llm_pricing import aggregate_cost_usd
+from src.llm_pricing import aggregate_cost_usd, call_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
 from src.product_events.schema import client_kind_for_surface
@@ -251,14 +253,9 @@ def reclaim_paused_sandbox_from_thread(timeout: float = 60.0) -> bool:
 # (a new hour/day), not when the TTL expires — the TTL only protects
 # against the old bucket's key lingering in the backend forever.
 _MSG_WINDOW_TTL_SEC = 2 * 3600  # hour bucket + 1h headroom
-_DAILY_TOKENS_TTL_SEC = 25 * 3600  # day bucket + 1h headroom
+_DAILY_SPEND_TTL_SEC = 25 * 3600
 
-# Lease guarding the once-per-(user, date) DB seed in
-# _seed_daily_tokens_from_db_if_needed (see its docstring). Only needs to
-# outlive one DB read + two coordination incr() calls, not the whole day
-# bucket — a holder that crashes mid-seed self-heals on the very next
-# message (lease expires, another request tries again).
-_DAILY_TOKENS_SEED_LEASE_TTL_SEC = 15
+_DAILY_SPEND_SEED_LEASE_TTL_SEC = 15
 
 # Leader-lease name + TTL for the paused-sandbox TTL sweep inside
 # _reap_once (wave-2C task 3). ~90s: comfortably longer than a single
@@ -326,12 +323,6 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
 )
 
 
-def _is_budget_refusal(kind: str) -> bool:
-    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
-
-    return kind in BUDGET_REFUSAL_CODES
-
-
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -344,6 +335,7 @@ _ASSISTANT_MESSAGE_FIELDS = (
     "llm_duration_ms",
     "llm_ttfb_ms",
     "model",
+    "spend_usd",
 )
 _ANSWER_FRAME_FIELDS = (
     "tool_calls",
@@ -356,6 +348,7 @@ _ANSWER_FRAME_FIELDS = (
     "llm_duration_ms",
     "llm_ttfb_ms",
     "model",
+    "spend_usd",
 )
 
 # Upper bound on ChatManager._session_locks (see that field's docstring in
@@ -715,12 +708,11 @@ def vertex_background_env(llm_provider: str) -> dict[str, str]:
 
     if llm_provider != "vertex":
         return {}
-    from app.switches import switch_value
     from connectors.llm.factory import resolve_model_tier
 
     value = get_value("chat", "vertex_background_model", default="")
     model = value.strip() if isinstance(value, str) else ""
-    if not model and switch_value("chat_vertex_background_default"):
+    if not model:
         model = resolve_model_tier("haiku")
     return {"ANTHROPIC_DEFAULT_HAIKU_MODEL": model} if model else {}
 
@@ -1172,6 +1164,7 @@ class LiveSession:
     sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
+    memory_notes_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
     tool_set_fingerprint: str | None = None
@@ -1766,6 +1759,14 @@ def _step_read_tool(live: Any, frame: dict) -> str | None:
     return admitted_read_tool(live.chat_id, frame.get("tool"))
 
 
+def _counts_as_answer(interrupted_reason: str, message: dict[str, Any]) -> bool:
+    from app.chat.headless import _answered_before_failure
+
+    calls = message.get("tool_calls") or []
+    marker = next((c for c in calls if isinstance(c, dict) and c.get("interrupted")), {})
+    return _answered_before_failure({**marker, "reason": interrupted_reason}, message.get("content"))
+
+
 class ChatManager:
     def __init__(
         self,
@@ -1982,94 +1983,20 @@ class ChatManager:
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
-    def _daily_token_keys(user_email: str) -> tuple[str, str]:
-        """Coordination-backend counter keys for `user_email`'s running
-        daily Anthropic token spend, bucketed by UTC calendar date.
-
-        TTL (``_DAILY_TOKENS_TTL_SEC``, 25h) deliberately outlives the
-        24h day it buckets — same "TTL only matters at first-write, and
-        just needs to comfortably outlive the window" reasoning as
-        ``_msg_window_key``'s 2h TTL on an hour bucket.
-        """
+    def _daily_spend_key(user_email: str) -> str:
         date_bucket = datetime.now(UTC).strftime("%Y%m%d")
-        return (
-            f"chat-tokens:{user_email}:{date_bucket}:in",
-            f"chat-tokens:{user_email}:{date_bucket}:out",
-        )
-
-    def _daily_token_totals(self, user_email: str) -> tuple[int, int]:
-        """Return (tokens_in, tokens_out) accumulated today for `user_email`.
-
-        Reads the coordination-backend running counters that
-        ``_record_daily_tokens`` adds to as turns complete — a
-        ``amount=0`` increment is a deliberate no-op "peek" (see
-        ``CoordinationBackend.incr``), not a real event.
-
-        Replaces a DB aggregate query (``ChatRepository.daily_anthropic_tokens``)
-        fronted by a 60-second process-local TTL cache: in a multi-process
-        deployment that cache was N independently-stale copies of the same
-        query result, whereas every process now reads and writes the same
-        shared counter.
-
-        FLUSHALL / restart story: a lost counter (Redis FLUSHALL, or — the
-        common case under the default ``memory`` backend — ANY process
-        restart, including a routine mid-day deploy) reads back from the
-        bare peek as "0 spent today" even though ``chat_messages`` may hold
-        real spend for the day. Left unhandled, that would silently
-        re-open the full daily budget until the day's usage re-accumulates
-        from scratch — exactly the bug this method closes: a ``(0, 0)``
-        peek is not trusted at face value, it triggers a one-time-per-day
-        fallback seed from the DB aggregate
-        (``ChatRepository.daily_anthropic_tokens``, still the durable
-        source of truth used for dashboards/reporting — see
-        ``_seed_daily_tokens_from_db_if_needed`` for the full mechanism and
-        its double-seed race guard) before the caller ever sees the
-        totals, so a restart-lost counter re-inherits today's true spend
-        instead of starting over at zero.
-
-        Implementation lives module-level (``daily_token_totals``) so the
-        api-role thin producer — a process with NO ChatManager — enforces
-        the exact same budget (wave-2F final review F1).
-        """
-        return daily_token_totals(self._repo, user_email)
+        return f"chat-spend:{user_email}:{date_bucket}:musd"
 
     @staticmethod
-    def _record_daily_tokens(
-        user_email: str,
-        tokens_in: int | None,
-        tokens_out: int | None,
-        cache_creation_tokens: int | None = None,
-    ) -> None:
-        """Add one completed turn's token delta to `user_email`'s running
-        daily counters (see ``_daily_token_totals``).
-
-        Attributed to the SESSION OWNER (`live.user_email`), matching
-        ``ChatRepository.daily_anthropic_tokens``'s existing JOIN semantics
-        — it sums every message in every session owned by `user_email`,
-        not just messages a particular sender typed (an assistant reply
-        has no ``sender_email`` of its own to attribute by in the first
-        place; co-session per-sender attribution for the ASSISTANT's own
-        token spend was never implemented pre-this-task either).
-        """
-        # A cache WRITE is real input the model was billed ~1.25x for, so it
-        # belongs in the in-total; a cache READ does not (heavily discounted,
-        # excluded from every budget surface — see llm_pricing.budget_tokens).
-        # `daily_anthropic_tokens`, which re-seeds this counter after a
-        # restart, folds the same term in: the two definitions must match or
-        # a re-seed would move the user's remaining budget.
-        tin = (tokens_in or 0) + (cache_creation_tokens or 0)
-        tout = tokens_out or 0
-        if not tin and not tout:
+    def _record_daily_spend(user_email: str, spend_usd: float | None) -> None:
+        micro = _to_micro_usd(spend_usd or 0.0)
+        if micro <= 0:
             return
-        key_in, key_out = ChatManager._daily_token_keys(user_email)
         try:
-            if tin:
-                coordination().incr(key_in, amount=tin, ttl_s=_DAILY_TOKENS_TTL_SEC)
-            if tout:
-                coordination().incr(key_out, amount=tout, ttl_s=_DAILY_TOKENS_TTL_SEC)
+            coordination().incr(ChatManager._daily_spend_key(user_email), amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC)
         except CoordinationUnavailable:
             logger.warning(
-                "daily token budget: coordination backend unavailable; turn's tokens not recorded for %s",
+                "daily spend cap: coordination backend unavailable; turn's spend not recorded for %s",
                 user_email,
             )
 
@@ -3313,12 +3240,6 @@ class ChatManager:
         limiter behavior (traded for statelessness across restarts/replicas
         via the coordination backend) and is a looser, not stricter, bound
         than the sliding window it replaced.
-
-        FLUSHALL / restart story: a lost counter just means the current
-        hour's count restarts at zero — a sender gets a fresh full quota
-        for the rest of the hour rather than losing the entire hour. Same
-        "soft guardrail, briefly looser after a backend hiccup" story as
-        ``_daily_token_totals``.
         """
         hour_bucket = datetime.now(UTC).strftime("%Y%m%d%H")
         return f"chat-msgs:{sender}:{hour_bucket}"
@@ -7597,6 +7518,9 @@ class ChatManager:
                     "_spawn_runner: mint_session_jwt failed for %s",
                     session.user_email,
                 )
+        from app.chat.llm_main import live_config
+
+        llm_config = await asyncio.to_thread(live_config, self._config)
         env = {
             # The agnes CLI inside the sandbox reads its server URL from
             # AGNES_SERVER (cli/config.py) — the previous AGNES_API had no
@@ -7653,10 +7577,10 @@ class ChatManager:
             # the relay → broker), and the broker re-validates project/region
             # server-side by equality against instance config — tampering
             # with these values earns a 403, never redirected spend.
-            "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
-            "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
-            "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
-            **vertex_background_env(getattr(self._config, "llm_provider", "anthropic")),
+            "AGNES_LLM_PROVIDER": getattr(llm_config, "llm_provider", "anthropic"),
+            "AGNES_VERTEX_PROJECT_ID": getattr(llm_config, "vertex_project_id", ""),
+            "AGNES_VERTEX_REGION": getattr(llm_config, "vertex_region", ""),
+            **vertex_background_env(getattr(llm_config, "llm_provider", "anthropic")),
             # Docker-provider egress policy (chat.docker_egress_mode), forwarded
             # so the runner's boot-time skill-dependency warm-up (#1977) can
             # tell there is no route to PyPI under `none` without importing
@@ -8038,6 +7962,7 @@ class ChatManager:
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": self._approvals_env(session),
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
+            runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
 
     def _revoke_native_tickets(self, chat_id: str) -> None:
@@ -9017,11 +8942,7 @@ class ChatManager:
                         {"interrupted": True, "reason": interrupted_reason},
                         *(frame.get("tool_calls") or []),
                     ]
-                elif (
-                    live.turn_error_kind
-                    and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS
-                    and (not str(frame.get("content") or "").strip() or _is_budget_refusal(live.turn_error_kind))
-                ):
+                elif live.turn_error_kind and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS:
                     interrupted_reason = TURN_FAILED_REASON
                     frame["tool_calls"] = [
                         {
@@ -9042,6 +8963,7 @@ class ChatManager:
                 # leaving it undrained for this turn would silently hand its
                 # real spend to whatever the user's NEXT turn hydrates.
                 await asyncio.to_thread(self._hydrate_frame_usage, live, frame)
+                turn_spend = frame_spend_usd(frame)
                 live.turn_last_assistant = {
                     "tokens_in": frame.get("tokens_in"),
                     "tokens_out": frame.get("tokens_out"),
@@ -9065,7 +8987,7 @@ class ChatManager:
                 ):
                     pass
                 elif (
-                    self._persist_bound_answer(live, frame, _executing_turn_id(live))
+                    self._persist_bound_answer(live, {**frame, "spend_usd": turn_spend}, _executing_turn_id(live))
                     is agent_job_turns.BoundWrite.UNBOUND
                 ):
                     await self._append_assistant(
@@ -9084,21 +9006,12 @@ class ChatManager:
                         llm_duration_ms=frame.get("llm_duration_ms"),
                         llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                         model=frame.get("model"),
+                        spend_usd=turn_spend,
                         # The turn that produced the answer, which is not the
                         # last delivered one when a message waits behind it.
                         turn_id=_executing_turn_id(live),
                     )
-                # Feed the turn's token delta into the shared daily-spend
-                # counters _daily_token_totals checks in send_user_message.
-                self._record_daily_tokens(
-                    live.user_email,
-                    frame.get("tokens_in"),
-                    frame.get("tokens_out"),
-                    frame.get("cache_creation_tokens"),
-                )
-                # ...and into the per-turn usage table, AFTER the budget
-                # counter above: that counter gates the user's next turn, so
-                # it must never queue behind a telemetry write.
+                self._record_daily_spend(live.user_email, turn_spend)
                 self._record_turn_usage(live, frame)
                 self._flush_pending_tool_audits(live)
                 # ...and close the turn's span with the same figures, so the
@@ -10442,7 +10355,9 @@ class ChatManager:
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         mark_delivery("freshness_complete")
-        artifact_states = await self._artifact_states(live)
+        recent_messages = await self._recent_messages(live)
+        artifact_states = await self._artifact_states(live, recent_messages)
+        note_states = await self._memory_note_states(live, recent_messages)
         routed_runner = await self._wait_for_routing_readiness(
             live,
             (
@@ -10486,6 +10401,7 @@ class ChatManager:
                 text = await self._plugin_command_text(live, text)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                 text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
@@ -10622,6 +10538,7 @@ class ChatManager:
                 if setup_version is not None:
                     live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
+                live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
                 await self._durable.mark_delivered(live, queued_turn_id)
@@ -11441,19 +11358,48 @@ class ChatManager:
             return False
         return True
 
-    async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
+    async def _recent_messages(self, live: LiveSession) -> list[Any] | None:
+        try:
+            return await asyncio.to_thread(self._repo.list_recent_messages, live.chat_id)
+        except Exception:
+            logger.warning("recent messages unavailable for session %s", live.chat_id, exc_info=True)
+            return None
+
+    async def _artifact_states(self, live: LiveSession, messages: list[Any] | None) -> list[tuple[str, str, str]]:
+        if messages is None:
+            return []
         engine = self._is_kai_session(live) is True
         try:
-            recent = await asyncio.to_thread(
-                lambda: artifact_state_notes.chat_artifact_ids(
-                    self._repo.list_recent_messages(live.chat_id), engine=engine
-                )
-            )
+            recent = await asyncio.to_thread(artifact_state_notes.chat_artifact_ids, messages, engine=engine)
             live.artifact_ids_seen.extend(i for i in dict.fromkeys(recent) if i not in live.artifact_ids_seen)
             return await asyncio.to_thread(artifact_state_notes.current_states, list(live.artifact_ids_seen))
         except Exception:
             logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
             return []
+
+    async def _memory_note_states(self, live: LiveSession, messages: list[Any] | None) -> tuple[dict, dict]:
+        if messages is None or getattr(live, "channel_seat", False) or not live.agent_id:
+            return {}, {}
+        engine = self._is_kai_session(live) is True
+        try:
+            written = await asyncio.to_thread(memory_state_notes.chat_note_states, messages, engine=engine)
+            current = await asyncio.to_thread(
+                memory_state_notes.current_states, live.chat_id, str(live.agent_id), written
+            )
+        except Exception:
+            logger.warning("memory note state failed for session %s", live.chat_id, exc_info=True)
+            return {}, {}
+        told = {note_id: state for note_id, (state, _replaces) in written.items()}
+        told.update({k: v for k, v in live.memory_notes_told.items() if k in told})
+        return told, current
+
+    @staticmethod
+    def _with_memory_state_note(live: LiveSession, text: str, states: tuple[dict, dict]) -> tuple[str, dict]:
+        told, current = states
+        changes = memory_state_notes.unsaid(current, told)
+        if not changes:
+            return text, {}
+        return memory_state_notes.note_for(changes) + text, {note_id: now for note_id, _before, now in changes}
 
     async def _fresh_artifact_states(
         self, live: LiveSession, snapshot: list[tuple[str, str, str]]
@@ -11708,6 +11654,7 @@ class ChatManager:
             admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
         if admission.kind == "register":
             frame.pop("arguments", None)
+            frame.pop("command_cut", None)
             frame["command"] = f"{admission.external_call['source']}.{admission.external_call['tool']}"
             frame["external_call"] = admission.external_call
             frame["allow_session"] = False
@@ -11809,6 +11756,8 @@ class ChatManager:
                 await self._live_level_grant(live, frame, engine)
             )
         if grant_key is None:
+            grant_key = await self._read_only_tool_grant(live, frame)
+        if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
         if not await self._deliver_local_approval(live, request_id, "allow"):
@@ -11825,6 +11774,23 @@ class ChatManager:
             },
         )
         return True
+
+    async def _read_only_tool_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        from app.chat import tool_approvals
+
+        try:
+            tool_id = await asyncio.to_thread(tool_approvals.read_only_tool_for_frame, frame.get("tool"))
+            if tool_id is None:
+                return None
+            arguments = approval_level.frame_arguments(frame)
+            if await asyncio.to_thread(approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")):
+                return None
+        except Exception:
+            logger.warning("read-only tool check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return f"read_only_tool:{tool_id}"
 
     async def _requested_share_grant(self, live: LiveSession, frame: dict) -> str | None:
         if live.surface == Surface.API.value:
@@ -14238,7 +14204,7 @@ class ChatManager:
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
     ) -> bool:
         stored = await self._store_assistant(live, interrupted_reason=interrupted_reason, **message)
-        if stored and not interrupted_reason:
+        if stored and (not interrupted_reason or _counts_as_answer(interrupted_reason, message)):
             await self._note_away_reply(live)
         return stored
 
@@ -14595,16 +14561,19 @@ class ChatManager:
             title: str | None = attachment_only_title(first_user)
             try:
                 if title is None:
+                    from app.chat.llm_main import live_config
+
+                    llm_config = await asyncio.to_thread(live_config, self._config)
                     title = await generate_title(
                         first_user,
-                        llm_auth=self._config.llm_auth,
-                        llm_provider=getattr(self._config, "llm_provider", "anthropic"),
+                        llm_auth=llm_config.llm_auth,
+                        llm_provider=getattr(llm_config, "llm_provider", "anthropic"),
                         vertex=(
-                            getattr(self._config, "vertex_project_id", ""),
-                            getattr(self._config, "vertex_region", ""),
+                            getattr(llm_config, "vertex_project_id", ""),
+                            getattr(llm_config, "vertex_region", ""),
                         ),
                         session_id=live.chat_id,
-                        follows_main=bool(getattr(self._config, "follows_main", False)),
+                        follows_main=bool(getattr(llm_config, "follows_main", False)),
                     )
             except asyncio.CancelledError:
                 # A pause or a kill cancels every task in ``live.tasks``, this
@@ -15361,96 +15330,112 @@ class ChatManager:
 # webhooks that land on an api replica anyway, not the primary route.
 
 
-record_daily_tokens = ChatManager._record_daily_tokens
+record_daily_spend = ChatManager._record_daily_spend
 
 
-def daily_token_totals(repo: ChatRepository, user_email: str) -> tuple[int, int]:
-    """Module-level implementation behind ``ChatManager._daily_token_totals``
-    — see that method's docstring for the counter/TTL/FLUSHALL story."""
-    key_in, key_out = ChatManager._daily_token_keys(user_email)
+def _to_micro_usd(usd: float) -> int:
+    return max(0, math.ceil(round(usd * 1_000_000, 6)))
+
+
+def turn_spend_usd(
+    model: str | None,
+    *,
+    tokens_in: int | None,
+    tokens_out: int | None,
+    cache_read_tokens: int | None = None,
+    cache_creation_tokens: int | None = None,
+) -> float:
+    return aggregate_cost_usd(
+        model=model,
+        input_tokens=int(tokens_in or 0),
+        output_tokens=int(tokens_out or 0),
+        cache_read_tokens=int(cache_read_tokens or 0),
+        cache_creation_tokens=int(cache_creation_tokens or 0),
+        external_rates=True,
+    )
+
+
+def call_spend_usd(model: str | None, usage: dict[str, int]) -> float:
+    usd = call_cost_usd(
+        model=model,
+        input_tokens=usage["input_tokens"],
+        output_tokens=usage["output_tokens"],
+        cache_read_tokens=usage["cache_read_tokens"],
+        cache_creation_tokens=usage["cache_creation_tokens"],
+        external_rates=True,
+    )
+    return _to_micro_usd(usd) / 1_000_000
+
+
+def frame_spend_usd(frame: dict) -> float:
+    settled = frame.get("cost_usd") if frame.get("cost_complete") else None
+    usd = (
+        float(settled)
+        if settled is not None
+        else turn_spend_usd(
+            frame.get("model"),
+            tokens_in=frame.get("tokens_in"),
+            tokens_out=frame.get("tokens_out"),
+            cache_read_tokens=frame.get("cache_read_tokens"),
+            cache_creation_tokens=frame.get("cache_creation_tokens"),
+        )
+    )
+    return _to_micro_usd(usd) / 1_000_000
+
+
+def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+    key = ChatManager._daily_spend_key(sender)
     try:
-        tokens_in = coordination().incr(key_in, amount=0, ttl_s=_DAILY_TOKENS_TTL_SEC)
-        tokens_out = coordination().incr(key_out, amount=0, ttl_s=_DAILY_TOKENS_TTL_SEC)
+        micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
         logger.warning(
-            "daily token budget check: coordination backend unavailable; treating %s as 0 spent today",
-            user_email,
+            "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
+            sender,
         )
-        return (0, 0)
-    if tokens_in == 0 and tokens_out == 0:
-        tokens_in, tokens_out = _seed_daily_tokens_from_db_if_needed(repo, user_email, key_in, key_out)
-    return tokens_in, tokens_out
+        return 0.0
+    if micro == 0:
+        micro = _seed_daily_spend_from_db_if_needed(repo, sender, key)
+    return micro / 1_000_000
 
 
-def _seed_daily_tokens_from_db_if_needed(
-    repo: ChatRepository, user_email: str, key_in: str, key_out: str
-) -> tuple[int, int]:
-    """Seed `key_in`/`key_out` from the DB aggregate the first time
-    ``daily_token_totals`` sees a ``(0, 0)`` counter reading for a given
-    (user, UTC date) — see that function's FLUSHALL / restart story.
-
-    A ``(0, 0)`` reading is ambiguous: it could be a fresh coordination
-    backend that has genuinely never recorded any spend for this user
-    today (nothing to seed), or a real restart that just lost non-zero
-    history. The counter value alone can't distinguish the two, so
-    every ``(0, 0)`` reading is treated as a potential miss — but the
-    DB is consulted at most ONCE per (user, date): a separate TTL-KV
-    marker (``chat-tokens-seeded:{user}:{date}``, not the counter
-    itself — an aggregate of exactly 0 is a legitimate steady state
-    for an idle user and must not force a re-query on every one of
-    their messages for the rest of the day) is set right after the DB
-    read regardless of what the aggregate was, and checked before any
-    further attempt.
-
-    Race: two requests can both observe the marker absent for the same
-    first-ever miss and both try to seed, which would double-count the
-    DB aggregate onto the counter. A short-lived seed lease
-    (``chat-tokens-seed:{user}:{date}``,
-    ``_DAILY_TOKENS_SEED_LEASE_TTL_SEC``) makes exactly one of them
-    perform the DB read + counter seed + marker write; the loser does
-    not wait on the winner — it returns the ``(0, 0)`` it already
-    peeked. That's a one-message, self-correcting blip (the very next
-    message from this user reads the now-seeded counter), not a lost
-    enforcement window, and matches this whole mechanism's existing
-    "soft cost guardrail, not a billing ledger" posture.
-
-    Coordination-backend outage during the seed attempt (lease
-    acquire, the DB read, or either ``incr``) is treated the same as
-    an ordinary miss: return ``(0, 0)`` and let the caller's own
-    ``CoordinationUnavailable`` handling (already in
-    ``daily_token_totals``) or the next call retry.
-    """
+def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
     date_bucket = datetime.now(UTC).strftime("%Y%m%d")
-    seeded_marker_key = f"chat-tokens-seeded:{user_email}:{date_bucket}"
-    seed_lease_name = f"chat-tokens-seed:{user_email}:{date_bucket}"
+    seeded_marker_key = f"chat-spend-seeded:{user_email}:{date_bucket}"
+    seed_lease_name = f"chat-spend-seed:{user_email}:{date_bucket}"
     try:
         if coordination().kv_get(seeded_marker_key) is not None:
-            return (0, 0)  # already checked the DB for this day-bucket
+            return 0
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
 
     holder = default_holder_id()
     try:
-        acquired = coordination().lease_acquire(seed_lease_name, holder, ttl_s=_DAILY_TOKENS_SEED_LEASE_TTL_SEC)
+        acquired = coordination().lease_acquire(seed_lease_name, holder, ttl_s=_DAILY_SPEND_SEED_LEASE_TTL_SEC)
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
     if not acquired:
-        # Another request is (or just finished) seeding this bucket —
-        # don't block on it; the next check will see the result.
-        return (0, 0)
+        return 0
     try:
-        # Re-check under the lease: another request may have finished
-        # seeding and set the marker between our first kv_get and
-        # acquiring the lease.
         if coordination().kv_get(seeded_marker_key) is not None:
-            return (0, 0)
-        agg_in, agg_out = repo.daily_anthropic_tokens(user_email)
-        tokens_in = coordination().incr(key_in, amount=agg_in, ttl_s=_DAILY_TOKENS_TTL_SEC) if agg_in else 0
-        tokens_out = coordination().incr(key_out, amount=agg_out, ttl_s=_DAILY_TOKENS_TTL_SEC) if agg_out else 0
-        coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_TOKENS_TTL_SEC)
-        return tokens_in, tokens_out
+            return 0
+        micro = sum(
+            _to_micro_usd(row["spend_usd"])
+            + _to_micro_usd(
+                turn_spend_usd(
+                    row["model"],
+                    tokens_in=row["tokens_in"],
+                    tokens_out=row["tokens_out"],
+                    cache_read_tokens=row["cache_read_tokens"],
+                    cache_creation_tokens=row["cache_creation_tokens"],
+                )
+            )
+            for row in repo.daily_usage_by_model(user_email)
+        )
+        seeded = coordination().incr(key, amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC) if micro else 0
+        coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_SPEND_TTL_SEC)
+        return seeded
     except CoordinationUnavailable:
-        return (0, 0)
+        return 0
     finally:
         try:
             coordination().lease_release(seed_lease_name, holder)
@@ -15644,36 +15629,6 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
-    """What ``sender`` has spent today (UTC) in the terms the daily cap
-    compares against ``chat.daily_anthropic_spend_usd`` — see
-    ``daily_token_totals`` for the counter. One function so the send gate and
-    the ``/agents`` Boundaries readout can never disagree on the number: a
-    page that promised headroom the gate then refused would be worse than
-    no readout.
-    """
-    tokens_in, tokens_out = daily_token_totals(repo, sender)
-    # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
-    # expensive general-purpose tier. Deliberate: the day's spend arrives here
-    # as a two-bucket token counter with no model attached (a session's model
-    # is whatever the sandbox's CLI resolved, recorded per message, and one
-    # day can mix several), so a cap that must guess guesses in the direction
-    # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
-    # Opus-running instance spend ~3x its configured cap. Exact, per-model
-    # cost is the measured readout's job (`cost_breakdown` + this module),
-    # not this guardrail's.
-    #
-    # `tokens_in` already carries the day's cache-write tokens (see
-    # ChatManager._record_daily_tokens), priced here at the plain input rate
-    # rather than 1.25x: the counter keeps one in-bucket, so the small
-    # under-price is stated rather than hidden.
-    return aggregate_cost_usd(
-        model=None,
-        input_tokens=tokens_in,
-        output_tokens=tokens_out,
-    )
-
-
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -15698,9 +15653,6 @@ async def enforce_sender_limits(
         if on_limit is not None:
             await on_limit(refusal)
         raise RuntimeError(refusal["kind"])
-    # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
-    # disables it, and then the day's counters are not even read (no
-    # coordination round trip, no DB re-seed).
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)

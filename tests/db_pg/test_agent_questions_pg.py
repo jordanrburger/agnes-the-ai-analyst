@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -37,7 +38,8 @@ def world(state_backend, seeded_app_both, monkeypatch):
 
     real = switches.switch_value
     flags = {
-        name: True for name in ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
+        name: True
+        for name in ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs", "people")
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
@@ -361,7 +363,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     tuesday_resume = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
     _run(
         world,
-        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d WHERE id = :i",
+        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d, handover_at = :d WHERE id = :i",
         d=monday_deadline,
         i=question_id,
     )
@@ -371,6 +373,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     assert _scalar(world, "SELECT expires_at FROM agent_questions WHERE id = :i", i=question_id) == datetime(
         2026, 10, 21, 3, 0, tzinfo=UTC
     )
+    assert _scalar(world, "SELECT handover_at > :t FROM agent_questions WHERE id = :i", t=tuesday_resume, i=question_id)
 
 
 def test_two_answers_racing_resolve_once_and_an_answer_racing_expiry_agrees_with_the_stored_state(world):
@@ -500,15 +503,30 @@ def test_the_questions_of_a_task_are_capped(world, monkeypatch):
     assert capped.value.code == "question_limit_reached"
 
 
-def _close_with_engine_error(world, run_id):
+def _close_with_engine_error(world, run_id, code="engine_error"):
     from app.chat.agent_run_close import close_agent_run_for_job
     from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
 
     job_id = f"job_{uuid.uuid4().hex[:12]}"
     _run(world, "UPDATE agent_runs SET job_id = :j, status = 'running' WHERE id = :r", j=job_id, r=run_id)
-    error = TURN_FAILED_ERROR_PREFIX + '{"code": "engine_error", "message": "engine failed", "usage": {}}'
+    error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": code, "message": "engine failed", "usage": {}})
     close_agent_run_for_job({"id": job_id, "kind": "agent_response", "payload_json": {}}, "failed", error=error)
     return world.runs.get(run_id)
+
+
+def _engine_end_reasons(world, run_id):
+    from src.agent_runs import end_reason
+
+    session_id = f"sess_{run_id}"
+    detail = {"engine": "copilot", "final": True, "terminal_observed": True, "is_error": True}
+    _run(
+        world,
+        "UPDATE agent_runs SET session_id = :s, end_detail = CAST(:d AS JSON) WHERE id = :r",
+        s=session_id,
+        d=json.dumps({**detail, "terminal_reason": "aborted_streaming"}),
+        r=run_id,
+    )
+    return end_reason(world.runs.get(run_id)), end_reason(world.runs.latest_run_ends([session_id])[session_id])
 
 
 def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
@@ -522,6 +540,7 @@ def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "question"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+    assert _engine_end_reasons(world, run_id) == ("waiting_for_input", "waiting_for_input")
 
 
 def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
@@ -591,9 +610,11 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "findings"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "done"
+    assert _engine_end_reasons(world, run_id) == ("completed", "completed")
 
 
-def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world):
+@pytest.mark.parametrize("code", ["engine_error", "task_yielded"])
+def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world, code):
     from src.agent_runs import TASK_STILL_WAITING, end_reason
     from src.agent_tasks.commands import wait_task
     from src.repositories import agent_tasks_repo
@@ -601,7 +622,7 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
     run_id, task = _hold(world)
     wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
 
-    row = _close_with_engine_error(world, run_id)
+    row = _close_with_engine_error(world, run_id, code)
 
     assert row["status"] == "succeeded"
     assert row["error_code"] is None
@@ -630,3 +651,282 @@ def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     assert row["status"] == "failed"
     assert row["error_code"] == "engine_error"
     assert row["report_kind"] == "problem"
+    assert _engine_end_reasons(world, run_id) == ("error", "error")
+
+
+BOSS = "boss@test.com"
+BOSS_ID = "boss1"
+
+
+def _owner_question(world):
+    from datetime import timedelta
+
+    from src.repositories import agent_questions_repo, users_repo
+
+    users_repo().create(id=BOSS_ID, email=BOSS, name="Bea Boss")
+    imported = world.client.put(
+        "/api/admin/directory/sources/hr",
+        json={
+            "generated_at": "2026-11-07T08:00:00Z",
+            "rows": [
+                {"email": BOSS, "unit_path": ["Finance"], "title": "CFO"},
+                {"email": OWNER, "unit_path": ["Finance"], "manager_email": BOSS, "title": "Controller"},
+            ],
+        },
+        headers=world.admin,
+    )
+    assert imported.status_code == 200, imported.text
+    now = datetime.now(UTC)
+    repo = agent_questions_repo()
+    repo.set_backup(world.agent_id, CSM_ID, added_by_user_id=OWNER_ID, now=now)
+    run_id, task = _hold(world)
+    question_id = _ask(run_id, email=OWNER)["question_id"]
+    return question_id, timedelta
+
+
+def _make_due(world, question_id):
+    _run(world, "UPDATE agent_questions SET handover_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
+
+
+def test_the_subject_of_a_handover_is_never_a_hidden_manager(world):
+    from src.agent_tasks.handover import _manager_of
+    from src.repositories import users_repo
+
+    top, top_id = "top@test.com", "top1"
+    users_repo().create(id=BOSS_ID, email=BOSS, name="Bea Boss")
+    users_repo().create(id=top_id, email=top, name="Tom Top")
+    imported = world.client.put(
+        "/api/admin/directory/sources/hr",
+        json={
+            "generated_at": "2026-11-07T08:00:00Z",
+            "rows": [
+                {"email": top, "unit_path": ["Finance"], "title": "CEO"},
+                {"email": BOSS, "unit_path": ["Finance"], "manager_email": top, "title": "CFO"},
+                {"email": OWNER, "unit_path": ["Finance"], "manager_email": BOSS, "title": "Controller"},
+            ],
+        },
+        headers=world.admin,
+    )
+    assert imported.status_code == 200, imported.text
+
+    found = _manager_of(OWNER, {OWNER_ID}, {BOSS: BOSS_ID})
+    assert found is not None
+    account, subject = found
+    assert account["email"] == top
+    assert subject == OWNER
+
+
+def test_a_question_to_a_contact_has_no_handover(world):
+    _run_id, _task, question_id = _asked(world)
+    assert _scalar(world, "SELECT handover_at IS NULL FROM agent_questions WHERE id = :i", i=question_id)
+    assert _scalar(world, "SELECT count(*) FROM agent_question_hops WHERE question_id = :i", i=question_id) == 0
+
+
+def test_an_unanswered_owner_question_goes_to_the_backup_then_the_manager_and_the_first_answer_wins(world):
+    from app.auth.jwt import create_access_token
+    from src.agent_tasks.commands import sweep
+
+    question_id, _ = _owner_question(world)
+    assert _scalar(world, "SELECT count(*) FROM agent_contacts WHERE user_id = :u", u=OWNER_ID) == 0
+    assert _scalar(world, "SELECT count(*) FROM agent_question_hops WHERE question_id = :i", i=question_id) == 1
+    assert _scalar(world, "SELECT handover_at IS NOT NULL FROM agent_questions WHERE id = :i", i=question_id)
+
+    _make_due(world, question_id)
+    assert sweep().get("question_handed") == 1
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=question_id) == CSM_ID
+    body = _scalar(
+        world,
+        "SELECT body FROM notifications WHERE user_id = :u AND kind = 'agent_question' AND target_id = :i",
+        u=CSM_ID,
+        i=question_id,
+    )
+    assert "backup for Briefing" in body and "did not answer for 4 working hours" in body
+    card_id = _scalar(
+        world, "SELECT card_message_id FROM agent_question_hops WHERE question_id = :i AND seq = 1", i=question_id
+    )
+    card_session = _scalar(world, "SELECT session_id FROM chat_messages WHERE id = :i", i=card_id)
+    assert _scalar(world, "SELECT user_email FROM chat_sessions WHERE id = :i", i=card_session) == CSM
+    history = world.client.get(f"/api/chat/sessions/{card_session}/messages", headers=world.csm).json()
+    shown = next(m for m in history if m["id"] == card_id)["agent_question"]
+    assert shown["question_id"] == question_id and "backup" in shown["why"]
+
+    _make_due(world, question_id)
+    assert sweep().get("question_handed") == 1
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=question_id) == BOSS_ID
+    assert (
+        _scalar(world, "SELECT role FROM agent_question_hops WHERE question_id = :i AND seq = 2", i=question_id)
+        == "manager"
+    )
+    assert (
+        _scalar(
+            world, "SELECT count(*) FROM notifications WHERE user_id = :u AND target_id = :i", u=BOSS_ID, i=question_id
+        )
+        == 1
+    )
+
+    _make_due(world, question_id)
+    assert "question_end" in sweep()
+    assert _scalar(world, "SELECT handover_at IS NULL FROM agent_questions WHERE id = :i", i=question_id)
+
+    boss = _auth(create_access_token(BOSS_ID, BOSS))
+    assert _answer(world, question_id, "Pro, per the contract.", headers=boss).json()["status"] == "accepted"
+    assert _scalar(world, "SELECT answered_by_user_id FROM agent_questions WHERE id = :i", i=question_id) == BOSS_ID
+    assert _answer(world, question_id, "Free.", headers=world.csm).json()["status"] == "ignored"
+    assert _answer(world, question_id, "Free.", headers=world.stranger).status_code == 404
+    assert (
+        _scalar(world, "SELECT count(*) FROM notifications WHERE target_id = :i AND resolved_at IS NULL", i=question_id)
+        == 0
+    )
+
+
+def test_with_people_off_a_due_question_stays_with_its_addressee(world):
+    from src.agent_tasks.commands import sweep
+
+    owner_question, _ = _owner_question(world)
+    world.flags["people"] = False
+    _make_due(world, owner_question)
+    assert "question_handed" not in sweep()
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=owner_question) == OWNER_ID
+
+
+def test_a_copilot_failure_after_a_wait_yield_still_fails(world):
+    from src.agent_tasks.commands import wait_task
+
+    run_id, _task = _hold(world)
+    wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
+
+    row = _close_with_engine_error(world, run_id, "copilot_error")
+
+    assert row["status"] == "failed"
+    assert row["error_code"] == "copilot_error"
+    assert row["report_kind"] == "problem"
+
+
+def _facet_verdict(world, run_id):
+    from app.worker.kinds_session_facets import with_run_ends
+    from src.session_analysis.deterministic import compute_deterministic
+    from src.session_analysis.prompt import build_prompt
+    from src.session_analysis.reconcile import LlmFacets, reconcile
+    from src.session_analysis.record import ConversationRecord, Message
+
+    session_id = f"sess_{run_id}"
+    _run(world, "UPDATE agent_runs SET session_id = :s WHERE id = :r", s=session_id, r=run_id)
+    dispatch = Message(role="user", content="Look at every customer and keep a task for each.")
+    record = ConversationRecord(
+        source="chat",
+        thread_id=session_id,
+        conversation_start=None,
+        conversation_end=None,
+        transcript=f"user: {dispatch.content}",
+        messages=(dispatch,),
+        turn_count=1,
+        message_count=1,
+        tool_call_count=0,
+        tool_names=(),
+        tool_error_count=0,
+        last_run_status="ok",
+        error_types=(),
+        explicit_feedback_rating=None,
+        total_tokens=None,
+        total_cost=None,
+        primary_model=None,
+        unattended=True,
+    )
+    record = with_run_ends([record])[0]
+    deterministic = compute_deterministic(record)
+    prompt = build_prompt(record, deterministic)
+    answered = "\nassistant: " in prompt.split("BEGIN TRANSCRIPT", 1)[1]
+    model = LlmFacets(
+        task_summary="s",
+        task_label="l",
+        task_category="other",
+        outcome_type="explanation" if answered else "other",
+        task_succeeded=answered,
+        failure_type="" if answered else "abrupt_termination",
+        failure_detail="",
+        improvement_suggestion="",
+        conversation_completed=answered,
+        user_acknowledgment=False,
+        follow_up_question=False,
+        task_completed=answered,
+        user_sentiment="no_reaction",
+        task_success_confidence=0.8,
+        explicit_feedback="",
+    )
+    return record, prompt, reconcile(record, deterministic, model)
+
+
+def test_session_analysis_judges_a_delivered_task_run_by_its_delivered_result(world):
+    from src.agent_tasks.commands import deliver_result
+    from src.session_analysis.prompt import transcript_for_extraction
+
+    run_id, _task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan. " + "Detail. " * 3000 + "Renewal is in March.")
+    _close_with_engine_error(world, run_id)
+
+    record, prompt, verdict = _facet_verdict(world, run_id)
+
+    assert record.run_end_reason == "completed"
+    assert "delivered its result" in prompt.split("BEGIN TRANSCRIPT", 1)[0]
+    for signals, personal in ((False, False), (True, False), (True, True)):
+        transcript, _ = transcript_for_extraction(record, knowledge_signals=signals, personal_signals=personal)
+        assert "Look at every customer" in transcript and "Renewal is in March." in transcript
+    assert (verdict.task_succeeded, verdict.success_signal_source) == (True, "llm_verdict")
+
+
+def test_session_analysis_reads_a_delivered_result_only_once_its_topic_is_cleared(world, monkeypatch):
+    from app import instance_config
+    from src.agent_tasks.commands import deliver_result
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.events import chat_message_events, chat_messages
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    run_id, task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    _close_with_engine_error(world, run_id)
+    topic = _scalar(world, "SELECT topic_session_id FROM agent_tasks WHERE id = :t", t=task["task_id"])
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+
+    def rate(decision):
+        events = chat_message_events(chat_messages(topic))
+        session_classification_repo().save_rating(
+            "chat",
+            topic,
+            user_id=OWNER_ID,
+            provider="p",
+            status="ok",
+            error=None,
+            categories={},
+            extras={},
+            versions={},
+            checked=[(event.key, event.sha256) for event in events],
+            checked_chars=0,
+            decision=decision,
+            last_event_at=None,
+            chunks=[],
+            content_seen_at=datetime.now(UTC),
+        )
+        record, prompt, _verdict = _facet_verdict(world, run_id)
+        return record.delivery_readiness, record.delivered_result, "Acme stays" in prompt
+
+    assert rate("pending") == ("wait", None, False)
+    assert rate("restrict") == ("never", None, False)
+    assert rate("normal") == ("ready", "Acme stays on the Pro plan until March.", True)
+
+
+def test_session_analysis_still_fails_a_task_run_that_failed_after_delivering(world):
+    from src.agent_tasks.commands import deliver_result
+
+    run_id, _task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    world.runs.close_run(run_id, "failed", error_code="schema_validation_failed", error_message="bad shape")
+
+    record, prompt, verdict = _facet_verdict(world, run_id)
+
+    assert record.delivered_result is None
+    assert "Acme stays on the Pro plan" not in prompt
+    assert (verdict.task_succeeded, verdict.success_signal_source, verdict.failure_type) == (
+        False,
+        "run_end",
+        "technical_error",
+    )

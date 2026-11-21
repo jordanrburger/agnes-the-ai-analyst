@@ -44,6 +44,20 @@ walk every `spa: true` entry.
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
 | `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
 
+On a direct visit to the default Artifacts list, the app shell starts the first
+page request in the document head. The SPA can reuse that response once, when
+the generated list URL and the current identity fingerprint match. Filtered,
+saved and grouped views load through the page's regular query path.
+After Home has painted, the browser prepares the Artifacts route bundle and
+page settings during idle time. The shell includes the effective Space reader
+switch so Home can request the default list's first 50 rows in parallel with
+the settings request. The list can use those rows for 30 seconds if the identity
+and query still match.
+
+Shared KPI charts load their rendering code when a populated chart or sparkline
+is rendered. The chart reserves its height while loading and the accessible
+data table stays available if the rendering code cannot load.
+
 ## Adding a page
 
 A new page is a **new route**, and the gates iterate the `gate` records in

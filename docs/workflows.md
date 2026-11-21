@@ -54,8 +54,13 @@ and none for version 1. With v1, v2, v3 and v4 = restore of v2, the target of v4
 is v1 and the target of v3 is v2, so an undo never redoes an edit that was
 discarded. A trashed workflow refuses a restore.
 
-While the switch is off every route answers `404 feature_disabled`, the CLI says
-workflows are not turned on, and the MCP tools are hidden from the tool list.
+While the switch is off, every route that writes, starts or tests a workflow
+answers `404 feature_disabled`. A run can still be listed, read, cancelled and
+reconciled (`app/api/workflow_runs.py`), and a workflow can still be paused,
+deactivated or have a consent withdrawn (see below), because those only reduce
+what runs. The CLI says workflows are not turned on, and the MCP tool list keeps
+only `workflow_runs`, `workflow_run_show`, `workflow_cancel_run` and
+`workflow_reconcile`.
 The switch is read on every request, so turning it off during an operation stops
 the next call.
 
@@ -70,7 +75,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>` or `after <N>m\|h` (the next run starts N after the previous live run of the workflow finished, whatever its result and whoever started it; at least 15 minutes for a person's workflow and 1 minute for an instance workflow, at most 366 days; `budget.minutes` is required and at most 10080 (7 days), `time_limit_required` otherwise), or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection`, `web_domain` or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `role` (only with the `people` switch; a role address such as `lead:Finance / Controlling`, resolved to a person when the step runs, accepted wherever a person approves or answers a human step and refused as an email recipient), `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection`, `web_domain` or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included; `usd` is 0.000001 to 99999999.999999 (the column's range), anything else is refused by the schema |
@@ -181,12 +186,13 @@ returns one with its `definition` and its YAML. Both need what `/api/workflows/d
 `agnes workflow templates` and `agnes workflow template <id>`, MCP `workflow_templates` and
 `workflow_template_get`.
 
-`/workflows` has **New workflow**: a dialog whose first choice is "Describe it yourself" and whose other choices are
-the templates by department, with a search. A chosen template shows what it does, when it starts, its steps and
-the services it uses, and what is not available on this instance. **Start in chat** opens a new chat with a
-prepared first message ("Make me a workflow from the template … (template id …)", plus anything the person typed)
-in the composer; the person sends it. The designer skill reads the template with `workflow_template_get`, says
-which one it starts from and interviews for the rest, as for any new workflow.
+`/workflows` has **New workflow**: a dialog with one box, "What should happen, and when?", three example templates as
+chips and an **All N templates** step that lists the templates by department, with a search. A chosen template shows
+what it does, when it starts, its steps and the services it uses, and what is not available on this instance.
+**Start** opens a new chat with a prepared first message (the typed text, or "Make me a workflow from the template …
+(template id …)" plus anything the person typed) in the composer; the person sends it. The designer skill reads the
+template with `workflow_template_get`, says which one it starts from and interviews for the rest, as for any new
+workflow. **Write YAML instead** opens the by-hand editor.
 
 Adding a template: add the file, keep it valid with every workflow feature on, and keep the count within 10 to
 15. `tests/test_workflows_validator.py` validates every template with all features on and checks its department,
@@ -378,10 +384,18 @@ email, with the owner's acknowledgement like any other source; they may not reac
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
-(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers a connection's tools, whose
-answers are just as unchecked: a `tool.read` step, an agent step listing `$bindings.<connection>.<tool>`, or a nested
-workflow with either, makes every outside write need a person (`outside_write_needs_person` when no web page is read).
-Reviewed read contracts (`linear.read_*`, `email.find_replies`, the `agnes.*` reads) do not trigger it.
+(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers every other read of content
+someone outside the organization can write (`outside_write_needs_person` when no web page is read). It covers:
+- every read contract of a system outside Agnes (`linear.read_issues`, `linear.read_comments`, `tool.read`, and any
+  later one whose provider is not `agnes`), and an agent step listing such a tool or `$bindings.<connection>.<tool>`;
+- `email.find_replies`;
+- `phone.call`, whose result carries what the callee said;
+- a `webhook` or Jira `event` trigger when the definition reads `$run.input`;
+- a nested workflow that does any of these.
+
+The rule is decided in `src/workflows/validator.py` (`outside_source`, `check_web_writes`). Reads of the instance's
+own data (`agnes.query`, `agnes.recipients`, `agnes.search_collection`) and a person's own form input do not trigger
+it.
 
 ## Contracts of the data model
 
@@ -527,6 +541,18 @@ A test run reads live and never writes: a write step gets a simulated receipt (`
 - The starter must stay an Editor while it runs (checked on each tick from the run's `replay` trigger kind, so it holds after the source is deleted). Deleting the source keeps the copy of its input.
 - The idempotency key is scoped to the active activation and the source run. A replay is not a webhook delivery: no rate limit, no delivery dedupe, no concurrency cap. Each replay stores a copy of the input, so repeated replays cost storage; they are owner-only.
 
+**Run again from the failed step.** `POST /api/workflow-runs/{id}/rerun` (`agnes workflow rerun RUN`, MCP `workflow_rerun`, the run detail's "Run again from the failed step") finishes a failed live run with a new one. `src/workflows/engine/rerun.py` holds the rules and `WorkflowRunsPgRepository.create_rerun` the transaction:
+
+- **The run.** A new root run in mode `live` with `trigger_kind: rerun` and `rerun_of_run_id` pointing at the failed run, on the failed run's activation (refused with `version_changed` when that activation is no longer active at the current authority epoch), with a copy of its input and the definition's `budget.usd` as a fresh cap. `ck_workflow_runs_rerun_live` keeps `rerun_of_run_id` on live root reruns only, and the partial unique index `uq_workflow_runs_rerun_of` allows one rerun per run.
+- **What it takes over.** The walk looks every step up by its invocation key (`step#branch#iteration`) among the failed run's own steps (`Coordinator.rerun_steps`). A leaf that succeeded there is finished `succeeded` with its saved output and `decision: {taken_over: true, from_run}`: it is not run, not approved and not sent again, and neither is a nested workflow step that succeeded. A synchronous write (`in_flight_contract` is none) whose step the failed run closed (`cancelled`) and whose invocation was settled `reconciled_accepted` is taken over, never sent again, with the output ordinary recovery gives it in an open run: the send's saved answer plus its provider reference as `ref` (`stop_open_work` keeps `receipt_id` and `unknown_output` for this), for `email.send` its recovery output (`ref`, `message_id`, `reply_address`, `recipients`, `email.send_output`) filled from the durable `send_record`, and otherwise `{}`; an asynchronous action (`phone.call`, `app.run_job`), a step that failed on its own and a send settled as not sent run again. A later step that reads a field the taken-over output lacks gets null (an empty string inside text), as in an open run after a reconcile as sent: Slack, Linear, Jira, connected tools and `artifact.update` save no answer from a send whose outcome is unknown, so `$step.output.ref` is null there. `rerun_source_steps` (`src/workflows/engine/coordinator.py`) applies the rule. The confirmation's list uses the same function. A taken-over step keeps the failed run's `send_record` next to the `taken_over` marker, so an `email.find_replies` later in the rerun reads the replies to the email the failed run sent. A switch takes the failed run's case, a `for` loop its items and a `while` loop its gates, and a rework block starts at the round it ended in, so the taken-over keys line up even when a condition reads something that moved. Everything else runs as in any live run: the failed step and every step after it, a fork branch that had not finished, a step that was skipped. `dedupe_by` and the event state are live, so a write a dedupe key already covers is skipped. Restarting "from the failed step onward" would resend a fork branch that had already finished, so the takeover is by key, not by position. A rerun of a rerun takes over from the rerun, which holds every step of the first run that succeeded.
+- **`$run` variables.** `$run.started_at`, `$run.previous_success` and `$run.trigger_kind` come from the failed run, following `rerun_of_run_id` back to the first run of the chain, so a step that reads them computes what the failed run computed; `$run.id` is the new run's. Nested runs read their own values as usual.
+- **Refusals.** Under the workflow lock and then the failed run's root lock: the run must be a root, live and `failed` (`nested_run`, `test_run`, `not_failed`); not run again already (`already_rerun`, with the rerun's id); and nothing of it may still be in flight (`source_in_flight`): an invocation `claimed`, `sent` or `outcome_unknown`, an unsettled job link, a phone call that has not ended, a started step that has not finished or keeps `stop_unconfirmed`, or an open nested run. Version 1 also refuses a run that stopped inside a rework block (an entered block that did not succeed, `failed_in_rework`) or inside a nested workflow (a nested run that did not succeed or a `workflow` step that failed, `failed_in_nested`): the block's rounds and the child's own writes would have to be continued, not repeated.
+- **Who.** The owner, an active deputy through `resolve_operator(..., "rerun_failed")`, or an admin for an instance workflow; the role is checked again inside the transaction (`actor_role_in`). A deputy's rerun writes a `workflow_deputy_events` row (`action: rerun_failed`, the new run's id, `detail.source_run_id`) in the same transaction and calls `notify_deputy_action`, so the owner is told. The audit action is `workflow.run.rerun`.
+- **While it runs.** Retention keeps a failed run as long as the run that runs it again exists, open or finished (`workflow_retention_pg.py`), so a chain keeps every run back to the first one, whose start time and trigger `$run` reads, while a later one exists; a chain is pruned from its newest run back, one run per sweep. A live rerun whose failed run is gone fails with "the failed run this one continues no longer exists" instead of running every step again. `GET /api/workflow-runs/{id}` returns `console.rerun` for a failed live run (`run_id`, `allowed`, `problem`, `takes_over`), which the web uses to offer the button and list the steps in its confirmation.
+- **Model.** `formal/workflows/WorkflowsRerun.tla` checks that a rerun never sends again a write the failed run completed and that a second rerun of the same run is never created.
+
+There is no switch of its own: like every workflow capability it ships under `agent_workflows` (D34).
+
 The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecutor` (agent, human), `ActionExecutor` (plan, send, simulate for `call`), `ApprovalGate`, and a registry. With nothing installed the engine blocks the step instead of guessing; with no approval gate a step that needs approval waits.
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
@@ -543,7 +569,7 @@ Keys stored before per-step keys existed sit in one namespace for the whole work
 
 `GET /api/workflows/{id}/runs` and `GET /api/workflows/{id}/runs/summary` share `since`, `until`, `status` and `mode`, applied to the ROOT run's `created_at` (half-open `[since, until)`, timezone-aware, at most 366 days). Status groups: `running` (queued, running, and any open run with a cancel requested, shown as Stopping), `needs_you` (waiting_for_approval, blocked, outcome_unknown, no cancel requested), `failed` (failed, rejected), `stopped` (cancelled), `finished` (succeeded); several groups are ORed. The list's `before` cursor is resolved by id outside the filters, so a run whose status changed still pages; an id of another workflow returns no rows. The list without `since`/`until` is not limited by date; the summary defaults to the 30 days (30 x 24 hours, rolling) before `until`; the web page sends 30 inclusive local calendar days instead and refuses a range over 365 days before asking.
 
-The summary is one SQL statement with a 5 s statement timeout (a timeout is `503 summary_timeout`, never partial totals). Roots are selected once; steps executed and cost are aggregated independently against them, so many steps and many reservations never multiply. Steps run (`steps_executed` in the API) counts `workflow_step_runs` of the root and its nested runs in state running, waiting_for_approval, blocked, failed or succeeded, excluding rows replayed from a saved run (`decision.seeded`), the engine's bookkeeping steps (`__input`, `:iter`), pending and skipped steps; a retry is the same row, a loop or branch iteration is its own row. Cost is what the runs cost, as the run view shows it: the settled reservations, over all root runs including test runs and cancelled runs; a reservation still `reserved` or `unknown` is not a cost and is left out, and `cost_final` is false while any is open. It is the lifetime cost of runs created in the window, so the figure can change after the period ends. The average is the total over the number of root runs, six decimals; null with no runs.
+The summary is one SQL statement with a 5 s statement timeout (a timeout is `503 summary_timeout`, never partial totals). Roots are selected once; steps executed and cost are aggregated independently against them, so many steps and many reservations never multiply. Steps run (`steps_executed` in the API) counts `workflow_step_runs` of the root and its nested runs in state running, waiting_for_approval, blocked, failed or succeeded, excluding rows replayed from a saved run (`decision.seeded`) or taken over by a rerun (`decision.taken_over`), the engine's bookkeeping steps (`__input`, `:iter`), pending and skipped steps; a retry is the same row, a loop or branch iteration is its own row. Cost is what the runs cost, as the run view shows it: the settled reservations, over all root runs including test runs and cancelled runs; a reservation still `reserved` or `unknown` is not a cost and is left out, and `cost_final` is false while any is open. It is the lifetime cost of runs created in the window, so the figure can change after the period ends. The average is the total over the number of root runs, six decimals; null with no runs.
 
 ## Run history and pruning
 
@@ -559,7 +585,8 @@ and is at least 7 (a smaller one counts as 7); `0` keeps everything. A run is pr
   success;
 - it is not the newest succeeded root run of its workflow (per mode), so `$run.previous_success` and the instance
   watcher's freshness survive a long outage of more than 50 failed runs;
-- no open run is nested in it, seeds from it or replays it;
+- no open run is nested in it, seeds from it or replays it, and no run, open or finished, runs it again, so a rerun
+  chain keeps its first run while any later run of it exists;
 - none of its actions is still claimed, sent or `outcome_unknown`, so an unsettled write (for example one left by a
   cancel while it was in flight) can still be settled;
 - it holds no budget reservation that is still `reserved` or `unknown`;
@@ -1010,6 +1037,14 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
   `stop_unconfirmed` on the step and ends the run with `error_code` `job_stop_unconfirmed`, so the watcher pauses the
   workflow and alerts admins. Until the watcher acts, the unique index of
   running job runs refuses a second start of the same job.
+- **In the web (W99).** An admin creates one without the designer and without the CLI: **New workflow** →
+  **Run an app job** (or **New instance workflow** when only the engine switch is on), shown when the
+  per-user guard `agent_workflows_instance_authoring` (`exposure.authoring_on_for(user, instance=True)`) holds. The
+  form lists apps from `GET /api/data-apps?view=instance&kind=hosted` bound to an active service account, their jobs
+  from `GET /api/data-apps/{slug}/jobs`, builds the one-step definition client-side, then calls `POST /api/workflows`
+  with `instance: true` and `PUT /api/workflows/{id}/job-grant`. A grant that fails after the create is reported and
+  the page opens on **Settings → Job grant**. `GET /api/workflows/{id}` returns `job_grant` with the app's name, the
+  service account's name and who granted it, and `instance_operations` includes `grant_job` for an admin who may grant.
 - **Test runs and replays** simulate the step and start nothing.
 
 ## Phone calls
@@ -1125,7 +1160,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
 ## Email in a person's name
 
 Part of `agent_workflows`. `email.send` needs the instance's mail relay, and `email.find_replies` the reply mailbox
-below; readiness is red while either is missing.
+below; readiness is red while either is missing. A workflow that only sends needs no reply mailbox.
 
 - Transport (`src/workflows/mail_send.py`): the instance's SMTP relay (`SMTP_HOST` and friends, the operator
   configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
@@ -1154,23 +1189,31 @@ below; readiness is red while either is missing.
   other-run or seeded object is refused. A send whose outcome is unknown is not readable until a person
   reconciles it to accepted. In a test run a simulated send returns an empty, complete result and never opens a
   connection; a seeded test run never reads live mail. Only a send of the same run can be read: a later
-  scheduled run cannot read an earlier run's send, so wait inside the run (a person step) before reading.
+  scheduled run cannot read an earlier run's send, so wait inside the run (a person step) before reading. A rerun of
+  a failed run reads the send it took over, whose step carries the failed run's send record.
 - Reply routing (`src/workflows/reply_mailbox.py`): `Reply-To` lists the sender and a per-email reply address from
-  `workflows.email_reply_address_template`. The template is mandatory for `email.send`: unset, without `{token}`
-  or forming an address the mailbox search cannot use (anything outside letters, digits and `._%+-@`) makes the
-  send refuse and readiness red; there is no sender-only fallback. The token is 20 base32 characters, an HMAC of
-  the server signing secret over the root run and the invocation key, so planning again, a restart or another
-  worker gives the same token and a new invocation a new one. It is part of the approved payload, so the approval
-  covers both Reply-To addresses. Rotating the signing secret changes the token a later plan would derive:
-  replies to emails sent before the rotation stay readable (the address is stored with the send record), but an
-  approval that was still pending at the rotation has to be approved again. The email carries a footer saying
-  replies are also received by Agnes; the sender consent covers the reply domain, and the digest the sender
-  confirms includes it, so a consent given for one domain cannot be submitted for another.
+  `workflows.email_reply_address_template`. A template that is set but has no `{token}` or forms an address the
+  mailbox search cannot use (anything outside letters, digits and `._%+-@`) makes the send refuse and readiness
+  red. An unset template is red only for a workflow that reads replies with `email.find_replies`; a workflow that
+  only sends gets an OK readiness item (`replies_not_received`) and its emails go out with `Reply-To` listing the
+  sender alone, an empty reply address and mailbox in the payload and the send record, and no footer line about
+  replies, so a reply reaches the sender and Agnes never receives it. The executor reads the pinned definition to
+  decide, so a workflow that reads replies still refuses to send without a template. The token is 20 base32
+  characters, an HMAC of the server signing secret over the root run and the invocation key, so planning again,
+  a restart or another worker gives the same token and a new invocation a new one. It is part of the approved
+  payload, so the approval covers both Reply-To addresses. Rotating the signing secret changes the token a later
+  plan would derive: replies to emails sent before the rotation stay readable (the address is stored with the
+  send record), but an approval that was still pending at the rotation has to be approved again. An email with a
+  reply address carries a footer saying replies are also received by Agnes; the sender consent covers the reply
+  domain (empty when there is no reply address), and the digest the sender confirms includes it, so a consent
+  given for one domain cannot be submitted for another, and setting the template later asks the sender to agree
+  again.
 - Durable send record: before the relay is contacted, the executor writes `{message_id, reply_address, mailbox,
   recipients, send_started_at}` into the step run's decision (`send_record`); if that write fails nothing is
   sent. The mailbox identity comes from the approved payload, `send_started_at` is taken immediately before the
   connection. The engine keeps `send_record` when a step is finished, including a recovery after a crash between
-  SMTP accept and the saved result, so a send reconciled to accepted still has its replies read. No new table.
+  SMTP accept and the saved result, so a send reconciled to accepted still has its replies read, and a rerun that
+  takes the step over copies it. No new table.
 - Reading: the vault secret `workflows/reply_mailbox` (host, port, username, password, folder; set with
   `agnes workflow reply-mailbox set|check|clear` or `PUT /api/admin/workflows/reply-mailbox`) is used over TLS
   with certificate verification. The folder is opened read-only (`EXAMINE`), the search is `OR (OR TO CC) HEADER

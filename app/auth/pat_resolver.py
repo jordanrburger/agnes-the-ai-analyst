@@ -354,6 +354,7 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # the `scope` claim, so a sandboxed authoring agent holding it could call any
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
+DIRECTORY_SCIM_SCOPE_PREFIX = "directory-scim:"
 TELEMETRY_SCOPE = "telemetry"
 _RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
 
@@ -557,6 +558,7 @@ def resolve_token_to_user(
     allow_data_app_git_scope: bool = False,
     allow_data_app_preview_scope: bool = False,
     allow_telemetry_scope: bool = False,
+    allow_directory_scim_scope: bool = False,
 ) -> tuple[dict | None, ResolutionReason | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
@@ -602,6 +604,8 @@ def resolve_token_to_user(
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
         return None, "pat_scope_forbidden"
     if scope.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX) and not allow_data_app_preview_scope:
+        return None, "pat_scope_forbidden"
+    if scope.startswith(DIRECTORY_SCIM_SCOPE_PREFIX) and not allow_directory_scim_scope:
         return None, "pat_scope_forbidden"
     if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
         return None, "pat_scope_forbidden"

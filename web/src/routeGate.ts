@@ -6,13 +6,14 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { NOT_FOUND } from './features/error-page/notFound'
 import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
 export type Gate =
   | { state: 'open' }
   | { state: 'off'; off: FeatureOffInfo }
-  | { state: 'not_found' }
+  | { state: 'not_found'; error?: PageError }
   | { state: 'forbidden'; error?: PageError }
   | { state: 'leave'; href: string }
 
@@ -27,6 +28,7 @@ interface EntityCheck {
   exists?: (data: unknown, p: Params) => boolean
   allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
+  notFound?: (p: Params) => PageError
   searchKeys?: string[]
 }
 
@@ -65,6 +67,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   artifact: {
     get: (api, p) =>
       api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
+    notFound: (p) => ({
+      ...NOT_FOUND,
+      reason: { kind: 'artifact_unavailable', share: p.artifact_id ?? '' },
+    }),
   },
   artifact_ask: {
     get: (api, p, search) =>
@@ -75,6 +81,15 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
         },
       }),
     searchKeys: ['v'],
+  },
+  directory_person: {
+    get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
+  },
+  people_group: {
+    get: (api, p) =>
+      api.GET('/api/directory/groups/{group_id}', {
+        params: { path: { group_id: p.id ?? '' }, query: { limit: 1 } },
+      }),
   },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
@@ -427,9 +442,17 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
   return OPEN
 }
 
-export function gateForStatus(status: number, check: EntityCheck, href: string): Gate {
+export function gateForStatus(
+  status: number,
+  check: EntityCheck,
+  href: string,
+  params: Params = {},
+): Gate {
   if (status === 401) return { state: 'leave', href }
-  if (status === 404) return { state: 'not_found' }
+  if (status === 404)
+    return check.notFound
+      ? { state: 'not_found', error: check.notFound(params) }
+      : { state: 'not_found' }
   if (status === 403)
     return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
   return OPEN
@@ -452,6 +475,7 @@ export async function entityGate(
       response.status,
       check,
       loginHref(pathname, search.size ? `?${search}` : ''),
+      params,
     )
   } catch {
     return OPEN

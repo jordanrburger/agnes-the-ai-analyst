@@ -723,15 +723,17 @@ def test_every_shipped_example_validates_without_warnings(monkeypatch):
 def test_every_gallery_template_validates_without_warnings_in_a_known_department(monkeypatch):
     monkeypatch.setattr(
         "app.switches.switch_value",
-        lambda name: name
-        in {
-            "agent_workflows",
-            "workflow_data_reads",
-            "workflow_jira_actions",
-            "workflow_email_send",
-            "workflow_rework_loops",
-            "workflow_web_reads",
-        },
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_web_reads",
+            }
+        ),
     )
     monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
     from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
@@ -939,18 +941,19 @@ def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
     assert run.checks == []
 
 
-def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+def _email_check_statuses(monkeypatch, *, reads_replies: bool, template: str) -> dict[str, list[str]]:
     from app.auth import _common
     from src.workflows import definition_view as view
     from src.workflows import readiness, rights
     from src.workflows import reply_mailbox as rm
     from src.workflows import sender_identity as si
 
-    monkeypatch.setattr(view, "used_contracts", lambda d: {si.SEND_CONTRACT, si.REPLIES_CONTRACT})
+    used = {si.SEND_CONTRACT, si.REPLIES_CONTRACT} if reads_replies else {si.SEND_CONTRACT}
+    monkeypatch.setattr(view, "used_contracts", lambda d: used)
     monkeypatch.setattr("app.switches.switch_value", lambda s: True)
     monkeypatch.setattr(_common, "smtp_configured", lambda: True)
     monkeypatch.setattr(_common, "smtp_settings", lambda: type("S", (), {"insecure_login": False})())
-    monkeypatch.setattr(rm, "reply_address_template", lambda: "replies@example.com")
+    monkeypatch.setattr(rm, "reply_address_template", lambda: template)
     monkeypatch.setattr(rm, "trusted_authserv_id", lambda: "mx")
     monkeypatch.setattr(rm, "load_secret", lambda: None)
     monkeypatch.setattr(si, "sender_email", lambda d: "gone@example.com")
@@ -958,9 +961,33 @@ def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
     monkeypatch.setattr(rights, "user_is_active", lambda u: False)
     run = readiness._Run("art", None)
     readiness._email_checks(run, readiness.ReadinessReport("art", 1, None, False, None), {}, "owner", None, False)
-    reds = [c.code for c in run.checks if c.status == "red"]
+    statuses: dict[str, list[str]] = {}
+    for check in run.checks:
+        statuses.setdefault(check.status, []).append(check.code)
+    return statuses
+
+
+def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+    reds = _email_check_statuses(monkeypatch, reads_replies=True, template="replies@example.com")["red"]
     assert reds.count("replies_template_invalid") == 1
     assert "sender_inactive" in reds
+
+
+@pytest.mark.parametrize(
+    ("reads_replies", "template", "status", "code"),
+    [
+        (False, "", "ok", "replies_not_received"),
+        (False, "replies@example.com", "red", "replies_template_invalid"),
+        (True, "", "red", "replies_template_invalid"),
+    ],
+)
+def test_an_unset_reply_template_blocks_only_a_workflow_that_reads_replies(
+    monkeypatch, reads_replies, template, status, code
+):
+    statuses = _email_check_statuses(monkeypatch, reads_replies=reads_replies, template=template)
+    assert code in statuses.get(status, [])
+    if status == "ok":
+        assert not any(c.startswith("replies_") for c in statuses.get("red", []))
 
 
 def test_a_raised_agent_budget_above_the_run_budget_is_red():
@@ -1076,3 +1103,54 @@ def test_the_jira_event_trigger_validates_and_refuses_a_bad_site_or_project():
         {"jira": "issue_created", "site": "acme.atlassian.net"},
     ):
         assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad
+
+
+def _with_role_human(address: str) -> dict:
+    raw = _base()
+    raw["bindings"]["lead"] = {"role": address}
+    raw["do"].append({"sign_off": {"human": "$bindings.lead", "task": "Is the plan fine?"}})
+    return raw
+
+
+def test_a_role_binding_may_stand_where_a_person_answers_a_human_step(monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    ok = validate_definition(_with_role_human("lead:Finance / Controlling"))
+    assert ok.valid, [i.public() for i in ok.errors]
+    assert _codes(_with_role_human("boss:Finance")) == ["invalid_binding"]
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: False)
+    assert _codes(_with_role_human("lead:Finance")) == ["invalid_binding"]
+
+
+def _post(text: str) -> dict:
+    return {
+        "post": {
+            "call": "slack.post_message",
+            "input": {"channel": "$bindings.channel", "text": text},
+            "approval": "none",
+        }
+    }
+
+
+def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_on):
+    raw = _base()
+    _notify(raw)["approval"] = "agent($bindings.reviewer)"
+    issues = validate_definition(raw).errors
+    assert [i.code for i in issues] == ["outside_write_needs_person"]
+    assert "Linear issues and comments" in issues[0].message
+    assert "could tell an agent what to do" in issues[0].message
+
+    phone = _phone_definition()
+    phone["bindings"]["channel"] = {"slack_channel": "#branches"}
+    phone["do"].append(_post("The branch was called"))
+    assert _codes(phone) == ["outside_write_needs_person"]
+
+    hook = {
+        "workflow": "hook-post",
+        "goal": "Post each order that arrives",
+        "trigger": {"webhook": True},
+        "bindings": {"channel": {"slack_channel": "#orders"}},
+        "do": [_post("New order: $run.input.order")],
+    }
+    assert _codes(hook) == ["outside_write_needs_person"]
+    hook["do"] = [_post("A new order arrived")]
+    assert _codes(hook) == []

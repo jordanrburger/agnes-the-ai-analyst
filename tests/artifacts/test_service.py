@@ -1737,7 +1737,11 @@ def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypat
 def test_reader_urls_cover_the_five_reader_entry_points(svc):
     pub = _create(svc)
     base = f"https://{HOST}/p/{pub['share_id']}"
-    assert svc.reader_urls(pub) == {
+    from src.artifacts.service import share_url_for
+
+    urls = svc.reader_urls(pub)
+    assert urls.pop("share_url") == share_url_for(pub, svc.config)
+    assert urls == {
         "url": base,
         "raw_url": f"{base}/raw",
         "meta_url": f"{base}/meta",

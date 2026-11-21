@@ -123,6 +123,7 @@ class Prober:
 
 def _definition(*, consent: bool = False, usd: float | None = 5, sandbox: bool = False) -> dict:
     raw = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    raw["bindings"]["lead"] = {"person": f"{OWNER}@example.com"}
     if usd is not None:
         raw["budget"] = {"usd": usd}
     if not sandbox:

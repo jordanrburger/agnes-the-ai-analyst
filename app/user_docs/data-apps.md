@@ -37,6 +37,13 @@ everyone else). On the detail page you open the app and, as its owner, deploy,
 stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
+An app that runs as a service account (see *Running an app as a service
+account* below) is still a hosted app, and it carries a second mark, **Service
+app**, with the name of the account it runs as. It is listed with your other
+apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
+see one, lists only those apps, and **Filter → Type → Not a service app** hides
+them. `agnes app list` shows such an app as `hosted (service app)`.
+
 ## Who can build one
 
 Anyone can **use** an app that has been shared with them. **Building**
@@ -124,6 +131,12 @@ deactivates the account, the app cannot read data until the account is
 active again and the app is redeployed, or until an admin moves it off the
 account. The app reads its own tables only when the account has a data
 package that holds them.
+
+Because everyone who opens a service app sees what its account may see, only
+an admin shares one with a group or with everyone, and {{ brand }} asks the
+admin to confirm first and records the confirmation in the audit log. Its
+owner and collaborators can still make it private or remove a group. An admin
+who binds an app that is already shared is asked to confirm in the same way.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -231,34 +244,66 @@ From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>`
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so
-you do not need a terminal. Open the app and, as its owner or an admin, you get
-a set of tabs next to the app's state:
+you do not need a terminal. Open the app and, as its owner, a collaborator or
+an admin, you get these sections below the app's header:
 
-- **Settings** holds the idle timeout, sleep mode, environment variables, the
-  app's size (shown to you, set by an administrator), the data identity and
-  the description. When a change needs a redeploy, the page says so
-  and offers a **Redeploy now** button.
-- **Secrets** lists the names of the app's secrets and when each changed, never
-  a value. Add or replace one (the value field hides what you type and is cleared
-  after saving) or delete one. A secret reaches the app after its next deploy.
+- **Runtime settings** holds the idle timeout, sleep mode and the app's size
+  (shown to you, set by an administrator). When a change needs a redeploy, the
+  page says so and offers a **Redeploy now** button. **Data identity** sets
+  whose data the app shows its viewers.
+- **Variables & secrets** lists the app's environment variables and the names
+  of its secrets and when each changed, never a secret's value. Add or replace
+  one (a secret's value field hides what you type and is cleared after saving)
+  or delete one. A change reaches the app after its next deploy.
+- **Code** gives you a push address for the app's git repository and the
+  commands for a first push (below).
 - **Deployments** lists every deploy, newest first, with its outcome and who
   started it. Open one (**Details**) to read a summary, the deploy check's
   findings and its log, add a note, approve it or revoke its approval, or
   choose **Roll back** on an earlier approved production deployment.
-- **Data** lists the app's own tables with their columns, row count and size,
-  and gives you the query to read one from your terminal. Declaring and adding
-  rows stays with the app.
+- **Jobs** lists the commands the app runs on a schedule and their runs.
+- **App-owned tables** lists the app's own tables with their columns, row count
+  and size, and gives you the query to read one from your terminal. Declaring
+  and adding rows stays with the app.
 - **Files** lists the files the app stores, previews images, lets you upload
   (choose a file or drop it on the page), copy a file's address and delete it.
   It tells you when your admin has not set up file storage yet.
 - **Logs** shows the latest lines of the app's output.
 
-Next to the state, the page shows whether the app is ready and lets you refresh
-that; **Deploy**, **Stop** and **Delete** sit above the tabs, and Delete asks you
-to type the app's name first. A section that needs the Postgres backend, or a file
-store your admin has not set up, says so instead of showing an error. Someone the
-app is only shared with sees the app's details but none of these tabs, and a
-linked app (below) has no tabs because nothing runs here.
+**Deploy** (or **Redeploy**) sits in the header; **Stop** and **Delete** (or
+**Move to trash**) are in its menu, and deleting permanently asks you to type
+the app's slug first. A section that needs the Postgres backend, or a file store
+your admin has not set up, says so instead of showing an error. Someone the app
+is only shared with sees the app's details but none of these sections, and a
+linked app (below) has none because nothing runs here.
+
+### Pushing code to an app
+
+A new app starts with an empty git repository, so the first thing it needs is
+your code. Open the app's **Code** section and choose **Get push address**.
+{{ brand }} creates a git address with a credential in it that works for 24
+hours and only for this app's repository, and shows until when. The address
+stays hidden until you show it, and **Copy** puts it on your clipboard.
+Anyone who has the address can push code to the app until it expires, so do
+not share it or commit it to a file.
+
+For the first push, clone the repository into a new folder, put your code in
+it (with `agnes-config/jobs.json` if the app runs jobs), then commit and push:
+
+```bash
+git clone 'PUSH_ADDRESS' my-app
+cd my-app
+git add .
+git commit -m "First version"
+git push origin HEAD:main
+```
+
+**Copy commands** copies these lines with your push address already in place.
+Then choose **Deploy** at the top of the page. When the address has expired,
+get a new one and run `git remote set-url origin` with it in that folder.
+Each address you get is a new credential. The owner, a collaborator and an
+admin can get one; a collaborator's address pushes as the collaborator, and an
+admin's address for an app someone else owns pushes as the app's owner.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
@@ -387,12 +432,17 @@ is only shared with do not. {{ brand }} keeps the last 50 runs of each job.
 The page of a service account shows the last run of the jobs of every app
 bound to it.
 
-When the last finished run of a job of an app bound to a service account
-failed, hit its time limit or lost its container, every admin gets a
-notification in their inbox, one per job. It closes when the job next runs
-well, when the job is removed from the file, when the app is moved off the
-account, or when the app is deleted. Jobs of other apps do not notify admins;
-check their runs on the app's page.
+When a run of a job of an app bound to a service account fails, hits its
+time limit or loses its container, every admin gets a notification in their
+inbox, one per job, when that run ends. If it cannot be sent at that moment,
+{{ brand }} tries again every minute for up to an hour, until the app is next
+changed, and each admin still gets it only once. One failed run notifies once: a
+later run of another job, binding the app to an account, or the job coming
+back to the file does not announce an older failure again; the app's page
+still shows it. The notification closes when the job next runs well, when the
+job is removed from the file, when the app is moved off the account, or when
+the app is deleted. Jobs of other apps do not notify admins; check their runs
+on the app's page.
 
 When an instance workflow starts the job, the workflow reports its failure
 once instead of sending another App job notification. Its first successful
@@ -708,9 +758,12 @@ the deploy, the command fails and the app shows the state **error**; read
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
 you a URL with an embedded push credential valid for 24 hours and limited
-to this app's repository. A local agnes MCP server signed in with a personal
-access token, and the browser, also return an embedded credential; one minted
-by a personal access token is revoked with that token.
+to this app's repository. The **Code** section of the app's page gives the
+same push address when you choose **Get push address** (see
+[Pushing code to an app](#pushing-code-to-an-app)). A local
+agnes MCP server signed in with a personal access token also returns an
+embedded credential; one minted by a personal access token is revoked with
+that token.
 
 Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
 so no push credential is handed to the conversation. An MCP client connected
@@ -723,7 +776,8 @@ in a terminal. Never paste your token into chat.
 
 An admin who does not own an app cannot get its push credential through a
 connector or the {{ brand }} chat engine, even if they are also a collaborator on
-it. Use `agnes app git-credential <slug>` or the browser instead.
+it. Use `agnes app git-credential <slug>` or the app's **Code** section
+instead.
 
 ## When the host is full
 

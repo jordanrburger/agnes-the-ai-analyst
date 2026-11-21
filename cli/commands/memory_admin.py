@@ -324,6 +324,21 @@ def proposals_cosign(
     typer.echo(f"{proposal_id}: co-signed for {domain_id}")
 
 
+@proposals_app.command("ask-owners")
+def proposals_ask_owners(
+    proposal_id: str = typer.Argument(..., help="A waiting proposal you may decide as a curator"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+):
+    """Ask the Decision Owners of a proposal's domains to decide it.
+
+    A Decision Owner of every one of its domains may then approve or reject it.
+    """
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/decision-owners", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp, "ask the Decision Owners")
+    typer.echo(f"{proposal_id}: passed to the Decision Owners")
+
+
 @proposals_app.command("merge")
 def proposals_merge(
     keep_id: str = typer.Argument(..., help="The proposal that stays open and keeps both evidence sets"),

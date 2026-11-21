@@ -290,6 +290,9 @@ jobs:
       - name: Sync-map check
         run: python3 scripts/verify_syncmap.py
 
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
+
       - name: Alembic has exactly one head
         run: |
           heads=$(alembic heads | grep -c '(head)' || true)
@@ -358,6 +361,9 @@ jobs:
 
       - name: Copilot foundation catalogue matches its generator
         run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
+
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
 
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every

@@ -23,6 +23,13 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
+from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
+from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
+from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
+from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
+from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
+from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
 
@@ -1393,12 +1400,6 @@ def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("simple_agents_list"))
-
-
-def get_new_version_notice_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("new_version_notice"))
 
 
 def get_inline_agent_output_enabled() -> bool:
@@ -3733,6 +3734,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_comment_image_bytes": 10485760,
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
+    "draft_retention_days": 30,
+    "response_receipt_retention_days": 90,
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
@@ -4469,6 +4472,136 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+_SENSITIVITY_LEGACY_ACTIONS = {"restricted": SENSITIVITY_RESTRICT, "not_saved": SENSITIVITY_ERASE}
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
+SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
+    ("http", "retries"): (_SENSITIVITY_DEFAULTS.http_retries, 0, 10),
+    ("erase_hold_days",): (_SENSITIVITY_DEFAULTS.erase_hold_days, 1, 3650),
+    ("triggers", "seal_chars"): (_SENSITIVITY_DEFAULTS.seal_chars, 1000, 200_000),
+    ("triggers", "tail_after_minutes"): (_SENSITIVITY_DEFAULTS.tail_after_minutes, 1, 10_080),
+    ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
+    ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
+    ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
+    ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
+}
+SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
+    ("http", "timeout_s"): (_SENSITIVITY_DEFAULTS.http_timeout_s, 1.0, 600.0),
+}
+SESSION_SENSITIVITY_THRESHOLD_BOUNDS = (0.0, 100.0)
+
+
+def _sensitivity_int(*keys: str) -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[keys]
+    return clamped_int(
+        get_value("session_analysis", "sensitivity", *keys, default=default), default=default, lo=lo, hi=hi
+    )
+
+
+def _sensitivity_action(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    action = _SENSITIVITY_LEGACY_ACTIONS.get(raw.strip(), raw.strip())
+    return action if action in SENSITIVITY_ACTIONS else None
+
+
+def _sensitivity_actions() -> dict[str, str]:
+    actions: dict[str, str] = dict(SENSITIVITY_DEFAULT_ACTIONS)
+    legacy = get_value("session_analysis", "sensitivity", "categories", default=None)
+    if isinstance(legacy, dict):
+        for name, entry in legacy.items():
+            action = _sensitivity_action(entry.get("action")) if isinstance(entry, dict) else None
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    raw = get_value("session_analysis", "sensitivity", "actions", default=None)
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            action = _sensitivity_action(value)
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    return actions
+
+
+def _sensitivity_builtin_categories() -> dict[str, BuiltinCategory]:
+    categories: dict[str, BuiltinCategory] = dict(SENSITIVITY_DEFAULT_CATEGORIES)
+    raw = get_value("session_analysis", "sensitivity", "builtin", "categories", default=None)
+    if not isinstance(raw, dict):
+        return categories
+    lo, hi = SESSION_SENSITIVITY_THRESHOLD_BOUNDS
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            continue
+        key = name.strip()
+        base = categories.get(key)
+        question = entry.get("question")
+        question = question.strip() if isinstance(question, str) and question.strip() else None
+        if question is None and base is None:
+            continue
+        aggregate = entry.get("aggregate")
+        categories[key] = BuiltinCategory(
+            question=question or (base.question if base else ""),
+            threshold=_clamped_float(entry.get("threshold"), default=base.threshold if base else 50.0, lo=lo, hi=hi),
+            aggregate=aggregate if aggregate in SENSITIVITY_AGGREGATES else (base.aggregate if base else "max"),
+        )
+    return categories
+
+
+def get_session_sensitivity_config() -> SensitivityConfig | None:
+    """Resolved ``session_analysis.sensitivity`` block, or ``None`` when rating is off.
+
+    Off means the switch is off or session analysis itself is. A malformed
+    value keeps its shipped default, because a bad edit must not switch the
+    gate off. The retired ``categories.<name>.action`` and
+    ``not_saved_hold_days`` keys are still read where ``actions`` and
+    ``erase_hold_days`` are unset.
+    """
+    from app.switches import switch_value
+
+    if get_session_analysis_config() is None or not switch_value("session_sensitivity"):
+        return None
+    provider = str(get_value("session_analysis", "sensitivity", "provider", default="") or "").strip().lower()
+    url = str(get_value("session_analysis", "sensitivity", "http", "url", default="") or "").strip()
+    timeout_default, timeout_lo, timeout_hi = SESSION_SENSITIVITY_FLOAT_BOUNDS[("http", "timeout_s")]
+    return SensitivityConfig(
+        provider="http" if provider == "http" else "builtin",
+        http_url=url or None,
+        http_timeout_s=_clamped_float(
+            get_value("session_analysis", "sensitivity", "http", "timeout_s", default=timeout_default),
+            default=timeout_default,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+        http_retries=_sensitivity_int("http", "retries"),
+        actions=_sensitivity_actions(),
+        erase_hold_days=get_session_sensitivity_hold_days(),
+        owner_reads_restricted=coerce_flag_value(
+            get_value(
+                "session_analysis",
+                "sensitivity",
+                "owner_reads_restricted",
+                default=_SENSITIVITY_DEFAULTS.owner_reads_restricted,
+            ),
+            _SENSITIVITY_DEFAULTS.owner_reads_restricted,
+        ),
+        seal_chars=_sensitivity_int("triggers", "seal_chars"),
+        tail_after_minutes=_sensitivity_int("triggers", "tail_after_minutes"),
+        quiet_minutes=_sensitivity_int("triggers", "quiet_minutes"),
+        min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
+        error_after_attempts=_sensitivity_int("error_after_attempts"),
+        concurrency=_sensitivity_int("concurrency"),
+        builtin_categories=_sensitivity_builtin_categories(),
+        builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+    )
+
+
+def get_session_sensitivity_hold_days() -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[("erase_hold_days",)]
+    raw = get_value("session_analysis", "sensitivity", "erase_hold_days", default=None)
+    if raw is None:
+        raw = get_value("session_analysis", "sensitivity", "not_saved_hold_days", default=default)
+    return clamped_int(raw, default=default, lo=lo, hi=hi)
 
 
 APPROVAL_POLICIES = ("review", "auto")

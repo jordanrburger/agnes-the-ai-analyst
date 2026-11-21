@@ -69,6 +69,14 @@ token's subject only, the same way a read-only view-as narrows them.
   it is on `_READ_ONLY_FOUNDATION_MCP_TOOLS`, a copy of the foundation tools'
   `readOnlyHint` annotations pinned equal by a test. Admin and open-world tools
   are left off it, so they ask.
+  Amended 2026-11-20 (#7171): the gate still asks for every connected-service
+  (passthrough) tool on either server, but with the rollout switch
+  `chat_passthrough_read_only_autoallow` on, the chat manager answers that
+  request `allow` without a card when the name maps to exactly one tool whose
+  registry row an admin marked read-only (`mutating = false`,
+  `admin_read_only = true`). The decision is on the server and reads the
+  registry per request, so the gate's static lists stay unchanged and an
+  admin's change applies to the next call.
 - A docker agent sees most tools twice, as `mcp__agnes__<tool>` and
   `mcp__agnes-foundation__<tool>`. The stdio copy is the older and stays; the
   duplication is not removed here.

@@ -110,7 +110,7 @@ function GateState({ gate }: { gate: Gate }) {
         askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
       />
     )
-  if (gate.state === 'not_found') return <PageNotFound />
+  if (gate.state === 'not_found') return <ErrorState error={gate.error ?? NOT_FOUND} />
   if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }

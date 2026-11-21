@@ -790,3 +790,20 @@ def test_a_view_frame_of_a_held_version_keeps_its_form_responses(client, stack, 
     assert 'data-form-responses="1"' in frame.text
     assert _rows_reaching(client, share, frame) == []
     assert stack["runner"].calls == []
+
+
+def test_markdown_download_gives_a_reader_the_version_readers_see(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    _viewer_with_approved_v1(stack, monkeypatch)
+    number = _publish(stack, NEW_QUERIES)
+    api = TestClient(client.app)
+    route = f"/api/artifacts/{stack['artifact']['id']}/markdown"
+    reader = {"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"}
+    owner = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+
+    held = api.get(route, headers=reader)
+    assert held.status_code == 200, held.text
+    assert "SELECT 2" not in held.text
+    assert api.get(route, params={"version": number}, headers=reader).status_code == 404
+    assert "SELECT 2" in api.get(route, headers=owner).text

@@ -64,6 +64,18 @@ export interface QueryTelemetry {
   top_tables?: QueryTableRow[]
 }
 
+export interface McpClientRow {
+  client?: string | null
+  tool_calls?: number | null
+  failed?: number | null
+  users?: number | null
+}
+
+export interface TelemetrySummary {
+  queryTelemetry: QueryTelemetry
+  mcpClients: McpClientRow[]
+}
+
 export interface LlmGroup {
   key?: string | null
   calls?: number | null
@@ -175,13 +187,16 @@ export function telemetryApi(api: ApiClient) {
         nextOffset: response.next_offset ?? null,
       }
     },
-    queryTelemetry: async (window: TelemetryWindow): Promise<QueryTelemetry> => {
+    summary: async (window: TelemetryWindow): Promise<TelemetrySummary> => {
       const response = await unwrap(
         api.GET('/api/admin/telemetry/summary', {
           params: { query: { window: summaryWindow(window) } },
         }),
       )
-      return response.query_telemetry as QueryTelemetry
+      return {
+        queryTelemetry: response.query_telemetry as QueryTelemetry,
+        mcpClients: response.mcp_clients as McpClientRow[],
+      }
     },
     quiet: (): Promise<QuietTelemetry> => unwrap(api.GET('/api/admin/telemetry/quiet')),
     llmCost: async (window: LlmWindow): Promise<LlmCost> => {

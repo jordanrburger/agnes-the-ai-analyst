@@ -36,6 +36,7 @@ export interface ApprovalPreview {
   queriesNote?: string
   facts: { label: string; value: string }[]
   link?: { href: string; label: string }
+  message?: string
 }
 
 interface Part {
@@ -49,6 +50,7 @@ interface Part {
 const DEFAULT_BRAND = 'Agnes'
 const UNREADABLE = 'an artifact you cannot open'
 const MAX_NAMES = 10
+const QUOTE_IN_TITLE_MAX = 60
 const KIND_NOUNS: Record<string, string> = {
   comment: 'comment',
   reply: 'reply',
@@ -427,8 +429,26 @@ const sentenceParts = (preview: Rec): Part[] => {
 const actionParts = (preview: Rec): Part[] =>
   (Array.isArray(preview.sentence) ? preview.sentence : []).flatMap((item) => {
     const p = rec(item)
-    return p && typeof p.text === 'string' ? [{ text: p.text }] : []
+    return p && typeof p.text === 'string' ? [{ text: p.text, quote: p.quote === true }] : []
   })
+
+const longQuote = (parts: Part[]) =>
+  parts.findIndex((p) => p.quote === true && p.text.length > QUOTE_IN_TITLE_MAX)
+
+const quotedTail = (parts: Part[]): { title: Part[]; message?: string } => {
+  const at = longQuote(parts)
+  if (at === -1) return { title: parts }
+  const lead = parts
+    .slice(0, at)
+    .map((p) => /:\s*$/.test(p.text))
+    .lastIndexOf(true)
+  if (lead === -1) return { title: parts }
+  const before = parts[lead]?.text.replace(/:\s*$/, '') ?? ''
+  return {
+    title: [...parts.slice(0, lead), ...(before ? [{ text: before }] : [])],
+    message: parts[at]?.text,
+  }
+}
 
 const question = (parts: Part[]): string => {
   const sentence = parts
@@ -478,9 +498,10 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
   const source = markdownSource(preview)
   const href = preview.readable ? httpUrl(preview.artifact_url) : null
   const tool = typeof preview.tool === 'string' ? plainToolName(preview.tool) : ''
+  const sentence = quotedTail(actionParts(preview))
   const out: ApprovalPreview = {
     kind: 'action',
-    question: question(actionParts(preview)),
+    question: question(sentence.title),
     ...approvalButtons(tool, 'action', args),
     warnings: strings(preview.warnings),
     notes: strings(preview.notes),
@@ -492,6 +513,7 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
         : []
     }),
   }
+  if (sentence.message) out.message = sentence.message
   if (refusals.length) {
     out.refusal = `This request will fail even if you allow it: ${refusals.join('; ')}. Deny it and ask ${who} again.`
   }

@@ -185,6 +185,34 @@ none. Question 1 accepts a link through the table if it is labelled as one.
 
 So 4 of 6 pass under the narrowed wording and 2 are one small change away. The 3 Nov wording's score above stays as the record of what was measured.
 
+## Question 2's gap and the rerun (18 Nov, TEAG-2226)
+
+**The answer now says what it doesn't know, behind `graph_record_unknown_sources` (off by default).** A `neighbors` or
+`edges` answer that holds a table or a metric carries `not_tracked`: data apps, and pipelines that run outside Agnes,
+each marked unknown, with a reason that says to report them as unknown, not none. REST, CLI and MCP all carry it.
+Pipelines were added on the coordinator's ruling: the 3 Nov finding listed both, and silence reads as none for them too.
+The kinds sit in one list in `src/source_anchors.py`, so a kind drops out the day the record route covers it.
+
+**Rerun of questions 1 to 3, read-only CLI on internal, the same calls as 9 Nov, before the switch is on there:**
+identical to 9 Nov.
+
+| Question, subject | 9 Nov | 18 Nov | What it found |
+|---|---|---|---|
+| 1, `<metric A>` | Partly, pass under the narrowed wording | Same | `computed_from` `<table A>`, then 1 artifact `uses` that table. 2 skill mentions. |
+| 1, `<metric B>` | Partly, pass under the narrowed wording | Same | `computed_from` its table, which 1 artifact `uses`. |
+| 2, `<table A>` | Partly | Same until the switch is on | 23 metrics, 1 artifact, 5 skills, about 12 KB. No data-app or pipeline line yet. |
+| 2, `<table B>` | Partly | Same until the switch is on | 2 metrics, 1 artifact, about 2 KB. |
+| 3, `<table A>` | Pass | Pass | 5 skills, no memory. |
+| 3, `<table B>` | Pass | Pass | No skills, no memory. |
+
+**Table B's second artifact is a reader rule, not a gap.** An admin read of the instance-wide list found it: a draft
+shared with a named audience, last updated 26 Oct. The 9 Nov credential reads artifacts like an analyst outside that
+audience, so its own list doesn't show the artifact and the graph correctly left out the `uses` edge it evidences.
+Whether the graph holds that edge for someone in the audience wasn't checked, since that needs a POST read as them.
+
+**Question 2 passes once the switch is on for internal,** which is Jordan's call. Its answers then name data apps and
+pipelines as unknown. Until then it stays one switch away.
+
 ### Small fixes noticed, whichever way this goes
 
 Recorded here under rule 15. None is built.

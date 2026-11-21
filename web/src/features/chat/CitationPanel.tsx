@@ -5,7 +5,7 @@ import { StateView } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
 import { withReturn } from './citation'
 import { CitationBody } from './CitationBody'
-import { httpHref } from './sources'
+import { httpHref, readableRef } from './sources'
 import type { PreviewTarget } from './sessionFiles'
 import type { CitationPane } from './useCitationPane'
 
@@ -63,7 +63,13 @@ export const CitationPanel = ({
       onOpenChange={(next) => {
         if (!next) pane.close()
       }}
-      title={citation?.title || claim.ref}
+      title={
+        citation && citation.status !== 'missing' && citation.title
+          ? citation.title
+          : claim.kind === 'table' || claim.kind === 'metric'
+            ? readableRef(claim.ref)
+            : claim.ref
+      }
       subtitle={citation?.eyebrow || undefined}
       closeLabel="Close"
       bar={

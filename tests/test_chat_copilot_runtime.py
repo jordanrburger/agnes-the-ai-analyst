@@ -1495,6 +1495,139 @@ async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
+def _passthrough_bridge(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    record = [{"matcher": "mcp__agnes__.*", "hooks": [{"type": "command", "command": "cat >> hooks.log"}]}]
+    _hook_plugin(tmp_path, {"PreToolUse": record, "PostToolUse": record, "PostToolUseFailure": record}, {})
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    bridge.mcp_servers = frozenset({"agnes"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    def start(call_id, tool_name, server, tool):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": call_id,
+                    "toolName": tool_name,
+                    "mcpServerName": server,
+                    "mcpToolName": tool,
+                    "arguments": {"q": 1},
+                },
+            }
+        )
+
+    async def decide(tool_name):
+        frames.clear()
+        pending = asyncio.create_task(bridge.pre_tool({"toolName": tool_name, "toolArgs": {"q": 1}}, {}))
+        async with asyncio.timeout(30):
+            while not pending.done() and not any(frame["type"] == "approval_request" for frame in frames):
+                await asyncio.sleep(0)
+        request = next((frame for frame in frames if frame["type"] == "approval_request"), {})
+        if request:
+            gate.resolve(request["request_id"], "allow")
+        return request.get("tool_use_id"), request.get("command", ""), (await pending)["permissionDecision"]
+
+    def hooked():
+        text, entries, decoder = (tmp_path / "hooks.log").read_text(), [], json.JSONDecoder()
+        while text.strip():
+            entry, end = decoder.raw_decode(text.lstrip())
+            text = text.lstrip()[end:]
+            entries.append((entry["hook_event_name"], entry["tool_name"]))
+        return entries
+
+    return bridge, frames, start, decide, hooked
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_pairs_a_dotted_passthrough_call_under_its_real_name(tmp_path, monkeypatch):
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
+
+    start("crm-1", "agnes-Src-tool", "agnes", "Src.tool")
+    assert frames[-1]["type"] == "tool_call"
+    assert frames[-1]["tool"] == "mcp__agnes__Src.tool"
+
+    call = {"toolName": "agnes-Src-tool", "toolArgs": {"q": 1}}
+    tool_use_id, command, decision = await decide("agnes-Src-tool")
+    assert (tool_use_id, decision) == ("crm-1", "allow")
+    assert command.startswith("Src.tool(")
+    await bridge.post_tool({**call, "toolResult": {"rows": []}}, {})
+    await bridge.post_tool({**call, "error": "boom"}, {})
+    assert hooked() == [
+        ("PreToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUseFailure", "mcp__agnes__Src.tool"),
+    ]
+
+    start("other-1", "other-Src-tool", "other", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("found-1", "agnes-foundation-Src-tool", "agnes-foundation", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("mismatch-1", "Bash", "agnes", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_denies_passthrough_calls_whose_real_names_differ(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
+    call = {"toolName": "agnes-A-b-c", "toolArgs": {"q": 1}}
+
+    def complete(call_id):
+        bridge.observe({"type": "tool.execution_complete", "data": {"toolCallId": call_id, "result": {}}})
+
+    start("same-1", "agnes-A-b-c", "agnes", "A.b-c")
+    start("same-2", "agnes-A-b-c", "agnes", "A.b-c")
+    assert [(await decide("agnes-A-b-c"))[::2] for _ in range(2)] == [("same-1", "allow"), ("same-2", "allow")]
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A.b-c")
+
+    start("right-1", "agnes-A-b-c", "agnes", "A-b.c")
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
+    assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "agnes-A-b-c", "reason": "unpaired"}
+
+    complete("same-1")
+    complete("same-2")
+    tool_use_id, command, decision = await decide("agnes-A-b-c")
+    assert (tool_use_id, decision) == ("right-1", "allow")
+    assert command.startswith("A-b.c(")
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A-b-c")
+    complete("right-1")
+
+    start("left-2", "agnes-A-b-c", "agnes", "A.b-c")
+    start("right-2", "agnes-A-b-c", "agnes", "A-b.c")
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
+
+
+def test_copilot_subagent_tools_offer_a_dotted_passthrough_tool():
+    from app.chat.copilot_runtime import _custom_agents, _disallowed_rules
+
+    files = [
+        {"name": "crm", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "blocked", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "other", "description": "d", "prompt": "p", "tools": "mcp__plugin_p_db__Src.tool"},
+    ]
+    denials = {"blocked": _disallowed_rules("mcp__agnes__Src.tool")}
+    servers = frozenset({"agnes", "plugin_p_db"})
+
+    assert [agent["tools"] for agent in _custom_agents(files, denials, servers)] == [
+        ["agnes-Src-tool", "agnes-catalog"],
+        ["agnes-catalog"],
+        [],
+    ]
+
+
 @pytest.mark.anyio
 async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []
@@ -2372,6 +2505,61 @@ async def test_copilot_budget_refusal_preserves_native_response_and_classifies_o
     assert facts["local_cause"] == (None if expected_kind == "copilot_error" else expected_kind)
     assert facts["is_error"] is True
     assert (bridge.tokens_in, bridge.tokens_out) == (7, 2)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_kind"),
+    [
+        ("yielded", "task_yielded"),
+        ("plain_403", "copilot_error"),
+        ("other_refusal", "copilot_error"),
+        ("not_403", "copilot_error"),
+        ("wrong_session", "copilot_error"),
+    ],
+)
+async def test_copilot_reports_a_yielded_runs_refused_model_call_as_task_yielded(
+    tmp_path, monkeypatch, case, expected_kind
+):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    headers = {"content-type": "application/json", "x-agnes-run-refusal": "task_yielded"}
+    if case == "plain_403":
+        headers.pop("x-agnes-run-refusal")
+    elif case == "other_refusal":
+        headers["x-agnes-run-refusal"] = "agent_paused"
+    response = httpx.Response(401 if case == "not_403" else 403, headers=headers, content=b'{"detail":"x"}')
+
+    async def upstream(self, request, context):
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "yield-native"
+    bridge.begin("yield-turn", "claude-haiku-5-5", "low")
+    context = SimpleNamespace(
+        parent_agent_id=None,
+        session_id="other-native" if case == "wrong_session" else "yield-native",
+        cancel_event=asyncio.Event(),
+    )
+    result = await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}), context
+    )
+    assert result is response
+    message = "Authentication failed with provider (HTTP 403)"
+    bridge.observe({"type": "session.error", "data": {"message": message}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["kind"] == expected_kind
+    assert (error["message"] == message) is (expected_kind == "copilot_error")
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    assert bridge.run_refusal is None
 
 
 @pytest.mark.anyio

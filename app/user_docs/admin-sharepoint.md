@@ -188,6 +188,12 @@ them, while the browser pages still show an admin everything.
    so turn it on while only a small scope is connected. To try it first, run
    `agnes admin sharepoint facts-extract <connection-id> --doc-id <id>`: that
    reads only the documents you name and works with the setting off.
+   With the setting on and no ontology saved yet, a crawl still ends as
+   succeeded: the extraction pass is skipped, nothing is spent, and the
+   source card says it is waiting for an ontology. Build one on the
+   [Ontology](/admin/ontology) page; once it is saved, the next pass reads the
+   documents. Saving it does not start a pass by itself. The explicit
+   `facts-extract` command still refuses until an ontology exists.
 
 ### What fact extraction reads, and what limits it
 
@@ -238,6 +244,32 @@ them, while the browser pages still show an admin everything.
   relationship is recorded. A column header that names some other relation,
   such as a competitor, records none. Documents already read get the rule only
   when you read them again.
+- **Revised table row rule** in Instance settings (off by default) replaces
+  the rule above, whether or not it is on. A column header that only names the
+  kind of thing in its column, such as Material, fits every relationship your
+  ontology has between those kinds. A relationship that records something
+  negative, such as a material trialled and not adopted, is recorded only when
+  the row, its header or the document says so. When exactly one other
+  relationship fits, the row records it; when two or more fit and the header
+  doesn't say which, the row records none. Documents already read get the rule
+  only when you read them again.
+- **Ask again about short table replies** in Instance settings (off by default,
+  needs **Read long tables in parts**) reads a table part once more when its
+  reply yields facts from fewer than half of the rows that can state one: rows
+  of a table whose header names two kinds of thing your ontology relates, or a
+  kind of thing and one of its attributes. A table short enough to read whole
+  counts as one table part, and its first read is unchanged. **Table re-asks per
+  document** (2 by default) and **Table re-asks per pass** (200 by default) cap
+  how many are made, and the run's report counts table parts asked again and
+  re-asks skipped by the cap.
+- **Attribute types and allowed values** in Instance settings (off by default)
+  shows extraction each attribute of your ontology with its type, its allowed
+  values and its description, instead of its name alone, so attributes that
+  differ only in their values are no longer confused. An attribute can take
+  its values from a named list under the ontology's `controlled_vocabularies`
+  with `vocab: <name>`. A value outside the list is still kept, and the run's
+  report counts it per attribute under off-vocabulary values. Documents
+  already read get the longer prompt only when you read them again.
 - **Coverage manifest** in Instance settings (off by default) records, for each
   document extraction reads, what it said that no kept fact holds: table rows
   no fact ties, and amounts, ids and person names no fact holds. It stores
@@ -330,13 +362,13 @@ causes it.
 
 ## Removing a connection
 
-Removing a SharePoint connection also removes its document permission data.
-Its collections that
-hold documents stay in the Library: under the *Collection* read model the
-groups you granted them to keep reading them, under the *Document* read model
-only admins do. Delete them in the Library when you no longer need them. Its
-empty collections are deleted. A collection another SharePoint connection
-still uses is left as it is.
+Removing a SharePoint connection also removes its document permission data and
+purges the documents it synced: their text, the stored files and the facts drawn
+only from them are deleted in the background, and the collections are deleted
+with them. A collection that still holds a file someone uploaded by hand stays in
+the Library with just those files: under the *Collection* read model the groups
+you granted it to keep reading it, under the *Document* read model only admins do.
+A collection another SharePoint connection still uses is left as it is.
 
 ## SharePoint read model
 
@@ -392,6 +424,19 @@ in [Instance settings](/admin/server-config), off by default) starts such a list
 from that type's own relationships instead. The answers are the same, and the
 list stays within the limit. For a person who can read most of a large type, it
 is a few seconds slower. It has no effect in `collection` mode.
+
+**Exact answers from the knowledge graph.** In `document` mode, exact counts,
+sums and averages (`graph.exact_answers`) are refused unless **Exact answers
+when permissions are read per document** (`graph.exact_answers_document_mode`,
+under Knowledge → Knowledge Graph in [Instance settings](/admin/server-config),
+off by default) is on too. With it on, each number is worked out over the facts
+whose documents the person can open. It answers only while the graph's
+visibility mode is `any_evidence`, the default. Under `all_evidence` exact
+answers stay refused, because checking every piece of evidence against each
+person's documents doesn't finish in time for someone who can open most of
+them. The first answer about a large subject, such as every client using a
+common tool, can run past the time limit before {{ brand }} has it cached; the
+person gets no number, never a partial one, and a retry answers.
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -546,7 +591,7 @@ it stopped.
 **First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
 has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
 libraries that are already in sync.
-With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+With `features.sharepoint_scope_load` on (the default; an admin can turn it off in the admin server config),
 `agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
 library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
 listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing
@@ -770,6 +815,44 @@ new identity. If you move the instance's SSO sign-in to another Entra
 tenant, every person who signed in before is refused until you relink them.
 With super admin mode on, only a super admin can relink an identity.
 
+## Keeping labelled files out
+
+If your organization marks files with Microsoft Purview sensitivity labels,
+{{ brand }} can leave the files carrying chosen labels out of its index. The
+crawl reads the label of each new or changed file before it downloads it. With
+`enforce`, a file with an excluded label is never stored, a copy {{ brand }}
+already holds is removed, and a file whose label could not be read is not stored
+until it is read: the crawl holds it back and tries again on its next run. The
+filter needs the Postgres app-state backend and is off until you turn it on.
+
+Set it on the [Server config page](/admin/server-config), in the `sharepoint.label_filter` section:
+
+- `mode`: `off` reads nothing. `audit` reads labels and records what would be
+  skipped, but skips nothing. `enforce` skips and removes.
+- `excluded_label_ids`: the label ids (GUIDs) that keep a file out. Your
+  Purview admin can give you the ids.
+- `connection_ids`: the connections the filter covers. Empty covers all of
+  them; name one to pilot there first.
+- `max_reads_per_run`: the most label reads one crawl run makes in `audit`
+  mode. Each read is one Microsoft Graph call, so use it to bound a pilot. `0`
+  is unlimited. `enforce` takes no cap, because a file left unread would be
+  stored.
+- `on_unreadable`: what to do with a file whose label cannot be read because
+  it is encrypted. `keep` crawls it as before, `skip` leaves it out.
+
+Start with `audit` on one connection and read the overview before you switch
+to `enforce`. The overview counts files by what the label read returned,
+by label and by library, lists the files whose label changed, and shows
+whether a label change also changed the file's change tag. It lists item ids
+and label ids only, never file names or paths.
+
+A file that is already stored and gains a label is only noticed when the file
+changes or when you ask for everything to be processed again, because
+SharePoint reports only changed files. Turning the filter on, or adding a label
+to the list, does not sweep files that are already stored. A file the crawl skips
+for an earlier reason, such as one over the size cap or of an unsupported type,
+is never read for its label.
+
 ## From the command line (technical)
 
 Find a connection's ID with `agnes admin connection list --source-type
@@ -785,4 +868,7 @@ agnes admin sharepoint access walk <connection-id>           # start a permissio
 agnes admin sharepoint scope load <connection-id> <scope-id> # first load of a scope on a library never walked
 agnes admin sharepoint access status <connection-id>         # permission state and readiness per library
 agnes collections reindex-folder <collection> <folder or link> --wait   # bring one folder up to date
+agnes admin sharepoint labels summary <connection-id>        # what the sensitivity-label reads found
+agnes admin sharepoint labels items <connection-id> --outcome unreadable_encrypted   # the files behind a count
+agnes admin sharepoint labels probe <connection-id> <drive-id> <item-id>   # read one file's labels now, store nothing
 ```

@@ -1,0 +1,290 @@
+import { StatusMark } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
+import { formatNumber } from '../../patterns/numberFormat'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import {
+  agentHref,
+  coverageWords,
+  lineCounts,
+  linesMissing,
+  linesName,
+  needsWord,
+  personHref,
+  personName,
+  personStatusLabel,
+  questionsWord,
+  type PersonRef,
+  type LinesNode,
+  type LinesTree,
+} from './model'
+import { AgentBadge, PersonFace } from './PeopleTable'
+import type { PeopleGroup } from './peopleView'
+import type { LayerGroup } from './useGroupsLayer'
+
+const NAMED_GROUPS = 2
+
+export interface ChartLayer {
+  membership: ReadonlyMap<string, readonly LayerGroup[]>
+  hovered?: string
+}
+
+export interface ChartLens {
+  layer?: ChartLayer
+  group?: PeopleGroup
+  accessGroups?: readonly string[]
+  unit?: string
+  onOpenPerson?: (email: string) => void
+  onOpenAgent?: (id: string) => void
+}
+
+export const lensOn = (lens: ChartLens | undefined): boolean =>
+  Boolean(
+    lens &&
+    !(lens.group === 'access_group' && !lens.accessGroups?.length) &&
+    (lens.unit || lens.group),
+  )
+
+export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
+  access_group: ['member', 'members'],
+  agents: ['agent', 'agents'],
+  leads: ['lead', 'leads'],
+  my_unit: ['person', 'people'],
+  needs_fixing: ['card to fix', 'cards to fix'],
+  operations: ['person agents asked', 'people agents asked'],
+  coverage: ['gap', 'gaps'],
+  unit: ['person', 'people'],
+}
+
+export function lensNoun(lens: ChartLens | undefined): readonly [string, string] {
+  return LENS_NOUNS[lens?.group ?? 'unit']
+}
+
+const FIX_WORDS: Record<string, string> = {
+  manager_not_listed: "Manager isn't in the directory",
+  manager_cycle: 'Reports in a loop',
+  no_manager: 'No manager and nobody under them',
+  accountable_not_listed: "Accountable person isn't in the directory",
+}
+
+export function fixWords(node: LinesNode): string | undefined {
+  const reason = node.fix_reason
+  if (!reason) return undefined
+  return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
+
+export function groupDots(groups: readonly LayerGroup[]) {
+  return groups.flatMap((group) =>
+    group.colour
+      ? [
+          {
+            id: group.id,
+            label: group.label ?? '',
+            main: group.colour.main,
+            mainDark: group.colour.mainDark,
+            slot: group.slot,
+          },
+        ]
+      : [],
+  )
+}
+
+export function groupsLabel(groups: readonly LayerGroup[]): string | undefined {
+  const names = groups.flatMap((group) => (group.label ? [group.label] : []))
+  if (names.length === 0) return undefined
+  const rest = names.length - NAMED_GROUPS
+  return `${pluralWord(names.length, 'Group', 'Groups')}: ${names.slice(0, NAMED_GROUPS).join(', ')}${rest > 0 ? ` and ${formatNumber(rest)} more` : ''}`
+}
+
+export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
+  if (!count || count < 1) return undefined
+  return count >= 10 ? 3 : count >= 3 ? 2 : 1
+}
+
+export function accountable(node: LinesNode): PersonRef | null {
+  const ref = node.agent?.accountable
+  return ref ? { email: ref.email, user_id: ref.user_id ?? null, name: ref.name ?? null } : null
+}
+
+export function photoHref(email: string): string {
+  return `/api/directory/people/${encodeURIComponent(email)}/photo`
+}
+
+export function nodeHref(node: LinesNode): string {
+  return node.kind === 'agent'
+    ? agentHref(node.id.slice('agent:'.length))
+    : personHref(node.email ?? node.id.slice('person:'.length))
+}
+
+export function Mark({ node }: { node: LinesNode }) {
+  if (node.kind === 'agent')
+    return (
+      <AgentAvatar
+        seed={node.id.slice('agent:'.length)}
+        size={32}
+        outline={node.agent?.status === 'draft'}
+      />
+    )
+  return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
+}
+
+export function chartSub(node: LinesNode): string | undefined {
+  if (node.kind === 'agent') {
+    const owner = accountable(node)
+    const answers = owner ? `Accountable: ${personName(owner)}` : (node.title ?? undefined)
+    return node.agent?.leads_unit ? ['Agent-led', answers].filter(Boolean).join(' · ') : answers
+  }
+  const parts = [node.title, node.unit].filter((part): part is string => Boolean(part))
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+export function chartCounts(node: LinesNode): string | null {
+  if (node.kind === 'agent')
+    return node.children_count > 0 ? pluralize(node.children_count, 'agent', 'agents') : null
+  const { reports, agents } = lineCounts(node)
+  if (agents) {
+    return [
+      reports > 0 ? pluralize(reports, 'report', 'reports') : null,
+      pluralize(agents, 'agent', 'agents'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  if (node.children_count === 0) return null
+  const inAll =
+    node.descendants_count > node.children_count
+      ? ` · ${formatNumber(node.descendants_count)} in all`
+      : ''
+  return `${pluralize(reports, 'report', 'reports')}${inAll}`
+}
+
+export function chartNote(node: LinesNode, open: boolean): string | undefined {
+  const status = personStatusLabel(node)
+  if (status) return status
+  const count = chartCounts(node)
+  if (!count) return undefined
+  return open ? count : `+ ${count}`
+}
+
+export function moreLabel(node: LinesNode, shown: number, missing: number): string {
+  const word = node.kind === 'agent' ? 'agent' : 'direct report'
+  return shown > 0
+    ? `Show ${formatNumber(missing)} more`
+    : `Show ${pluralize(missing, word, `${word}s`)}`
+}
+
+function chartNode(
+  node: LinesNode,
+  tree: LinesTree,
+  you: string | undefined,
+  open: boolean,
+  lens: ChartLens | undefined,
+): OrgChartNode {
+  const name = linesName(node)
+  const owner = accountable(node)
+  const unit = node.agent?.leads_unit
+  const word =
+    node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
+  const sub = chartSub(node)
+  const on = lensOn(lens)
+  const fix =
+    lens?.group === 'needs_fixing'
+      ? fixWords(node)
+      : lens?.group === 'coverage'
+        ? coverageWords(node)
+        : lens?.group === 'operations'
+          ? questionsWord(node)
+          : undefined
+  const [one, many] = lensNoun(lens)
+  const below =
+    on && (node.highlight_below ?? 0) > 0
+      ? ` · ${pluralize(node.highlight_below ?? 0, one, many)} below`
+      : ''
+  const counted = chartNote(node, open || node.children_count === 0)
+  const note =
+    fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
+  const layer = lens?.layer
+  const memberOf =
+    layer && node.kind === 'person' && node.email
+      ? (layer.membership.get(node.email.toLowerCase()) ?? [])
+      : []
+  const lit = layer
+    ? layer.hovered
+      ? memberOf.some((group) => group.id === layer.hovered)
+      : on
+        ? Boolean(node.highlight_match)
+        : memberOf.length > 0 || layer.membership.size === 0
+    : undefined
+  const dotsLabel = groupsLabel(memberOf)
+  const missing = linesMissing(node, tree)
+  const shown = tree.children.get(node.id)?.length ?? 0
+  const base = {
+    childCount: node.children_count,
+    missing,
+  }
+  return {
+    id: node.id,
+    kind: node.kind === 'agent' ? 'accent' : 'card',
+    title: node.id === you ? `${name} (you)` : name,
+    badges: (
+      <>
+        {node.kind === 'agent' && !unit && <AgentBadge />}
+        {word && <StatusMark quiet tone="needs-you" label={word} />}
+      </>
+    ),
+    avatar: <Mark node={node} />,
+    photoUrl:
+      node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
+    unit: node.kind === 'person' && !layer ? (node.unit ?? undefined) : undefined,
+    subtitle: sub,
+    note,
+    noteTone:
+      lens?.group === 'operations'
+        ? undefined
+        : fix || personStatusLabel(node)
+          ? 'warning'
+          : undefined,
+    heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
+    muted: layer ? !lit : on && !node.highlight_match,
+    dots: groupDots(memberOf),
+    dotsLabel,
+    matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
+    tooltip: [name, sub, note, dotsLabel].filter(Boolean).join(' · '),
+    ...(node.kind === 'person' && node.email && lens?.onOpenPerson
+      ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
+      : node.kind === 'agent' && lens?.onOpenAgent
+        ? { onOpen: () => lens.onOpenAgent?.(node.id.slice('agent:'.length)) }
+        : { href: nodeHref(node) }),
+    current: node.id === you,
+    group: unit
+      ? {
+          title: unit.name,
+          caption: 'agent-led unit',
+          detail: `led by ${name}${owner ? ` · accountable ${personName(owner)}` : ''}`,
+        }
+      : undefined,
+    ...base,
+    toggleLabel: `Who is under ${name}`,
+    groupLabel: `Under ${name}`,
+    loadingLabel: `Loading who is under ${name}`,
+    moreLabel: moreLabel(node, shown, missing),
+  }
+}
+
+export function toChartTree(
+  tree: LinesTree,
+  you: string | undefined,
+  isOpen: (id: string) => boolean,
+  lens?: ChartLens,
+): OrgChartTree {
+  return {
+    nodes: new Map(
+      [...tree.nodes].map(([id, node]) => [
+        id,
+        chartNode(node, tree, you, node.children_count > 0 && isOpen(id), lens),
+      ]),
+    ),
+    children: tree.children,
+    roots: tree.roots,
+  }
+}

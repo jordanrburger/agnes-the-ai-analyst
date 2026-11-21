@@ -80,6 +80,7 @@ from app.api.knowledge_search import knowledge_search
 from app.api.library import add_library_membership, get_library, get_library_item, remove_library_membership
 from app.api.library_collection import get_collection_facts, get_collection_page
 from app.api.library_collection_file import get_collection_file_graph
+from app.api.store import dryrun_entity, preview_entity
 from app.web.server_routes import library_facet_search
 
 
@@ -187,6 +188,8 @@ _OFFLOADED_API_HANDLERS = [
     add_library_membership,
     remove_library_membership,
     knowledge_search,
+    preview_entity,
+    dryrun_entity,
 ]
 
 

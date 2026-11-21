@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.agent_place_pg import ORPHAN_PREDICATE, ORPHAN_SOURCE
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 from src.repositories.issue_triage_pg import answer_held_sql
@@ -35,7 +36,7 @@ _FIX_GAP = (
     "p.target_kind = 'source_gap' AND COALESCE(p.payload ->> 'gap_kind', "
     "CASE WHEN p.payload ->> 'statement_kind' = 'finding' THEN 'fix' ELSE 'knowledge' END) = 'fix'"
 )
-_ISSUE_LINKED = "i.external_key IS NOT NULL AND CAST(:skip_linked AS boolean)"
+_ISSUE_LINKED = "i.external_key IS NOT NULL"
 _REPORT_ROUTED = "COALESCE(f.metric_id, '') = ANY(CAST(:routed_metric_ids AS text[]))"
 _OWNER_ROUTED_QUEUES = frozenset({"semantic_findings", "semantic_reports"})
 
@@ -157,6 +158,22 @@ _QUEUES: dict[str, _Queue] = {
         "ORDER BY r.created_at, r.id LIMIT 1) AS source_hint",
         state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
     ),
+    "directory_corrections": _Queue(
+        source="directory_corrections c",
+        item_id="c.id",
+        since="c.created_at",
+        waiting="c.state = 'open'",
+        display=f"c.about_email AS what, c.field AS field, {_actor('c.confirmed_by')} AS confirmed_by",
+        state=f"c.state AS state, {_actor('c.decided_by')} AS actor, {_actor_id('c.decided_by')} AS actor_id",
+    ),
+    "orphaned_agents": _Queue(
+        source=ORPHAN_SOURCE,
+        item_id="a.id",
+        since="u.deactivated_at",
+        waiting=ORPHAN_PREDICATE,
+        display="a.name AS what, u.email AS owner",
+        state="'open' AS state, NULL AS actor, NULL AS actor_id",
+    ),
 }
 
 QUEUE_KEYS: tuple[str, ...] = tuple(_QUEUES)
@@ -181,10 +198,6 @@ class AdminQueueItemsPgRepository:
     def _params(queue_key: str, params: dict[str, Any]) -> dict[str, Any]:
         if queue_key == "store_submissions":
             params["statuses"] = _submission_statuses()
-        if queue_key == "issue_reports":
-            from app.switches import switch_value
-
-            params["skip_linked"] = bool(switch_value("admin_queue_skips_linked_reports"))
         if queue_key in _OWNER_ROUTED_QUEUES:
             from src.semantic.metric_owner_routes import live_owners
 

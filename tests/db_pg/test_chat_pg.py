@@ -172,10 +172,6 @@ def test_cache_tokens_round_trip(sessions, messages):
 
 
 def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
-    """`input + output + cache_creation`, cache reads excluded — the shared
-    budget definition (`src.llm_pricing.budget_tokens`). The daily aggregate
-    is what the live counter re-seeds from after a restart, so if it counted
-    a different in-total the re-seed would move a user's remaining budget."""
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     messages.append_message(
         session_id=s.id,
@@ -187,7 +183,16 @@ def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
         cache_creation_tokens=50,  # must be charged
     )
     assert messages.session_total_tokens(s.id) == 350
-    assert messages.daily_anthropic_tokens("u@x.com") == (150, 200)
+    assert messages.daily_usage_by_model("u@x.com") == [
+        {
+            "model": None,
+            "tokens_in": 100,
+            "tokens_out": 200,
+            "cache_read_tokens": 1_000_000,
+            "cache_creation_tokens": 50,
+            "spend_usd": 0.0,
+        }
+    ]
 
 
 def test_cost_breakdown_groups_by_session_and_model(sessions, messages):
@@ -643,9 +648,18 @@ def test_session_total_and_daily_tokens(sessions, messages):
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     messages.append_message(session_id=s.id, role="user", content="a", tokens_in=5, tokens_out=7)
     messages.append_message(session_id=s.id, role="assistant", content="b", tokens_in=3, tokens_out=4)
-    assert messages.session_total_tokens(s.id) == 19
-    tin, tout = messages.daily_anthropic_tokens("u@x.com")
-    assert (tin, tout) == (8, 11)
+    messages.append_message(
+        session_id=s.id, role="assistant", content="c", tokens_in=1, tokens_out=2, model="claude-haiku-5-5"
+    )
+    messages.append_message(
+        session_id=s.id, role="assistant", content="d", tokens_in=9, tokens_out=9, model="mixed", spend_usd=0.25
+    )
+    assert messages.session_total_tokens(s.id) == 40
+    by_model = {
+        row["model"]: (row["tokens_in"], row["tokens_out"], row["spend_usd"])
+        for row in messages.daily_usage_by_model("u@x.com")
+    }
+    assert by_model == {None: (8, 11, 0.0), "claude-haiku-5-5": (1, 2, 0.0), "mixed": (0, 0, 0.25)}
 
 
 # --- archive / delete ------------------------------------------------------

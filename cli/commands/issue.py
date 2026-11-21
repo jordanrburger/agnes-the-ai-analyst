@@ -490,7 +490,7 @@ def list_participants(
         typer.echo(json.dumps(block, indent=2, default=str))
         return
     if block is None:
-        typer.echo("Participants are off on this instance.")
+        typer.echo("Participants are not available on this server.")
         return
     people = block.get("people") or []
     if not people:

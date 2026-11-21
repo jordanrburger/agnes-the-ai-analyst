@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-SWITCH = "issue_participants"
 MAX_PARTICIPANTS = 20
 
 EVENT_ADDED = "added"
@@ -11,12 +10,6 @@ EVENT_REMOVED = "removed"
 EVENT_LEFT = "left"
 EVENT_SKIPPED = "skipped"
 EVENT_NOT_ON_TICKET = "not_on_ticket"
-
-
-def participants_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def may_see(report: Mapping[str, Any], user_id: str) -> bool:

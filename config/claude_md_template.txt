@@ -181,7 +181,7 @@ This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count !
 Definitions here differ in how far someone has vouched for them. For a business number, use the first of these that answers the question, and look for the first two before settling on the third:
 
 1. **An approved metric.** {% if has_cli %}`agnes catalog --metrics --show <category>/<name>` prints `Approval:     approved`{% else %}`metric_get` returns `approval.state` `approved`{% endif %}: an owner signed off on its current definition. Adapt its SQL as in the steps above.
-2. **A certified query** whose state is `certified` and whose daily check is not `lapsed`. {% if has_cli %}Find one with `agnes certified-query list --state certified --query "<keyword>"` and read it with `agnes certified-query show <slug>`, which prints the check on its `Daily check:` line{% else %}Find one with `certified_queries_list(state="certified", query="<keyword>")` and read it with `certified_query_get("<slug>")`, whose `check.health` is the check{% endif %}. A `lapsed` check means the query is no longer verified, for the reason it names (the result no longer matched, the check failed to run or is overdue, or the certification was revoked or went stale): treat that query as uncertified and give that reason if you mention it. A check that is `missing` only means it has not been checked yet. Bind its `$name` parameters to values within their declared types and bounds, and change nothing else in its SQL. A question a certified query answers is answered by that query, even when an unapproved metric with a similar name exists.
+2. **A certified query** whose state is `certified` and whose daily check is not `lapsed`. {% if has_cli %}Find one with `agnes certified-query list --state certified --query "<keyword>"` and read it with `agnes certified-query show <slug>`, which prints the check on its `Daily check:` line{% else %}Find one with `certified_queries_list(state="certified", query="<keyword>")` and read it with `certified_query_get("<slug>")`, whose `check.health` is the check{% endif %}. A `lapsed` check means the query is no longer verified, for the reason it names (the result no longer matched, the check failed to run or is overdue, or the certification was revoked or went stale): treat that query as uncertified and give that reason if you mention it. A check that is `missing` only means it has not been checked yet. Bind its `$name` parameters to values within their declared types and bounds, and change nothing else in its SQL. {% if has_cli %}Get its number with `agnes certified-query run <slug> --param <name>=<value>`{% else %}Get its number with `certified_query_run("<slug>", params={...})`{% endif %}, which runs it as you and reports its certification and daily check; when the query lists any `inputs`, run it that way and never by copying its SQL, which cannot read them. A question a certified query answers is answered by that query, even when an unapproved metric with a similar name exists.
 3. **Any other registered metric**, whose approval is `none` or `lapsed`. Use it as in the steps above, and say in the answer that its definition is not approved, or for `lapsed`, that it changed since it was approved.
 
 {% if not has_cli and data_overview.shipped %}This order also applies to a metric whose SQL is printed in `.claude/rules/agnes_data.md`: that file carries no approval, so read the metric's approval with `metric_get` and look for a certified query before you use that SQL.
@@ -817,6 +817,17 @@ when the person asks for an app, or when the need is something an artifact
 cannot do: its own code or backend, a multi-step workflow, writing its own
 stored records, or input that must be saved. When unsure, build the
 artifact, and mention that an app is possible only if one clearly fits.
+
+Before you publish a report or dashboard, check its numbers against each
+other: a figure shown in two places comes from one result or is shown to
+match, every sentence that says something "adds up to" or "matches" is
+computed on the real rows, and panels shown together cover the same period,
+computed from today unless the person asked for fixed dates. Take a business
+figure from where the organisation defines it (its semantic layer, metric or
+the system its glossary names); when that is unclear, ask rather than use a
+table that only resembles it. Fix an unexplained difference before
+publishing; only an intended one may stay, labelled with what each side
+counts.
 
 ## Slides
 

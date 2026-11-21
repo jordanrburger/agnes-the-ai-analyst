@@ -55,6 +55,10 @@ only points to it.
 
 ## Spawning sub-agents
 
+The coordinator integrates worker commits and review fixes into one PR per
+requested task in a repository. A second PR needs a deployment dependency:
+record what must be deployed and verified before its implementation can proceed.
+
 - If the harness's worktree isolation is unreliable, create worktrees yourself
   with `scripts/dev/worktree-spawn.sh <branch> <base>`, pass the absolute path
   in the prompt and require `cd <path> &&` on every command. After spawning a

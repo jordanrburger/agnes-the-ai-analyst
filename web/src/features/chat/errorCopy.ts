@@ -2,6 +2,25 @@ import { ApiError } from '../../api/errors'
 import type { NoticeTone } from './model'
 import { pluralize } from '../../patterns/pluralize'
 
+export const MODEL_BUSY_COPY =
+  'The AI model is busy, so this answer stopped. Nothing is wrong on your side.'
+
+export const answerBrokeCopy = (brand: string) =>
+  `${brand} couldn't finish this answer. Nothing is wrong on your side, so you can ask again.`
+
+export const chatLimitCopy = (cap: number | null) =>
+  `You've reached the limit of ${cap ? `${pluralize(cap, 'chat')} running` : 'chats running'} at once. Your question is back in the box.`
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export const chatLimitOf = (error: unknown): number | null => {
+  const body = error instanceof ApiError && isRecord(error.detail) ? error.detail : null
+  const inner = body && isRecord(body.detail) ? body.detail : body
+  const cap = inner?.cap ?? body?.cap
+  return typeof cap === 'number' && cap > 0 ? cap : null
+}
+
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
   restarted: `${brand} is back. Your conversation is saved.`,
@@ -15,6 +34,7 @@ const say = (brand: string) => ({
     "You're sending messages faster than this workspace allows. Wait a few minutes and try again.",
   upstreamRateLimit:
     'The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.',
+  modelBusy: MODEL_BUSY_COPY,
   instanceUnavailable:
     'This workspace is restarting or temporarily unavailable — try again in a minute.',
   runBudget:
@@ -30,7 +50,7 @@ const say = (brand: string) => ({
     'Any background tasks it had started were stopped. Continue picks up where it left off.',
   undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
   undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
-  noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+  noAnswerStopWithAction: `You didn't answer in time, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
   contextExhausted:
     `This conversation has grown too long for the AI model to read, so ${brand} could not answer. ` +
     'Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.',
@@ -141,7 +161,7 @@ export const chatErrorCopy = (
     if (opts.canResume) return words.noAnswerStopWithAction
     return (
       msg ||
-      `No answer provided, so ${brand} stopped here. Reply and it will pick up from this point.`
+      `You didn't answer in time, so ${brand} stopped here. Reply and it will pick up from this point.`
     )
   }
   if (/delivery_failed/i.test(k)) {
@@ -173,7 +193,7 @@ export const chatErrorCopy = (
   if (/run_budget_exhausted/i.test(both)) return words.runBudget
   if (/budget_exhausted/i.test(both) || /budget/i.test(k)) return words.monthlyBudget
   if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
-    return words.upstreamRateLimit
+    return words.modelBusy
   }
   if (/runner_not_ready|did not become ready/i.test(both)) {
     return (
@@ -191,7 +211,7 @@ export const chatErrorCopy = (
   if (/timeout|timed out/i.test(both)) {
     return 'That took too long and was stopped. Try a narrower question, or ask again.'
   }
-  return `${brand} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`
+  return answerBrokeCopy(brand)
 }
 
 export const AGENT_START_FALLBACK = 'Could not start a chat with that agent.'
@@ -319,9 +339,6 @@ export const refusalCopy = (
     tone: cause === unreachable ? 'error' : chatErrorTone(message, code),
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export const requestErrorCopy = (
   brand: string,

@@ -575,6 +575,7 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_webhook_remove", "webhook_id"),
         ("artifact_webhook_test", "webhook_id"),
         ("artifact_watch_remove", "watch_id"),
+        ("artifact_watch_update", "watch_id"),
         ("artifact_decision_update", "decision_id"),
         ("artifact_decision_delete", "decision_id"),
         ("artifact_comment_delete", "thread_id"),

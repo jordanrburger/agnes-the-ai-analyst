@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
+import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
@@ -13,6 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -26,6 +27,7 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
+  endChangeOf,
   endKey,
   groupEndsBody,
   isEveryoneId,
@@ -60,6 +62,7 @@ import { formatTimestamp } from '../../patterns/timeFormat'
 import { pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
+import { endSavedText } from '../artifact-detail/accessEnds'
 import type { PersonMatch } from '../artifact-detail/api'
 import { PeopleRows } from '../artifact-detail/PeopleGrants'
 
@@ -132,6 +135,7 @@ export interface ShareDialogProps {
   draftNote?: string
   findPeople?: (term: string) => Promise<PersonMatch[]>
   owner?: ShareOwner
+  ownership?: ShareOwnership
 }
 
 type SharePick =
@@ -149,6 +153,14 @@ export interface ShareOwner {
   you: boolean
 }
 
+export interface ShareOwnership {
+  offeredTo: string | null
+  offeredName?: string
+  cancelling?: boolean
+  onCancel?: () => void
+  onMakeOwner?: (person: SharePerson) => void
+}
+
 const MIN_PERSON_QUERY = 2
 
 export function ShareDialog({
@@ -164,6 +176,7 @@ export function ShareDialog({
   draftNote,
   findPeople,
   owner,
+  ownership,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -284,7 +297,7 @@ export function ShareDialog({
         ? draftNote
         : savedAll
           ? 'All changes saved.'
-          : (summary?.text ?? '')
+          : ''
   const options = model ? availableGroups(model, query) : []
   const sharedNames = sharedGroupNames(model?.groups ?? [])
   const groupLabel = (g: ShareGroup) =>
@@ -487,16 +500,20 @@ export function ShareDialog({
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
-      const detail = data.detail as { error?: string; hint?: string } | undefined
+      const detail = data.detail as { error?: string; hint?: string; message?: string } | undefined
       if (
         type === 'data_app' &&
         res.status === 409 &&
         detail &&
-        ['broad_share_needs_confirmation', 'recipient_missing_package_grant'].includes(
-          detail.error ?? '',
-        )
+        [
+          'broad_share_needs_confirmation',
+          'recipient_missing_package_grant',
+          'service_app_share_needs_confirmation',
+        ].includes(detail.error ?? '')
       ) {
-        setConfirmBroad({ hint: detail.hint || 'Resend with confirmation to proceed anyway.' })
+        setConfirmBroad({
+          hint: detail.message || detail.hint || 'Resend with confirmation to proceed anyway.',
+        })
         return
       }
       if (!res.ok) {
@@ -508,10 +525,11 @@ export function ShareDialog({
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
+      const endChange = endChangeOf(model)
       const extrasSaved = await saveExtras()
       if (!extrasSaved) {
         toast(
-          "People and groups saved, but the link or comment settings weren't. See the message in the dialog.",
+          "Access saved, but the link settings weren't. See the message in the dialog.",
           'error',
         )
       } else {
@@ -519,11 +537,11 @@ export function ShareDialog({
           extra
             ? res.status === 202
               ? 'Group share requested.'
-              : hadExtras
-                ? 'Changes saved.'
-                : model.editPeople
-                  ? 'People and groups saved.'
-                  : 'Group access saved.'
+              : endChange && !hadExtras
+                ? endSavedText(endChange.name, endChange.endsAt)
+                : hadExtras
+                  ? 'Changes saved.'
+                  : 'Access saved.'
             : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
           'success',
         )
@@ -624,7 +642,7 @@ export function ShareDialog({
               <div className="tw:flex tw:flex-col">
                 {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
-                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
+                  <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
                     {lines.map((l) => (
                       <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}
@@ -765,9 +783,38 @@ export function ShareDialog({
                       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto' }}
                     >
                       <PersonAvatar user={{ name: owner.name }} size={32} aria-hidden />
-                      <span className="tw:truncate tw:text-sm tw:font-semibold" title={owner.name}>
-                        {owner.name}
-                        {owner.you ? ' (you)' : ''}
+                      <span className="tw:flex tw:min-w-0 tw:flex-col">
+                        <span
+                          className="tw:truncate tw:text-sm tw:font-semibold"
+                          title={owner.name}
+                        >
+                          {owner.name}
+                          {owner.you ? ' (you)' : ''}
+                        </span>
+                        {ownership?.offeredTo &&
+                          !model.people.some((p) => p.id === ownership.offeredTo) && (
+                            <span
+                              className="tw:flex tw:items-center tw:gap-1 tw:text-xs"
+                              style={{ color: C.textSecondary }}
+                            >
+                              Ownership offered to {ownership.offeredName || 'someone'}
+                              {ownership.onCancel && (
+                                <>
+                                  {' · '}
+                                  <Button
+                                    type="button"
+                                    variant="invisible"
+                                    size="small"
+                                    disabled={ownership.cancelling}
+                                    aria-label="Cancel the ownership offer"
+                                    onClick={ownership.onCancel}
+                                  >
+                                    {ownership.cancelling ? 'Cancelling…' : 'Cancel'}
+                                  </Button>
+                                </>
+                              )}
+                            </span>
+                          )}
                       </span>
                       <span className="tw:pr-2 tw:text-sm" style={{ color: C.textSecondary }}>
                         Owner
@@ -816,14 +863,12 @@ export function ShareDialog({
                       }}
                       unified={Boolean(findPeople)}
                       endLabel={
-                        findPeople &&
-                        datable(r) &&
-                        dating !== r.id &&
-                        !model.groupEnds[endKey(model, r.id)]
+                        findPeople && datable(r) && !model.groupEnds[endKey(model, r.id)]
                           ? 'Add end date'
                           : undefined
                       }
-                      onEnd={() => setDating(r.id)}
+                      endOpen={dating === r.id}
+                      onEnd={() => setDating(dating === r.id ? null : r.id)}
                       end={
                         datable(r) &&
                         (!findPeople || model.groupEnds[endKey(model, r.id)] || dating === r.id) ? (
@@ -851,6 +896,7 @@ export function ShareDialog({
                     dating={dating}
                     onDating={setDating}
                     isNew={(personId) => !model.peopleAtOpen.some((p) => p.id === personId)}
+                    ownership={ownership}
                   />
                 )}
                 {typeof extra === 'function' ? extra(editor) : extra}
@@ -892,28 +938,50 @@ export function ShareDialog({
             )}
           </Modal.Body>
           <Modal.Footer className="tw:flex-wrap">
+            {request.linkUrl && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
+                        copied: 'Link copied',
+                      }))
+                }
+              >
+                <LinkIcon aria-hidden size={16} />
+                Copy link
+              </Button>
+            )}
             <span
               aria-live="polite"
               className="tw:mr-auto tw:min-w-0 tw:text-xs"
-              style={{ color: C.textSecondary, flex: '1 1 200px' }}
+              style={{ color: C.textSecondary, flex: '1 1 160px' }}
             >
               {footerText}
             </span>
             <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-              <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-                {extra ? 'Done' : 'Cancel'}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy || leadSaving}
-                disabledReason={
-                  leadSaving ? LEAD_SAVING : dirty ? undefined : 'Nothing to save yet.'
-                }
-                onClick={() => void save()}
-              >
-                {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
-              </Button>
+              {dirty ? (
+                <>
+                  <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={busy || leadSaving}
+                    disabledReason={leadSaving ? LEAD_SAVING : undefined}
+                    onClick={() => void save()}
+                  >
+                    {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="primary" onClick={requestClose} disabled={busy}>
+                  Done
+                </Button>
+              )}
             </span>
           </Modal.Footer>
         </Modal.Content>
@@ -965,6 +1033,7 @@ function ShareRow({
   onLevel,
   unified = false,
   endLabel,
+  endOpen = false,
   onEnd,
   end,
 }: {
@@ -974,6 +1043,7 @@ function ShareRow({
   onLevel: (level: string) => void
   unified?: boolean
   endLabel?: string
+  endOpen?: boolean
   onEnd?: () => void
   end?: ReactNode
 }) {
@@ -1035,8 +1105,10 @@ function ShareRow({
             variant="invisible"
             size="small"
             aria-label={`Add an access end date for ${r.name}`}
+            aria-expanded={endOpen}
             onClick={onEnd}
           >
+            <Calendar aria-hidden size={14} />
             {endLabel}
           </Button>
         )}

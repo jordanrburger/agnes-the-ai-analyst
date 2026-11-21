@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Iterable
 
+from src.artifacts.queries import MAX_FETCH_COLUMNS, NAME_RE
 from src.request_memo import without_request_memo
 from app.services.passthrough_call import (
     FORBIDDEN,
@@ -228,6 +229,8 @@ def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | No
     ]
     if fetch.get("missing_rows_are_empty") is True:
         material.append(["missing_rows_are_empty", True])
+    if fetch.get("key_column") is not None:
+        material.append(["key_column", fetch.get("key_column")])
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
 
 
@@ -253,12 +256,12 @@ def _at(value: Any, path: str) -> Any:
 
 def _page_rows(spec: _Spec, data: Any) -> tuple[Any, bool]:
     rows = _at(data, spec.rows_path)
-    if not spec.missing_rows_are_empty or isinstance(rows, list):
+    if not spec.missing_rows_are_empty or isinstance(rows, spec.rows_shape):
         return rows, False
     head, _, leaf = spec.rows_path.rpartition(".")
     parent = _at(data, head) if head else data
     if isinstance(parent, dict) and parent.get(leaf) is None:
-        return [], True
+        return spec.rows_shape(), True
     return rows, False
 
 
@@ -367,6 +370,31 @@ class _Spec:
     max_pages: int
     dedupe_index: int | None
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
+
+    @property
+    def rows_shape(self) -> type[list[Any]] | type[dict[str, Any]]:
+        return list if self.key_column is None else dict
+
+    @property
+    def table_columns(self) -> tuple[tuple[str, str], ...]:
+        declared = tuple((c.name, c.type) for c in self.columns)
+        return declared if self.key_column is None else ((self.key_column, "VARCHAR"), *declared)
+
+
+def _key_column(fetch: dict[str, Any], names: list[str]) -> str | None:
+    key_column = fetch.get("key_column")
+    if key_column is None:
+        return None
+    if not isinstance(key_column, str) or not NAME_RE.fullmatch(key_column):
+        raise FetchSpecError("fetch_spec_invalid", "key_column must match ^[a-z][a-z0-9_]{0,63}$")
+    if key_column in names:
+        raise FetchSpecError("fetch_spec_invalid", f"key_column {key_column!r} is also a declared column")
+    if len(names) + 1 > MAX_FETCH_COLUMNS:
+        raise FetchSpecError(
+            "fetch_spec_invalid", f"the declared columns and key_column must be at most {MAX_FETCH_COLUMNS} columns"
+        )
+    return key_column
 
 
 def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
@@ -390,12 +418,14 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
     names = [c.name for c in columns]
     if len(set(names)) != len(names):
         raise FetchSpecError("fetch_spec_invalid", "column names must be unique")
+    key_column = _key_column(fetch, names)
+    row_names = names if key_column is None else [key_column, *names]
     dedupe_on = fetch.get("dedupe_on")
     dedupe_index = None
     if dedupe_on is not None:
-        if dedupe_on not in names:
+        if dedupe_on not in row_names:
             raise FetchSpecError("fetch_spec_invalid", f"dedupe_on {dedupe_on!r} is not a declared column")
-        dedupe_index = names.index(dedupe_on)
+        dedupe_index = row_names.index(dedupe_on)
     arguments = resolve_arguments(fetch.get("arguments") or {}, run_date)
     if not isinstance(arguments, dict):
         raise FetchSpecError("fetch_arguments_invalid", "arguments must be an object")
@@ -436,15 +466,21 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
         max_pages=1 if paging is None else min(max_pages, limits.max_pages),
         dedupe_index=dedupe_index,
         missing_rows_are_empty=fetch.get("missing_rows_are_empty") is True,
+        key_column=key_column,
     )
 
 
-def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]:
+def _entries(rows: list[Any] | dict[str, Any]) -> Iterable[tuple[list[Any], Any]]:
+    if isinstance(rows, dict):
+        return (([key], value) for key, value in rows.items())
+    return (([], row) for row in rows)
+
+
+def _extract(spec: _Spec, rows: list[Any] | dict[str, Any], offset: int) -> list[tuple[Any, ...]]:
     out: list[tuple[Any, ...]] = []
-    for position, row in enumerate(rows):
+    for position, (values, row) in enumerate(_entries(rows)):
         if not isinstance(row, dict):
             raise FetchSpecError("fetch_shape_changed", f"fetch {spec.name}: row {offset + position} is not an object")
-        values: list[Any] = []
         for column in spec.columns:
             raw = _at(row, column.path)
             if raw is _MISSING:
@@ -515,7 +551,7 @@ def _bounded_statement(conn: Any, timeout_ms: int | None) -> None:
         conn.execute(sa.text("SELECT set_config('statement_timeout', :v, true)"), {"v": f"{max(1, timeout_ms)}ms"})
 
 
-def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
+def reserve_fetch_call(budget_key: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
     if cap <= 0:
         return True
     if repo is None:
@@ -525,7 +561,7 @@ def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_
     try:
         with repo.engine.begin() as conn:
             _bounded_statement(conn, timeout_ms)
-            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, _budget_day()) > cap:
+            if repo.bump_counter(conn, BUDGET_SCOPE, budget_key, _budget_day()) > cap:
                 raise _BudgetSpent
     except _BudgetSpent:
         return False
@@ -617,11 +653,13 @@ def _remaining_ms(state: _RunState) -> int:
     return max(1, int((state.deadline - state.clock()) * 1000))
 
 
-async def reserve_before_dispatch(state: _RunState, budget: BudgetFn, artifact_id: str) -> PassthroughOutcome | None:
+async def reserve_before_dispatch(
+    state: _RunState, budget: BudgetFn, budget_key: str, subject: str
+) -> PassthroughOutcome | None:
     cap = state.limits.max_calls_per_day
-    if not await _sync(state, budget, artifact_id, cap):
+    if not await _sync(state, budget, budget_key, cap):
         return PassthroughOutcome(
-            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
+            BUDGET_EXHAUSTED, "budget_exhausted", f"{subject} reached its daily limit of {cap} tool calls"
         )
     if state.expired():
         return PassthroughOutcome(DEADLINE, "deadline", "the run reached its time limit")
@@ -684,7 +722,7 @@ async def _page(
     state: _RunState,
     tally: _Tally,
     *,
-    artifact_id: str,
+    attribution: Any,
     call: CallFn,
     budget: BudgetFn,
     admit: AdmitFn,
@@ -694,7 +732,7 @@ async def _page(
     _check_deadline(state)
 
     def reserve() -> Awaitable[PassthroughOutcome | None]:
-        return reserve_before_dispatch(state, budget, artifact_id)
+        return reserve_before_dispatch(state, budget, _budget_key(attribution), _subject(attribution))
 
     slots = state.page_slots or asyncio.Semaphore(1)
     async with slots:
@@ -795,7 +833,7 @@ async def _fetch_one(
         spec = _spec(fetch, run_date, state.limits)
     except (FetchSpecError, TypeError, ValueError) as exc:
         return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
-    columns = tuple((c.name, c.type) for c in spec.columns)
+    columns = spec.table_columns
     pages = 0
     tally = _Tally()
     ahead: dict[int, asyncio.Task] = {}
@@ -832,7 +870,7 @@ async def _fetch_one(
                 ctx=ctx,
                 state=state,
                 tally=tally,
-                artifact_id=_artifact_id(attribution),
+                attribution=attribution,
                 call=call,
                 budget=budget,
                 admit=admit,
@@ -857,9 +895,10 @@ async def _fetch_one(
                 pages += 1
                 report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                 page_rows, empty_answer = _page_rows(spec, data)
-                if not isinstance(page_rows, list):
+                if not isinstance(page_rows, spec.rows_shape):
+                    shape = "a list" if spec.key_column is None else "an object"
                     raise FetchSpecError(
-                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
+                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not {shape} in the answer"
                     )
                 extracted = await _sync(state, _extract, spec, page_rows, raw_count)
                 _check_deadline(state)
@@ -957,7 +996,7 @@ def _next_page(
     spec: _Spec,
     paging: dict[str, Any],
     data: Any,
-    page_rows: list[Any],
+    page_rows: list[Any] | dict[str, Any],
     arguments: dict[str, Any],
     seen_cursors: set[Any],
 ) -> tuple[bool, dict[str, Any]]:
@@ -985,13 +1024,19 @@ def _next_page(
 
 def _declared_columns(fetch: dict[str, Any]) -> tuple[tuple[str, str], ...]:
     raw = fetch.get("columns")
+    key_column = fetch.get("key_column")
+    key = ((key_column, "VARCHAR"),) if isinstance(key_column, str) and key_column else ()
     if not isinstance(raw, list):
-        return ()
-    return tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
+        return key
+    return key + tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
 
 
-def _artifact_id(attribution: Any) -> str:
-    return str(getattr(attribution, "artifact_id", None) or "")
+def _budget_key(attribution: Any) -> str:
+    return str(getattr(attribution, "budget_key", None) or "")
+
+
+def _subject(attribution: Any) -> str:
+    return str(getattr(attribution, "subject", None) or "this run")
 
 
 def _run_sessions() -> Any:
@@ -1056,8 +1101,8 @@ async def run_fetches(
     semaphore = asyncio.Semaphore(bounds.concurrency)
     if budget is None:
 
-        def budget(artifact_id: str, cap: int) -> bool:
-            return reserve_fetch_call(artifact_id, cap, timeout_ms=_remaining_ms(state))
+        def budget(budget_key: str, cap: int) -> bool:
+            return reserve_fetch_call(budget_key, cap, timeout_ms=_remaining_ms(state))
 
     with without_request_memo():
         tasks = _spawn(

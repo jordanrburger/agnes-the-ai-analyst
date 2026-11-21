@@ -6,6 +6,7 @@ import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
 import {
   AssistantMessage,
+  type ViewAsk,
   type ArtifactCards,
   type AssistantIdentity,
   type Suggest,
@@ -18,6 +19,7 @@ import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
+import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
 import { RunCardSlot } from './RunCardSlot'
@@ -62,6 +64,7 @@ export interface TranscriptProps {
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
+  onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
   onRunDetails?: (runId: string) => void
@@ -135,6 +138,7 @@ export const Transcript = ({
   fileChips,
   citations,
   paneErrored,
+  onOpenApp,
   pinToHome,
   runCards = [],
   onRunDetails,
@@ -142,6 +146,33 @@ export const Transcript = ({
   canFixAnswer = false,
   waitingLabel = null,
 }: TranscriptProps) => {
+  const tail = state.items[state.items.length - 1]
+  const busy =
+    tail?.kind === 'message' && (tail.message.streaming === true || tail.message.role === 'user')
+  const suggestRef = useRef(suggest)
+  suggestRef.current = suggest
+  const viewBlocked = suggest?.disabled
+    ? (suggest.disabledReason ?? 'Not available in this chat')
+    : busy
+      ? 'Wait for Agnes to finish this answer'
+      : undefined
+  const canAsk = suggest !== null && suggest !== undefined
+  const viewAsk = useMemo<ViewAsk | undefined>(
+    () =>
+      canAsk
+        ? {
+            send: (text) => {
+              const current = suggestRef.current
+              if (!current) return
+              if (current.onSend) current.onSend(text)
+              else current.onPick(text, null)
+            },
+            focus: () => suggestRef.current?.onFocus?.(),
+            blockedReason: viewBlocked,
+          }
+        : undefined,
+    [canAsk, viewBlocked],
+  )
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
     [state.items, state.liveStanding],
@@ -302,14 +333,17 @@ export const Transcript = ({
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          viewAsk={viewAsk}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
           settingsChanges={settingsChanges}
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
+          chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}
+          onOpenApp={onOpenApp}
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}

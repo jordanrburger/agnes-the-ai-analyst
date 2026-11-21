@@ -367,6 +367,19 @@
     return made > 0;
   }
 
+  function pageOrder(tids) {
+    var wanted = {};
+    for (var i = 0; i < tids.length; i++) { wanted[tids[i]] = true; }
+    var out = [];
+    var marks = document.querySelectorAll("[" + ATTR + "]");
+    for (var j = 0; j < marks.length; j++) {
+      if (marks[j].hasAttribute(TWIN_ATTR)) { continue; }
+      var tid = marks[j].getAttribute(ATTR);
+      if (wanted[tid]) { out.push(tid); wanted[tid] = false; }
+    }
+    return out;
+  }
+
   /* Highlight every quote we can still find. A quote that no longer matches
      this rendering is skipped silently; the parent learns which ones anchored
      from the pub-anchored reply and labels the rest "detached" rather than
@@ -380,10 +393,231 @@
       var flat = flatten();
       var span = locate(flat.text, spec);
       if (!span || span.end <= span.start) { continue; }
-      if (wrap(flat, span.start, span.end, String(spec.tid))) { done.push(String(spec.tid)); }
+      if (wrap(flat, span.start, span.end, String(spec.tid))) {
+        done.push(String(spec.tid));
+        markTranslation(String(spec.tid));
+      }
     }
     if (activeTid) { markActive(activeTid); }
-    post({ type: "pub-anchored", tids: done });
+    anchoredTids = pageOrder(done);
+    lastReport = "";
+    reportAnchored();
+  }
+
+  var anchoredTids = [];
+  var lastReport = "";
+  var TWIN_ATTR = "data-pub-twin";
+  var MAX_TWIN = 4000;
+
+  function rendered(node) {
+    return !!node && !!node.getClientRects && node.getClientRects().length > 0;
+  }
+
+  function marksOf(tid) {
+    var all = document.querySelectorAll("mark[" + ATTR + "]");
+    var hits = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute(ATTR) === tid) { hits.push(all[i]); }
+    }
+    return hits;
+  }
+
+  function langHolder(node) {
+    for (var el = node.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+      if (el.getAttribute("lang")) { return el; }
+    }
+    return null;
+  }
+
+  function withLang(all, lang) {
+    var hits = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i] !== document.documentElement && all[i].getAttribute("lang") === lang) { hits.push(all[i]); }
+    }
+    return hits;
+  }
+
+  function pairIn(all, holder) {
+    var lang = holder.getAttribute("lang");
+    var own = withLang(all, lang);
+    var at = own.indexOf(holder);
+    if (at < 0) { return null; }
+    var seen = [];
+    for (var i = 0; i < all.length; i++) {
+      var code = all[i].getAttribute("lang");
+      if (all[i] === document.documentElement || !code || code === lang || seen.indexOf(code) >= 0) { continue; }
+      seen.push(code);
+      var list = withLang(all, code);
+      if (list.length === own.length && !list[at].contains(holder) && !holder.contains(list[at]) &&
+          exclusive(holder, list[at])) {
+        return list[at];
+      }
+    }
+    return null;
+  }
+
+  function exclusive(a, b) {
+    return rendered(a) !== rendered(b);
+  }
+
+  function counterpart(holder) {
+    var parent = holder.parentElement;
+    return parent ? pairIn(parent.children, holder) : null;
+  }
+
+  function holderOf(holders, paired, mark) {
+    for (var i = 0; i < holders.length; i++) {
+      if (holders[i].contains(mark)) { return holders[i]; }
+    }
+    return holders[0];
+  }
+
+  function tagCrossed(crossed, source) {
+    for (var i = 0; i < crossed.length; i++) { crossed[i].setAttribute(TWIN_ATTR, source); }
+    return crossed.length > 0;
+  }
+
+  function markTranslation(tid) {
+    var marks = marksOf(tid);
+    if (!marks.length) { return false; }
+    var holders = [];
+    var paired = [];
+    for (var i = 0; i < marks.length; i++) {
+      var holder = null;
+      var found = null;
+      for (var el = langHolder(marks[i]); el; el = langHolder(el)) {
+        found = counterpart(el);
+        if (found) { holder = el; break; }
+      }
+      if (!holder) { return false; }
+      if (holders.indexOf(holder) < 0) { holders.push(holder); paired.push(found); }
+    }
+    var source = holderOf(holders, paired, marks[0]).getAttribute("lang");
+    var incidental = holderOf(holders, paired, marks[marks.length - 1]).getAttribute("lang") === source;
+    var twins = [];
+    var lang = "";
+    var crossed = [];
+    for (var h = 0; h < holders.length; h++) {
+      if (holders.indexOf(paired[h]) >= 0) {
+        if (!incidental || holders[h].getAttribute("lang") === source) { continue; }
+        for (var m = 0; m < marks.length; m++) {
+          if (holders[h].contains(marks[m])) { crossed.push(marks[m]); }
+        }
+        continue;
+      }
+      twins.push(paired[h]);
+      if (!lang) { lang = holders[h].getAttribute("lang"); }
+    }
+    if (!twins.length) { return tagCrossed(crossed, source); }
+    var flat = flatten();
+    var ranges = [];
+    for (var t = 0; t < twins.length; t++) {
+      var start = -1;
+      var end = -1;
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (!twins[t].contains(flat.parts[j].node)) { continue; }
+        if (start < 0) { start = flat.parts[j].start; }
+        end = flat.parts[j].end;
+      }
+      if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
+      ranges.push([start, end]);
+    }
+    var made = false;
+    for (var r = ranges.length - 1; r >= 0; r--) {
+      if (wrap(flat, ranges[r][0], ranges[r][1], tid)) { made = true; }
+    }
+    if (!made) { return false; }
+    tagCrossed(crossed, source);
+    var all = marksOf(tid);
+    for (var k = 0; k < all.length; k++) {
+      for (var w = 0; w < twins.length; w++) {
+        if (twins[w].contains(all[k])) { all[k].setAttribute(TWIN_ATTR, lang); break; }
+      }
+    }
+    return true;
+  }
+
+  function translations() {
+    var out = {};
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var tid = anchoredTids[i];
+      var marks = marksOf(tid);
+      var lang = "";
+      var shown = false;
+      for (var j = 0; j < marks.length; j++) {
+        if (marks[j].hasAttribute(TWIN_ATTR)) { lang = marks[j].getAttribute(TWIN_ATTR); continue; }
+        if (rendered(marks[j])) { shown = true; }
+      }
+      if (lang && !shown) { out[tid] = lang; }
+    }
+    return out;
+  }
+
+  function shownOrder() {
+    var own = {};
+    var twin = {};
+    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    for (var j = 0; j < marks.length; j++) {
+      var tid = marks[j].getAttribute(ATTR);
+      var bucket = marks[j].hasAttribute(TWIN_ATTR) ? twin : own;
+      if (bucket[tid] === undefined && rendered(marks[j])) { bucket[tid] = j; }
+    }
+    var keyed = [];
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var id = anchoredTids[i];
+      var at = own[id] !== undefined ? own[id] : twin[id] !== undefined ? twin[id] : marks.length + i;
+      keyed.push({ tid: id, at: at });
+    }
+    keyed.sort(function (a, b) { return a.at - b.at; });
+    return keyed.map(function (entry) { return entry.tid; });
+  }
+
+  function reportAnchored() {
+    var twins = translations();
+    var order = shownOrder();
+    var key = order.join(",") + "|" + JSON.stringify(twins);
+    if (key === lastReport) { return; }
+    lastReport = key;
+    post({ type: "pub-anchored", tids: order, translated: twins });
+  }
+
+  var retryTimer = null;
+  var RETRY_MS = 100;
+  function retryTranslations() {
+    retryTimer = null;
+    var added = false;
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var marks = marksOf(anchoredTids[i]);
+      var twinned = false;
+      for (var j = 0; j < marks.length; j++) {
+        if (marks[j].hasAttribute(TWIN_ATTR)) { twinned = true; break; }
+      }
+      if (!twinned && marks.length && markTranslation(anchoredTids[i])) { added = true; }
+    }
+    if (added && activeTid) { markActive(activeTid); }
+    reportAnchored();
+  }
+
+  window.addEventListener("resize", function () {
+    if (retryTimer !== null || !anchoredTids.length) { return; }
+    retryTimer = window.setTimeout(retryTranslations, RETRY_MS);
+  });
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function (records) {
+      if (retryTimer !== null || !anchoredTids.length) { return; }
+      var relevant = false;
+      for (var i = 0; i < records.length; i++) {
+        var target = records[i].target;
+        if (target.nodeName === "MARK" && target.hasAttribute(ATTR)) { continue; }
+        if (target === document.documentElement || target.hasAttribute("lang") ||
+            (target.querySelector && target.querySelector("[lang]"))) { relevant = true; break; }
+      }
+      if (!relevant) { return; }
+      retryTimer = window.setTimeout(retryTranslations, RETRY_MS);
+    }).observe(document.documentElement, {
+      attributes: true, subtree: true, attributeFilter: ["lang", "class", "hidden", "style"]
+    });
   }
 
   function readQuote() {
@@ -532,7 +766,17 @@
     }, 0);
   });
   document.addEventListener("keyup", function (event) {
-    if (!VIEWER || !(mayComment || mayLink) || !event.shiftKey) { return; }
+    if (!VIEWER || !(mayComment || mayLink)) { return; }
+    if (event.key === "Shift") {
+      var done = readQuote();
+      if (done) {
+        reported = true;
+        post(done);
+        showChip(done);
+      }
+      return;
+    }
+    if (!event.shiftKey) { return; }
     var quote = readQuote();
     if (quote) { showChip(quote); }
   });
@@ -598,13 +842,15 @@
       link.setAttribute("rel", "noopener noreferrer");
     }
     var node = event.target;
+    var first = null;
     while (node && node !== document) {
       if (node.nodeType === 1 && node.hasAttribute && node.hasAttribute(ATTR)) {
-        post({ type: "pub-open", tid: node.getAttribute(ATTR) });
-        return;
+        if (!node.hasAttribute(TWIN_ATTR)) { first = node; break; }
+        if (!first) { first = node; }
       }
       node = node.parentNode;
     }
+    if (first) { post({ type: "pub-open", tid: first.getAttribute(ATTR) }); }
   });
 
   /* Scroll position, throttled. The parent has no other way to learn it (no
@@ -861,7 +1107,8 @@
       if (marks[i].getAttribute(ATTR) === tid) { hits.push(marks[i]); }
     }
     if (!hits.length) { return; }
-    bringIntoView(hits.map(function (mark) { return { item: mark, from: mark, target: mark }; }));
+    var shown = hits.filter(rendered);
+    bringIntoView((shown.length ? shown : hits).map(function (mark) { return { item: mark, from: mark, target: mark }; }));
     hits.forEach(function (mark) { mark.classList.add("pub-revealed"); });
     if (revealTimer !== null) { window.clearTimeout(revealTimer); }
     revealTimer = window.setTimeout(function () {

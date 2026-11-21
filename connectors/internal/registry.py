@@ -26,16 +26,12 @@ from connectors.internal.access import (
     INTERNAL_TABLES,
     SHARED_USAGE_TABLE_IDS,
     InternalTable,
-    is_aggregate_table,
     is_switch_gated,
 )
-from src.grant_sources import SYSTEM_SEED
 from src.repositories import (
     data_packages_repo,
-    resource_grants_repo,
     table_registry_repo,
     use_pg,
-    user_groups_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -146,16 +142,7 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 ]
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
-OPS_PACKAGE_SLUG = "agnes-ops"
-
-MAINTAINER_GROUP = "Maintainer"
-MAINTAINER_GROUP_DESCRIPTION = (
-    "System: people who operate this instance. Holds the agnes-ops package of aggregate "
-    "operating numbers and nothing else; add members from Access."
-)
-SEED_ACTOR = "system:seed"
-
-SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, OPS_PACKAGE_SLUG)
+SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG,)
 
 
 @dataclass(frozen=True)
@@ -181,62 +168,6 @@ USAGE_PACKAGE = _PackageSpec(
     tags=USAGE_PACKAGE_TAGS,
 )
 
-OPS_PACKAGE = _PackageSpec(
-    slug=OPS_PACKAGE_SLUG,
-    name="Agnes Ops",
-    description=(
-        "Instance-wide operating numbers for the people who run this Agnes: LLM spend and errors, "
-        "session outcomes, tool and action counts, extraction runs, issue counts, people counts, "
-        "analysed-conversation outcomes and the memory loop. Mostly daily totals, plus lists of the most recent "
-        "calls, sessions and failures with opaque ids; no account, e-mail, prompt or message column. "
-        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; "
-        "admins can grant it to any other group."
-    ),
-    long_description=(
-        "Aggregate operating numbers over the whole instance, mostly one row per UTC day over the last 90 days "
-        "(analysed-conversation tables cover 30 days). Every table is named `agnes_ops_<name>`: "
-        "`llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, "
-        "`extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` and `users_summary` are totals; `llm_errors_recent`, "
-        "`llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent` and "
-        "`sessions_recent` list the most recent calls, failures, chat turns and sessions with their opaque call, "
-        "turn, session, trace and correlation ids; `facets_daily`, "
-        "`facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment` and `facets_by_source` count "
-        "analysed conversations; `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent` "
-        "and `memory_checks_active` describe corporate memory without its text; `memory_jobs_daily`, "
-        "`memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, "
-        "`memory_capture_status_daily`, `memory_delivered_daily` and `memory_health` are the memory loop's health. "
-        "They carry no account id, e-mail, prompt, message, title, body or query-text column; text labels pass a "
-        "short identifier-like filter, and on a one-person instance they are that person's numbers. They are not "
-        'scoped to the caller. All tables are server-side only: query them with `agnes query "SELECT …"`; '
-        "they never appear in `agnes pull`."
-    ),
-    when_to_use=[
-        "Checking an instance's LLM spend, error rate and latency by day, model or workload",
-        "Seeing how many sessions, tool calls and MCP calls ran, and how many failed",
-        "Counting active people, new accounts and people who pulled data recently",
-        "Watching extraction run outcomes and the issue-report backlog without opening any report",
-    ],
-    when_not_to_use=[
-        "Anything about one person, session, conversation or document — these tables hold no such row",
-        "Your own usage — use the agnes-usage package, which is scoped to you",
-        "History beyond 90 days — each table holds the last 90 UTC days only",
-    ],
-    example_questions=[
-        "How much did LLM calls cost per day over the last 30 days, by model?",
-        "Which workload has the highest error rate this week?",
-        "How many distinct people were active each day this month?",
-        "Which MCP tools error most often?",
-        "How many extraction runs failed this week?",
-    ],
-    tags=["ops", "usage", "spend", "errors", "aggregate"],
-)
-
-
-def maintainer_ops_enabled() -> bool:
-    from app.switches import switch_value
-
-    return use_pg() and bool(switch_value("maintainer_ops"))
-
 
 def usage_visible_to_everyone() -> bool:
     from app.switches import switch_value
@@ -245,8 +176,6 @@ def usage_visible_to_everyone() -> bool:
 
 
 def _served_by_backend(table_id: str) -> bool:
-    if is_aggregate_table(table_id):
-        return maintainer_ops_enabled()
     return table_id not in PG_ONLY_INTERNAL_TABLE_IDS or use_pg()
 
 
@@ -413,14 +342,7 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
     """
     fresh = set(newly_registered or ())
     registrable = registrable_internal_tables()
-    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if not is_aggregate_table(t.registry_id)), fresh)
-    if not maintainer_ops_enabled():
-        return
-    ops_package_id = _seed_package(
-        OPS_PACKAGE, tuple(t for t in registrable if is_aggregate_table(t.registry_id)), fresh
-    )
-    if ops_package_id is not None:
-        _seed_maintainer_group(ops_package_id)
+    _seed_package(USAGE_PACKAGE, registrable, fresh)
 
 
 def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: set[str]) -> str | None:
@@ -455,43 +377,6 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             spec.slug,
         )
         return None
-
-
-def _seed_maintainer_group(ops_package_id: str) -> None:
-    from src.db_pg import get_engine
-
-    groups = user_groups_repo()
-    try:
-        with get_engine().begin() as conn:
-            existing = groups.get_by_name(MAINTAINER_GROUP, conn=conn)
-            if existing is not None:
-                if not (existing.get("is_system") and existing.get("created_by") == SEED_ACTOR):
-                    logger.warning(
-                        "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
-                        "the seed; not granting it the '%s' package",
-                        MAINTAINER_GROUP,
-                        OPS_PACKAGE_SLUG,
-                    )
-                return
-            group_id = groups.create_if_absent(
-                MAINTAINER_GROUP, MAINTAINER_GROUP_DESCRIPTION, SEED_ACTOR, True, conn=conn
-            )
-            if group_id is None:
-                return
-            resource_grants_repo().create(
-                group_id=group_id,
-                resource_type="data_package",
-                resource_id=ops_package_id,
-                assigned_by=SEED_ACTOR,
-                requirement="required",
-                source=SYSTEM_SEED,
-                conn=conn,
-            )
-    except Exception:
-        logger.exception(
-            "ensure_internal_package_seeded: seeding the '%s' group failed; the next boot retries",
-            MAINTAINER_GROUP,
-        )
 
 
 def _create_package(repo, spec: _PackageSpec) -> str | None:

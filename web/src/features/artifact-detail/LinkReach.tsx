@@ -5,7 +5,7 @@ import { Button, Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Calendar } from '@keboola/design/icons'
-import { IconButton, Note, copyText } from '../../patterns'
+import { IconButton, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
 import {
@@ -193,17 +193,6 @@ export function LinkReach({
             )}
         </div>
         {chosen && <p className="tw:m-0 tw:text-muted-foreground">{chosen.description}</p>}
-        {reach === 'public' && saved === 'public' && artifact.url && (
-          <div className="tw:self-start">
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={() => void copyText(artifact.url ?? '', { copied: 'Link copied' })}
-            >
-              Copy link
-            </Button>
-          </div>
-        )}
       </div>
       {reach === 'public' && publicLinks && (
         <div className="tw:flex tw:flex-col tw:gap-2">

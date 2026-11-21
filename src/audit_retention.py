@@ -190,6 +190,16 @@ def _prune_session_analysis_orphans(days: int, repo: Any | None = None) -> Any:
     return report.facets
 
 
+def _prune_session_not_saved(days: int, repo: Any | None = None) -> Any:
+    from src.session_sensitivity_purge import purge_not_saved, redecide_stored
+
+    redecide_stored()
+    outcome = purge_not_saved(days)
+    if outcome["failed"]:
+        return {"pruned": outcome["purged"], "failed": outcome["failed"]}
+    return outcome["purged"]
+
+
 TELEMETRY_BATCH_RETENTION_DAYS = 7
 
 
@@ -256,6 +266,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "otlp_inbox": _prune_otlp_inbox,
     "client_sessions": _prune_client_sessions,
     "session_analysis_orphans": _prune_session_analysis_orphans,
+    "session_not_saved": _prune_session_not_saved,
     "notifications": _prune_notifications,
 }
 

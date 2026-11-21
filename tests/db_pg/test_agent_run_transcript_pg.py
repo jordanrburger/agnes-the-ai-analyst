@@ -625,6 +625,27 @@ class TestRunListPrivacy:
         assert resp.json()["content_withheld"] is True
 
     @pytest.mark.pg_only
+    def test_an_admin_outside_an_unrated_chat_gets_the_run_without_its_text(self, world, monkeypatch):
+        from app import instance_config
+        from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+        from src.session_sensitivity.policy import SensitivityConfig
+
+        group = user_groups_repo().create(name=f"admins-{uuid.uuid4().hex[:6]}", created_by="admin1")
+        user_group_members_repo().add_member("admin1", group["id"], source="admin", added_by="admin1")
+        resource_grants_repo().create(group["id"], "agent", world.agent_id, assigned_by="admin1")
+        monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+        session_id = _session(world.emails["grantee1"])
+        run_id = _run(world, starter="grantee1", session_id=session_id, prompt="secret ask", summary="secret answer")
+        url = f"/api/v1/agents/{world.agent_id}/runs"
+        detail = world.client.get(f"{url}/{run_id}", headers=_auth(world.tokens["admin1"])).json()
+        listed = world.client.get(url, headers=_auth(world.tokens["admin1"])).json()["data"]
+        owner = world.client.get(f"{url}/{run_id}", headers=_auth(world.tokens["owner1"])).json()
+        assert (detail["prompt"], detail["summary"], detail["content_withheld"]) == (None, None, True)
+        assert detail["status"] == "succeeded" and detail["session_id"] == session_id
+        assert "secret" not in str(listed)
+        assert (owner["prompt"], owner["summary"]) == ("secret ask", "secret answer")
+
+    @pytest.mark.pg_only
     def test_the_owner_still_sees_every_run(self, world):
         own, other = self._two_grantee_runs(world)
         rows = {

@@ -33,6 +33,7 @@ import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
 import { activityAt, cappedCount } from './format'
 import { InboxPane } from './InboxPane'
+import { takeHandled } from '../../handledNote'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { isBacklog, kindLabel } from './kinds'
@@ -458,7 +459,8 @@ export function InboxPage({
     if (!handled) return
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
-    toast('Handled · moved to Updates', 'success')
+    const note = takeHandled()
+    toast('Handled · moved to Updates', 'success', note ? { description: note } : {})
   }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
@@ -934,6 +936,7 @@ export function InboxPage({
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
       onMarkRead={markReadNow}
+      onRemove={remove}
       onLeave={onLeave}
       onChanged={refreshNotifications}
     />

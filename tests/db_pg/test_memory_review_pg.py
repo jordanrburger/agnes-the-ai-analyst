@@ -625,6 +625,35 @@ def test_merging_proposals_of_different_domains_is_refused_and_changes_nothing(s
         assert (after["status"], after["payload"]) == (before["status"], before["payload"])
 
 
+@pytest.mark.parametrize("passed_side", ["keep", "other"])
+def test_a_merge_keeps_the_hand_off_to_the_decision_owners(store, passed_side):
+    from src.corporate_memory.review import merge_proposals
+
+    proposals, _ = store
+    handed = {"passed_to_owners": {"by": "curator", "at": "2026-11-19T00:00:00+00:00", "reason": "A partner decides"}}
+    keep = proposals.create(
+        action="create",
+        subject="recipe",
+        payload=_payload(domain_ids=["md_finance"], **(handed if passed_side == "keep" else {})),
+    )
+    other = proposals.create(
+        action="create",
+        subject="caveat",
+        payload=_payload(
+            statement="Bench excludes interns.", domain_ids=["md_finance"], **(handed if passed_side == "other" else {})
+        ),
+    )
+    result = merge_proposals(
+        keep["id"],
+        other["id"],
+        statement="Bench means the is_bench flag and excludes interns.",
+        expected_statement=keep["payload"]["statement"],
+        expected_other_statement=other["payload"]["statement"],
+        actor_id="admin1",
+    )
+    assert result["proposal"]["payload"]["passed_to_owners"]["reason"] == "A partner decides"
+
+
 def test_an_auto_update_never_widens_a_group_item(store, monkeypatch, pg_engine_with_schema):
     import sqlalchemy as sa
 
