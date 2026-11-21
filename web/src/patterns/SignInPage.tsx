@@ -2,7 +2,7 @@ import { Alert, Button, Separator } from '@keboola/design'
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
-import { luminance, useLogoInk, useLogoPlate } from './logoPlate'
+import { contrast, useLogoInk, useLogoPlate, type Rgb } from './logoPlate'
 import { MetricTile, type MetricTileState } from './MetricTile'
 import { Iridescence } from './motion'
 import { useMotionEnv } from './motion/motionEnv'
@@ -47,7 +47,7 @@ export function SignInPage({
   const { plate, onLoad } = useLogoPlate(logoSrc)
   const ink = useLogoInk(logoSrc)
   const { dark } = useMotionEnv()
-  const logoPlate = dark ? (ink && luminance(ink) > 0.6 ? null : 'light') : plate
+  const logoPlate = dark ? (ink && contrast(ink, DARK_PANEL) >= 3 ? null : 'light') : plate
   return (
     <div className={wide ? 'sign-in-page sign-in-page--split' : 'sign-in-page'}>
       {wide ? null : (
@@ -110,6 +110,8 @@ export function SignInPage({
     </div>
   )
 }
+
+const DARK_PANEL: Rgb = [15, 17, 24]
 
 const WIDE = '(min-width: 1024px)'
 
