@@ -102944,6 +102944,21 @@
             "title": "Evidence",
             "type": "array"
           },
+          "good": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Good"
+          },
           "indicator_id": {
             "title": "Indicator Id",
             "type": "string"

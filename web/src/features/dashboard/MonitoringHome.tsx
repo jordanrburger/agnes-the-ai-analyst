@@ -1,4 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
+import { RotateCw } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
@@ -26,15 +27,25 @@ import {
   type OverflowMenuItem,
   type StatusTone,
 } from '../../patterns'
+import { askInChat } from '../../patterns/askHandoff'
 import { DeltaChip } from '../../patterns/DeltaChip'
 import { LandingList } from '../../patterns/LandingPage'
-import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
+import { MetricTile, type MetricStatus, type MetricTileState } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { TileFigure, rangeOf } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
-import { changeOf, formatValue, planOf, tileLabel } from './tileView'
+import {
+  calm,
+  changeOf,
+  formatValue,
+  planOf,
+  tileLabel,
+  tileStatus,
+  tileView,
+  type QueryResult,
+} from './tileView'
 import { TellSomeone } from './TellSomeone'
 import { metricHref } from './metricTiles'
 import { PINS_KEY, type HomePin, type HomePinList } from './api'
@@ -126,6 +137,81 @@ function hasNumericObservation(entry: Entry) {
   )
 }
 
+const FIRST_OF_MONTH = /^\d{4}-\d{2}-01(?:[ T]00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?)?$/
+
+function observationResult(observation: Observation): QueryResult | undefined {
+  const value = observation.value
+  if (observation.status === 'unavailable' || typeof value !== 'number' || !Number.isFinite(value))
+    return undefined
+  const unit = observation.unit ?? null
+  const target = observation.target ?? null
+  const good = observation.good ?? null
+  const points = observation.series ?? []
+  const last = points[points.length - 1]
+  const series =
+    last && observation.period && last.period !== observation.period
+      ? [...points, { period: observation.period, value }]
+      : points
+  const monthly = series.every((point) => FIRST_OF_MONTH.test(point.period))
+  const rows =
+    series.length > 1
+      ? series.map((point) => ({
+          period: monthly ? point.period.slice(0, 7) : point.period,
+          value: point.value,
+          unit,
+          target,
+          good,
+        }))
+      : [{ value, previous: observation.previous ?? null, target, good, unit }]
+  return {
+    columns: Object.keys(rows[0]!),
+    rows,
+    row_count: rows.length,
+    truncated: false,
+    mode: 'monitoring',
+    name: observation.name,
+    refreshed_at: observation.refreshed_at,
+  }
+}
+
+function emptyState(entry: Entry, observation?: Observation, recheck?: ReactNode): MetricTileState {
+  const latest = entry.set.latest_evaluation
+  if (entry.set.enabled === false)
+    return {
+      kind: 'unavailable',
+      quiet: true,
+      title: 'Checks paused',
+      message: `“${entry.set.name}” isn’t checking its numbers right now.`,
+    }
+  if (latest?.status === 'queued' || latest?.status === 'running')
+    return {
+      kind: 'unavailable',
+      quiet: true,
+      title: 'Checking now',
+      message: 'The number shows here when the check finishes.',
+    }
+  if (latest?.status === 'failed')
+    return {
+      kind: 'unavailable',
+      title: 'Last check failed',
+      message: 'Open it to see what went wrong.',
+      action: recheck,
+    }
+  if (observation?.status === 'unavailable')
+    return {
+      kind: 'unavailable',
+      title: 'Couldn’t read this number',
+      message: 'Open it to see what went wrong.',
+      action: recheck,
+    }
+  return {
+    kind: 'unavailable',
+    quiet: true,
+    title: entry.set.evaluation?.outdated ? 'Last check is out of date' : 'Not checked yet',
+    message: `It shows here after the next check of “${entry.set.name}”.`,
+  }
+}
+
 function assessmentFor(entry: Entry) {
   return entry.set.evaluation?.result?.assessments.find(
     (row) => row.indicator_id === entry.indicator.id,
@@ -155,7 +241,10 @@ interface MonitoringSurface {
   findingFor: (pin: HomePin) => (DescribedFinding & { id: string }) | undefined
   opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
   confirmUnpin: (pin: HomePin) => void
-  extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
+  extras: (
+    pins: HomePin[],
+    shaped?: boolean,
+  ) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
   status: ReactNode
@@ -584,19 +673,63 @@ export function MonitoringHome({
       </p>
     )
   }
+  const needsAttention = (entries: Entry[]) =>
+    entries.some((entry) => {
+      if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
+      if (assessmentFor(entry)?.status !== 'attention') return false
+      const open = (brief.data?.findings ?? []).filter(
+        (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
+      )
+      return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
+    })
+  const openHeadline = (entries: Entry[]) => {
+    const finding = (brief.data?.findings ?? []).find(
+      (row) =>
+        entries.some(
+          (entry) =>
+            entry.indicator.id === row.indicator_id &&
+            hasNumericObservation(entry) &&
+            needsAttention([entry]),
+        ) &&
+        row.status === 'open' &&
+        !row.acknowledged &&
+        !row.snoozed,
+    )
+    const owner = finding && entries.find((entry) => entry.indicator.id === finding.indicator_id)
+    return finding && owner ? { headline: finding.headline, entry: owner } : undefined
+  }
+  const recheck = (entries: Entry[]) => {
+    const sets = [
+      ...new Map(
+        entries
+          .filter((entry) => entry.set.capabilities.evaluate && entry.set.enabled !== false)
+          .map((entry) => [entry.set.id, entry.set]),
+      ).values(),
+    ]
+    return sets.length > 0 ? (
+      <Button
+        variant="secondary"
+        size="small"
+        onClick={() =>
+          sets.forEach((set) =>
+            mutation.mutate({
+              kind: 'evaluate',
+              id: set.id,
+              message: `Checking “${set.name}” again`,
+            }),
+          )
+        }
+      >
+        <RotateCw size={14} aria-hidden />
+        Check again
+      </Button>
+    ) : undefined
+  }
   const partial = !brief.isSuccess || !!brief.data?.has_more || !!cursor || !!query.numbers?.trim()
   const surface: MonitoringSurface = {
     matches: () => true,
     tracks: (pin) => partial || forPin(pin).length > 0,
-    attention: (pin) =>
-      forPin(pin).some((entry) => {
-        if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
-        if (assessmentFor(entry)?.status !== 'attention') return false
-        const open = (brief.data?.findings ?? []).filter(
-          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
-        )
-        return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
-      }),
+    attention: (pin) => needsAttention(forPin(pin)),
     confirmUnpin: (pin) =>
       setRemoving({
         pinId: pin.id,
@@ -681,7 +814,7 @@ export function MonitoringHome({
       if (brief.data?.has_more || cursor) return null
       return <p className="metric-tile__why">Not checked yet</p>
     },
-    extras: (pins) => {
+    extras: (pins, shaped = false) => {
       const pinned = new Set(
         pins.flatMap((pin) => {
           const source = pinSource(pin)
@@ -709,55 +842,78 @@ export function MonitoringHome({
             ),
         )
         .map(([key, entries]) => {
-          const entry = entries.reduce((latest, candidate) => {
+          const finding = shaped ? openHeadline(entries) : undefined
+          const freshest = entries.reduce((latest, candidate) => {
             const candidateHasNumber = hasNumericObservation(candidate)
             const latestHasNumber = hasNumericObservation(latest)
             if (candidateHasNumber !== latestHasNumber)
               return candidateHasNumber ? candidate : latest
             return observationTime(candidate) > observationTime(latest) ? candidate : latest
           })
+          const entry = finding && hasNumericObservation(finding.entry) ? finding.entry : freshest
           const observation = observationFor(entry)
-          const { target, previous } = comparisons(observation)
+          const label = readable(entry.indicator.name)
+          const result = observation && observationResult(observation)
+          const view = result ? tileView(result) : undefined
+          const status = tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
+          const headline =
+            status?.tone === 'bad' && finding?.entry === entry ? finding.headline : undefined
+          const moved =
+            !!onAsk &&
+            view?.state.kind === 'ready' &&
+            (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
+          const failed = entries.filter((item) => item.set.latest_evaluation?.status === 'failed')
+          const retry = view && failed.length > 0 ? recheck(failed) : undefined
+          const followsSet = !!entry.set.following_set
           return {
             key: `monitoring:${key}`,
-            label: entry.indicator.name,
+            label,
             node: (
               <MetricTile
-                label={entry.indicator.name}
+                label={label}
                 href={sourceHref(entry.indicator.source)}
-                onOpen={() => openEntry(entry)}
-                source={`Monitoring snapshot · ${verification(observation)}`}
+                onOpen={() => openEntry(entry, label, status)}
+                source={entry.set.name}
                 updated={observation?.refreshed_at}
-                stale={observation?.status === 'stale' || entry.set.evaluation?.outdated}
+                stale={
+                  !!view && (observation?.status === 'stale' || !!entry.set.evaluation?.outdated)
+                }
+                status={status}
                 state={
-                  typeof observation?.value === 'number'
-                    ? {
-                        kind: 'ready',
-                        value: formatValue(observation.value, observation.unit ?? null),
-                        change: target ?? previous,
-                        spark: observation.series?.map((point) => point.value),
-                      }
-                    : {
-                        kind: 'unavailable',
-                        title: entry.set.evaluation?.outdated
-                          ? 'Assessment is outdated'
-                          : 'No monitoring snapshot yet',
-                        message: 'Open the assessment to evaluate this indicator set.',
-                        action: (
-                          <ButtonInline color="link" onClick={() => openEntry(entry)}>
-                            Open assessment
-                          </ButtonInline>
-                        ),
-                      }
+                  view ? calm(view.state, shaped) : emptyState(entry, observation, recheck([entry]))
+                }
+                shaped={shaped}
+                wide={!!headline}
+                finding={headline ? { headline } : undefined}
+                onAsk={
+                  moved
+                    ? () =>
+                        void askInChat(
+                          `Why did “${label}” change? It comes from the “${entry.set.name}” check.`,
+                        )
+                    : undefined
+                }
+                removeLabel={
+                  followsSet ? 'Stop following this check' : 'Stop following this number'
+                }
+                onRemove={() =>
+                  mutation.mutate({
+                    kind: 'follow',
+                    id: followsSet ? entry.set.id : entry.indicator.id,
+                    indicator: !followsSet,
+                    selected: false,
+                    message: followsSet
+                      ? `Stopped following “${entry.set.name}”`
+                      : `Stopped following “${label}”`,
+                  })
                 }
                 after={
-                  <>
-                    {target && previous && <DeltaChip {...previous} />}
-                    {observation?.period && (
-                      <StateView state="empty" message={observation.period} />
-                    )}
-                    {entries.map((item) => tileCheck(item, undefined, entries.length > 1))}
-                  </>
+                  view ? (
+                    <>
+                      {entries.map((item) => tileCheck(item, undefined, entries.length > 1))}
+                      {retry && <div className="metric-tile__unavailable-actions">{retry}</div>}
+                    </>
+                  ) : undefined
                 }
               />
             ),
