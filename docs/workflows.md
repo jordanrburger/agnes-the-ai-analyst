@@ -1333,7 +1333,11 @@ through the CLI (`workflow_dsl`, `workflow_validate` and `workflow_create` take
 one, an agent included, still does nothing with instance workflows. The MCP tools
 call the same REST routes with the caller's own credential, so the routes'
 gates decide: an OAuth connector token and a chat token are `stack`-surface and
-are refused, a full-surface personal access token is accepted. An Instance Workflow
+are refused, a full-surface personal access token is accepted. With only
+`agent_workflows_engine` on, `tools/list` still shows admins the instance
+lifecycle tools (`INSTANCE_WORKFLOW_TOOL_NAMES`: dsl, validate, create, list,
+show, update, restore, readiness, activate, deactivate, pause, resume, run,
+test run, rerun, grant and revoke) and hides them from everyone else. An Instance Workflow
 keeps the instance working, such as a sync a service app runs every few
 minutes.
 

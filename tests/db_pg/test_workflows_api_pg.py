@@ -66,12 +66,25 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
 
 @pytest.mark.pg_only
 def test_the_mcp_tools_are_hidden_while_the_switch_is_off(state_backend, seeded_app_both, switch):
-    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.foundation_tools import (
+        INSTANCE_WORKFLOW_TOOL_NAMES,
+        WORKFLOW_TOOL_NAMES,
+        feature_hidden_tool_names,
+    )
+    from app.api.mcp.tools_generator import _admin_hidden_tool_names
 
     switch["on"] = False
     assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
-    switch["on"] = True
+    switch["engine"] = True
+    assert not INSTANCE_WORKFLOW_TOOL_NAMES & feature_hidden_tool_names()
+    assert WORKFLOW_TOOL_NAMES - INSTANCE_WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
+    assert INSTANCE_WORKFLOW_TOOL_NAMES <= _admin_hidden_tool_names("analyst1")
+    assert not INSTANCE_WORKFLOW_TOOL_NAMES & _admin_hidden_tool_names("admin1")
+    switch["on"], switch["engine"] = True, False
     assert not WORKFLOW_TOOL_NAMES & feature_hidden_tool_names()
+    grants = {"workflow_grant_job", "workflow_revoke_job"}
+    assert grants <= _admin_hidden_tool_names("analyst1")
+    assert not (INSTANCE_WORKFLOW_TOOL_NAMES - grants) & _admin_hidden_tool_names("analyst1")
 
 
 @pytest.mark.pg_only
@@ -197,7 +210,7 @@ def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(stat
 
     import sqlalchemy as sa
 
-    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.foundation_tools import INSTANCE_WORKFLOW_TOOL_NAMES, WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
     from src.db_pg import get_engine
     from src.repositories import users_repo
 
@@ -240,7 +253,7 @@ def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(stat
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), (path, tok is admin)
-    assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
+    assert WORKFLOW_TOOL_NAMES - INSTANCE_WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
 
 
 @pytest.mark.pg_only
@@ -609,7 +622,6 @@ def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
     from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
 
     c = seeded_app_both["client"]
-    caller = {"headers": _auth(seeded_app_both["admin_token"])}
     switch["engine"] = True
 
     class _Client:
@@ -619,8 +631,8 @@ def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
         async def __aexit__(self, *exc):
             return False
 
-        async def _call(self, method, url, json=None, params=None, **_):
-            answer = c.request(method, urlsplit(url).path, json=json, params=params, headers=caller["headers"])
+        async def _call(self, method, url, json=None, params=None, headers=None, **_):
+            answer = c.request(method, urlsplit(url).path, json=json, params=params, headers=headers)
             body = answer.json() if answer.content else None
             return httpx.Response(answer.status_code, json=body, request=httpx.Request(method, url))
 
@@ -648,7 +660,7 @@ def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
     data_app_jobs_repo().replace_jobs(app_id, [job], deployment_id=None, sha="abc")
 
     monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
-    reset = mcp_http._current_token.set("test-token")
+    reset = mcp_http._current_token.set(seeded_app_both["admin_token"])
     try:
         assert "app.run_job" in {item["name"] for item in call("workflow_dsl", {"instance": True})["contracts"]}
         assert call("workflow_validate", {"yaml": _INSTANCE_YAML, "instance": True})["valid"] is True
@@ -656,9 +668,11 @@ def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
         granted = call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
         assert (granted["job_name"], granted["service_account_id"]) == ("sync", account_id)
         assert call("workflow_revoke_job", {"artifact_id": wf}) == {"ok": True}
-        assert c.get(f"/api/workflows/{wf}", headers=caller["headers"]).json()["job_grant"] is None
-
-        caller["headers"] = _auth(seeded_app_both["analyst_token"])
+        assert c.get(f"/api/workflows/{wf}", headers=_auth(seeded_app_both["admin_token"])).json()["job_grant"] is None
+    finally:
+        mcp_http._current_token.reset(reset)
+    reset = mcp_http._current_token.set(seeded_app_both["analyst_token"])
+    try:
         with pytest.raises(Exception, match="403|404"):
             call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
     finally:

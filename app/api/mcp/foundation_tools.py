@@ -2322,6 +2322,40 @@ WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
     {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
 )
 
+INSTANCE_WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "workflow_dsl",
+        "workflow_validate",
+        "workflow_create",
+        "workflow_list",
+        "workflow_show",
+        "workflow_update",
+        "workflow_restore",
+        "workflow_readiness",
+        "workflow_activate",
+        "workflow_deactivate",
+        "workflow_pause",
+        "workflow_resume",
+        "workflow_grant_job",
+        "workflow_revoke_job",
+        "workflow_run",
+        "workflow_test_run",
+        "workflow_rerun",
+    }
+)
+
+
+def engine_only_tool_names() -> frozenset[str]:
+    try:
+        from app.artifacts.access import artifacts_enabled
+        from src.workflows import exposure
+
+        engine_only = exposure.mode() == "engine_only" and artifacts_enabled()
+    except Exception:  # noqa: BLE001
+        engine_only = False
+    return INSTANCE_WORKFLOW_TOOL_NAMES if engine_only else frozenset()
+
+
 COLLABORATIVE_SESSION_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith("collaborative_session")
 )
@@ -2826,8 +2860,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not recently_opened_on:
         hidden.add("artifact_recent")
     if not workflows_on or not artifacts_on:
-        hidden |= WORKFLOW_TOOL_NAMES
-        hidden |= WORKFLOW_RUN_START_TOOL_NAMES
+        hidden |= WORKFLOW_TOOL_NAMES - engine_only_tool_names()
+        hidden |= WORKFLOW_RUN_START_TOOL_NAMES - engine_only_tool_names()
         if not _workflow_runs_exist():
             hidden |= WORKFLOW_RUN_VIEW_TOOL_NAMES
     try:
@@ -21734,22 +21768,22 @@ def register_foundation_tools(
             payload["instance"] = True
         return await _artifact_call("post", "/api/workflows", json=payload)
 
-    @tool(read_only=False, idempotent=True, title="Grant A Workflow Its App Job")
+    @tool(read_only=False, title="Grant A Workflow Its App Job")
     async def workflow_grant_job(artifact_id: str, app: str, job: str) -> dict:
         """Grant an instance workflow the one app job it may start — admins with a full-surface credential only.
 
         The app must be a service app bound to its service account, and the job must run by hand only
         (``"schedule": "manual"`` in the app's jobs.json); a job with its own schedule is refused, since it
-        would run twice. Granting again replaces the grant. Readiness then checks that every ``app.run_job``
-        step starts this job.
+        would run twice. Granting again replaces the grant and records a new grant time. Readiness then checks
+        that every ``app.run_job`` step starts this job.
 
         Args:
             artifact_id: The instance workflow's artifact id, share id, or reader link.
             app:         The service app's slug.
             job:         The job's name in the app's jobs.json.
 
-        Returns ``{"app_id", "app_slug", "app_name", "job_name", "service_account_id", "service_account_name",
-        "granted_by", "granted_by_name", "granted_by_email", "granted_at"}``. Mirrors
+        Returns ``{"artifact_id", "app_id", "app_slug", "job_name", "service_account_id", "granted_by",
+        "granted_at"}``; ``workflow_show`` adds the app's, the account's and the granting admin's names. Mirrors
         ``PUT /api/workflows/{id}/job-grant`` and ``agnes workflow grant-job``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -21761,7 +21795,8 @@ def register_foundation_tools(
     async def workflow_revoke_job(artifact_id: str) -> dict:
         """Revoke an instance workflow's job grant — admins with a full-surface credential only.
 
-        A run that starts afterwards is refused, and readiness turns red until a job is granted again.
+        Every later start of the job is refused (the step fails with the reason), and readiness turns red until
+        a job is granted again.
 
         Args:
             artifact_id: The instance workflow's artifact id, share id, or reader link.
