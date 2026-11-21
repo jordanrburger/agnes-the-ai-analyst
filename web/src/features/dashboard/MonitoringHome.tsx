@@ -693,23 +693,33 @@ export function MonitoringHome({
     const owner = finding && entries.find((entry) => entry.indicator.id === finding.indicator_id)
     return finding && owner ? { headline: finding.headline, entry: owner } : undefined
   }
-  const recheck = (entry: Entry) =>
-    entry.set.capabilities.evaluate ? (
+  const recheck = (entries: Entry[]) => {
+    const sets = [
+      ...new Map(
+        entries
+          .filter((entry) => entry.set.capabilities.evaluate)
+          .map((entry) => [entry.set.id, entry.set]),
+      ).values(),
+    ]
+    return sets.length > 0 ? (
       <Button
         variant="secondary"
         size="small"
         onClick={() =>
-          mutation.mutate({
-            kind: 'evaluate',
-            id: entry.set.id,
-            message: `Checking “${entry.set.name}” again`,
-          })
+          sets.forEach((set) =>
+            mutation.mutate({
+              kind: 'evaluate',
+              id: set.id,
+              message: `Checking “${set.name}” again`,
+            }),
+          )
         }
       >
         <RotateCw size={14} aria-hidden />
         Check again
       </Button>
     ) : undefined
+  }
   const partial = !brief.isSuccess || !!brief.data?.has_more || !!cursor || !!query.numbers?.trim()
   const surface: MonitoringSurface = {
     matches: () => true,
@@ -845,9 +855,10 @@ export function MonitoringHome({
             !!onAsk &&
             view?.state.kind === 'ready' &&
             (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
-          const failed = entry.set.latest_evaluation?.status === 'failed'
-          const retry = view && failed ? recheck(entry) : undefined
-          const followsSet = !!entry.set.following_set
+          const owner = flagged?.entry ?? entry
+          const failed = entries.filter((item) => item.set.latest_evaluation?.status === 'failed')
+          const retry = view && failed.length > 0 ? recheck(failed) : undefined
+          const followsSet = !!owner.set.following_set
           return {
             key: `monitoring:${key}`,
             label,
@@ -855,15 +866,15 @@ export function MonitoringHome({
               <MetricTile
                 label={label}
                 href={sourceHref(entry.indicator.source)}
-                onOpen={() => openEntry(flagged?.entry ?? entry, label, status)}
-                source={entry.set.name}
+                onOpen={() => openEntry(owner, label, status)}
+                source={owner.set.name}
                 updated={observation?.refreshed_at}
                 stale={
                   !!view && (observation?.status === 'stale' || !!entry.set.evaluation?.outdated)
                 }
                 status={status}
                 state={
-                  view ? calm(view.state, shaped) : emptyState(entry, observation, recheck(entry))
+                  view ? calm(view.state, shaped) : emptyState(entry, observation, recheck([entry]))
                 }
                 shaped={shaped}
                 wide={!!headline}
@@ -872,7 +883,7 @@ export function MonitoringHome({
                   moved
                     ? () =>
                         void askInChat(
-                          `Why did “${label}” change? It comes from the “${entry.set.name}” check.`,
+                          `Why did “${label}” change? It comes from the “${owner.set.name}” check.`,
                         )
                     : undefined
                 }
@@ -882,11 +893,11 @@ export function MonitoringHome({
                 onRemove={() =>
                   mutation.mutate({
                     kind: 'follow',
-                    id: followsSet ? entry.set.id : entry.indicator.id,
+                    id: followsSet ? owner.set.id : owner.indicator.id,
                     indicator: !followsSet,
                     selected: false,
                     message: followsSet
-                      ? `Stopped following “${entry.set.name}”`
+                      ? `Stopped following “${owner.set.name}”`
                       : `Stopped following “${label}”`,
                   })
                 }
