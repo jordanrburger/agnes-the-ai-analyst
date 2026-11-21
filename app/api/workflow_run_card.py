@@ -98,13 +98,12 @@ def _person_and_session(request: Request, user: Any) -> tuple[dict[str, Any], st
         )
     else:
         person_id, session_id = str(user["id"]), credential_chat_session_id(request)
-    from app.auth.access import is_user_admin
-    from app.auth.elevation import elevation_paused
+    from app.auth.elevation import admin_reach
 
     person = users_repo().get_by_id(person_id)
     if person is None or person.get("active") is False or not is_person(person):
         raise _refuse("principal_not_supported", 403, "only a person starts a workflow run")
-    person["is_admin"] = is_user_admin(person_id) and not elevation_paused(person_id)
+    person["is_admin"] = admin_reach(person_id)
     return person, session_id
 
 
