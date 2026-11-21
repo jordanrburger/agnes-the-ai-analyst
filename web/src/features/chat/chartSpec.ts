@@ -11,6 +11,7 @@ export interface AnswerChartSpec {
   rows: ResultRow[]
   columns: string[]
   unit: 'amount' | 'percent' | 'count' | null
+  colors?: Readonly<Record<string, number>>
 }
 
 const KINDS: Readonly<Record<string, AnswerChartKind>> = {

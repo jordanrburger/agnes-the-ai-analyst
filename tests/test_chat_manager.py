@@ -18,7 +18,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
+from app.chat.manager import (
+    ChatManager,
+    ChatShuttingDown,
+    LiveSession,
+    SinkEntry,
+    daily_spend_usd,
+    frame_spend_usd,
+)
 from app.chat.persistence import ChatRepository
 from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
@@ -1532,21 +1539,6 @@ def test_crash_respawn_does_not_accumulate_pump_tasks(manager: ChatManager):
 
 
 def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
-    """Wave-2C task 4: the daily-spend check no longer hits the DB aggregate
-    on every send — it reads coordination-backend counters that
-    ``_record_daily_tokens`` keeps up to date as turns complete (see
-    ``ChatManager._daily_token_totals``). The very first check of the day
-    for a user is a ``(0, 0)`` counter reading, which is ambiguous (fresh
-    quota vs. restart-lost history — see
-    ``ChatManager._seed_daily_tokens_from_db_if_needed``) so it DOES consult
-    ``repo.daily_anthropic_tokens`` once as a fallback seed; a second,
-    same-day send must NOT call it again (the per-day "seeded" marker skips
-    the DB round trip once a bucket has been checked). And — the actual
-    point of routing this through the coordination backend — a second
-    ChatManager instance (standing in for another app process) must see the
-    same running total once a turn's tokens are recorded, not an
-    independent zero.
-    """
     from datetime import datetime
     from unittest.mock import patch
 
@@ -1585,7 +1577,7 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
             last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
-        with patch.object(repo, "daily_anthropic_tokens", wraps=repo.daily_anthropic_tokens) as mock_fn:
+        with patch.object(repo, "daily_usage_by_model", wraps=repo.daily_usage_by_model) as mock_fn:
             await mgr.send_user_message(s.id, "msg1")
             await mgr.send_user_message(s.id, "msg2")
             assert mock_fn.call_count == 1, (
@@ -1597,29 +1589,18 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
         # A completed turn's tokens are recorded against the running
         # counters (this is what _pump_subprocess_to_ws does for a real
         # assistant_message frame).
-        mgr._record_daily_tokens("u@x", 1000, 2000)
+        mgr._record_daily_spend("u@x", 3.0)
 
         # Another ChatManager instance (another process, sharing the same
         # coordination backend) must see the identical accumulated total —
         # not its own independent, zeroed cache.
         mgr2 = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
-        assert mgr2._daily_token_totals("u@x") == (1000, 2000)
+        assert daily_spend_usd(mgr2._repo, "u@x") == pytest.approx(3.0)
 
     asyncio.run(_run())
 
 
 def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
-    """Restart-forgets-spend regression (review finding): a process restart
-    under the default ``memory`` coordination backend wipes the running
-    daily-token counters. Without a DB fallback this silently reset a
-    user's spend to 0, re-opening the full daily budget on a routine
-    mid-day deploy even though ``chat_messages`` still held the real
-    spend. Record real spend directly in the DB (the durable source of
-    truth), simulate a restart by wiping the coordination backend, then
-    confirm the very next check seeds from the DB aggregate
-    (``ChatRepository.daily_anthropic_tokens``) and still blocks an
-    over-budget user instead of handing them a fresh, forgotten quota.
-    """
     from datetime import datetime
 
     from app.chat.manager import LiveSession
@@ -1641,8 +1622,6 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
 
     async def _seed_history():
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        # A turn's tokens landed in chat_messages before the "restart" —
-        # this is what ChatRepository.daily_anthropic_tokens still sees.
         repo.append_message(
             session_id=s.id,
             role="assistant",
@@ -1653,7 +1632,6 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
         return s
 
     s = asyncio.run(_seed_history())
-    assert repo.daily_anthropic_tokens("u@x") == (0, 100_000)
 
     # Simulate a process restart: the memory coordination backend's
     # running counters (and any "seeded" marker) are wiped. The DB row
@@ -1679,19 +1657,10 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
 
     # The seed is durable for the rest of the day-bucket, not just the one
     # check: the running counter itself now reflects the DB aggregate.
-    assert mgr._daily_token_totals("u@x") == (0, 100_000)
+    assert daily_spend_usd(repo, "u@x") == pytest.approx(2.5)
 
 
 def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
-    """Double-seed race regression: two requests racing on the exact same
-    first-ever ``(0, 0)`` miss must not both seed the coordination counter
-    from the DB aggregate — that would double-count today's real spend.
-    The short-lived seed lease
-    (``ChatManager._seed_daily_tokens_from_db_if_needed``) must make
-    exactly one of them perform the seed; the persisted counter must land
-    on the DB aggregate exactly once, never doubled, regardless of which
-    thread "wins".
-    """
     import threading
 
     from app.coordination.factory import coordination
@@ -1708,15 +1677,14 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
         repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=500, tokens_out=700)
 
     asyncio.run(_seed_history())
-    assert repo.daily_anthropic_tokens("race@x") == (500, 700)
 
     barrier = threading.Barrier(2)
-    results: list[tuple[int, int]] = []
+    results: list[float] = []
     results_lock = threading.Lock()
 
     def _check():
         barrier.wait(timeout=5)
-        result = mgr._daily_token_totals("race@x")
+        result = daily_spend_usd(repo, "race@x")
         with results_lock:
             results.append(result)
 
@@ -1728,13 +1696,8 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
 
     assert len(results) == 2
 
-    key_in, key_out = mgr._daily_token_keys("race@x")
-    final_in = coordination().incr(key_in, amount=0, ttl_s=60)
-    final_out = coordination().incr(key_out, amount=0, ttl_s=60)
-    assert (final_in, final_out) == (500, 700), (
-        f"expected the counter seeded exactly once from the DB aggregate (500, 700); "
-        f"got ({final_in}, {final_out}) — looks double-seeded"
-    )
+    final = coordination().incr(mgr._daily_spend_key("race@x"), amount=0, ttl_s=60)
+    assert final == 20_000, f"expected the counter seeded exactly once (20000 micro-dollars); got {final}"
 
 
 def test_double_crash_dies_after_three(manager: ChatManager):
@@ -1972,30 +1935,14 @@ def test_assistant_frame_cache_tokens_are_persisted(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_daily_counter_charges_cache_writes_but_not_cache_reads(manager: ChatManager):
-    """`input + output + cache_creation`, cache reads excluded — the same
-    definition the agent `token_budget_monthly` path already used
-    (`llm_usage.usage_breakdown_for_month`). A cache WRITE is real input the
-    model was billed a premium for; a cached READ is heavily discounted and
-    stays informational on every budget surface.
-    """
-
-    async def _run():
-        manager._record_daily_tokens("u@x", 1000, 2000, 500)
-        assert manager._daily_token_totals("u@x") == (1500, 2000)
-
-    asyncio.run(_run())
-
-
-def test_record_daily_tokens_keeps_its_three_argument_form(manager: ChatManager):
-    """Back-compat: the cache term is optional, so existing callers (and the
-    api-role thin producer) are unaffected."""
-
-    async def _run():
-        manager._record_daily_tokens("u@x", 10, 20)
-        assert manager._daily_token_totals("u@x") == (10, 20)
-
-    asyncio.run(_run())
+def test_daily_spend_prices_each_turn_at_its_own_model():
+    turns = [
+        {"model": "claude-opus-5-5", "tokens_in": 1_000_000, "tokens_out": 100_000, "cache_read_tokens": 1_000_000},
+        {"model": "claude-haiku-5-5", "tokens_in": 1_000_000, "tokens_out": 0},
+        {"model": "gpt-5", "tokens_in": 1_000_000, "tokens_out": 100_000},
+        {"model": "mixed", "tokens_in": 1_000_000, "tokens_out": 0, "cost_usd": 0.75, "cost_complete": True},
+    ]
+    assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
 
 
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):
@@ -2181,6 +2128,32 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
             ],
         )
         assert [r.content for r in rows] == ["Half an answer"]
+        assert rows[0].tool_calls[0] == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "late failure",
+        }
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("kind", "unread"),
+    [("engine_error", True), ("budget_exhausted", False), ("run_budget_exhausted", False)],
+)
+def test_a_partial_answer_counts_as_unread_unless_a_budget_stopped_it(manager: ChatManager, kind: str, unread: bool):
+    async def _run():
+        with patch.object(manager, "_note_away_reply", AsyncMock()) as note:
+            await _run_turn(
+                manager,
+                [
+                    {"type": "error", "kind": kind, "message": "stopped"},
+                    {"type": "assistant_message", "content": "Half an answer"},
+                    {"type": "done"},
+                ],
+            )
+        assert note.await_count == (1 if unread else 0)
 
     asyncio.run(_run())
 
@@ -2331,7 +2304,7 @@ def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(man
         pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
         with (
             patch.object(manager, "_hydrate_frame_usage", wraps=manager._hydrate_frame_usage) as hydrate,
-            patch.object(manager, "_record_daily_tokens", wraps=manager._record_daily_tokens) as record_daily,
+            patch.object(manager, "_record_daily_spend", wraps=manager._record_daily_spend) as record_daily,
             patch.object(manager, "_record_turn_usage", wraps=manager._record_turn_usage) as record_turn,
         ):
             live.handle.emit(
@@ -9316,7 +9289,6 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
     ("provider", "chat_config", "expected"),
     [
         ("vertex", {}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"}),
-        ("vertex", {"vertex_background_default": False}, {}),
         (
             "vertex",
             {"vertex_background_model": "claude-sonnet-5-5"},
@@ -9325,9 +9297,7 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
         ("anthropic", {}, {}),
     ],
 )
-def test_vertex_background_env_defaults_to_the_latest_haiku_unless_the_switch_is_off(
-    monkeypatch, provider, chat_config, expected
-):
+def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provider, chat_config, expected):
     import app.instance_config as ic
     from app.chat.manager import vertex_background_env
 

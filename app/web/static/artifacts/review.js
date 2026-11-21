@@ -63,6 +63,7 @@
   var threads = [];
   var drafts = {};
   var anchored = {};
+  var anchoredKey = null;
   var selection = null;
   var activeId = null;
   var headVersion = null;
@@ -1763,7 +1764,16 @@
       return;
     }
     if (data.type === "pub-dirty") { frameDirty = data.dirty === true; return; }
-    if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-anchored") {
+      var next = readAnchored(data);
+      var key = Object.keys(next).sort().join(",") + "|" + headVersion;
+      anchored = next;
+      if (key !== anchoredKey) {
+        anchoredKey = key;
+        renderThreads();
+      }
+      return;
+    }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
       copyable = "";

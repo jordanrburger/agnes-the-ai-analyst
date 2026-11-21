@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const HELPER = readFileSync(
@@ -18,7 +19,26 @@ function track(target: EventTarget) {
   })
 }
 
-afterEach(() => {
+const observers: MutationObserver[] = []
+const NativeObserver = window.MutationObserver
+let observed = false
+
+class TrackedObserver extends NativeObserver {
+  constructor(callback: MutationCallback) {
+    super((records, observer) => {
+      observed = true
+      callback(records, observer)
+    })
+    observers.push(this)
+  }
+}
+
+window.MutationObserver = TrackedObserver
+
+afterEach(async () => {
+  for (const observer of observers.splice(0)) observer.disconnect()
+  if (observed) await new Promise((resolve) => setTimeout(resolve, 150))
+  observed = false
   for (const [target, type, listener] of listeners.splice(0)) {
     target.removeEventListener(type, listener)
   }
@@ -326,5 +346,275 @@ describe('artifact review helper reveal', () => {
         }),
     )
     expect(scroll).not.toHaveBeenCalled()
+  })
+})
+
+describe('artifact review helper bilingual documents', () => {
+  const RECT = [{ top: 2000, bottom: 2020, left: 10, right: 200, width: 190, height: 20 }]
+  const BILINGUAL =
+    '<p id="p"><span lang="cs">Ověření: Acme řekne ano.</span>' +
+    '<span lang="en">Proof: Acme says yes.</span></p>'
+
+  function showOnly(lang: string) {
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      const holder = this.closest('[lang]')
+      const hidden =
+        holder && holder !== document.documentElement && holder.getAttribute('lang') !== lang
+      return (hidden ? [] : RECT) as unknown as DOMRectList
+    })
+  }
+
+  function anchoredMessages() {
+    return vi
+      .mocked(window.postMessage)
+      .mock.calls.map(
+        ([m]) => m as { type: string; tids?: string[]; translated?: Record<string, string> },
+      )
+      .filter((m) => m.type === 'pub-anchored')
+  }
+
+  it('highlights the shown translation of a passage quoted in the hidden language and scrolls to it', () => {
+    showOnly('cs')
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    const czech = document.querySelector('[lang="cs"]')!
+    const twins = [...czech.querySelectorAll('mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Ověření: Acme řekne ano.')
+    expect(anchoredMessages().at(-1)).toEqual({
+      type: 'pub-anchored',
+      tids: ['t1'],
+      translated: { t1: 'en' },
+    })
+
+    const scroll = vi.fn()
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scroll)
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'pub-reveal', tid: 't1' } }))
+    expect(scroll).toHaveBeenCalledTimes(1)
+    expect(czech.contains(scroll.mock.contexts[0] as Node)).toBe(true)
+  })
+
+  it('keeps the translation marked so switching the language keeps the highlight', () => {
+    showOnly('en')
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(
+      0,
+    )
+    expect(anchoredMessages().at(-1)!.translated).toEqual({})
+  })
+
+  it('leaves a foreign phrase shown beside its neighbour alone', () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
+    expect(anchoredMessages().at(-1)!.translated).toEqual({})
+  })
+
+  it('finds the translation once the document picks its language after the highlights', async () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
+    showOnly('cs')
+    document.documentElement.classList.add('cs-chosen')
+    await waitFor(() => expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' }))
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(
+      0,
+    )
+    document.documentElement.classList.remove('cs-chosen')
+  })
+
+  it('pairs each sentence with its own translation when a block holds several', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="cs">První.</p><p lang="en">First.</p>' +
+        '<p lang="cs">Druhý.</p><p lang="en">Second.</p></div>',
+      [{ tid: 't1', exact: 'Second.' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent)).toEqual(['Druhý.'])
+  })
+
+  it('opens the comment of the passage clicked when both languages carry comments', () => {
+    showOnly('cs')
+    const opened: string[] = []
+    loadWithAnchors(BILINGUAL, [
+      { tid: 'on-cs', exact: 'Acme řekne ano' },
+      { tid: 'on-en', exact: 'Acme says yes' },
+    ])
+    vi.mocked(window.postMessage).mockImplementation((message: unknown) => {
+      const m = message as { type: string; tid?: string }
+      if (m.type === 'pub-open' && m.tid) opened.push(m.tid)
+    })
+    const inner = document.querySelector(
+      'mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="on-en"][data-pub-twin]',
+    )!
+    inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(opened).toEqual(['on-cs'])
+  })
+
+  it('ignores style changes on elements that hold no language', async () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL + '<div id="spinner"></div>', [{ tid: 't1', exact: 'Acme says yes' }])
+    const before = vi.mocked(Element.prototype.getClientRects).mock.calls.length
+    const spinner = document.querySelector<HTMLElement>('#spinner')!
+    for (let i = 0; i < 5; i++) spinner.style.transform = `rotate(${i}deg)`
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(vi.mocked(Element.prototype.getClientRects).mock.calls).toHaveLength(before)
+  })
+
+  it('highlights the translation of every paragraph a comment spans even when together they are long', () => {
+    showOnly('cs')
+    const long = (word: string) => `${word} `.repeat(500)
+    loadWithAnchors(
+      `<div><p lang="en">One.</p><p lang="en">Two.</p>` +
+        `<p lang="cs">${long('jedna')}</p><p lang="cs">${long('dva')}</p></div>`,
+      [{ tid: 't1', exact: 'One.Two.' }],
+    )
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')).toHaveLength(2)
+  })
+
+  it('finds the translation of a paragraph when the quote crosses an inline phrase in a third language', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<p><span lang="cs">Máme pocit déjà vu z trhu.</span>' +
+        '<span lang="en">We have a <i lang="fr">déjà vu</i> about the market.</span></p>',
+      [{ tid: 't1', exact: 'a déjà vu about' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Máme pocit déjà vu z trhu.')
+  })
+
+  it('highlights only the translation of the paragraph read when a selection crossed a hidden one', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs">Beta dva.</p></div>',
+      [{ tid: 't1', exact: 'one.Alfa jedna.Beta' }],
+    )
+    const alpha = document.querySelectorAll('p')[0]!
+    expect([...alpha.querySelectorAll('mark[data-pub-twin]')]).toHaveLength(0)
+    const twins = [...document.querySelectorAll('mark[data-pub-tid="t1"][data-pub-twin]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Alfa jedna.Beta dva.')
+  })
+
+  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', () => {
+    showOnly('cs')
+    const opened: string[] = []
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs">Beta dva.</p></div>',
+      [
+        { tid: 'on-cs', exact: 'Alfa jedna.' },
+        { tid: 'cross', exact: 'one.Alfa jedna.Beta' },
+      ],
+    )
+    vi.mocked(window.postMessage).mockImplementation((message: unknown) => {
+      const m = message as { type: string; tid?: string }
+      if (m.type === 'pub-open' && m.tid) opened.push(m.tid)
+    })
+    const inner = document.querySelector(
+      'p[lang="cs"] mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="cross"]',
+    )!
+    inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(opened).toEqual(['on-cs'])
+  })
+
+  it('retries a selection across paragraphs once its last translation appears', async () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs" id="late"></p></div>',
+      [{ tid: 't1', exact: 'one.Alfa jedna.Beta' }],
+    )
+    expect(document.querySelectorAll('mark[data-pub-twin]')).toHaveLength(0)
+    document.querySelector('#late')!.textContent = 'Beta dva.'
+    showOnly('cs')
+    document.documentElement.classList.add('cs-chosen')
+    await waitFor(() =>
+      expect(document.querySelector('#late mark[data-pub-tid="t1"][data-pub-twin]')).not.toBeNull(),
+    )
+    document.documentElement.classList.remove('cs-chosen')
+  })
+
+  it('lists comments in the order the reader sees them, translations included', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    expect(anchoredMessages().at(-1)!.tids).toEqual(['first', 'later'])
+  })
+
+  it('keeps the original order when both languages are shown again', async () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    document.documentElement.classList.add('both-shown')
+    await waitFor(() => expect(anchoredMessages().at(-1)!.tids).toEqual(['later', 'first']))
+    document.documentElement.classList.remove('both-shown')
+  })
+
+  it('reorders the comments when a wider window shows both languages', async () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() => expect(anchoredMessages().at(-1)!.tids).toEqual(['later', 'first']))
+  })
+
+  it('highlights the translation of every paragraph a comment spans', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [{ tid: 't1', exact: 'One.Two.' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent)).toEqual(['Jedna.', 'Dvě.'])
+  })
+
+  it('does not guess a translation from document position when the languages sit apart', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<section><p lang="en">Delivery.</p><p lang="en">Pricing.</p></section>' +
+        '<section><p lang="cs">Ceny.</p><p lang="cs">Dodání.</p></section>',
+      [{ tid: 't1', exact: 'Delivery.' }],
+    )
+    expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
+  })
+
+  it('finds the translation when the document hides a language section later', async () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    showOnly('cs')
+    document.querySelector('[lang="en"]')!.setAttribute('hidden', '')
+    await waitFor(() => expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' }))
+  })
+
+  it('restores the document when the highlights are cleared', () => {
+    showOnly('cs')
+    const send = loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
+    send([])
+    expect(document.body.innerHTML).toBe(BILINGUAL)
   })
 })

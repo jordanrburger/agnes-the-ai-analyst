@@ -8,9 +8,10 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.directory.changes import record
+from src.directory.departure import current_main, decide, first_holder, load_holdings
+from src.directory.derive import ADMIN_SOURCE, HELD_FIELD, HOLDING_EDIT_SQL
 from src.directory.sync import (
     LIST_FIELDS,
-    SUSPENDED_IS_LEAVER,
     SYNC_PREFIX,
     ListedUser,
     clean_profile,
@@ -136,15 +137,13 @@ def rename_email(conn: sa.Connection, person_id: str, new_email: str) -> str:
     return old
 
 
-def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, str]:
-    from src.directory.derive import SYNC_SOURCES, sync_rank
+def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, int, int, str]:
+    from src.directory.derive import SYNC_SOURCES
 
-    if source.startswith(SYNC_PREFIX):
-        rank = sync_rank(source)
-    else:
-        rank = conn.execute(sa.text("SELECT rank FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+    row = conn.execute(sa.text("SELECT main, kind, rank FROM org_sources WHERE source = :s"), {"s": source}).first()
+    main, kind, rank = (row[0], row[1], row[2]) if row else (False, None, None)
     index = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
-    return (0 if rank is not None else 1, rank or 0, index, source)
+    return (0 if main else 1, 1 if kind == "sync" else 0, 0 if rank is not None else 1, rank or 0, index, source)
 
 
 def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> bool:
@@ -154,7 +153,7 @@ def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> b
             sa.text(
                 "SELECT source FROM directory_sync_rows WHERE person_id = :p AND stale_since IS NULL "
                 "AND account_status NOT IN ('disabled', 'deleted') "
-                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
+                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p AND removed_at IS NULL"
             ),
             {"p": person_id},
         ).all()
@@ -491,39 +490,95 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     return Applied("applied", person_id=person_id, created=created, renamed_from=renamed_from, touched=touched)
 
 
+_HOLDING_SOURCE = """SELECT r.source FROM directory_source_rows r JOIN org_sources o ON o.source = r.source
+     WHERE r.person_id = e.person_id AND r.removed_at IS NULL AND o.kind <> 'sync'
+     ORDER BY o.main DESC, o.rank NULLS LAST, r.source LIMIT 1"""
+
+
+def release_holds_taken_over(conn: sa.Connection, person_ids: set[str]) -> dict[str, str]:
+    released = {
+        r[0]: r[1]
+        for r in conn.execute(
+            sa.text(
+                f"""DELETE FROM directory_admin_edits e
+                   WHERE e.field = :included AND e.person_id = ANY(CAST(:ids AS text[]))
+                     AND EXISTS ({_HOLDING_SOURCE})
+                   RETURNING e.person_id, ({_HOLDING_SOURCE})"""
+            ),
+            {"included": HELD_FIELD, "ids": sorted(person_ids)},
+        ).all()
+    }
+    if not released:
+        return {}
+    conn.execute(
+        sa.text(
+            f"""UPDATE org_sources SET
+                 row_count = org_sources.row_count - gone.total,
+                 matched_count = org_sources.matched_count - gone.matched,
+                 unmatched_count = org_sources.unmatched_count - (gone.total - gone.matched)
+               FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (
+                          WHERE EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = p.primary_email)
+                        ) AS matched
+                 FROM directory_people p
+                 WHERE p.id = ANY(CAST(:ids AS text[]))
+                   AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
+                                   WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
+               ) AS gone
+               WHERE org_sources.source = :source"""
+        ),
+        {"ids": sorted(released), "source": ADMIN_SOURCE},
+    )
+    from src.repositories.audit_pg import insert_audit_row
+
+    for person_id, source in sorted(released.items()):
+        insert_audit_row(
+            conn,
+            user_id=None,
+            action="directory.review_include",
+            resource="directory",
+            params={"person_id": person_id, "included": False, "source": source},
+        )
+    return released
+
+
 def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, str]:
     if not person_ids:
         return {}
+    release_holds_taken_over(conn, person_ids)
+    holdings = load_holdings(conn, person_ids)
+    main_set = current_main(conn) is not None
+    decided = {
+        person_id: decision
+        for person_id in sorted(person_ids)
+        if (decision := decide(holdings.get(person_id, []), main_set=main_set)) is not None
+    }
+    if not decided:
+        return {}
     rows = conn.execute(
         sa.text(
-            """WITH held AS (
-                 SELECT person_id,
-                        (account_status IN ('disabled', 'deleted')
-                         OR (account_status = 'suspended' AND source = ANY(:suspended))) AS gone
-                 FROM directory_sync_rows WHERE person_id = ANY(:ids)
-                 UNION ALL
-                 SELECT r.person_id, r.employment_status = 'terminated'
-                 FROM directory_source_rows r
-                 WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
-               s AS (
-                 SELECT p.id AS person_id, COALESCE(bool_and(h.gone), false) AS gone
-                 FROM directory_people p LEFT JOIN held h ON h.person_id = p.id
-                 WHERE p.id = ANY(:ids) GROUP BY p.id)
-               UPDATE directory_people p SET
-                 status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
-                 departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END
-               FROM s
-               WHERE p.id = s.person_id
-                 AND p.status IS DISTINCT FROM CASE WHEN s.gone THEN 'departed' ELSE 'active' END
-               RETURNING p.id, p.status"""
+            """UPDATE directory_people p SET
+                 status = d.status,
+                 departed_at = CASE WHEN d.status = 'departed' THEN COALESCE(p.departed_at, now()) END
+               FROM unnest(CAST(:ids AS text[]), CAST(:statuses AS text[])) AS d(id, status)
+               WHERE p.id = d.id AND p.status IS DISTINCT FROM d.status
+               RETURNING p.id, p.status, lower(p.primary_email)"""
         ),
-        {"ids": sorted(person_ids), "suspended": sorted(SUSPENDED_IS_LEAVER)},
+        {"ids": list(decided), "statuses": list(decided.values())},
     ).all()
-    flips = {r[0]: r[1] for r in rows}
-    gone = sorted(p for p, status in flips.items() if status == "departed")
-    if gone:
-        emails = conn.execute(
-            sa.text("SELECT lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": gone}
-        ).all()
-        record(conn, [{"email": r[0], "kind": "left", "source": "directory_sync"} for r in emails])
-    return flips
+    left = []
+    for person_id, status, email in sorted(rows, key=lambda r: r[2]):
+        if status != "departed":
+            continue
+        holder = first_holder(holdings.get(person_id, []))
+        left.append({"email": email, "kind": "left", "source": holder.source if holder else "directory_sync"})
+    record(conn, left)
+    from src.directory.unit_groups import sync_members
+
+    sync_members(
+        conn,
+        (r[0] for r in rows if r[1] == "departed"),
+        causes={entry["email"]: entry["source"] for entry in left},
+    )
+    return {r[0]: r[1] for r in rows}

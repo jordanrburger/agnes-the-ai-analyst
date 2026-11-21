@@ -393,6 +393,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "catalog",
         "certified_queries_list",
         "certified_query_get",
+        "certified_query_run",
         "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
@@ -535,6 +536,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
         "directory_route",
         "directory_resolve",
         "directory_changes",
@@ -1386,7 +1389,7 @@ def turn_stopped_no_answer_message() -> str:
 
     brand = get_instance_brand_short()
     return (
-        f"No answer provided, so {brand} stopped here. "
+        f"You didn't answer in time, so {brand} stopped here. "
         'Reply with your answer — or type "continue" — and it will pick up from this point.'
     )
 

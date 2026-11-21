@@ -36,22 +36,25 @@ description and a diagram, and saves it as a version. Activating a version is al
 your own decision in the web UI. The skill ships a Linear-watch example you can
 adapt.
 
-To start from a proven shape, open **Workflows** and choose **New workflow**.
-The gallery lists curated templates by department, such as a weekly cloud cost
-check for Finance, a weekly pipeline review for Sales or a release notes draft
-for Engineering. Pick one to see what it does, when it starts, its steps and
-the services it uses; a template that needs something not turned on here says
-what. **Start in chat** opens a new chat with a prepared message naming the
-template, and you can add what your case needs before you send it. The
-designer adapts the template to your tables, people and channels, asks what it
-still needs to know and saves the result as a version for you to review. Choose
-**Describe it yourself** to start from your own words instead. A template is a
-starting point: nothing runs until you activate a version.
+To start a workflow, open **Workflows** and choose **New workflow**. Type what
+should happen, and when, in your own words, then choose **Start**. A chat with
+the designer opens with your text as the first message; it asks what it still
+needs to know, checks the definition and saves the result as a version for you
+to review. Nothing runs until you activate a version.
 
-To write the definition yourself, choose **Write it yourself** in the same
-dialog and then **Open the editor**. An editor opens with a small
-definition to start from; what you typed under "What should it do?" becomes its
-goal line. The definition is checked as you type: each problem is listed under
+To start from a proven shape instead, pick one of the three examples under
+"Or start from an example", or choose **All templates** to browse them by
+department, such as a weekly cloud cost check for Finance, a weekly pipeline
+review for Sales or a release notes draft for Engineering. Choose a template to
+see what it does, when it starts, its steps and the services it uses; a template
+that needs something not turned on here says what. **Use this template** takes
+you back with it selected and your text kept. **Start** then opens the chat
+with a prepared message naming the template, and the designer adapts it to your
+tables, people and channels.
+
+To write the definition yourself, choose **Write YAML instead**. An editor opens
+with a small definition to start from; what you typed becomes its goal line. The
+definition is checked as you type: each problem is listed under
 the editor with the line it is on, and **Create workflow** stays disabled until
 there are none. A title is optional; without one the workflow takes the name on
 its `workflow:` line. Creating it saves version 1 and opens its Readiness tab;

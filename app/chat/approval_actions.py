@@ -1580,6 +1580,21 @@ def _admin_audience(ctx: _Ctx) -> None:
         ctx.fact("Groups", _names(labels) if labels else "None")
 
 
+def _admin_public_link_off(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("turn off the public link")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("The old link stops working. Sharing with groups, people and guests stays, and the owner is notified.")
+
+
+def _admin_previews_retry(ctx: _Ctx) -> None:
+    ctx.strong("queue failed artifact previews again")
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("At most 500 per run; nothing is deleted.")
+
+
 def _admin_gc(ctx: _Ctx) -> None:
     ctx.strong("run the artifact clean-up now")
     ctx.note("It is the same sweep the server runs on its own schedule.")
@@ -2216,6 +2231,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),
+    "admin_artifacts_public_link_off": ("Turn off an artifact's public link", _admin_public_link_off),
+    "admin_artifacts_previews_retry": ("Retry failed artifact previews", _admin_previews_retry),
     "content_system_import_examples": ("Install example document types", _content_examples),
     "design_system_import_examples": ("Install starter design systems", _design_examples),
     "design_system_create": ("Create a design system", _design_create),

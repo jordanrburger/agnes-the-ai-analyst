@@ -1,14 +1,21 @@
-import { Button, Label, Textarea } from '@keboola/design'
+import { Button, ButtonGroup, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { ChoiceList, FactList, Note, StateView, type ChoiceListItem } from '../../patterns'
+import {
+  ChoiceList,
+  FactList,
+  Note,
+  pluralize,
+  StateView,
+  TagChip,
+  type ChoiceListItem,
+} from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
-import { INSTANCE } from './instanceJob'
 import { TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
-import { DESCRIBE, missingText, startMessage, templateFacts, WRITE } from './templateGallery'
+import { missingText, startMessage, templateFacts } from './templateGallery'
 import type { WorkflowTemplate } from './types'
 
 function TemplateDetail({
@@ -50,6 +57,16 @@ function TemplateDetail({
   )
 }
 
+const CHIPS = 3
+
+function exampleChips(rows: readonly WorkflowTemplate[], chosen: WorkflowTemplate | null) {
+  const picked = [...rows.filter((t) => t.available), ...rows.filter((t) => !t.available)].slice(
+    0,
+    CHIPS,
+  )
+  return chosen && !picked.some((t) => t.id === chosen.id) ? [...picked, chosen] : picked
+}
+
 export function NewWorkflowDialog({
   open,
   client,
@@ -69,8 +86,11 @@ export function NewWorkflowDialog({
 }) {
   const notesId = useId()
   const hintId = useId()
+  const examplesId = useId()
   const navigate = useNavigate()
-  const [choice, setChoice] = useState<string>(DESCRIBE)
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const [pending, setPending] = useState('')
   const [notes, setNotes] = useState('')
   const [failed, setFailed] = useState<string | undefined>(undefined)
   const templates = useQuery({
@@ -80,63 +100,45 @@ export function NewWorkflowDialog({
     staleTime: Infinity,
   })
   const rows = templates.data?.templates ?? []
-  const writing = choice === WRITE
-  const instance = choice === INSTANCE
-  const chosen = rows.find((t) => t.id === choice) ?? null
+  const chosen = rows.find((t) => t.id === chosenId) ?? null
+  const missing = chosen ? missingText(chosen) : null
   const message = startMessage(chosen, notes)
-  const items: ChoiceListItem<string>[] = [
-    {
-      value: DESCRIBE,
-      title: 'Describe it yourself',
-      description: 'Tell the designer about your process in your own words.',
-      group: 'Start from scratch',
-    },
-    {
-      value: WRITE,
-      title: 'Write it yourself',
-      description:
-        'Write or paste the definition in YAML, in an editor that checks it as you type.',
-      group: 'Start from scratch',
-    },
-    ...(canInstance
-      ? [
-          {
-            value: INSTANCE,
-            title: 'Run a service app job',
-            description:
-              'An instance workflow: it runs as Agnes and starts one job of an app bound to a service account, on a schedule or when an admin starts it.',
-            group: 'For admins',
-          },
-        ]
-      : []),
-    ...rows.map((t) => ({
-      value: t.id,
-      title: t.title,
-      description: t.summary,
-      group: t.department,
-      searchText: `${t.title} ${t.department} ${t.summary}`,
-      detail: <TemplateDetail client={client} template={t} />,
-    })),
-  ]
-  const close = () => {
-    setChoice(DESCRIBE)
+  const items: ChoiceListItem<string>[] = rows.map((t) => ({
+    value: t.id,
+    title: t.title,
+    description: t.summary,
+    group: t.department,
+    searchText: `${t.title} ${t.department} ${t.summary}`,
+    detail: <TemplateDetail client={client} template={t} />,
+  }))
+  const reset = () => {
+    setChosenId(null)
+    setBrowsing(false)
+    setPending('')
     setNotes('')
     setFailed(undefined)
+  }
+  const close = () => {
+    reset()
     onClose()
   }
   const write = () => {
     const goal = notes
-    setChoice(DESCRIBE)
-    setNotes('')
-    setFailed(undefined)
+    reset()
     onWrite(goal)
   }
   const setUp = () => {
     const goal = notes
-    setChoice(DESCRIBE)
-    setNotes('')
-    setFailed(undefined)
+    reset()
     onInstance(goal)
+  }
+  const browse = () => {
+    setPending(chosenId ?? rows[0]?.id ?? '')
+    setBrowsing(true)
+  }
+  const useTemplate = () => {
+    setChosenId(pending)
+    setBrowsing(false)
   }
   const start = () => {
     if (!message) return
@@ -152,69 +154,113 @@ export function NewWorkflowDialog({
   return (
     <DialogShell
       open={open}
-      size="large"
+      size={browsing ? 'large' : 'small'}
       title="New workflow"
       onDismiss={close}
       dirty={notes.trim() !== ''}
       initialFocusId={notesId}
       error={failed}
       actions={
-        <>
-          <Button type="button" variant="invisible" onClick={close}>
-            Cancel
-          </Button>
-          {instance ? (
-            <Button type="button" onClick={setUp}>
-              Set it up
+        browsing ? (
+          <>
+            <Button type="button" variant="invisible" onClick={() => setBrowsing(false)}>
+              Back
             </Button>
-          ) : writing ? (
-            <Button type="button" onClick={write}>
-              Open the editor
+            <Button
+              type="button"
+              onClick={useTemplate}
+              disabledReason={pending ? undefined : 'Pick a template.'}
+            >
+              Use this template
             </Button>
-          ) : (
+          </>
+        ) : (
+          <>
+            <Button type="button" variant="invisible" onClick={close}>
+              Cancel
+            </Button>
             <Button
               type="button"
               onClick={start}
-              disabledReason={message ? undefined : 'Describe the process, or pick a template.'}
+              disabledReason={message ? undefined : 'Describe the process, or pick an example.'}
             >
-              Start in chat
+              Start
             </Button>
-          )}
-        </>
+          </>
+        )
       }
     >
-      <Label htmlFor={notesId}>What should it do?</Label>
-      <Textarea
-        id={notesId}
-        aria-describedby={hintId}
-        minRows={2}
-        maxRows={5}
-        maxLength={2000}
-        value={notes}
-        placeholder="“Every Monday, tell finance which cloud services cost more than last week”"
-        onValueChange={setNotes}
-      />
-      <p id={hintId}>
-        {instance
-          ? 'It becomes the goal of the instance workflow. Nothing runs until an admin activates it.'
-          : writing
-            ? 'It becomes the goal line of the definition you write. Nothing runs until you activate it.'
-            : 'The designer turns it into a workflow in a new chat: it asks what it still needs, checks the definition and saves a version for you to review. Nothing runs until you activate it.'}
-      </p>
-      {templates.isPending ? (
-        <StateView state="loading" message="Loading templates…" />
-      ) : templates.isError ? (
-        <StateView
-          state="failed"
-          message="Could not load the templates. You can still describe the process yourself."
-          action={
-            <Button type="button" variant="secondary" onClick={() => void templates.refetch()}>
-              Try again
-            </Button>
-          }
-        />
-      ) : null}
-      <ChoiceList label="Start from" items={items} value={choice} onChange={setChoice} />
+      {browsing ? (
+        <ChoiceList label="Templates" items={items} value={pending} onChange={setPending} />
+      ) : (
+        <>
+          <FormGroup>
+            <Label htmlFor={notesId}>What should happen, and when?</Label>
+            <Textarea
+              id={notesId}
+              aria-describedby={hintId}
+              minRows={3}
+              maxRows={6}
+              maxLength={2000}
+              value={notes}
+              placeholder="Every Monday, tell finance which cloud services cost more than last week"
+              onValueChange={setNotes}
+            />
+            <FormGroup.Help id={hintId}>
+              A chat with the designer opens to work out the details. Nothing runs until you turn it
+              on.
+            </FormGroup.Help>
+          </FormGroup>
+          {templates.isPending ? (
+            <StateView state="loading" message="Loading examples…" />
+          ) : templates.isError ? (
+            <StateView
+              state="failed"
+              message="Could not load the examples. You can still describe the process."
+              action={
+                <Button type="button" variant="secondary" onClick={() => void templates.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : rows.length > 0 ? (
+            <FormGroup role="group" aria-labelledby={examplesId}>
+              <FormGroup.Help id={examplesId}>Or start from an example</FormGroup.Help>
+              <FormGroup.Help>
+                {exampleChips(rows, chosen).map((t) => (
+                  <TagChip
+                    key={t.id}
+                    pill
+                    active={t.id === chosenId}
+                    onSelect={() => setChosenId(t.id === chosenId ? null : t.id)}
+                  >
+                    {t.title}
+                  </TagChip>
+                ))}
+                <ButtonInline type="button" variant="link" onClick={browse}>
+                  {`All ${pluralize(rows.length, 'template')}`}
+                </ButtonInline>
+              </FormGroup.Help>
+              {chosen ? <FormGroup.Help>{chosen.summary}</FormGroup.Help> : null}
+              {missing ? (
+                <Note tone="warn" role="status">
+                  {missing}
+                </Note>
+              ) : null}
+            </FormGroup>
+          ) : null}
+          <ButtonGroup variant="inline" space="small">
+            <ButtonInline type="button" variant="link" onClick={write}>
+              Write YAML instead
+            </ButtonInline>
+            {canInstance ? (
+              <ButtonInline type="button" variant="link" onClick={setUp}>
+                Run an app job
+              </ButtonInline>
+            ) : null}
+          </ButtonGroup>
+        </>
+      )}
     </DialogShell>
   )
 }

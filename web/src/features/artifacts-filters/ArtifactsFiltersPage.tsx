@@ -12,14 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  ArrowUpRight,
-  Bell,
-  ChevronDown,
-  BellIcon,
-  Sparkles,
-  Trash2Icon,
-} from '@keboola/design/icons'
+import { ArrowUpRight, ChevronDown, EyeIcon, Sparkles, Trash2Icon } from '@keboola/design/icons'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -90,8 +83,8 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview, canPreview } from './ArtifactPreview'
-import { GRID_CARD_WIDTH, useThumbs } from './thumbs'
+import { ArtifactPreview, canPreview, isScreenshot } from './ArtifactPreview'
+import { GRID_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -1111,15 +1104,12 @@ export function ArtifactsFiltersPage({
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
       if (row.i_watch)
-        toast.success('Stopped following', {
+        toast.success('Stopped watching', {
           id: `unwatch-${row.id}`,
-          action: {
-            label: 'Follow again',
-            onClick: () => watch.mutate({ ...row, i_watch: false }),
-          },
+          action: { label: 'Watch again', onClick: () => watch.mutate({ ...row, i_watch: false }) },
         })
       else
-        toast.success('Following', {
+        toast.success('Watching', {
           id: `watch-${row.id}`,
           description: (
             <span>
@@ -1274,7 +1264,7 @@ export function ArtifactsFiltersPage({
       const what = {
         final: 'Marked as final',
         draft: 'Reopened as draft',
-        watch: 'Following',
+        watch: 'Watching',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
@@ -1355,8 +1345,27 @@ export function ArtifactsFiltersPage({
     true,
   )
   const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
+  const thumbsOn = shownLayout === 'grid' && instanceSettings?.static_previews === true
+  const seenCards = useSeenCards(thumbsOn)
+  const refreshList = () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) })
+  const thumbFor = useThumbs(
+    client,
+    JSON.stringify(KEYS.list(query)),
+    list.data?.pages.map((page) =>
+      page.data.filter((row) => !(row.is_space && isScreenshot(row))),
+    ) ?? [],
+    GRID_CARD_WIDTH,
+    thumbsOn,
+    refreshList,
+    seenCards,
+  )
   const ctx: RowContext = {
     me,
+    thumbFor,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
     onTopic:
@@ -1449,9 +1458,9 @@ export function ArtifactsFiltersPage({
       }
     if (place === 'watching')
       return {
-        title: 'You’re not following anything yet',
-        icon: <BellIcon aria-hidden />,
-        message: 'Select the bell on an artifact to hear about its new versions and comments.',
+        title: 'You’re not watching anything yet',
+        icon: <EyeIcon aria-hidden />,
+        message: 'Select the eye on an artifact to hear about its new versions and comments.',
         action: seeAll,
       }
     if (place === 'shared')
@@ -1553,18 +1562,6 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const ordered = spacesFirst
-    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
-    : rows
-  const drawn = ordered.slice(0, shownCount)
-  const thumbFor = useThumbs(
-    client,
-    JSON.stringify(KEYS.list(query)),
-    list.data?.pages.map((page) => page.data) ?? [],
-    GRID_CARD_WIDTH,
-    shownLayout === 'grid' && instanceSettings?.static_previews === true,
-    () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) }),
-  )
   const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
@@ -1940,7 +1937,7 @@ export function ArtifactsFiltersPage({
   ) : null
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
-      ? [{ label: 'What you follow', onSelect: () => router?.history.push(WATCHES_PATH) }]
+      ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
@@ -2089,7 +2086,7 @@ export function ArtifactsFiltersPage({
                   disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
-                  Follow
+                  Watch
                 </Button>
                 {canAddToSpace && (
                   <Button
@@ -2219,7 +2216,7 @@ export function ArtifactsFiltersPage({
                 disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
-                Follow
+                Watch
               </Button>
               {anyEditable && (
                 <Button
@@ -2268,9 +2265,9 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <AppLink href={WATCHES_PATH} title="Opens what you follow and where notifications go">
-        <Bell aria-hidden size={16} />
-        What you follow
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
+        <EyeIcon aria-hidden size={16} />
+        {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
       </AppLink>
     </Button>
@@ -2783,18 +2780,18 @@ export function ArtifactsFiltersPage({
                     })
                   return refresh()
                 })
-              toast.success('Following', {
+              toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
                     {isDefault
-                      ? 'Later follows go to the same place.'
-                      : 'It is not your default channel, so the next follow asks again. Set one on'}{' '}
+                      ? 'Later watches go to the same place.'
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
                     <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
-                      What you follow
+                      My watches
                     </AppLink>
                   </span>
                 ),

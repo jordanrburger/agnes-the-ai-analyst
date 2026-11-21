@@ -134,7 +134,7 @@ def test_anonymous_preview_names_nothing_unless_anyone_may_read(state_backend, s
         assert anonymous.text == c.get("/a/acorn-acorn-acorn-acorn").text
     else:
         assert anonymous.status_code == 200
-        assert "Sign in to view" in anonymous.text
+        assert '<meta property="og:description" content="Open in ' in anonymous.text
         assert f"{MAIN}/artifacts/link-card.png" in anonymous.text
 
 

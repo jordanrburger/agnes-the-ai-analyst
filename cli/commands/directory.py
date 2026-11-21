@@ -294,6 +294,138 @@ def units(
     _source()
 
 
+_ORIGIN_LABELS = {
+    "google": "Google Workspace",
+    "okta": "Okta",
+    "microsoft": "Microsoft Entra ID",
+    "keboola": "Keboola",
+    "agnes": "Agnes",
+}
+
+
+def _origin_label(origin: str | None) -> str:
+    return _ORIGIN_LABELS.get(origin or "", origin or "")
+
+
+def _group_line(group: dict) -> str:
+    line = (
+        f"{group['label']} ({group['id']}) · {_origin_label(group.get('origin'))}"
+        f" · {_noun(group['member_count'], 'person', 'people')}"
+    )
+    return line + " · unlisted" if group.get("unlisted") else line
+
+
+def _paging_hint(shown: int, body: dict) -> None:
+    if body.get("has_more"):
+        typer.echo(f"({shown} of {body['total']}; more: add --cursor {body['next_cursor']})")
+
+
+@directory_app.command("groups", rich_help_panel=_SECTION_FIND)
+def groups(
+    query: str = typer.Argument("", help="Words to find in a group's label, Group Key or description"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List the groups People shows and how many people each has.
+
+    Groups live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`. Everyone, service-account groups and protected groups are never listed; a group
+    named in people.unlisted_groups is listed only for an admin with admin rights active, marked unlisted.
+    """
+    params: dict = {"limit": limit}
+    if query.strip():
+        params["q"] = query.strip()
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get("/api/directory/groups", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("data") or []
+    for row in rows:
+        typer.echo(_group_line(row))
+    _paging_hint(len(rows), body)
+    _source()
+
+
+def _group_by_name(name: str) -> str:
+    wanted = name.strip().casefold()
+    found: list[dict] = []
+    cursor: str | None = None
+    while len(found) < 2:
+        params: dict = {"q": name, "limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        resp = api_get("/api/directory/groups", params=params)
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        found.extend(
+            row
+            for row in body.get("data") or []
+            if wanted in {str(row.get("label") or "").casefold(), str(row.get("name") or "").casefold()}
+        )
+        cursor = body.get("next_cursor") if body.get("has_more") else None
+        if not cursor:
+            break
+    if not found:
+        typer.echo(f"No group you can see is named {name}; list them with agnes directory groups.", err=True)
+        raise typer.Exit(1)
+    if len(found) > 1:
+        named = ", ".join(f"{row['label']} ({row['id']})" for row in found)
+        typer.echo(f"Several groups are named {name}: {named}; pass the id.", err=True)
+        raise typer.Exit(1)
+    return found[0]["id"]
+
+
+@directory_app.command("group", rich_help_panel=_SECTION_FIND)
+def group(
+    group_ref: str = typer.Argument(..., metavar="GROUP", help="The group's id, its label or its Group Key"),
+    query: str = typer.Argument("", help="Words to find in a member's name, email, title or unit"),
+    limit: int = typer.Option(100, "--limit", min=1, max=2000, help="Members to show, up to 2,000"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show a group and the people in it.
+
+    Groups live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`. A label or Group Key shared by several groups asks for the id instead.
+    """
+    params: dict = {"limit": limit}
+    if query.strip():
+        params["q"] = query.strip()
+    if cursor:
+        params["cursor"] = cursor
+    if "/" in group_ref:
+        resp = api_get(f"/api/directory/groups/{quote(_group_by_name(group_ref), safe='')}", params=params)
+    else:
+        resp = api_get(f"/api/directory/groups/{quote(group_ref, safe='')}", params=params)
+    if resp.status_code != 200 and _error_code(resp) == "people_group_not_found" and "/" not in group_ref:
+        resp = api_get(f"/api/directory/groups/{quote(_group_by_name(group_ref), safe='')}", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    members = body.get("members") or {}
+    typer.echo(
+        f"{body['label']} · {_origin_label(body.get('origin'))} · {_noun(body['member_count'], 'person', 'people')}"
+        + (" · unlisted" if body.get("unlisted") else "")
+    )
+    if body.get("description"):
+        typer.echo(body["description"])
+    rows = members.get("data") or []
+    for member in rows:
+        typer.echo(_card(member) + ("" if member.get("in_directory") else " · not in the directory"))
+    _paging_hint(len(rows), members)
+    _source()
+
+
 def _who(ref: dict | None) -> str:
     return str((ref or {}).get("name") or (ref or {}).get("email") or "")
 
@@ -468,7 +600,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
-_LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage")
+_LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group")
 
 
 def _error_code(resp) -> str | None:
@@ -501,7 +633,12 @@ def reporting_lines(
     highlight: str | None = typer.Option(
         None,
         "--highlight",
-        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations or coverage",
+        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage or access_group (with --access-group)",
+    ),
+    access_group: list[str] | None = typer.Option(
+        None,
+        "--access-group",
+        help="Mark the people of a group by its id (find it with agnes directory groups); repeat for up to 8 groups",
     ),
     unit: str | None = typer.Option(
         None, "--unit", help="Narrow the view to one unit and below (levels joined with ' / '); alone, mark that unit"
@@ -517,8 +654,19 @@ def reporting_lines(
     tree; the output says how many have an account but are not in it. A branch whose people are not shown
     says how many sit below it; open it with --root and its email.
     """
+    if access_group and not highlight:
+        highlight = "access_group"
     if highlight and highlight not in _LENSES:
-        typer.echo("Error: --highlight takes my_unit, leads, agents, needs_fixing, operations or coverage.", err=True)
+        typer.echo(
+            "Error: --highlight takes my_unit, leads, agents, needs_fixing, operations, coverage or access_group.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if highlight == "access_group" and not access_group:
+        typer.echo("Error: --highlight access_group needs --access-group with the group's id.", err=True)
+        raise typer.Exit(2)
+    if access_group and highlight != "access_group":
+        typer.echo("Error: --access-group only works with --highlight access_group; leave --highlight out.", err=True)
         raise typer.Exit(2)
     params: dict = {"depth": depth}
     if focus:
@@ -531,6 +679,8 @@ def reporting_lines(
         params["roots_offset"] = roots_offset
     if highlight:
         params["highlight"] = highlight
+    if access_group:
+        params["access_group"] = access_group
     if unit:
         params["unit"] = unit
     if reveal:

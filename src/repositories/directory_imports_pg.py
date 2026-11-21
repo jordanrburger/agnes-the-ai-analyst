@@ -10,8 +10,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.directory.derive import derive
+from src.directory.derive import HOLDING_EDIT_SQL, derive
 from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
+from src.directory.main_source import apply_main_renames
+from src.directory.pairing import recompute_departure
 from src.repositories.directory_pg import (
     _lock_all,
     _ranked_imports,
@@ -54,8 +56,9 @@ def _source_meta(conn: sa.Connection, source: str) -> dict[str, Any] | None:
     found = (
         conn.execute(
             sa.text(
-                """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold
-                   FROM org_sources WHERE source = :source AND kind = 'import'"""
+                """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold,
+                          held_empty
+                   FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"""
             ),
             {"source": source},
         )
@@ -73,7 +76,10 @@ def _source_rows(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
     return {
         r[0]: {"email": r[0], "fields": r[1] or {}, "present_fields": list(r[2] or [])}
         for r in conn.execute(
-            sa.text("SELECT email, fields, present_fields FROM directory_source_rows WHERE source = :source"),
+            sa.text(
+                "SELECT email, fields, present_fields FROM directory_source_rows "
+                "WHERE source = :source AND removed_at IS NULL"
+            ),
             {"source": source},
         ).all()
     }
@@ -93,13 +99,27 @@ def _state(conn: sa.Connection, source: str) -> SourceState:
     )
 
 
+def _source_people(conn: sa.Connection, source: str) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
+            {"source": source},
+        ).all()
+    ]
+
+
 def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, recreated: bool) -> None:
+    held_before = conn.execute(
+        sa.text("SELECT held_empty FROM org_sources WHERE source = :source"), {"source": source}
+    ).scalar()
     conn.execute(
         sa.text(
             """UPDATE org_sources SET
                  columns = CAST(:columns AS jsonb),
                  stale_after_hours = :stale,
                  mass_removal_threshold = :threshold,
+                 held_empty = COALESCE(CAST(:held_empty AS text[]), held_empty),
                  generated_at = COALESCE(CAST(:generated_at AS timestamptz), generated_at)
                WHERE source = :source"""
         ),
@@ -108,23 +128,25 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
             "columns": json.dumps(meta["columns"]) if meta.get("columns") is not None else None,
             "stale": meta.get("stale_after_hours"),
             "threshold": meta.get("mass_removal_threshold"),
+            "held_empty": meta.get("held_empty"),
             "generated_at": meta.get("generated_at"),
         },
     )
+    if not recreated:
+        held = meta.get("held_empty")
+        if held is not None and sorted(held) != sorted(held_before or []):
+            derive(conn, _source_people(conn, source), locked=True)
+        return
     wanted = meta.get("rank")
-    if recreated and wanted:
+    if wanted:
         ordered = _ranked_imports(conn)
         if source in ordered:
             ordered.remove(source)
             ordered.insert(min(max(int(wanted), 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
-            people = [
-                r[0]
-                for r in conn.execute(
-                    sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source"), {"source": source}
-                ).all()
-            ]
-            derive(conn, people, locked=True)
+    people = _source_people(conn, source)
+    recompute_departure(conn, people)
+    derive(conn, people, locked=True)
 
 
 def _meta_differs(current: dict[str, Any] | None, payload: dict[str, Any]) -> bool:
@@ -134,9 +156,12 @@ def _meta_differs(current: dict[str, Any] | None, payload: dict[str, Any]) -> bo
     if columns is not None and columns != current.get("columns"):
         return True
     restore = payload.get("restore")
-    if restore:
-        return any(restore.get(k) != current.get(k) for k in ("columns", "stale_after_hours", "mass_removal_threshold"))
-    return False
+    if not restore:
+        return False
+    if any(restore.get(k) != current.get(k) for k in ("columns", "stale_after_hours", "mass_removal_threshold")):
+        return True
+    held = restore.get("held_empty")
+    return held is not None and sorted(held) != sorted(current.get("held_empty") or [])
 
 
 def _public(row: dict[str, Any]) -> dict[str, Any]:
@@ -252,21 +277,23 @@ class DirectoryImportsPgRepository:
         with self._engine.connect() as conn:
             return _state(conn, source)
 
-    def held_elsewhere(self, source: str, emails: Collection[str]) -> set[str]:
+    def held_elsewhere(self, source: str, emails: Collection[str], *, removing: bool = False) -> set[str]:
         if not emails:
             return set()
         with self._engine.connect() as conn:
             found = conn.execute(
                 sa.text(
-                    """SELECT DISTINCT lower(p.primary_email) FROM directory_people p
+                    f"""SELECT DISTINCT lower(p.primary_email) FROM directory_people p
                        WHERE lower(p.primary_email) = ANY(CAST(:emails AS text[]))
                          AND (EXISTS (SELECT 1 FROM directory_source_rows r
-                                      WHERE r.person_id = p.id AND r.source <> :source)
+                                      WHERE r.person_id = p.id AND r.source <> :source AND r.removed_at IS NULL)
                               OR EXISTS (SELECT 1 FROM directory_admin_edits e
-                                         WHERE e.person_id = p.id AND e.field <> 'hidden')
-                              OR EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id))"""
+                                         WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
+                              OR (NOT EXISTS (SELECT 1 FROM org_sources o
+                                              WHERE o.main AND NOT (:removing AND o.source = :source))
+                                  AND EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)))"""
                 ),
-                {"emails": sorted(emails), "source": source},
+                {"emails": sorted(emails), "source": source, "removing": removing},
             ).all()
         return {r[0] for r in found}
 
@@ -308,6 +335,18 @@ class DirectoryImportsPgRepository:
                 {"emails": wanted},
             ).all()
         return {r[0] for r in found}
+
+    def unit_group_members(self) -> list[dict[str, Any]]:
+        from src.directory.unit_groups import members_by_group
+
+        with self._engine.connect() as conn:
+            return members_by_group(conn)
+
+    def unit_group_accounts(self, emails: Iterable[str]) -> dict[str, str]:
+        from src.directory.unit_groups import accounts_for_emails
+
+        with self._engine.connect() as conn:
+            return accounts_for_emails(conn, emails)
 
     def create(
         self,
@@ -408,7 +447,8 @@ class DirectoryImportsPgRepository:
                         """SELECT DISTINCT ON (i.source) i.source, i.id AS plan_id, i.applied_at AS removed_at
                            FROM directory_imports i
                            WHERE i.status = 'applied' AND i.summary ->> 'remove_source' = 'true'
-                             AND NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.source = i.source AND o.kind = 'import')
+                             AND NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.source = i.source AND o.kind = 'import'
+                                             AND o.removed_at IS NULL)
                            ORDER BY i.source, i.applied_at DESC"""
                     )
                 )
@@ -472,7 +512,8 @@ class DirectoryImportsPgRepository:
             found = conn.execute(
                 sa.text(
                     """SELECT r.email FROM directory_source_rows r
-                       WHERE r.source = :source AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
+                       WHERE r.source = :source AND r.removed_at IS NULL
+                         AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
                        ORDER BY r.email"""
                 ),
                 {"source": source},
@@ -611,6 +652,7 @@ class DirectoryImportsPgRepository:
                         ),
                         {"by": applied_by, "generated_at": generated_at, "source": source},
                     )
+                derive(conn, apply_main_renames(conn, source), locked=True)
             elif payload.get("remove_source"):
                 drop_source(conn, source)
                 result_header = {"version": 0}

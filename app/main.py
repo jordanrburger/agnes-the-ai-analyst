@@ -825,8 +825,10 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
+from app.api.admin_directory_review import router as admin_directory_review_router
 from app.api.admin_directory_sources import router as admin_directory_sources_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
 from app.api.admin_people import router as admin_people_router
@@ -867,6 +869,7 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.admin_sharepoint_labels import router as admin_sharepoint_labels_router
 from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
 from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
@@ -948,6 +951,7 @@ from app.api.artifact_thumbs import router as artifact_thumbs_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
+from app.api.artifacts_admin_overview import router as artifacts_admin_overview_router
 from app.api.artifacts_handover import router as artifacts_handover_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.artifacts_ownership import router as artifacts_ownership_router
@@ -3308,6 +3312,12 @@ async def lifespan(app):
             await close_upstream_clients()
         except Exception:
             logger.exception("broker upstream client close failed during shutdown (non-fatal)")
+        try:
+            from app.auth.directory_sync.person import shutdown as stop_directory_profile_writes
+
+            stop_directory_profile_writes()
+        except Exception:
+            logger.exception("directory profile write queue shutdown failed (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
@@ -4265,9 +4275,11 @@ def create_app() -> FastAPI:
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
     app.include_router(admin_directory_router)
+    app.include_router(admin_unit_groups_router)
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
+    app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
     app.include_router(directory_router)
@@ -4279,6 +4291,7 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(admin_sharepoint_labels_router)
     app.include_router(sharepoint_sites_router)
     app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
@@ -4455,6 +4468,7 @@ def create_app() -> FastAPI:
     app.include_router(content_systems_router)
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
+    app.include_router(artifacts_admin_overview_router)
     app.include_router(artifacts_handover_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(admin_workflow_reply_mailbox_router)
@@ -4589,9 +4603,63 @@ def create_app() -> FastAPI:
     async def redoc_ui(user: dict = Depends(_get_current_user)):
         return get_redoc_html(openapi_url="/openapi.json", title="Agnes API — ReDoc")
 
+    from concurrent.futures import Future as _Future
+
+    from fastapi.responses import Response as _Response
+
+    openapi_rendered: tuple[object, bytes] | None = None
+    openapi_build: _Future[bytes] | None = None
+    openapi_build_lock = threading.Lock()
+
+    def _current_openapi_body() -> bytes | None:
+        rendered = openapi_rendered
+        if rendered is not None and rendered[0] is app.openapi_schema:
+            return rendered[1]
+        return None
+
+    def _retire_openapi_build(build: _Future[bytes]) -> None:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is build:
+                openapi_build = None
+
+    def _render_openapi(build: _Future[bytes]) -> None:
+        nonlocal openapi_rendered
+        try:
+            schema = app.openapi()
+            body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
+        except BaseException as exc:
+            _retire_openapi_build(build)
+            failure = RuntimeError("OpenAPI schema render failed")
+            failure.__cause__ = exc
+            build.set_exception(failure)
+            if not isinstance(exc, Exception):
+                raise
+            return
+        openapi_rendered = (schema, body)
+        _retire_openapi_build(build)
+        build.set_result(body)
+
+    def _start_or_join_openapi_build() -> bytes | _Future[bytes]:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is None:
+                body = _current_openapi_body()
+                if body is not None:
+                    return body
+                build: _Future[bytes] = _Future()
+                build.set_running_or_notify_cancel()
+                threading.Thread(target=_render_openapi, args=(build,), name="openapi-render", daemon=True).start()
+                openapi_build = build
+            return openapi_build
+
     @app.get("/openapi.json", include_in_schema=False)
-    async def openapi_spec(user: dict = Depends(_get_current_user)):
-        return app.openapi()
+    async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
+        body = _current_openapi_body()
+        if body is None:
+            pending = _start_or_join_openapi_build()
+            body = pending if isinstance(pending, bytes) else await asyncio.wrap_future(pending)
+        return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
     # Mounted before the web_router catch-all so their API paths win. The configured

@@ -160,6 +160,7 @@ def run_body(session_id: str | None, turn_id: str | None) -> str | None:
     turn with the machine-readable trailers removed."""
     if not session_id or not turn_id:
         return None
+    from app.chat.answer_views import views_to_markdown
     from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
     from src.repositories import chat_message_repo
     from src.source_access import session_audience
@@ -170,7 +171,7 @@ def run_body(session_id: str | None, turn_id: str | None) -> str | None:
     content = getattr(message, "content", None) if message is not None else None
     if not isinstance(content, str):
         return None
-    text = strip_run_report_block(strip_next_actions_block(strip_block(content))).strip()
+    text = views_to_markdown(strip_run_report_block(strip_next_actions_block(strip_block(content)))).strip()
     return text[:BODY_MAX_CHARS] or None
 
 
@@ -210,7 +211,11 @@ def run_error(
     if report_kind not in ("problem", "question") or row.get("status") not in ATTENTION_STATUSES:
         return None
     question = str(row.get("attention_reason") or "").strip() if report_kind == "question" else ""
-    plain = None if question else plain_error(row.get("attention_reason") or row.get("error_message"), row.get("error_code"))
+    plain = (
+        None
+        if question
+        else plain_error(row.get("attention_reason") or row.get("error_message"), row.get("error_code"))
+    )
     text = question or (plain["text"] if plain else "")
     if len(text) > ERROR_TEXT_MAX_CHARS:
         text = text[: ERROR_TEXT_MAX_CHARS - 1].rstrip() + "…"

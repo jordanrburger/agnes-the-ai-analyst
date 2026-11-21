@@ -6,6 +6,8 @@ export type DirectorySyncCounts = components['schemas']['DirectorySyncCounts']
 export type DirectorySyncRunIn = components['schemas']['DirectorySyncRunIn']
 export type DirectorySyncRunProvider = components['schemas']['DirectorySyncRunProvider']
 export type DirectorySyncRunResult = components['schemas']['DirectorySyncRunResult']
+export type SyncPart = components['schemas']['SyncPart']
+export type SyncReport = components['schemas']['SyncReport']
 export type DirectorySyncProviderKey = DirectorySyncProvider['provider']
 
 export interface DirectorySyncState {

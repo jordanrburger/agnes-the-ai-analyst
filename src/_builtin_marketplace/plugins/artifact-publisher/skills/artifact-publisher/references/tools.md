@@ -343,6 +343,9 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
+| `admin_artifacts_overview` | `agnes admin artifacts overview [--section S] [--window N]` | `GET /api/admin/artifacts/overview` |
+| `admin_artifacts_public_link_off` | `agnes admin artifacts public-link-off ARTIFACT_ID --reason TEXT` | `POST /api/admin/artifacts/{id}/public-link/off` |
+| `admin_artifacts_previews_retry` | `agnes admin artifacts previews-retry --reason TEXT` | `POST /api/admin/artifacts/previews/retry-failed` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
 | `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
 | `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |

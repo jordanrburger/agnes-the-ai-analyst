@@ -109,7 +109,8 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
                 "label": "Okta",
                 "source": "sync:okta",
                 "configured": True,
-                "missing_scope": None,
+                "groups": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
+                "people": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
                 "last_run_at": None,
                 "counts": {"people": 1},
             },
@@ -117,7 +118,8 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
                 "label": "Google Workspace",
                 "source": "sync:google",
                 "configured": False,
-                "missing_scope": None,
+                "groups": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
+                "people": {"state": "ok", "summary": "Syncing.", "missing_permission": None},
                 "last_run_at": None,
                 "counts": {"people": 0},
             },
@@ -137,6 +139,114 @@ def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch
     assert lines[1].startswith("2. hr") and "1 person," in lines[1]
     assert lines[2].startswith("3. Okta sync")
     assert lines[3] == "-. Google Workspace sync (sync:google): Not connected"
+
+
+def _part(state, summary, missing_permission=None, where_to_grant=None, provider_message=None):
+    return {
+        "state": state,
+        "summary": summary,
+        "missing_permission": missing_permission,
+        "where_to_grant": where_to_grant,
+        "without_it": None,
+        "provider_message": provider_message,
+    }
+
+
+def _sync_row(source, groups, people):
+    return {
+        "provider": source,
+        "source": f"sync:{source}",
+        "label": "Okta",
+        "configured": True,
+        "groups": groups,
+        "people": people,
+        "last_run_at": None,
+        "last_sweep_at": None,
+        "interval_minutes": 60,
+        "last_error": None,
+        "last_error_message": None,
+        "counts": {
+            "people": 1,
+            "owned": 0,
+            "filled": 0,
+            "shadowed": 0,
+            "stale": 0,
+            "departures_pending": 0,
+            "unmatched": 0,
+        },
+    }
+
+
+def test_sync_status_prints_groups_and_people_and_how_to_grant(monkeypatch):
+    row = _sync_row(
+        "okta",
+        groups=_part("ok", "Syncing."),
+        people=_part(
+            "missing_permission",
+            "Okta refused the read. Groups and imports keep working.",
+            missing_permission="okta.users.read",
+            where_to_grant="Applications -> the Agnes app -> Okta API Scopes -> Grant",
+            provider_message="invalid_scope",
+        ),
+    )
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_sync.api_get", lambda path, **kw: Reply(200, {"providers": [row]})
+    )
+
+    out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
+
+    assert "okta.users.read" in out
+    assert "Applications -> the Agnes app -> Okta API Scopes -> Grant" in out
+    assert out.count("invalid_scope") == 1
+
+    row["groups"] = {**row["people"], "summary": "Okta refused the group read."}
+    out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
+    assert out.count("okta.users.read") == 1
+    assert out.count("Applications -> the Agnes app -> Okta API Scopes -> Grant") == 1
+    assert out.count("invalid_scope") == 1
+
+
+def test_sources_puts_the_main_source_first_and_providers_in_their_rank_with_held_fields(monkeypatch):
+    def provider(name, label):
+        return {
+            "label": label,
+            "source": f"sync:{name}",
+            "configured": True,
+            "people": {
+                "state": "ok",
+                "summary": "Syncing.",
+                "missing_permission": None,
+                "where_to_grant": None,
+                "without_it": None,
+                "provider_message": None,
+            },
+            "last_run_at": None,
+            "counts": {"people": 1},
+        }
+
+    sources = {
+        "sources": [
+            {**_source("lms"), "rank": 2},
+            {**_source("hr"), "rank": 1, "main": True},
+            {**_source("sync:google", "sync"), "rank": 1},
+            {**_source("sync:entra", "sync"), "rank": 2, "held_empty": ["title"]},
+            {**_source("sync:okta", "sync"), "rank": 3},
+        ]
+    }
+    providers = {"providers": [provider("okta", "Okta"), provider("entra", "Microsoft Entra ID")]}
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_get",
+        lambda path, **kw: Reply(200, providers if path.endswith("/sync") else sources),
+    )
+
+    result = CliRunner().invoke(admin_directory_app, ["sources"])
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0].startswith("1. hr MAIN SOURCE") and lines[1].startswith("2. lms")
+    assert lines[2].startswith("3. Microsoft Entra ID sync (sync:entra, rank 2 among the providers)")
+    assert lines[3] == "   holds when empty: title"
+    assert lines[4].startswith("4. Okta sync (sync:okta, rank 3 among the providers)")
 
 
 def test_remove_source_asks_unless_yes(monkeypatch):
@@ -402,3 +512,94 @@ def test_set_source_sends_columns_with_not_imported_and_the_limits(monkeypatch, 
             },
         )
     ]
+
+
+def _main_plan(leaving=2, edited=0):
+    def group(count):
+        return {"count": count, "sample": [{"person_id": f"p{i}", "email": f"u{i}@x.com"} for i in range(count)]}
+
+    return {
+        "source": "hr",
+        "current": None,
+        "plan_id": "p" * 64,
+        "leaving": group(leaving),
+        "edited_leaving": group(edited),
+        "returning": group(0),
+        "departures": group(0),
+        "primary_emails": group(0),
+    }
+
+
+def test_main_source_set_previews_asks_and_sends_the_plan_id(monkeypatch):
+    sent = []
+    monkeypatch.setattr("cli.commands.admin_directory_main.api_post", lambda path, **kw: Reply(200, _main_plan(2, 1)))
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_main.api_put",
+        lambda path, **kw: sent.append((path, kw["json"])) or Reply(200, {"source": "hr"}),
+    )
+
+    result = CliRunner().invoke(admin_directory_app, ["main-source", "set", "hr"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "2 people leave the directory" in result.output
+    assert "1 person with an admin edit leave the directory too" in result.output
+    assert sent == [("/api/admin/directory/main-source", {"source": "hr", "plan_id": "p" * 64})]
+
+    declined = CliRunner().invoke(admin_directory_app, ["main-source", "set", "--none"], input="n\n")
+    assert declined.exit_code == 1 and len(sent) == 1
+    assert CliRunner().invoke(admin_directory_app, ["main-source", "set"]).exit_code == 1
+
+
+def test_main_source_set_with_json_shows_the_plan_before_asking(monkeypatch):
+    sent = []
+    monkeypatch.setattr("cli.commands.admin_directory_main.api_post", lambda path, **kw: Reply(200, _main_plan()))
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_main.api_put",
+        lambda path, **kw: sent.append(kw["json"]) or Reply(200, {"source": "hr"}),
+    )
+    result = CliRunner().invoke(admin_directory_app, ["main-source", "set", "hr", "--json"], input="n\n")
+    assert result.exit_code == 1 and sent == []
+    assert result.output.index('"plan_id"') < result.output.index("Apply this?")
+
+
+def test_main_source_set_reports_a_stale_plan(monkeypatch):
+    monkeypatch.setattr("cli.commands.admin_directory_main.api_post", lambda path, **kw: Reply(200, _main_plan()))
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_main.api_put",
+        lambda path, **kw: Reply(409, {"detail": {"error": "main_source_plan_stale", "message": "changed"}}),
+    )
+    result = CliRunner().invoke(admin_directory_app, ["main-source", "set", "hr", "--yes"])
+    assert result.exit_code == 1
+    assert "Something changed since the preview; run the command again." in result.output
+
+
+def test_person_include_ignore_and_left_patch_the_person(monkeypatch):
+    patched = []
+    person = {"person_id": "p1", "email": "a@x.com", "status": "active", "hidden": False, "record": None, "edits": []}
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_patch",
+        lambda path, **kw: patched.append(kw["json"]) or Reply(200, person),
+    )
+    for args in (["include", "a@x.com"], ["ignore", "a@x.com"], ["left", "a@x.com"], ["left", "a@x.com", "--undo"]):
+        assert CliRunner().invoke(admin_directory_app, ["person", *args]).exit_code == 0
+    assert patched == [{"included": True}, {"ignored": True}, {"left": True}, {"left": False}]
+
+
+def test_only_in_provider_and_notices_list_people_and_end_with_the_origin(monkeypatch):
+    page = {"data": [], "has_more": False, "next_cursor": None}
+    item = {
+        "email": "a@x.com",
+        "providers": [{"source": "sync:okta", "account_status": "active"}],
+        "edited": False,
+        "held_by": "hr",
+        "admin_held": True,
+    }
+    seen = []
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_get",
+        lambda path, **kw: seen.append(path) or Reply(200, {**page, "data": [item]}),
+    )
+    only = CliRunner().invoke(admin_directory_app, ["only-in-provider"])
+    notices = CliRunner().invoke(admin_directory_app, ["provider-notices"])
+    assert "a@x.com: sync:okta active" in only.output and only.output.strip().endswith("source: server")
+    assert "kept by hr (admin)" in notices.output
+    assert seen == ["/api/admin/directory/only-in-provider", "/api/admin/directory/provider-notices"]

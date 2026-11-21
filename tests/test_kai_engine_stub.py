@@ -204,13 +204,19 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
     decision arrives, which the test above supplies."""
     monkeypatch.setattr(stub_env, "_APPROVAL_TIMEOUT_SECONDS", 0.0)
     for keyword in sorted(stub_env.SCENARIOS):
-        if keyword in (
+        asks = any(
+            e.get("type") == "tool-input-available" and e.get("toolName") == "AskUserQuestion"
+            for e in stub_env.SCENARIOS[keyword]
+        )
+        if asks or keyword in (
             "approval",
             "criticalcard",
             "slackcard",
             "describedbash",
             "longcommand",
             "agnesdelete",
+            "agenttitle",
+            "chainedquery",
             "connectedjob",
             "planexit",
         ):

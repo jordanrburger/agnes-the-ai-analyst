@@ -449,6 +449,7 @@ export interface MenuHandlers {
   cursor?: OverflowMenuItem
   brand: string
   copy: (text: string, what: string, title?: string | null) => void
+  watch: () => void
   settings: () => void
   offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
@@ -563,6 +564,7 @@ export function viewerMenu(
       share.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
   }
   const manageItems: OverflowMenuItem[] = []
+  if (!trashed) manageItems.push({ label: 'Watch…', onSelect: on.watch })
   if (on.status && !trashed) manageItems.push(on.status)
   if (manage && !trashed) manageItems.push({ label: 'Rename…', onSelect: on.rename })
   manageItems.push({

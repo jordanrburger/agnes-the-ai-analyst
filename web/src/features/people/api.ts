@@ -10,6 +10,8 @@ import type {
   JobDescriptionIn,
   JobDescriptionOut,
   LinesAnswer,
+  PeopleGroupDetail,
+  PeopleGroupList,
   PeopleSearchResponse,
   PeopleSearchRow,
   PeopleView,
@@ -64,6 +66,27 @@ export const unitsKey = [...PEOPLE_KEY, 'units'] as const
 export const personKey = (email: string) => [...PEOPLE_KEY, 'person', email] as const
 export const agentKey = (id: string) => [...PEOPLE_KEY, 'agent', id] as const
 export const unitKey = (unit: string) => [...PEOPLE_KEY, 'unit', unit] as const
+export interface GroupsQuery {
+  q?: string
+  limit?: number
+  cursor?: string | null
+}
+
+export const GROUPS_PAGE = 50
+export const GROUP_MEMBERS_PAGE = 100
+
+export const groupsKey = (query: GroupsQuery) => [...PEOPLE_KEY, 'groups', query] as const
+export const groupKey = (id: string, query: GroupsQuery) =>
+  [...PEOPLE_KEY, 'group', id, query] as const
+
+function groupsPath(base: string, query: GroupsQuery, fallback: number): string {
+  const params = new URLSearchParams()
+  if (query.q) params.set('q', query.q)
+  params.set('limit', String(query.limit ?? fallback))
+  if (query.cursor) params.set('cursor', query.cursor)
+  return `${base}?${params.toString()}`
+}
+
 export const jobDescriptionKey = [...PEOPLE_KEY, 'job-description'] as const
 
 function searchPath(query: PeopleQuery): string {
@@ -91,6 +114,13 @@ export const peopleApi = {
     ),
   agent: (id: string): Promise<AgentBrief> =>
     call('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
+  groups: (query: GroupsQuery): Promise<PeopleGroupList> =>
+    call('GET', groupsPath('/api/directory/groups', query, GROUPS_PAGE)),
+  group: (id: string, query: GroupsQuery): Promise<PeopleGroupDetail> =>
+    call(
+      'GET',
+      groupsPath(`/api/directory/groups/${encodeURIComponent(id)}`, query, GROUP_MEMBERS_PAGE),
+    ),
   jobDescription: (): Promise<JobDescriptionOut> =>
     call('GET', '/api/directory/me/job-description'),
   saveJobDescription: (body: JobDescriptionIn): Promise<JobDescriptionOut> =>
@@ -108,6 +138,7 @@ export interface LinesQuery {
   includeAgents?: boolean
   rootsOffset?: number
   highlight?: string
+  accessGroups?: readonly string[]
   unit?: string
   reveal?: boolean
   revealOffset?: number
@@ -123,10 +154,22 @@ function linesPath(query: LinesQuery): string {
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
   if (query.highlight) params.set('highlight', query.highlight)
+  query.accessGroups?.forEach((id) => params.append('access_group', id))
   if (query.unit) params.set('unit', query.unit)
   if (query.reveal) params.set('reveal', 'true')
   if (query.revealOffset) params.set('reveal_offset', String(query.revealOffset))
   return `/api/directory/reporting-lines?${params.toString()}`
+}
+
+export function groupGone(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'error' in detail &&
+    (detail as { error: unknown }).error === 'people_group_not_found'
+  )
 }
 
 export const reportingLines = (query: LinesQuery): Promise<LinesAnswer> =>

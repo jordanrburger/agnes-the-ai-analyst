@@ -1,6 +1,7 @@
 import { SectionTitle } from './RecordTitle'
 import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
+import { DebouncedSearchInput } from './DebouncedSearchInput'
 import { useFacetMenu } from './FacetFilter'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
@@ -188,17 +189,27 @@ export function IndexSection<T>({
               <div className="fbar" role="group" aria-label={toolbarLabel}>
                 {search && (
                   <div className="fbar__search" role="search">
-                    <SearchInput
-                      type="search"
-                      className="fbar__search-input"
-                      placeholder={search.placeholder}
-                      aria-label={search.label}
-                      autoComplete="off"
-                      value={search.value}
-                      disableDebounce
-                      allowClear
-                      onValueChange={search.onChange}
-                    />
+                    {search.server && search.debounce ? (
+                      <DebouncedSearchInput
+                        q={search.value}
+                        label={search.label}
+                        placeholder={search.placeholder ?? ''}
+                        maxLength={search.debounce.maxLength}
+                        onCommit={search.onChange}
+                      />
+                    ) : (
+                      <SearchInput
+                        type="search"
+                        className="fbar__search-input"
+                        placeholder={search.placeholder}
+                        aria-label={search.label}
+                        autoComplete="off"
+                        value={search.value}
+                        disableDebounce
+                        allowClear
+                        onValueChange={search.onChange}
+                      />
+                    )}
                   </div>
                 )}
                 {filter?.control}

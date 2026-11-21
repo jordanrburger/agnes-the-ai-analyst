@@ -43,6 +43,7 @@ _ROWS = {"data": [], "has_more": False, "total": 0}
         ("api_get", {"units": []}, ["units"]),
         ("api_get", _ROWS, ["search"]),
         ("api_get", _ROWS, ["capabilities"]),
+        ("api_get", {"data": [], "has_more": False, "next_cursor": None, "total": 0}, ["groups"]),
     ],
 )
 def test_reads_end_with_the_server_label(monkeypatch, name, body, args):
@@ -121,7 +122,7 @@ def test_reporting_lines_names_a_bad_lens_instead_of_blaming_the_root(monkeypatc
         ["reporting-lines", "--highlight", "lead", "--root", "a@x.com", "--focus", "b@x.com"],
     ).output
     assert "not under" not in out
-    assert "my_unit, leads, agents, needs_fixing, operations or coverage" in out
+    assert "my_unit, leads, agents, needs_fixing, operations, coverage or access_group" in out
     outside = Reply(422, {"detail": {"error": "reporting_lines_focus_outside_root", "message": "x"}})
     out = _run(monkeypatch, "api_get", outside, ["reporting-lines", "--root", "a@x.com", "--focus", "b@x.com"]).output
     assert "b@x.com is not under a@x.com" in out
@@ -277,6 +278,118 @@ def test_changes_prints_one_line_per_change_and_turns_7d_into_a_time(monkeypatch
     assert "2026-11-12 Bo title: Analyst -> Lead" in shown.output
     assert "2026-11-10 cy@example.com joined" in shown.output
     assert seen["since"].endswith("+00:00") or seen["since"].endswith("Z")
+
+
+def _group_row(group_id, label, **extra):
+    return {
+        "id": group_id,
+        "name": label,
+        "label": label,
+        "origin": "agnes",
+        "description": None,
+        "member_count": 1,
+        "unlisted": False,
+        **extra,
+    }
+
+
+def test_groups_lists_each_group_with_its_id_source_and_count(monkeypatch):
+    calls = []
+
+    def fake(path, params=None):
+        calls.append((path, params))
+        row = _group_row("g1", "Sales EMEA", origin="okta", member_count=3, unlisted=True)
+        return Reply(200, {"data": [row], "has_more": False, "next_cursor": None, "total": 1})
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    result = CliRunner().invoke(directory_app, ["groups", "sal"])
+    assert result.exit_code == 0, result.output
+    assert calls[0][0] == "/api/directory/groups" and calls[0][1]["q"] == "sal"
+    assert "Sales EMEA (g1) · Okta · 3 people · unlisted" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_group_resolves_a_name_and_asks_for_the_id_when_two_share_it(monkeypatch):
+    rows = [_group_row("g1", "Finance"), _group_row("g2", "Finance")]
+    detail = {
+        **_group_row("g1", "Finance", description="Money people"),
+        "members": {
+            "data": [{"email": "ann@example.com", "name": "Ann", "in_directory": False, "status": "active"}],
+            "has_more": False,
+            "next_cursor": None,
+            "total": 1,
+        },
+    }
+
+    def fake_for(listed):
+        def fake(path, params=None):
+            if path == "/api/directory/groups/Finance":
+                return Reply(404, {"detail": {"error": "people_group_not_found", "message": "No such group."}})
+            if path == "/api/directory/groups":
+                assert params["q"] == "Finance" and params["limit"] == 200
+                return Reply(200, {"data": listed, "has_more": False, "next_cursor": None, "total": len(listed)})
+            assert path == "/api/directory/groups/g1"
+            return Reply(200, detail)
+
+        return fake
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake_for(rows))
+    result = CliRunner().invoke(directory_app, ["group", "Finance"])
+    assert result.exit_code == 1
+    assert "Several groups are named Finance" in result.output
+    assert "(g1)" in result.output and "(g2)" in result.output
+    monkeypatch.setattr("cli.commands.directory.api_get", fake_for(rows[:1]))
+    result = CliRunner().invoke(directory_app, ["group", "Finance"])
+    assert result.exit_code == 0, result.output
+    assert "Finance · Agnes · 1 person" in result.output
+    assert "Ann · not in the directory" in result.output
+    assert result.output.rstrip().endswith("source: server")
+    monkeypatch.setattr("cli.commands.directory.api_get", fake_for([]))
+    result = CliRunner().invoke(directory_app, ["group", "Finance"])
+    assert result.exit_code == 1
+    assert "No group you can see is named Finance" in result.output
+
+
+def test_group_names_with_a_slash_and_later_pages_are_resolved_by_name(monkeypatch):
+    detail = {
+        **_group_row("g9", "Finance / EMEA"),
+        "members": {"data": [], "has_more": False, "next_cursor": None, "total": 0},
+    }
+    pages = {
+        None: {"data": [_group_row("g1", "Finance / EMEA extra")], "has_more": True, "next_cursor": "c2"},
+        "c2": {"data": [_group_row("g9", "Finance / EMEA")], "has_more": False, "next_cursor": None},
+    }
+    seen = []
+
+    def fake(path, params=None):
+        seen.append(path)
+        if path == "/api/directory/groups":
+            return Reply(200, pages[params.get("cursor")])
+        assert path == "/api/directory/groups/g9"
+        return Reply(200, detail)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    result = CliRunner().invoke(directory_app, ["group", "Finance / EMEA"])
+    assert result.exit_code == 0, result.output
+    assert seen[0] == "/api/directory/groups"
+
+
+def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
+    seen = {}
+
+    def fake(path, params=None):
+        seen.update(params)
+        return Reply(200, {"nodes": [], "total": 0})
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1"])
+    assert result.exit_code == 0, result.output
+    assert seen["highlight"] == "access_group" and seen["access_group"] == ["g1"]
+    result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1", "--access-group", "g2"])
+    assert result.exit_code == 0, result.output
+    assert seen["access_group"] == ["g1", "g2"]
+    result = CliRunner().invoke(directory_app, ["reporting-lines", "--highlight", "access_group"])
+    assert result.exit_code == 2
 
 
 def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):

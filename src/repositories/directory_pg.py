@@ -4,7 +4,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -14,10 +14,23 @@ from src.directory.derive import (
     ADMIN_SOURCE,
     EDIT_FIELDS,
     HIDDEN_FIELD,
+    HOLDING_EDIT_SQL,
+    IGNORED_FIELD,
+    RELEASABLE_FIELDS,
+    HELD_FIELD,
     derive,
     edit_value_of,
     ensure_admin_source,
     source_values,
+)
+from src.directory.departure import (
+    ADMIN_HOLD,
+    SYNC_KIND,
+    current_main,
+    deciding_holder,
+    holding_order,
+    load_holdings,
+    purge_expired_removals,
 )
 from src.directory.derive import field_value as _field_value
 from src.directory.derive import lock_all as _lock_all
@@ -36,6 +49,8 @@ from src.directory.pairing import (
     provider_of,
     recompute_departure,
 )
+from src.directory import review as _review
+from src.directory.main_source import MainSourceError, apply_main_renames, plan_main_source
 from src.directory.unmatched import provider_for
 from src.repositories.directory_scim_pg import insert_in, update_in
 from src.directory.hr_pairing import (
@@ -51,7 +66,6 @@ from src.directory.sync import (
     SYNC_PREFIX,
     SYNC_SOURCES,
     ListedUser,
-    OrgProfile,
     departure_grace_days,
 )
 from src.directory.units import unit_path_of
@@ -59,37 +73,44 @@ from src.user_identity import normalize_email
 
 _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
-    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version, columns, stale_after_hours, "
+    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, main, held_empty, version, columns, stale_after_hours, "
     "mass_removal_threshold"
 )
-_SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
+_SYNC_SOURCE_COLUMNS = (
+    _SOURCE_COLUMNS
+    + ", sync_cursor, last_sweep_at, last_error_detail, person_error, person_error_detail, person_error_at"
+)
+_SYNC_HEADERS_SQL = f"SELECT {_SYNC_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
 _RANKED_KINDS_SQL = "'import', 'scim'"
+_SOURCE_ORDER_SQL = "main DESC, (kind = 'sync'), rank NULLS LAST, source"
 _EDIT_BATCH = 500
+_REDERIVE_CHUNK = 1000
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
+
+
+def _departure_state(removed: bool, kind: str) -> str:
+    if removed:
+        return "removed"
+    return "left" if kind == ADMIN_HOLD else "terminated"
 
 
 def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
     conn.execute(
         sa.text(
             """INSERT INTO org_sources
-                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind)
-               VALUES (:source, now(), now(), NULL, 0, 0, 0, 'sync')
+                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind, rank)
+               VALUES (:source, now(), now(), NULL, 0, 0, 0, 'sync',
+                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'sync'), 0) + 1)
                ON CONFLICT (source) DO NOTHING"""
         ),
         {"source": source},
     )
 
 
-def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    _write_sync_header(conn, source, succeeded=succeeded)
-
-
 def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    success = (
-        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
-    )
+    success = ", last_error = NULL, last_error_detail = NULL, generated_at = now()" if succeeded else ""
     conn.execute(
         sa.text(
             f"""UPDATE org_sources SET
@@ -122,7 +143,7 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
                FROM (
                  SELECT count(*) AS total,
                         count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="r.email")}) AS matched
-                 FROM directory_source_rows r WHERE r.source = :source
+                 FROM directory_source_rows r WHERE r.source = :source AND r.removed_at IS NULL
                ) AS counts
                WHERE org_sources.source = :source"""
         ),
@@ -133,7 +154,7 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
 def _has_visible_edit(conn: sa.Connection, person_id: str) -> bool:
     return (
         conn.execute(
-            sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field <> 'hidden' LIMIT 1"),
+            sa.text(f"SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND {HOLDING_EDIT_SQL} LIMIT 1"),
             {"person": person_id},
         ).first()
         is not None
@@ -232,6 +253,9 @@ def _people_for_emails(
         ),
         {"ids": sorted(set(found.values()))},
     )
+    from src.directory.unit_groups import sync_members
+
+    sync_members(conn, found.values())
     return found
 
 
@@ -311,9 +335,10 @@ def _display_row(name: str, row: dict[str, Any]) -> Any:
 
 def _renumber_imports(conn: sa.Connection, ordered: list[str]) -> None:
     if ordered:
+        main = current_main(conn)
         conn.execute(
             sa.text(f"UPDATE org_sources SET rank = :rank WHERE source = :source AND kind IN ({_RANKED_KINDS_SQL})"),
-            [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
+            [{"source": s, "rank": i} for i, s in enumerate(sorted(ordered, key=lambda s: s != main), 1)],
         )
 
 
@@ -322,26 +347,65 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
         r[0]
         for r in conn.execute(
             sa.text(
-                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) ORDER BY rank NULLS LAST, source"
+                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) AND removed_at IS NULL "
+                "ORDER BY rank NULLS LAST, source"
             )
         ).all()
     ]
 
 
-def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
-    exists = conn.execute(
-        sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
-    ).first()
-    if exists is None:
+def _ranked_providers(conn: sa.Connection) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT source FROM org_sources WHERE kind = 'sync' ORDER BY rank NULLS LAST, source")
+        ).all()
+    ]
+
+
+def _renumber_providers(conn: sa.Connection, ordered: list[str]) -> None:
+    if ordered:
+        conn.execute(
+            sa.text("UPDATE org_sources SET rank = :rank WHERE source = :source AND kind = 'sync'"),
+            [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
+        )
+
+
+def _rederive_everyone(conn: sa.Connection, *, log_changes: bool = True) -> None:
+    purge_expired_removals(conn)
+    everyone = [r[0] for r in conn.execute(sa.text("SELECT id FROM directory_people ORDER BY id")).all()]
+    for start in range(0, len(everyone), _REDERIVE_CHUNK):
+        chunk = set(everyone[start : start + _REDERIVE_CHUNK])
+        recompute_departure(conn, chunk)
+        derive(conn, chunk, locked=True, log_changes=log_changes)
+
+
+def drop_source(conn: sa.Connection, source: str) -> dict[str, Any] | None:
+    was_main = conn.execute(
+        sa.text("SELECT main FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"),
+        {"source": source},
+    ).scalar()
+    if was_main is None:
         return None
     removed = conn.execute(
-        sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id"),
+        sa.text(
+            "UPDATE directory_source_rows SET removed_at = now() WHERE source = :source AND removed_at IS NULL "
+            "RETURNING email, person_id"
+        ),
         {"source": source},
     ).all()
-    derive(conn, {r[1] for r in removed}, locked=True)
-    conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
+    people = {r[1] for r in removed}
+    conn.execute(
+        sa.text("UPDATE org_sources SET removed_at = now(), main = false, rank = NULL WHERE source = :source"),
+        {"source": source},
+    )
     _renumber_imports(conn, _ranked_imports(conn))
-    return sorted(r[0] for r in removed)
+    if was_main:
+        _rederive_everyone(conn, log_changes=False)
+    else:
+        recompute_departure(conn, people)
+        derive(conn, people, locked=True)
+    return {"removed_emails": sorted(r[0] for r in removed), "was_main": bool(was_main)}
 
 
 def _due_for_derive(conn: sa.Connection, grace: int) -> set[str]:
@@ -374,6 +438,14 @@ def write_source_rows(
 ) -> dict[str, Any]:
     conn.execute(
         sa.text(
+            """UPDATE org_sources SET removed_at = NULL, kind = 'import', rank = NULL, version = 0, columns = NULL,
+                 stale_after_hours = NULL, mass_removal_threshold = NULL, held_empty = '{}'::text[]
+               WHERE source = :source AND removed_at IS NOT NULL"""
+        ),
+        {"source": source},
+    )
+    conn.execute(
+        sa.text(
             f"""INSERT INTO org_sources
                  (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
                   kind, rank, version)
@@ -388,10 +460,11 @@ def write_source_rows(
         ),
         {"source": source, "generated_at": generated_at, "imported_by": imported_by},
     )
+    purged = purge_expired_removals(conn, source)
     held = {
         r[0]: r[1]
         for r in conn.execute(
-            sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source"),
+            sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
             {"source": source},
         ).all()
     }
@@ -399,10 +472,11 @@ def write_source_rows(
     removal_emails = sorted({e for e in removals if e in held})
     people = _people_for_emails(conn, incoming_emails)
     kept_people = sorted({people[e] for e in incoming_emails})
+    removal = "UPDATE directory_source_rows SET removed_at = now()"
     if replace:
         conn.execute(
             sa.text(
-                "DELETE FROM directory_source_rows WHERE source = :source "
+                f"{removal} WHERE source = :source AND removed_at IS NULL "
                 "AND NOT (person_id = ANY(CAST(:people AS text[])))"
             ),
             {"source": source, "people": kept_people},
@@ -410,7 +484,7 @@ def write_source_rows(
     elif removal_emails:
         conn.execute(
             sa.text(
-                "DELETE FROM directory_source_rows WHERE source = :source AND person_id = ANY(CAST(:people AS text[]))"
+                f"{removal} WHERE source = :source AND removed_at IS NULL AND person_id = ANY(CAST(:people AS text[]))"
             ),
             {"source": source, "people": [held[e] for e in removal_emails]},
         )
@@ -426,7 +500,8 @@ def write_source_rows(
                      fields = EXCLUDED.fields,
                      present_fields = EXCLUDED.present_fields,
                      generated_at = EXCLUDED.generated_at,
-                     imported_at = EXCLUDED.imported_at"""
+                     imported_at = EXCLUDED.imported_at,
+                     removed_at = NULL"""
             ),
             [
                 {
@@ -452,6 +527,8 @@ def write_source_rows(
         affected = set(held.values()) | set(kept_people)
     else:
         affected = {held[e] for e in removal_emails} | set(kept_people)
+    affected |= purged | apply_main_renames(conn, source)
+    recompute_departure(conn, affected)
     derive(conn, affected, locked=True)
     _write_import_counts(conn, source)
     header = (
@@ -500,7 +577,10 @@ class DirectoryPgRepository:
     def source_emails(self, source: str) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT email FROM directory_source_rows WHERE source = :source ORDER BY email"),
+                sa.text(
+                    "SELECT email FROM directory_source_rows WHERE source = :source AND removed_at IS NULL "
+                    "ORDER BY email"
+                ),
                 {"source": source},
             ).all()
         return [r[0] for r in rows]
@@ -511,13 +591,57 @@ class DirectoryPgRepository:
             raise ValueError(reserved)
         with self._engine.begin() as conn:
             _lock_all(conn)
-            removed = drop_source(conn, source)
-        return None if removed is None else {"source": source, "removed_emails": removed}
+            dropped = drop_source(conn, source)
+        return None if dropped is None else {"source": source, **dropped}
+
+    def main_source(self) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text("SELECT source, kind FROM org_sources WHERE main AND removed_at IS NULL")
+            ).first()
+        return {"source": found[0], "kind": found[1]} if found else None
+
+    def main_source_plan(self, target: str | None) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return plan_main_source(conn, target)
+
+    def set_main_source(self, target: str | None, *, plan_id: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            plan = plan_main_source(conn, target)
+            if plan["plan_id"] != plan_id:
+                raise MainSourceError(
+                    "main_source_plan_stale",
+                    "The directory changed since the preview; preview the main source again.",
+                    409,
+                )
+            previous = plan["current"]
+            if target != previous:
+                conn.execute(sa.text("UPDATE org_sources SET main = false WHERE main"))
+                if target is not None:
+                    conn.execute(sa.text("UPDATE org_sources SET main = true WHERE source = :t"), {"t": target})
+                    _renumber_imports(conn, [target, *(s for s in _ranked_imports(conn) if s != target)])
+                _rederive_everyone(conn, log_changes=False)
+        return {
+            "source": target,
+            "previous": previous,
+            **{
+                name: plan[name]["count"]
+                for name in ("leaving", "edited_leaving", "returning", "departures", "primary_emails")
+            },
+        }
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE removed_at IS NULL "
+                        f"ORDER BY {_SOURCE_ORDER_SQL}"
+                    )
+                )
                 .mappings()
                 .all()
             )
@@ -528,7 +652,12 @@ class DirectoryPgRepository:
             conn.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
                 sources = (
-                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
+                    conn.execute(
+                        sa.text(
+                            f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE removed_at IS NULL "
+                            f"ORDER BY {_SOURCE_ORDER_SQL}"
+                        )
+                    )
                     .mappings()
                     .all()
                 )
@@ -538,11 +667,11 @@ class DirectoryPgRepository:
                         sa.text(
                             f"""SELECT source, count(*), count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="held.email")})
                                 FROM (
-                                  SELECT source, email FROM directory_source_rows
+                                  SELECT source, email FROM directory_source_rows WHERE removed_at IS NULL
                                   UNION ALL
                                   SELECT 'admin', lower(p.primary_email) FROM directory_people p
                                   WHERE EXISTS (SELECT 1 FROM directory_admin_edits e
-                                                WHERE e.person_id = p.id AND e.field <> 'hidden')
+                                                WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
                                   UNION ALL
                                   SELECT a.source, a.email FROM user_org_attributes a WHERE a.source LIKE 'sync:%'
                                 ) held GROUP BY source"""
@@ -559,7 +688,9 @@ class DirectoryPgRepository:
 
     def has_any_source(self) -> bool:
         with self._engine.connect() as conn:
-            return conn.execute(sa.text("SELECT 1 FROM org_sources LIMIT 1")).first() is not None
+            return (
+                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE removed_at IS NULL LIMIT 1")).first() is not None
+            )
 
     def attributes_by_email(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -812,9 +943,14 @@ class DirectoryPgRepository:
             return run(own)
 
     def release_admin_edit(self, person_id: str, field: str) -> bool:
+        if field not in RELEASABLE_FIELDS:
+            raise ValueError(f"not a releasable directory field: {field}")
         with self._engine.begin() as conn:
             email = _person_email(conn, person_id)
-            _lock_emails(conn, [email])
+            if field in (HELD_FIELD, IGNORED_FIELD):
+                _lock_all(conn)
+            else:
+                _lock_emails(conn, [email])
             had = _has_visible_edit(conn, person_id)
             released = (
                 conn.execute(
@@ -824,9 +960,84 @@ class DirectoryPgRepository:
                 > 0
             )
             if released:
+                if field == HELD_FIELD:
+                    recompute_departure(conn, {person_id})
                 derive(conn, [person_id], locked=True)
                 _write_admin_header(conn, None, person_id, had=had)
         return released
+
+    def _write_review_edit(
+        self, conn: sa.Connection, person_id: str, field: str, value: dict[str, Any], *, set_by: str | None
+    ) -> None:
+        ensure_admin_source(conn, set_by)
+        had = _has_visible_edit(conn, person_id)
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_admin_edits (person_id, field, value, set_by, set_at)
+                   VALUES (:person, :field, CAST(:value AS jsonb), :set_by, now())
+                   ON CONFLICT (person_id, field) DO UPDATE SET
+                     value = EXCLUDED.value, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at"""
+            ),
+            {"person": person_id, "field": field, "value": json.dumps(value), "set_by": set_by},
+        )
+        recompute_departure(conn, {person_id})
+        derive(conn, [person_id], locked=True)
+        _write_admin_header(conn, set_by, person_id, had=had)
+
+    def include_person(self, person_id: str, *, set_by: str | None) -> str:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = conn.execute(
+                sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": HELD_FIELD},
+            ).first()
+            if held is not None:
+                return "already_included"
+            if not _review.is_only_in_provider(conn, person_id, with_ignored=True):
+                return "not_only_in_provider"
+            conn.execute(
+                sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": IGNORED_FIELD},
+            )
+            self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": None}, set_by=set_by)
+        return "included"
+
+    def ignore_person(self, person_id: str, *, set_by: str | None) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            if not _review.is_only_in_provider(conn, person_id):
+                return False
+            fingerprint = _review.fingerprint_of(conn, person_id)
+            self._write_review_edit(conn, person_id, IGNORED_FIELD, {"fingerprint": fingerprint}, set_by=set_by)
+        return True
+
+    def mark_left(self, person_id: str, *, left: bool, set_by: str | None) -> str:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = conn.execute(
+                sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": HELD_FIELD},
+            ).first()
+            if held is None:
+                return "not_admin_held"
+            decider = deciding_holder(load_holdings(conn, [person_id]).get(person_id, []))
+            if decider is None or decider.kind != ADMIN_HOLD:
+                return "held_by_main_source"
+            stamp = datetime.now(UTC).isoformat() if left else None
+            self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": stamp}, set_by=set_by)
+        return "marked"
+
+    def only_in_provider(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return _review.only_in_provider(conn, limit, after)
+
+    def provider_notices(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return _review.provider_notices(conn, limit, after)
 
     def derived_for_person(self, person_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -859,7 +1070,7 @@ class DirectoryPgRepository:
                         sa.text(
                             "SELECT e.person_id, lower(p.primary_email) AS email, e.field, e.value "
                             "FROM directory_admin_edits e JOIN directory_people p ON p.id = e.person_id "
-                            "WHERE e.field <> 'hidden' "
+                            "WHERE e.field IN ('unit', 'manager_email', 'title', 'name') "
                             "AND (CAST(:email AS text) IS NULL OR (lower(p.primary_email), e.field) > (:email, :field)) "
                             "ORDER BY lower(p.primary_email), e.field LIMIT :batch"
                         ),
@@ -904,7 +1115,8 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             _lock_all(conn)
             exists = conn.execute(
-                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"),
+                {"source": source},
             ).first()
             if exists is None:
                 return False
@@ -925,19 +1137,77 @@ class DirectoryPgRepository:
     def set_source_rank(self, source: str, rank: int) -> bool:
         with self._engine.begin() as conn:
             _lock_all(conn)
+            if source in SYNC_SOURCES:
+                _ensure_sync_source(conn, source)
+                providers = _ranked_providers(conn)
+                providers.remove(source)
+                providers.insert(min(max(rank, 1), len(providers) + 1) - 1, source)
+                _renumber_providers(conn, providers)
+                shared = [
+                    r[0]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT person_id FROM directory_sync_rows GROUP BY person_id "
+                            "HAVING count(DISTINCT source) > 1"
+                        )
+                    ).all()
+                ]
+                derive(conn, shared, locked=True)
+                return True
             ordered = _ranked_imports(conn)
             if source not in ordered:
                 return False
+            if source == current_main(conn):
+                raise MainSourceError(
+                    "directory_source_main_pinned",
+                    f"{source!r} is the main source; it stays first in the source order.",
+                    409,
+                )
             ordered.remove(source)
             ordered.insert(min(max(rank, 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
-            shared = [
+            held_twice = {
                 r[0]
                 for r in conn.execute(
                     sa.text("SELECT person_id FROM directory_source_rows GROUP BY person_id HAVING count(*) > 1")
                 ).all()
+            }
+            recompute_departure(conn, held_twice)
+            derive(conn, held_twice, locked=True)
+        return True
+
+    def set_source_held_empty(self, source: str, fields: Sequence[str]) -> bool:
+        unknown = sorted(set(fields) - set(SYNC_FIELDS))
+        if unknown:
+            raise ValueError(f"cannot hold {unknown} even when empty; allowed: {list(SYNC_FIELDS)}")
+        held = [name for name in SYNC_FIELDS if name in set(fields)]
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            if source in SYNC_SOURCES:
+                _ensure_sync_source(conn, source)
+            if (
+                conn.execute(
+                    sa.text("SELECT 1 FROM org_sources WHERE source = :source AND removed_at IS NULL"),
+                    {"source": source},
+                ).first()
+                is None
+            ):
+                return False
+            conn.execute(
+                sa.text("UPDATE org_sources SET held_empty = :held WHERE source = :source"),
+                {"held": held, "source": source},
+            )
+            people = [
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT person_id FROM directory_source_rows WHERE source = :source "
+                        "UNION SELECT person_id FROM directory_sync_rows WHERE source = :source"
+                    ),
+                    {"source": source},
+                ).all()
             ]
-            derive(conn, shared, locked=True)
+            derive(conn, people, locked=True)
         return True
 
     def apply_listed(self, source: str, users: Sequence[ListedUser], *, batch_size: int = 200) -> dict[str, Any]:
@@ -974,6 +1244,31 @@ class DirectoryPgRepository:
                 tally["updated"] += len(changed)
         return tally
 
+    def write_person(self, source: str, listed: ListedUser, *, read_at: datetime | None = None) -> dict[str, Any]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        result: dict[str, Any] = {"updated": 0, "unmatched": 0, "departed": [], "superseded": False}
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            if read_at is not None:
+                newer = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM directory_sync_rows WHERE source = :s AND external_id = :e "
+                        "AND reported_at > :t LIMIT 1"
+                    ),
+                    {"s": source, "e": listed.external_id, "t": read_at},
+                ).first()
+                if newer is not None:
+                    result["superseded"] = True
+                    return result
+            _ensure_sync_source(conn, source)
+            applied = apply_user(conn, source, listed)
+            result["unmatched"] = int(applied.outcome == "unmatched")
+            flips = recompute_departure(conn, applied.touched)
+            result["departed"] = [p for p, status in flips.items() if status == "departed"]
+            result["updated"] = len(derive(conn, applied.touched, locked=True))
+        return result
+
     def finish_sweep(
         self, source: str, *, cursor: str | None, seen: set[str] | None, header: bool = True
     ) -> dict[str, Any]:
@@ -985,6 +1280,7 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             _lock_all(conn)
             _ensure_sync_source(conn, source)
+            purged = purge_expired_removals(conn)
             touched: set[str] = set()
             if seen is not None:
                 gone = conn.execute(
@@ -1025,12 +1321,12 @@ class DirectoryPgRepository:
             fixed = {r[0] for r in (*by_id, *by_alias) if r[0]}
             result["managers"] = len(fixed)
             touched |= fixed
-            flips = recompute_departure(conn, touched)
+            flips = recompute_departure(conn, touched | purged)
             result["departed"] = [p for p, status in flips.items() if status == "departed"]
             result["returned"] = [p for p, status in flips.items() if status == "active"]
             due = _due_for_derive(conn, grace)
             result["expired"] = len(due - touched)
-            derive(conn, touched | due, locked=True)
+            derive(conn, touched | due | purged, locked=True)
             if header:
                 _write_sync_header(conn, source, succeeded=True)
                 conn.execute(
@@ -1070,8 +1366,10 @@ class DirectoryPgRepository:
     def expire_departures(self) -> int:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            due = _due_for_derive(conn, departure_grace_days())
+            purged = purge_expired_removals(conn)
+            due = set(_due_for_derive(conn, departure_grace_days())) | purged
             if due:
+                recompute_departure(conn, purged)
                 derive(conn, due, locked=True)
         return len(due)
 
@@ -1178,7 +1476,14 @@ class DirectoryPgRepository:
         ).first()
         if taken:
             return "user_already_linked"
+        previous = conn.execute(
+            sa.text("SELECT user_id FROM directory_people WHERE id = :p"), {"p": person_id}
+        ).scalar()
         conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+        if previous and previous != user_id:
+            from src.directory.unit_groups import drop_account
+
+            drop_account(conn, previous, person_id)
         email = account[0]
         if email and email not in email_holders(conn, [email]):
             add_identity(conn, person_id, "alias", email, "account")
@@ -1188,13 +1493,19 @@ class DirectoryPgRepository:
     def unlink_account(self, person_id: str) -> bool:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            return (
-                conn.execute(
-                    sa.text("UPDATE directory_people SET user_id = NULL WHERE id = :p AND user_id IS NOT NULL"),
-                    {"p": person_id},
-                ).rowcount
-                > 0
-            )
+            row = conn.execute(
+                sa.text(
+                    "UPDATE directory_people p SET user_id = NULL FROM directory_people o "
+                    "WHERE p.id = :p AND o.id = p.id AND p.user_id IS NOT NULL RETURNING o.user_id"
+                ),
+                {"p": person_id},
+            ).first()
+            if row is None:
+                return False
+            from src.directory.unit_groups import drop_account
+
+            drop_account(conn, row[0], person_id)
+            return True
 
     def link_unmatched(self, person_id: str, unmatched_id: str) -> str:
         with self._engine.begin() as conn:
@@ -1471,11 +1782,17 @@ class DirectoryPgRepository:
                 .mappings()
                 .all()
             )
-        items = [dict(r) for r in rows[:limit]]
+            items = [dict(r) for r in rows[:limit]]
+            holdings = load_holdings(conn, [i["person_id"] for i in items])
         for item in items:
             item["providers"] = (
                 item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
             )
+            item["sources"] = [
+                {"source": h.source, "state": _departure_state(h.removed, h.kind)}
+                for h in sorted(holdings.get(item["person_id"], []), key=holding_order)
+                if h.kind != SYNC_KIND and h.gone
+            ]
         return items, len(rows) > limit
 
     def photo_sources(self, person_id: str) -> list[dict[str, Any]]:
@@ -1560,68 +1877,6 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM directory_photos"))
 
-    def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
-        if source not in SYNC_SOURCES:
-            raise ValueError(f"{source!r} is not a directory sync source")
-        email = normalize_email(email)
-        path = list(profile.unit_path) if profile.unit_path else None
-        with self._engine.begin() as conn:
-            _lock_emails(conn, [email])
-            _ensure_sync_source(conn, source)
-            person_id = _person_for_email(conn, email, user_id)
-            conn.execute(
-                sa.text(
-                    """INSERT INTO directory_sync_rows
-                         (source, email, user_id, external_id, unit, unit_path, manager_email, title, name,
-                          reported_at, stale_since, person_id)
-                       VALUES (:source, :email, :user_id, :external_id, :unit, CAST(:unit_path AS jsonb),
-                               :manager_email, :title, :name, now(), NULL, :person_id)
-                       ON CONFLICT (source, email) DO UPDATE SET
-                         user_id = EXCLUDED.user_id,
-                         external_id = EXCLUDED.external_id,
-                         unit = EXCLUDED.unit,
-                         unit_path = EXCLUDED.unit_path,
-                         manager_email = EXCLUDED.manager_email,
-                         title = EXCLUDED.title,
-                         name = EXCLUDED.name,
-                         reported_at = now(),
-                         stale_since = NULL,
-                         account_status = 'active',
-                         person_id = EXCLUDED.person_id"""
-                ),
-                {
-                    "source": source,
-                    "email": email,
-                    "user_id": user_id,
-                    "external_id": profile.external_id or None,
-                    "unit": path[-1] if path else None,
-                    "unit_path": json.dumps(path) if path else None,
-                    "manager_email": profile.manager_email,
-                    "title": profile.title,
-                    "name": profile.name,
-                    "person_id": person_id,
-                },
-            )
-            changed = derive(conn, [person_id], locked=True)
-            _update_sync_header(conn, source, succeeded=True)
-        return changed.get(email, [])
-
-    def mark_sync_stale(self, source: str, email: str) -> bool:
-        email = normalize_email(email)
-        with self._engine.begin() as conn:
-            _lock_emails(conn, [email])
-            marked = conn.execute(
-                sa.text(
-                    "UPDATE directory_sync_rows SET stale_since = now() "
-                    "WHERE source = :source AND email = :email AND stale_since IS NULL RETURNING person_id"
-                ),
-                {"source": source, "email": email},
-            ).all()
-            if marked:
-                derive(conn, [r[0] for r in marked if r[0]], locked=True)
-            _update_sync_header(conn, source, succeeded=False)
-        return bool(marked)
-
     def not_reported(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         if emails is not None and not emails:
             return {}
@@ -1643,9 +1898,7 @@ class DirectoryPgRepository:
             found.setdefault(email, {"source": source, "since": since})
         return found
 
-    def record_sync_error(
-        self, source: str, *, code: str, missing_scope: str | None, detail: str | None = None
-    ) -> None:
+    def record_sync_error(self, source: str, *, code: str, detail: str | None = None) -> None:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
         with self._engine.begin() as conn:
@@ -1656,12 +1909,60 @@ class DirectoryPgRepository:
                          imported_at = now(),
                          last_error = :code,
                          last_error_at = now(),
-                         missing_scope = :missing_scope,
                          last_error_detail = :detail
                        WHERE source = :source"""
                 ),
-                {"source": source, "code": code, "missing_scope": missing_scope, "detail": detail},
+                {"source": source, "code": code, "detail": detail},
             )
+
+    def _header_value(self, source: str, column: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text(f"SELECT {column} FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+
+    def set_missing_permission(self, source: str, permission: str | None) -> tuple[bool, str | None]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        current = self._header_value(source, "missing_scope")
+        if current == permission:
+            return False, current
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            previous = conn.execute(
+                sa.text("SELECT missing_scope FROM org_sources WHERE source = :s FOR UPDATE"), {"s": source}
+            ).scalar()
+            changed = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE org_sources SET missing_scope = :p "
+                        "WHERE source = :s AND missing_scope IS DISTINCT FROM :p"
+                    ),
+                    {"s": source, "p": permission},
+                ).rowcount
+                > 0
+            )
+        return changed, previous
+
+    def record_person_error(self, source: str, *, code: str | None, detail: str | None = None) -> bool:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        if self._header_value(source, "person_error") == code:
+            return False
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            changed = conn.execute(
+                sa.text(
+                    "UPDATE org_sources SET person_error = :c, person_error_detail = :d, "
+                    "person_error_at = CASE WHEN CAST(:c AS varchar) IS NULL THEN NULL ELSE now() END "
+                    "WHERE source = :s AND person_error IS DISTINCT FROM :c"
+                ),
+                {"s": source, "c": code, "d": detail if code is not None else None},
+            ).rowcount
+        return changed > 0
+
+    def sync_header(self, source: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(_SYNC_HEADERS_SQL), {"sources": [source]}).mappings().first()
+        return dict(row) if row else None
 
     def sync_state(self) -> dict[str, dict[str, Any]]:
         sources = list(SYNC_SOURCES)
@@ -1670,7 +1971,7 @@ class DirectoryPgRepository:
             with conn.begin():
                 headers = (
                     conn.execute(
-                        sa.text(f"SELECT {_SYNC_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"),
+                        sa.text(_SYNC_HEADERS_SQL),
                         {"sources": sources},
                     )
                     .mappings()

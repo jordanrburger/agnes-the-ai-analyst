@@ -1,0 +1,2 @@
+### Changed
+- **A DAX measure is shown as a definition, never as a number.** With the `semantic_ossie_0_3` switch on, a metric whose only expression is DAX, MDX, Tableau or MAQL is no longer described as "run server-side": Agnes says it cannot calculate it anywhere. It is no longer written to the metric list, so it cannot be mistaken for a runnable metric, and a placeholder expression (`NULL`, `BLANK()`) is treated the same way. The sync report lists these metrics under `definition_only`.

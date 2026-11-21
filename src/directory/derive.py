@@ -8,12 +8,18 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.directory.changes import entries_for, record
+from src.directory.departure import INCLUDED_FIELD, current_main
 from src.directory.sync import SYNC_FIELDS, SYNC_SOURCES, departure_grace_days
 from src.directory.units import unit_path_of
 
 ADMIN_SOURCE = "admin"
 HIDDEN_FIELD = "hidden"
+HELD_FIELD = INCLUDED_FIELD
+IGNORED_FIELD = "ignored"
 EDIT_FIELDS = (*SYNC_FIELDS, HIDDEN_FIELD)
+REVIEW_FIELDS = (HELD_FIELD, IGNORED_FIELD)
+RELEASABLE_FIELDS = (*EDIT_FIELDS, *REVIEW_FIELDS)
+HOLDING_EDIT_SQL = "field NOT IN ('hidden', 'ignored')"
 COLUMNS = ("unit", "unit_path", "manager_email", "title", "name")
 ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _MERGE_LOCK = "directory_merge"
@@ -62,17 +68,6 @@ def sync_precedence(row: dict[str, Any]) -> tuple[bool, int, int, int]:
     return (row.get("stale_since") is not None, 0 if ranked is not None else 1, ranked or 0, index)
 
 
-def sync_rank(source: str) -> int | None:
-    from src.directory.sync import SYNC_PREFIX, source_settings
-
-    if not source.startswith(SYNC_PREFIX):
-        return None
-    try:
-        return source_settings(source[len(SYNC_PREFIX) :]).rank
-    except ValueError:
-        return None
-
-
 def edit_columns(name: str, value: Any) -> dict[str, Any]:
     if name == "unit":
         held = value if isinstance(value, dict) else {}
@@ -99,33 +94,42 @@ class Contribution:
     imports: list[dict[str, Any]] = field(default_factory=list)
     syncs: list[dict[str, Any]] = field(default_factory=list)
     past_grace: bool = False
+    main_set: bool = False
 
 
 def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     if name in edits:
         return edit_columns(name, edits[name]), ADMIN_SOURCE
-    chosen: dict[str, Any] | None = None
-    origin: str | None = None
     for held in contribution.imports:
-        if name in held["present_fields"]:
-            chosen, origin = _columns_of(held["fields"], name), held["source"]
-            break
-    if chosen is None or field_value(chosen, name) is None:
-        for held in contribution.syncs:
-            candidate = _columns_of(held, name)
-            if field_value(candidate, name) is not None:
-                return candidate, held["source"]
-    return chosen or _columns_of({}, name), origin
+        if name not in held["present_fields"]:
+            continue
+        candidate = _columns_of(held["fields"], name)
+        if field_value(candidate, name) is not None or name in held["held_empty"]:
+            return candidate, held["source"]
+    for held in contribution.syncs:
+        candidate = _columns_of(held, name)
+        if field_value(candidate, name) is not None:
+            return candidate, held["source"]
+        if held.get("stale_since") is None and name in held["held_empty"]:
+            return candidate, held["source"]
+    return _columns_of({}, name), None
 
 
 def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str, Any] | None:
     edits = contribution.edits if with_edits else {}
     if contribution.past_grace or edits.get(HIDDEN_FIELD):
         return None
-    edited = {name for name in edits if name != HIDDEN_FIELD}
+    if (
+        contribution.main_set
+        and contribution.syncs
+        and not contribution.imports
+        and INCLUDED_FIELD not in contribution.edits
+    ):
+        return None
+    edited = {name for name in edits if name in SYNC_FIELDS}
     if contribution.imports:
         source: str | None = contribution.imports[0]["source"]
-    elif edited:
+    elif edited or INCLUDED_FIELD in contribution.edits:
         source = ADMIN_SOURCE
     elif contribution.syncs:
         source = contribution.syncs[0]["source"]
@@ -154,8 +158,9 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     wanted = sorted(set(person_ids))
     if not wanted:
         return {}
+    main_set = current_main(conn) is not None
     found = {
-        r[0]: Contribution(email=r[1], past_grace=bool(r[2]))
+        r[0]: Contribution(email=r[1], past_grace=bool(r[2]), main_set=main_set)
         for r in conn.execute(
             sa.text(
                 "SELECT id, lower(primary_email), "
@@ -173,20 +178,29 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         found[person_id].edits[name] = value
     for r in conn.execute(
         sa.text(
-            "SELECT r.person_id, r.source, r.fields, r.present_fields FROM directory_source_rows r "
-            "JOIN org_sources o ON o.source = r.source WHERE r.person_id = ANY(:ids) "
-            "ORDER BY o.rank NULLS LAST, r.source"
+            "SELECT r.person_id, r.source, r.fields, r.present_fields, o.held_empty FROM directory_source_rows r "
+            "JOIN org_sources o ON o.source = r.source JOIN directory_people p ON p.id = r.person_id "
+            "WHERE r.person_id = ANY(:ids) AND (r.removed_at IS NULL OR p.status = 'departed') "
+            "ORDER BY r.removed_at IS NOT NULL, o.main DESC, o.rank NULLS LAST, r.source"
         ),
         {"ids": list(found)},
     ).all():
         fields = json.loads(r[2]) if isinstance(r[2], str) else r[2] or {}
-        found[r[0]].imports.append({"source": r[1], "fields": fields, "present_fields": set(r[3] or ())})
-    ranks: dict[str, int | None] = {}
+        found[r[0]].imports.append(
+            {
+                "source": r[1],
+                "fields": fields,
+                "present_fields": set(r[3] or ()),
+                "held_empty": frozenset(r[4] or ()),
+            }
+        )
     for sync_row in (
         conn.execute(
             sa.text(
-                "SELECT person_id, source, unit, unit_path, manager_email, title, name, stale_since "
-                "FROM directory_sync_rows WHERE person_id = ANY(:ids)"
+                "SELECT r.person_id, r.source, r.unit, r.unit_path, r.manager_email, r.title, r.name, "
+                "r.stale_since, o.rank AS source_rank, o.held_empty AS source_held_empty "
+                "FROM directory_sync_rows r LEFT JOIN org_sources o ON o.source = r.source "
+                "WHERE r.person_id = ANY(:ids)"
             ),
             {"ids": list(found)},
         )
@@ -194,9 +208,8 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         .all()
     ):
         held = row_of(sync_row)
-        if held["source"] not in ranks:
-            ranks[held["source"]] = sync_rank(held["source"])
-        held["source_rank"] = ranks[held["source"]]
+        held["source_rank"] = sync_row["source_rank"]
+        held["held_empty"] = frozenset(sync_row["source_held_empty"] or ())
         found[held["person_id"]].syncs.append(held)
     for contribution in found.values():
         contribution.syncs.sort(key=sync_precedence)
@@ -248,7 +261,9 @@ def canonical_managers(conn: sa.Connection, emails: Iterable[str]) -> dict[str, 
     }
 
 
-def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = False) -> dict[str, list[str]]:
+def derive(
+    conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = False, log_changes: bool = True
+) -> dict[str, list[str]]:
     contributions = load_contributions(conn, person_ids)
     if not contributions:
         return {}
@@ -293,7 +308,7 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
             and (old.get("filled_from") or None) == new["filled_from"]
         ):
             continue
-        if old is None or fields:
+        if log_changes and (old is None or fields):
             logged.extend(entries_for(email, old, new, new["source"]))
         writes.append(
             {
@@ -317,6 +332,9 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
             ensure_admin_source(conn)
         conn.execute(sa.text(_UPSERT), writes)
     record(conn, logged)
+    from src.directory.unit_groups import sync_members
+
+    sync_members(conn, contributions, log=log_changes)
     return changed
 
 

@@ -145,7 +145,7 @@ export function adminDirectoryApi(api: ApiClient) {
 
 export type AdminDirectoryApi = ReturnType<typeof adminDirectoryApi>
 
-function failureCode(error: unknown): string | undefined {
+export function failureCode(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined
   const detail = error.detail
   if (typeof detail === 'string') return detail

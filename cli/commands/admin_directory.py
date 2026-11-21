@@ -9,8 +9,9 @@ import typer
 import yaml
 
 from cli.client import api_delete, api_get, api_patch, api_post
+from cli.commands.admin_directory_main import _listed, _people, main_source_app
 from cli.commands.admin_directory_source import admin_directory_source_app
-from cli.commands.admin_directory_sync import admin_directory_sync_app
+from cli.commands.admin_directory_sync import admin_directory_sync_app, needed_permissions
 from cli.lib.user_input import read_user_text
 
 BASE = "/api/admin/directory"
@@ -34,17 +35,6 @@ def _fail(resp) -> None:
 
 def _source() -> None:
     typer.echo("source: server")
-
-
-def _people(count: int) -> str:
-    return f"{count} person" if count == 1 else f"{count} people"
-
-
-def _listed(label: str, emails: list[str], total: int, *, cap: int = 20) -> None:
-    for email in emails[:cap]:
-        typer.echo(f"  {label}: {email}")
-    if total > min(len(emails), cap):
-        typer.echo(f"  … and {total - min(len(emails), cap)} more (use --json for the list)")
 
 
 def _text(value) -> str | None:
@@ -202,7 +192,8 @@ def import_rows(
     FILE is JSON (a list of rows, or an object with `source`, `generated_at` and `rows`) or CSV with a header,
     uploaded as it is and read on the server. Each row needs an `email`; `name`, `unit`, `unit_path`,
     `manager_email` and `title` are optional, and --columns maps other header names onto them. The file speaks
-    only for the columns it has: a column present decides that field even when a cell is empty.
+    only for the columns it has; an empty cell means unknown, so the next source in the source order fills it,
+    unless the source holds that field even when empty (`source update --held-empty`).
     --mode replace (default) makes the file everyone the source holds; upsert adds or updates only the people
     named; delete removes the people named from this source. The plan is printed first. Guards refuse an empty
     file, one that removes many people, an older snapshot and rows with a bad email; accept one with --accept CODE
@@ -239,6 +230,11 @@ def import_rows(
     _print_applied(applied)
 
 
+def _print_held(row: dict) -> None:
+    if row.get("held_empty"):
+        typer.echo(f"   holds when empty: {', '.join(row['held_empty'])}")
+
+
 def _sync_providers() -> list[dict]:
     resp = api_get(f"{BASE}/sync")
     if resp.status_code != 200:
@@ -255,7 +251,9 @@ def sources(
 ) -> None:
     """Show every directory source in source order, or set that order.
 
-    Per field, an admin edit wins, then the first imported source that speaks for the field, then directory sync.
+    Per field, an admin edit wins, then the first source with a value for the field (the main source first, then
+    imports and SCIM sources, then the identity providers in their own order), unless a source holds the field even
+    when empty. Each provider shows its rank among the providers; move it with `source update sync:okta --rank N`.
     --order hr,lms puts hr first and lms second; imported sources you leave out follow in their old order.
     """
     if order is not None:
@@ -277,8 +275,20 @@ def sources(
         return
     rows = body["sources"]
     admin = [r for r in rows if r.get("kind") == "admin"]
-    imports = [r for r in rows if r.get("kind", "import") not in ("admin", "sync")]
-    connected = [p for p in providers if p["configured"]]
+    imports = sorted(
+        (r for r in rows if r.get("kind", "import") not in ("admin", "sync")),
+        key=lambda r: (not r.get("main"), r.get("rank") is None, r.get("rank") or 0),
+    )
+    ranked = {
+        r["source"]: r
+        for r in sorted(
+            (r for r in rows if r.get("kind") == "sync"),
+            key=lambda r: (r.get("rank") is None, r.get("rank") or 0, r["source"]),
+        )
+    }
+    by_source = {p["source"]: p for p in providers}
+    connected = [by_source[s] for s in ranked if by_source.get(s, {}).get("configured")]
+    connected += [p for p in providers if p["configured"] and p["source"] not in ranked]
     offered = [p for p in providers if not p["configured"]]
     if not (admin or imports or connected):
         typer.echo("No directory imported yet.")
@@ -292,16 +302,25 @@ def sources(
     for row in imports:
         position += 1
         stale = " STALE" if row.get("stale") else ""
+        main = " MAIN SOURCE" if row.get("main") else ""
         typer.echo(
-            f"{position}. {row['source']}{stale}: generated {row['generated_at']}, imported {row['imported_at']}, "
+            f"{position}. {row['source']}{main}{stale}: generated {row['generated_at']}, imported {row['imported_at']}, "
             f"{_people(row['row_count'])}, {row['matched_count']} with an account, {row['unmatched_count']} without"
         )
+        _print_held(row)
     for provider in connected:
         position += 1
-        line = f"{position}. {provider['label']} sync ({provider['source']}): {_people(provider['counts']['people'])}"
+        held = ranked.get(provider["source"], {})
+        rank = f", rank {held['rank']} among the providers" if held.get("rank") is not None else ""
+        line = (
+            f"{position}. {provider['label']} sync ({provider['source']}{rank}): "
+            f"{_people(provider['counts']['people'])}"
+        )
         typer.echo(f"{line}, last read {provider['last_run_at'] or 'never'}")
-        if provider["missing_scope"]:
-            typer.echo(f"   Missing permission: {provider['missing_scope']}")
+        _print_held(held)
+        needed = needed_permissions(provider)
+        if needed:
+            typer.echo(f"   Missing permission: {' and '.join(needed)}")
     for provider in offered:
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
 
@@ -383,9 +402,9 @@ def remove_source(
 ) -> None:
     """Remove an imported source and the people it holds.
 
-    It has the same effect as an import that no longer lists any of them: the people leave the directory
-    unless another source, directory sync or an admin edit still holds them. Admin edits stay.
-    It is recorded as an import, so `plan revert` brings the source back.
+    The source disappears at once and its people depart the way a person an import stops listing does: a person
+    no other source, directory sync or admin edit holds departs with the grace period and shows in the Departed
+    list. Admin edits stay. It is recorded as an import, so `plan revert` brings the source back.
     """
     if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
         typer.echo("Nothing removed.")
@@ -611,6 +630,8 @@ _RELEASE_FIELDS = {
     "title": "title",
     "name": "name",
     "hidden": "hidden",
+    "included": "included",
+    "ignored": "ignored",
 }
 
 
@@ -635,13 +656,13 @@ def person_show(
 @person_app.command("release")
 def person_release(
     email: str = typer.Argument(..., help="The person's email (or directory person id)"),
-    field: str = typer.Argument(..., help="unit, manager, title, name or hidden"),
+    field: str = typer.Argument(..., help="unit, manager, title, name, hidden, included or ignored"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Release one admin edit so the field follows the sources again."""
     wanted = _RELEASE_FIELDS.get(field.strip().lower())
     if wanted is None:
-        typer.echo("Error: FIELD must be one of unit, manager, title, name, hidden.", err=True)
+        typer.echo("Error: FIELD must be one of unit, manager, title, name, hidden, included, ignored.", err=True)
         raise typer.Exit(1)
     resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/edits/{wanted}")
     if resp.status_code != 200:
@@ -673,6 +694,37 @@ def person_remove(
         return
     _print_plan(plan)
     _print_applied(applied)
+
+
+def _review_person(email: str, body: dict) -> None:
+    resp = api_patch(f"{BASE}/people/{quote(email, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_person(resp.json())
+
+
+@person_app.command("include")
+def person_include(email: str = typer.Argument(..., help="The person's email (or directory person id)")) -> None:
+    """Add a person only an identity provider lists to the directory."""
+    _review_person(email, {"included": True})
+
+
+@person_app.command("ignore")
+def person_ignore(email: str = typer.Argument(..., help="The person's email (or directory person id)")) -> None:
+    """Hide a person only an identity provider lists.
+
+    They stay hidden until the provider says something different.
+    """
+    _review_person(email, {"ignored": True})
+
+
+@person_app.command("left")
+def person_left(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    undo: bool = typer.Option(False, "--undo", help="Take the mark back"),
+) -> None:
+    """Mark a person an admin keeps in the directory as having left."""
+    _review_person(email, {"left": not undo})
 
 
 admin_directory_app.add_typer(person_app, name="person", rich_help_panel="People")
@@ -864,6 +916,78 @@ def departed(
         typer.echo(f"More: add --cursor {body['next_cursor']}")
 
 
+def _providers_text(providers: list[dict]) -> str:
+    return ", ".join(f"{p['source']} {p['account_status']}" for p in providers)
+
+
+def _review_page(path: str, limit: int, cursor: str | None, as_json: bool, empty: str, line) -> None:
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/{path}", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo(empty)
+    for item in body["data"]:
+        typer.echo(line(item))
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+    typer.echo("source: server")
+
+
+@admin_directory_app.command("only-in-provider", rich_help_panel="People")
+def only_in_provider(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List people an identity provider lists whom the main source does not.
+
+    Decide with `person include` or `person ignore`. The list lives only on the server, so there is no
+    local copy to choose; the output ends with `source: server`.
+    """
+    _review_page(
+        "only-in-provider",
+        limit,
+        cursor,
+        as_json,
+        "Nobody is listed only by an identity provider.",
+        lambda item: (
+            f"{item['email']}: {_providers_text(item['providers'])}" + (", admin edit" if item["edited"] else "")
+        ),
+    )
+
+
+@admin_directory_app.command("provider-notices", rich_help_panel="People")
+def provider_notices(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List people a provider reports as left whom a source still keeps.
+
+    Where an admin keeps the person, mark them with `person left`. The list lives only on the server, so
+    there is no local copy to choose; the output ends with `source: server`.
+    """
+    _review_page(
+        "provider-notices",
+        limit,
+        cursor,
+        as_json,
+        "No identity provider reports someone the directory still keeps.",
+        lambda item: (
+            f"{item['email']}: kept by {item['held_by']}"
+            + (" (admin)" if item["admin_held"] else "")
+            + f", {_providers_text(item['providers'])}"
+        ),
+    )
+
+
 plan_app = typer.Typer(help="Show, apply or revert an import plan.")
 
 _PLAN_KINDS = ("added", "changed", "removed", "without_account")
@@ -1008,3 +1132,4 @@ def history(
 
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync", rich_help_panel="Sync")
 admin_directory_app.add_typer(admin_directory_source_app, name="source", rich_help_panel="Sync")
+admin_directory_app.add_typer(main_source_app, name="main-source", rich_help_panel="Import")

@@ -436,6 +436,18 @@ class ArtifactSpaceRef(_Out):
     title: str
 
 
+class ArtifactSpacePreviewItem(_Out):
+    """One of the first members of a space the caller can read, as its card in the list draws it."""
+
+    id: str
+    title: str
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the member's stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
+    )
+
+
 class ArtifactBestSection(_Out):
     """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
@@ -460,6 +472,7 @@ class ArtifactListItem(ArtifactDetail):
     space_member_count: int | None = None
     space_locked_count: int | None = None
     space_preview: list[str] | None = None
+    space_preview_items: list[ArtifactSpacePreviewItem] | None = None
     spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None

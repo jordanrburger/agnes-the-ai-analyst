@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, LiveSession, SinkEntry
+from app.chat.manager import ChatManager, LiveSession, SinkEntry, daily_spend_usd, turn_spend_usd
 from app.chat.persistence import ChatRepository
 from app.chat.turn_usage import add_turn_usage, drain_turn_usage
 from app.chat.types import SessionState, Surface
@@ -382,7 +382,12 @@ def test_engine_frame_is_hydrated_from_broker_counters(manager: ChatManager, mon
         assert assistant.tokens_in == 11 and assistant.tokens_out == 22
         assert assistant.model == "claude-sonnet-5"
 
-        assert manager._daily_token_totals("u@x") == (11 + 44, 22)
+        assert daily_spend_usd(manager._repo, "u@x") == pytest.approx(
+            turn_spend_usd(
+                "claude-sonnet-5", tokens_in=11, tokens_out=22, cache_read_tokens=3333, cache_creation_tokens=44
+            ),
+            abs=1e-6,
+        )
         assert drain_turn_usage(s.id) is None, "hydration must consume the counters"
 
     asyncio.run(_run())
