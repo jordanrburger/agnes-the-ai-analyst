@@ -83,7 +83,8 @@ Import
 a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
 `Markdown` call or a sanitiser of its own. Home imports `LandingPage` from `patterns/LandingPage` so other
-pages never load its stylesheet. `FlowDiagram` (steps drawn as cards with decisions, groups and a run status per step) brings React Flow and the layout engine, so a page loads it only through `React.lazy(() => import('.../patterns/FlowDiagram'))`, never a static import and never the barrel (`flowDiagram-guard.test.ts`). Petr approved it as a shared pattern on 2026-10-27 (“ano, schvaluju ho jako sdílený vzor”); its second consumer is the status overlay in run detail. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+pages never load its stylesheet. Every page of the way in (sign in, log out, reset or set up a password,
+confirm an email link) is `SignInPage`, imported from `patterns/SignInPage` for the same reason (D90). Renat approved it as a shared archetype on 2026-11-21 (“Ano, vytvoř ho”), replacing seven bespoke sign-in screens. `FlowDiagram` (steps drawn as cards with decisions, groups and a run status per step) brings React Flow and the layout engine, so a page loads it only through `React.lazy(() => import('.../patterns/FlowDiagram'))`, never a static import and never the barrel (`flowDiagram-guard.test.ts`). Petr approved it as a shared pattern on 2026-10-27 (“ano, schvaluju ho jako sdílený vzor”); its second consumer is the status overlay in run detail. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
 recent changes, and search
 across every area that can answer a question with a link to the right setting

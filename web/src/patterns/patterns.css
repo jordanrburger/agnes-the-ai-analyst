@@ -10835,6 +10835,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 :root[data-look='next'] .pattern-section__meta {
+  margin-top: 6px;
   margin-bottom: 12px;
 }
 

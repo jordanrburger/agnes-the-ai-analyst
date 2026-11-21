@@ -20,7 +20,6 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
-    get_hidden_login_features,
     get_home_automode_visibility,
     get_home_dashboard_enabled,
     get_home_route,
@@ -481,7 +480,6 @@ def _config_proxy() -> type:
         LOGO_MARK_SVG = get_instance_logo_mark_svg()
         INSTANCE_OVERVIEW = get_instance_overview()
         INSTANCE_SUPPORT = get_instance_support()
-        HIDE_LOGIN_FEATURES = get_hidden_login_features()
         TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "")
         SSH_ALIAS = "data-analyst"
         SERVER_HOST = os.environ.get("SERVER_HOST", "")

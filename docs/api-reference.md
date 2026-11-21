@@ -5347,7 +5347,7 @@ person's identity binding): the `preset` (`entra`, located by `tenant_id`; `okta
 `generic`, located by `issuer`, an absolute https URL with no query or
 fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
 secret, the mandatory email-domain allowlist, the provider name (`display_name`,
-shown as "Sign in with <name>") and enable flag,
+shown as "Continue with <name>") and enable flag,
 plus the captured external-identity bindings. `GET /config` also returns
 `idp_registration` — per preset, what the identity provider's admin must
 register for this instance (redirect URI, app type, scopes, claims).
@@ -8438,7 +8438,7 @@ CLI: `agnes admin knowledge packaging run|status`. MCP:
 - /api/auth/login-options — public, unauthenticated. What the signed-out
   `/login`, `/login/email` and `/login/password` pages show: the sign-in
   providers `auth.providers` allows and are configured (label, link,
-  variant), the operator attribution, logo and hidden feature cards, the
+  variant), the operator attribution and logo, the
   message for an OAuth callback `error` code, and `next` when it is a
   same-site path (otherwise dropped, also from the provider links).
   `allowed_domains` is filled only when email-link sign-in is offered.

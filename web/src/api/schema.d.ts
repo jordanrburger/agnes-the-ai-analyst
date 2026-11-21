@@ -40807,7 +40807,6 @@ export interface components {
             allowed_domains: string[];
             error: string | null;
             google_url: string | null;
-            hidden_features: string[];
             logo_svg: string;
             next: string;
             operator: string;

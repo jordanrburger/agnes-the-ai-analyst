@@ -236,10 +236,6 @@
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
     },
-    "features/login/LogoutPage.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A single Log out button posting to the server; nothing is typed."
-    },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Link my Slack button; nothing is typed."
@@ -247,6 +243,10 @@
     "features/wallet/reconciliation/PeriodPicker.tsx": {
       "kind": "not-a-draft",
       "reason": "A custom date range filter for the report; a filter is not a draft."
+    },
+    "features/login/LogoutForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Log out button posting to the server; nothing is typed."
     }
   },
   "numbers": {},
@@ -1488,16 +1488,6 @@
     "features/issues/IssueDetailSheet.tsx": {
       "kind": "debt",
       "count": 3,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
-    "features/login/EmailLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
-    "features/login/PasswordLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
     "features/marketplace-detail/quarantine.tsx": {
