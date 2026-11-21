@@ -41,7 +41,10 @@
 (*                    CardAnswers.answer (first answer per card wins in the*)
 (*                    manager; a later one while the card is open is not   *)
 (*                    sent and reports already_answered) ->                *)
-(*                    _deliver_person_decision; workflow:                  *)
+(*                    _deliver_person_decision; an unconfirmed first       *)
+(*                    answer keeps the card taken; a forwarded answer is   *)
+(*                    checked by _answer_forwarded on the owning gateway;  *)
+(*                    workflow:                                            *)
 (*                    approvals.decide_by_person (payload_hash compare) -> *)
 (*                    WorkflowApprovalsRepo.decide (state, expires_at,     *)
 (*                    _eligible under lock)                                *)
@@ -455,47 +458,30 @@ TypeOK ==
   /\ cs \in [Surfaces -> {"idle", "waiting", "done"}]
   /\ result \in [Surfaces -> {"none", "accepted", "refused", "unauthorized"}]
 
-\* A request is decided at most once, whatever surfaces and retries race.
 AtMostOneDecision == \A r \in Reqs : Cardinality({d \in dec : d.r = r}) <= 1
 
-\* Nothing runs from an expired card: a decision taken on an expired card is
-\* never applied (to it or to the request that re-asked it).
 NoActionAfterExpiry == \A d \in dec : d.seenSt # "expired"
 
-\* A decision applies only to the request (id + payload) the person saw.
 DecidedWhatWasShown == \A d \in dec : d.r = d.seen
 
-\* After sign-out no phone-originated decision is accepted, in flight or not.
 NoDecisionAfterRevoke == \A d \in dec : ~d.rev
 
-\* A resent submit never makes a second decision, and is never reported as
-\* refused when its first copy was accepted. ("unauthorized" after a
-\* sign-out says nothing about the decision; the client must show the
-\* outcome as unknown, never as "not done".)
 RetryIsIdempotent ==
   \A s \in Surfaces :
     /\ Cardinality({d \in dec : d.key = s}) <= 1
     /\ result[s] = "refused" => ~HasPrior(s)
 
-\* "Accepted" is only ever said to a surface whose own decision was applied.
 ReportedOutcomeTrue == \A s \in Surfaces : result[s] = "accepted" => HasPrior(s)
 
-\* A notification still on the lock screen for a resolved request has a
-\* retract on its way, or no push can reach the device any more (signed
-\* out), in which case the server refuses its action (NoDecisionAfterRevoke).
 ResolvedCardsRetracted ==
   (lockN # 0 /\ st[lockN] # "pending") => (retractQ \/ ~tok)
 
-\* A passed-on item is decided only by the deputy.
 DeputyNotBypass == \A d \in dec : d.passed => d.by = "deputy"
 
-\* A lock-screen Approve applies only to a request the server marks low-risk.
 LockApproveOnlyLowRisk == \A d \in dec : (d.key = "lock" /\ d.out = "allow") => d.low
 
-\* The phone never shows more time than the decider will actually wait.
 ShownDeadlineHonest == \A r \in Reqs : shown[r] <= deadline[r]
 
-\* An answered request reaches the agent (the server stays up).
 AnsweredReachesAgent == \A r \in Reqs : (st[r] = "decided") ~> consumed[r]
 
 =============================================================================

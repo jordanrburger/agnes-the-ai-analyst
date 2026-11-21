@@ -13,6 +13,8 @@ REPLAY = "replay"
 CONFLICT = "conflict"
 TAKEN = "taken"
 
+Card = tuple[str, str, str]
+
 
 @dataclass
 class _Answer:
@@ -28,14 +30,24 @@ class Answered:
     result: Any = None
 
 
+def definitely_unsent(result: Any) -> bool:
+    if result.delivered:
+        return False
+    return result.reason is not None or str(result.outcome) == "no_destination"
+
+
 class CardAnswers:
     def __init__(self, limit: int = MAX_ANSWERS) -> None:
         self._limit = limit
-        self._answers: OrderedDict[tuple[str, str, str], _Answer] = OrderedDict()
+        self._pending: dict[Card, _Answer] = {}
+        self._settled: OrderedDict[Card, _Answer] = OrderedDict()
+
+    def _get(self, card: Card) -> _Answer | None:
+        return self._pending.get(card) or self._settled.get(card)
 
     async def answer(
         self,
-        card: tuple[str, str, str],
+        card: Card,
         *,
         sender: str,
         key: str | None,
@@ -44,7 +56,7 @@ class CardAnswers:
     ) -> Answered:
         sender = sender.strip().lower()
         while True:
-            prior = self._answers.get(card)
+            prior = self._get(card)
             if prior is None:
                 break
             if key is not None and prior.key == key and prior.sender == sender:
@@ -52,28 +64,28 @@ class CardAnswers:
                     return Answered(CONFLICT)
                 return Answered(REPLAY, await asyncio.shield(prior.result))
             first = await asyncio.shield(prior.result)
-            if first.delivered:
+            if self._get(card) is prior:
                 return Answered(TAKEN, first)
-            if self._answers.get(card) is prior:
-                self._answers.pop(card, None)
         entry = _Answer(sender=sender, key=key, fingerprint=fingerprint)
-        self._answers[card] = entry
-        while len(self._answers) > self._limit:
-            self._answers.popitem(last=False)
+        self._pending[card] = entry
         try:
             result = await deliver()
         except BaseException:
-            self._settle_failed(card, entry)
+            from app.chat.manager import Delivery, DeliveryOutcome
+
+            self._settle(card, entry, Delivery(DeliveryOutcome.FAILED), release=False)
             raise
-        entry.result.set_result(result)
-        if not result.delivered and self._answers.get(card) is entry:
-            self._answers.pop(card, None)
+        self._settle(card, entry, result, release=definitely_unsent(result))
         return Answered(FIRST, result)
 
-    def _settle_failed(self, card: tuple[str, str, str], entry: _Answer) -> None:
-        from app.chat.manager import Delivery, DeliveryOutcome
-
+    def _settle(self, card: Card, entry: _Answer, result: Any, *, release: bool) -> None:
         if not entry.result.done():
-            entry.result.set_result(Delivery(DeliveryOutcome.FAILED))
-        if self._answers.get(card) is entry:
-            self._answers.pop(card, None)
+            entry.result.set_result(result)
+        if self._pending.get(card) is entry:
+            del self._pending[card]
+        if release:
+            return
+        self._settled[card] = entry
+        self._settled.move_to_end(card)
+        while len(self._settled) > self._limit:
+            self._settled.popitem(last=False)

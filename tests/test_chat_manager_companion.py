@@ -806,6 +806,37 @@ def test_a_forwarded_approval_is_gated_at_the_owning_consumer(manager, world, de
     asyncio.run(_run())
 
 
+def test_the_owning_consumer_writes_only_the_first_of_two_forwarded_answers_and_replays_a_resend(manager, world):
+    from app.chat import inbound
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = _fake_live(manager, s.id, FakeWS())
+        live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
+
+        async def _publish():
+            for key in ("web", "phone", "web"):
+                await inbound.publish_control(
+                    s.id,
+                    "approval",
+                    extra={
+                        "request_id": "appr-1",
+                        "decision": "deny",
+                        "sender": OWNER["email"],
+                        "idempotency_key": key,
+                    },
+                )
+
+        await _run_consumer_until(manager, live, _publish, lambda: bool(_approvals_written(live.handle)))
+        await asyncio.sleep(0.2)
+        assert _approvals_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}
+        ]
+        assert manager._card_answers._get((s.id, "approval", "appr-1")).key == "web"
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize(("dismissed", "lands"), [(False, False), (True, True)])
 def test_a_forwarded_question_answer_is_gated_at_the_owning_consumer(manager, world, dismissed, lands):
     from app.chat import inbound

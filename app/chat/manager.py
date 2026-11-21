@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import hashlib
 import inspect
 import json
@@ -1596,6 +1597,14 @@ _ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
         "confirmation_required",
     }
 )
+
+
+def _approval_fingerprint(decision: str, change: str) -> str:
+    return json.dumps([decision, change.strip()])
+
+
+def _question_fingerprint(clean: dict | None, dismissed: bool) -> str:
+    return json.dumps([None if dismissed or clean is None else clean, dismissed or clean is None], sort_keys=True)
 
 
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
@@ -10762,12 +10771,10 @@ class ChatManager:
             return await self._route_approval_decision(
                 chat_id, request_id, decision, sender_email=sender_email, action_run=action_run, by_agent=True
             )
-        answered = await self._card_answers.answer(
-            (chat_id, "approval", request_id),
-            sender=sender_email or "",
-            key=idempotency_key,
-            fingerprint=json.dumps([decision, change.strip()]),
-            deliver=lambda: self._route_approval_decision(
+        fingerprint = _approval_fingerprint(decision, change)
+
+        def route() -> Awaitable[Delivery]:
+            return self._route_approval_decision(
                 chat_id,
                 request_id,
                 decision,
@@ -10775,9 +10782,24 @@ class ChatManager:
                 action_run=action_run,
                 by_person=by_person,
                 change=change,
-            ),
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+            )
+
+        if not self._runs_here(chat_id):
+            return await route()
+        answered = await self._card_answers.answer(
+            (chat_id, "approval", request_id),
+            sender=sender_email or "",
+            key=idempotency_key,
+            fingerprint=fingerprint,
+            deliver=route,
         )
         return self._answered_delivery(chat_id, request_id, "approval", answered)
+
+    def _runs_here(self, chat_id: str) -> bool:
+        live = self._live.get(chat_id)
+        return live is not None and live.handle is not None
 
     def _answered_delivery(self, chat_id: str, request_id: str, kind: str, answered: Answered) -> Delivery:
         if answered.verdict == ANSWER_CONFLICT:
@@ -10785,9 +10807,20 @@ class ChatManager:
         if answered.verdict != ANSWER_TAKEN:
             return answered.result
         live = self._live.get(chat_id)
-        if live is not None and live.handle is not None and not self._card_is_open(live, request_id, kind=kind):
+        if live is None or live.handle is None or not self._card_is_open(live, request_id, kind=kind):
             return Delivery(DeliveryOutcome.FAILED, "unknown_request")
         return Delivery(DeliveryOutcome.FAILED, "already_answered")
+
+    async def _answer_forwarded(self, chat_id: str, kind: str, entry: dict, fingerprint: str, deliver: Any) -> None:
+        key = entry.get("idempotency_key")
+        forwarded = entry.get("fingerprint")
+        await self._card_answers.answer(
+            (chat_id, kind, str(entry.get("request_id", ""))),
+            sender=str(entry.get("sender") or ""),
+            key=key if isinstance(key, str) and key else None,
+            fingerprint=forwarded if isinstance(forwarded, str) and forwarded else fingerprint,
+            deliver=deliver,
+        )
 
     async def _route_approval_decision(
         self,
@@ -10800,6 +10833,8 @@ class ChatManager:
         by_person: bool = False,
         by_agent: bool = False,
         change: str = "",
+        idempotency_key: str | None = None,
+        fingerprint: str = "",
     ) -> Delivery:
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
@@ -10869,6 +10904,8 @@ class ChatManager:
                         "sender": sender_email or "",
                         "by_person": by_person,
                         "change": change,
+                        "idempotency_key": idempotency_key,
+                        "fingerprint": fingerprint,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -11749,6 +11786,34 @@ class ChatManager:
         if sharing:
             live.sharing_approvals.add(request_id)
 
+    async def _consume_forwarded_approval(self, live: LiveSession, entry: dict, decision: str) -> Delivery:
+        if decision != "deny" and not await self._companion_continuation_allowed(
+            live, str(entry.get("sender") or "") or None
+        ):
+            return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        ok = await self._deliver_person_decision(
+            live,
+            str(entry.get("request_id", "")),
+            decision,
+            by_person=entry.get("by_person") is True,
+            change=str(entry.get("change") or ""),
+        )
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
+
+    async def _consume_forwarded_question(self, live: LiveSession, entry: dict, dismissed: bool) -> Delivery:
+        if not dismissed and not await self._companion_continuation_allowed(
+            live, str(entry.get("sender") or "") or None
+        ):
+            return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        answers = entry.get("answers")
+        ok = await self._deliver_local_question(
+            live,
+            str(entry.get("request_id", "")),
+            answers=answers if isinstance(answers, dict) else None,
+            dismissed=dismissed,
+        )
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
+
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
     ) -> bool:
@@ -12002,14 +12067,27 @@ class ChatManager:
         route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
+        fingerprint = _question_fingerprint(clean, dismissed)
+
+        def route() -> Awaitable[Delivery]:
+            return self._route_question_answer(
+                chat_id,
+                request_id,
+                clean=clean,
+                dismissed=dismissed,
+                sender_email=sender_email,
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+            )
+
+        if not self._runs_here(chat_id):
+            return await route()
         answered = await self._card_answers.answer(
             (chat_id, "question", request_id),
             sender=sender_email or "",
             key=idempotency_key,
-            fingerprint=json.dumps([None if dismissed or clean is None else clean, dismissed], sort_keys=True),
-            deliver=lambda: self._route_question_answer(
-                chat_id, request_id, clean=clean, dismissed=dismissed, sender_email=sender_email
-            ),
+            fingerprint=fingerprint,
+            deliver=route,
         )
         return self._answered_delivery(chat_id, request_id, "question", answered)
 
@@ -12021,6 +12099,8 @@ class ChatManager:
         clean: dict | None,
         dismissed: bool,
         sender_email: str | None,
+        idempotency_key: str | None = None,
+        fingerprint: str = "",
     ) -> Delivery:
         if clean is None:
             dismissed = True
@@ -12081,6 +12161,8 @@ class ChatManager:
                         "answers": None if dismissed else clean,
                         "dismissed": dismissed,
                         "sender": sender_email or "",
+                        "idempotency_key": idempotency_key,
+                        "fingerprint": fingerprint,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -12817,20 +12899,13 @@ class ChatManager:
                             if live.handle is not None:
                                 try:
                                     fwd_decision = str(entry.get("decision", "deny"))
-                                    # B5c at the CONSUMER — the one place on the
-                                    # forwarded path that holds `live`: an
-                                    # affirmative decision is gated against the
-                                    # forwarded sender; a deny always lands.
-                                    if fwd_decision == "deny" or await self._companion_continuation_allowed(
-                                        live, str(entry.get("sender") or "") or None
-                                    ):
-                                        await self._deliver_person_decision(
-                                            live,
-                                            str(entry.get("request_id", "")),
-                                            fwd_decision,
-                                            by_person=entry.get("by_person") is True,
-                                            change=str(entry.get("change") or ""),
-                                        )
+                                    await self._answer_forwarded(
+                                        chat_id,
+                                        "approval",
+                                        entry,
+                                        _approval_fingerprint(fwd_decision, str(entry.get("change") or "")),
+                                        functools.partial(self._consume_forwarded_approval, live, entry, fwd_decision),
+                                    )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
@@ -12845,17 +12920,15 @@ class ChatManager:
                                 try:
                                     entry_answers = entry.get("answers")
                                     fwd_dismissed = bool(entry.get("dismissed"))
-                                    # Same gate as the approval twin: an answer
-                                    # continues the turn, a dismissal does not.
-                                    if fwd_dismissed or await self._companion_continuation_allowed(
-                                        live, str(entry.get("sender") or "") or None
-                                    ):
-                                        await self._deliver_local_question(
-                                            live,
-                                            str(entry.get("request_id", "")),
-                                            answers=entry_answers if isinstance(entry_answers, dict) else None,
-                                            dismissed=fwd_dismissed,
-                                        )
+                                    await self._answer_forwarded(
+                                        chat_id,
+                                        "question",
+                                        entry,
+                                        _question_fingerprint(
+                                            entry_answers if isinstance(entry_answers, dict) else None, fwd_dismissed
+                                        ),
+                                        functools.partial(self._consume_forwarded_question, live, entry, fwd_dismissed),
+                                    )
                                 except Exception:
                                     logger.exception("inbound consumer: question delivery failed for %s", chat_id)
                             else:

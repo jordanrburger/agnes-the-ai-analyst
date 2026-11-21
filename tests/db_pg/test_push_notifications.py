@@ -433,6 +433,35 @@ def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_whil
     assert body["registration_id"] == device_id
 
 
+def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(pg_only, store_key, apns_calls):
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-5", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    path = _state_dir() / "instance.yaml"
+    overlay = yaml.safe_load(path.read_text())
+    overlay["push"]["apns"]["enabled"] = False
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert card_resolved(session, "appr-5") == 0
+    assert [d for d in _deliveries() if d["kind"] == "retract"] == []
+    overlay["push"]["apns"]["enabled"] = True
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert card_resolved(session, "appr-5") == 1
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    overlay["push"]["apns"]["enabled"] = False
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert _run(retract[0])["status"] == "unavailable"
+    assert len(apns_calls.calls) == 1
+
+
 def test_a_card_resolved_while_its_push_is_in_flight_is_retracted_once_the_send_lands(pg_only, store_key, monkeypatch):
     calls: list[httpx.Request] = []
     client = pg_only["client"]

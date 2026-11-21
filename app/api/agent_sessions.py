@@ -1091,7 +1091,8 @@ async def answer_session_approval(
     card wins: a later one while the card is still open, from any surface, is
     not sent and reports `outcome: "failed", reason: "already_answered"`. With an
     `Idempotency-Key` header, a resend of the same answer returns the first
-    result, and the same key with a different answer is a `409
+    result while this server still remembers the card (not after a restart),
+    and the same key with a different answer is a `409
     idempotency_key_reused`. An id the session is NOT holding — already
     resolved, never raised, or a question id sent to this route — reports
     `outcome: "failed", reason: "unknown_request"`, on the native runner and

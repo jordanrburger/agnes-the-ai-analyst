@@ -6242,9 +6242,14 @@ def test_approval_decision_forwarded_to_remote_owner(manager: ChatManager):
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            result = await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision(
+                "chat_remote", "appr-3", "allow", sender_email="u@x", idempotency_key="k-1"
+            )
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "approval"
+        extra = pub.await_args.kwargs["extra"]
+        assert extra["idempotency_key"] == "k-1" and extra["fingerprint"]
+        assert manager._card_answers._get(("chat_remote", "approval", "appr-3")) is None
         assert result.outcome is DeliveryOutcome.PUBLISHED
         assert result.delivered is True
 
@@ -7718,6 +7723,88 @@ def test_concurrent_answers_from_two_surfaces_send_one_and_tell_the_other_it_was
     asyncio.run(_run())
 
 
+def test_an_unconfirmed_first_answer_keeps_the_card_so_a_competing_answer_is_not_written(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        written: list[bytes] = []
+
+        class _StalledStdin:
+            def write(self, b):
+                written.append(b)
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        class _StalledHandle:
+            stdin = _StalledStdin()
+
+        live.handle = _StalledHandle()
+        first = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert (first.outcome, first.reason) == (DeliveryOutcome.FAILED, None)
+        second = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert (second.outcome, second.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert len(written) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_definite_refusal_frees_the_card_but_an_in_flight_answer_is_never_evicted():
+    async def _run():
+        from app.chat.card_answers import FIRST, TAKEN, CardAnswers
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        book = CardAnswers(limit=2)
+        release = asyncio.Event()
+        calls: list[str] = []
+
+        def deliver(name, result, wait=False):
+            async def run():
+                calls.append(name)
+                if wait:
+                    await release.wait()
+                return result
+
+            return run
+
+        accepted = Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+        held = asyncio.create_task(
+            book.answer(
+                ("c", "approval", "a"), sender="u", key=None, fingerprint="1", deliver=deliver("a1", accepted, True)
+            )
+        )
+        await asyncio.sleep(0)
+        for i in range(4):
+            await book.answer(
+                ("c", "approval", f"x{i}"), sender="u", key=None, fingerprint="1", deliver=deliver("x", accepted)
+            )
+        racing = asyncio.create_task(
+            book.answer(("c", "approval", "a"), sender="v", key=None, fingerprint="2", deliver=deliver("a2", accepted))
+        )
+        await asyncio.sleep(0)
+        release.set()
+        assert (await held).verdict == FIRST
+        assert (await racing).verdict == TAKEN
+        assert calls.count("a1") == 1 and "a2" not in calls
+
+        refused = Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+        await book.answer(("c", "question", "q"), sender="u", key=None, fingerprint="1", deliver=deliver("q1", refused))
+        retried = await book.answer(
+            ("c", "question", "q"), sender="u", key=None, fingerprint="1", deliver=deliver("q2", accepted)
+        )
+        assert retried.verdict == FIRST and "q2" in calls
+
+    asyncio.run(_run())
+
+
 def test_a_resend_after_a_lost_response_returns_the_first_result_and_a_changed_body_is_refused(
     manager: ChatManager,
 ):
@@ -7935,8 +8022,8 @@ def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: Chat
 
 
 def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManager):
-    """The native runner handle has no `knows_question`; a duplicate answer is
-    a harmless no-op at its own gate, so it still reports `accepted_local`."""
+    """The native runner handle has no `knows_question`; the manager's own
+    first-answer record refuses the duplicate instead of writing it."""
 
     async def _run():
         from app.chat.manager import DeliveryOutcome
@@ -7949,7 +8036,7 @@ def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManage
         first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (again.outcome, again.reason) == (DeliveryOutcome.FAILED, "already_answered")
 
     asyncio.run(_run())
 
