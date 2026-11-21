@@ -619,11 +619,31 @@ SNAPSHOT_KEYS = (
     "tools_unavailable",
     "tools_limited",
     "tools_hidden_unavailable",
+    "tools_scope",
+)
+
+POLICY_CODES = frozenset(
+    {
+        "mutating_not_allowed",
+        "mutating_not_allowed_for_you",
+        "approval_required",
+        "approval_ambiguous",
+    }
 )
 
 
+def connections_scope(agent: dict[str, Any] | None) -> str | None:
+    if agent is None:
+        return None
+    if agent.get("is_default") or (agent.get("connections_mode") or "selected") == "all":
+        return "all"
+    return "selected"
+
+
 def snapshot_from_toolset(
-    toolset: ToolsetOut, fallback_unavailable: list[dict[str, Any]] | None = None
+    toolset: ToolsetOut,
+    fallback_unavailable: list[dict[str, Any]] | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     unavailable: list[dict[str, Any]] = []
     limited: list[dict[str, Any]] = []
@@ -673,11 +693,12 @@ def snapshot_from_toolset(
         "tools_unavailable": unavailable,
         "tools_limited": limited,
         "tools_hidden_unavailable": toolset.hidden_unavailable,
+        "tools_scope": scope,
     }
 
 
-def failed_snapshot(surface: Surface = "interactive") -> dict[str, Any]:
-    return snapshot_from_toolset(_terminal("unknown", surface, "failed", "check_failed", None))
+def failed_snapshot(surface: Surface = "interactive", scope: str | None = None) -> dict[str, Any]:
+    return snapshot_from_toolset(_terminal("unknown", surface, "failed", "check_failed", None), scope=scope)
 
 
 def run_start_toolset(
@@ -696,10 +717,10 @@ def run_start_toolset(
                 viewer="owner" if person == owner_id else "person",
             )
             fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
-        return snapshot_from_toolset(toolset, fallback)
+        return snapshot_from_toolset(toolset, fallback, connections_scope(agent))
     except Exception:
         logger.warning("run-start tool snapshot failed for agent %s", agent.get("id"), exc_info=True)
-        return failed_snapshot(surface)
+        return failed_snapshot(surface, connections_scope(agent))
 
 
 def _row_line(row: dict[str, Any]) -> str:
@@ -708,7 +729,33 @@ def _row_line(row: dict[str, Any]) -> str:
     return f"{name} ({source})"
 
 
-def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
+PROMPT_NAMES_PER_GROUP = 5
+
+
+def _limited_groups(limited: list[dict[str, Any]], chat_cards: bool) -> list[tuple[str, str, list[str], str]]:
+    groups: dict[tuple[str, str], tuple[str, list[str], str]] = {}
+    for t in limited:
+        source = t.get("source_name") or "a connection you cannot see"
+        code = t.get("code") or ""
+        quiet_remedy = chat_cards and code == "credential_missing"
+        parts = (t.get("message"),) if quiet_remedy else (t.get("message"), t.get("remedy"))
+        _, names, _ = groups.setdefault(
+            (t.get("source_id") or source, code), (source, [], " ".join(part for part in parts if part) or code)
+        )
+        names.append(f"`{t['name']}`" if t.get("name") else "a tool")
+    return [(source, code, names, reason) for (_, code), (source, names, reason) in groups.items()]
+
+
+def _group_line(source: str, names: list[str], reason: str, every_name: bool = False) -> str:
+    cap = len(names) if every_name else PROMPT_NAMES_PER_GROUP
+    shown = ", ".join(names[:cap])
+    more = len(names) - cap
+    noun = "tool" if len(names) == 1 else "tools"
+    listed = f"{shown} and {more} more" if more > 0 else shown
+    return f"- {source}, {len(names)} {noun} ({listed}): {reason}\n"
+
+
+def toolset_prompt_section(snapshot: dict[str, Any] | None, chat_cards: bool = False) -> str:
     if not snapshot:
         return ""
     head = f"\n\n## {TOOLS_LABEL}\n\n"
@@ -723,16 +770,24 @@ def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
     hidden = int(snapshot.get("tools_hidden_unavailable") or 0)
     if not (unavailable or limited or hidden):
         return ""
+    groups = _limited_groups(limited, chat_cards)
+    sign_in = [g for g in groups if g[1] == "credential_missing"]
+    policy = [g for g in groups if g[1] in POLICY_CODES]
+    other = [g for g in groups if g[1] != "credential_missing" and g[1] not in POLICY_CODES]
     lines = [head, "This is a snapshot from when the conversation started. It covers passthrough tools only.\n"]
     if unavailable:
         lines.append("\nUnavailable to the person you are talking to (do not call them):\n")
         for t in unavailable:
             lines.append(f"- {_row_line(t)}: {t.get('detail') or t.get('reason')}\n")
-    if limited:
+    if sign_in:
+        lines.append("\nThe person has not connected their own account yet:\n")
+        lines.extend(_group_line(source, names, reason) for source, _code, names, reason in sign_in)
+    if policy:
+        lines.append("\nRefused on this run (they change data or need approval in advance):\n")
+        lines.extend(_group_line(source, names, reason, every_name=True) for source, _code, names, reason in policy)
+    if other:
         lines.append("\nLimited (listed, but a call may be refused):\n")
-        for t in limited:
-            reason = " ".join(part for part in (t.get("message"), t.get("remedy")) if part)
-            lines.append(f"- {_row_line(t)}: {reason or t.get('code')}\n")
+        lines.extend(_group_line(source, names, reason) for source, _code, names, reason in other)
     if hidden:
         verb = "is" if hidden == 1 else "are"
         noun = "tool" if hidden == 1 else "tools"
@@ -742,7 +797,26 @@ def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
             "\nWhen a request needs an unavailable tool, say so in your first reply, naming the tool, the "
             "connection and the reason above, instead of trying it or discovering it later."
         )
-    if limited:
+    if sign_in and chat_cards:
+        lines.append(
+            "\nDo not mention a connection the request does not need. When the request needs one the person has "
+            "not connected, call the tool anyway: if it is refused because they are not connected, the chat shows "
+            "them a card to connect it. Then say in one sentence that once they have connected it, they can send "
+            "their message again and you will pick it up."
+        )
+    elif sign_in:
+        lines.append(
+            "\nDo not mention a connection the request does not need. When the request needs one the person has "
+            "not connected, say in one sentence that this step needs their own account there and that they can "
+            "connect it on their Connections page, then do what you can without it."
+        )
+    if policy:
+        lines.append(
+            "\nThe tools in that list will be refused on this run, so do not call them. When the request needs "
+            "one, say in one sentence why, using the reason above, and offer what you can do instead, such as "
+            "drafting the change for the person to make themselves."
+        )
+    if other:
         lines.append(
             "\nA limited tool may work; use it only when the request needs it, and if it is refused, give the "
             "person the reason and what they can do."

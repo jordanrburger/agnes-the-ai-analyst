@@ -52,6 +52,7 @@ class ToolsetSnapshotFields(BaseModel):
     tools_unavailable: list[ToolsetUnavailableTool] | None = None
     tools_limited: list[ToolsetLimitedTool] | None = None
     tools_hidden_unavailable: int | None = None
+    tools_scope: Literal["all", "selected"] | None = None
 
 
 class SessionSubject(BaseModel):

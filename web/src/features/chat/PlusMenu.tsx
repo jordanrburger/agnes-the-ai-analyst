@@ -4,6 +4,8 @@ import { useStoreHomeLabel } from './useStoreHome'
 
 export type UploadAction = 'data' | 'store' | 'media' | 'artifact' | 'existing' | 'connection'
 
+export type ConnectMode = 'agent' | 'mine'
+
 interface Entry {
   action: UploadAction
   label: string
@@ -15,7 +17,7 @@ const entries = (
   artifacts: boolean,
   mediaHint: string | undefined,
   homeLabel: string,
-  connection: boolean,
+  connection: ConnectMode | null,
 ): Entry[] => [
   { action: 'data', label: 'Data file', hint: 'CSV, Parquet, Excel — land in your chat workspace' },
   {
@@ -44,7 +46,7 @@ const entries = (
     label: 'Previous upload',
     hint: 'Reuse a file from one of your other conversations',
   },
-  ...(connection
+  ...(connection === 'agent'
     ? [
         {
           action: 'connection' as const,
@@ -53,19 +55,28 @@ const entries = (
         },
       ]
     : []),
+  ...(connection === 'mine'
+    ? [
+        {
+          action: 'connection' as const,
+          label: 'Connections',
+          hint: `See which services ${brand} can use for you, and connect more`,
+        },
+      ]
+    : []),
 ]
 
 export const PlusMenu = ({
   brand,
   artifacts,
-  connection = false,
+  connection = null,
   disabled,
   mediaHint,
   onChoose,
 }: {
   brand: string
   artifacts: boolean
-  connection?: boolean
+  connection?: ConnectMode | null
   disabled: boolean
   mediaHint: string | undefined
   onChoose: (action: UploadAction) => void

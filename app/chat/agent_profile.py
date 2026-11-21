@@ -803,7 +803,7 @@ def workspace_prompt_override(
     return with_workspace_rails(rendered)
 
 
-def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
+def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
     from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
     if toolset is None:
@@ -819,7 +819,7 @@ def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | No
         if not caller:
             return ""
         toolset = run_start_toolset(agent_row, str(caller["id"]))
-    return toolset_prompt_section(toolset)
+    return toolset_prompt_section(toolset, chat_cards=str(getattr(surface, "value", surface)) == Surface.WEB.value)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -1132,7 +1132,7 @@ def build_profile(
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
     claude_md += _semantic_layer_section(user_email)
-    claude_md += _toolset_section(agent_row, user_email, toolset)
+    claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
     claude_md += _chief_of_staff_making_section(agent_row)
     return ChatProfile(
@@ -1191,7 +1191,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
     prompt += _semantic_layer_section(user_email)
-    return prompt + _toolset_section(agent_row, user_email, None)
+    return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
