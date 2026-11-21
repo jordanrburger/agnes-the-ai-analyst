@@ -40,7 +40,7 @@ it runs as the Agnes identity, and admins operate it.
 
 1. Bind the service app to its service account and deploy it, so its job
    exists.
-2. Under **Workflows**, press **New workflow** and choose **Run a service app
+2. Under **Workflows**, press **New workflow** and choose **Run an app
    job** (with only `agent_workflows_engine` on, the button is **New instance
    workflow** and opens the form directly).
 3. Pick the app and its job, say whether it starts on a schedule or when an
@@ -91,8 +91,22 @@ not the one the definition starts, the page says so at the top.
    agnes workflow activate <workflow>
    ```
 
+These commands need a credential with the full data-read surface. The token
+`agnes auth login` stores is narrower and is filtered like an analyst's, so with
+it {{ brand }} says so instead of showing the workflow; use `agnes init --as-admin`
+or a personal access token you create on your profile page. `validate --instance`
+warns when `budget.usd` is missing, because readiness refuses to activate a
+workflow without it.
+
+The same is possible from an MCP client: `workflow_dsl`, `workflow_validate`
+and `workflow_create` take `instance`, and `workflow_grant_job` and
+`workflow_revoke_job` grant and revoke the job. Use a personal access token
+with the full data-read surface for that client; a connector signed in through
+the browser has the narrower surface and is refused.
+
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
-way. On the workflow's page under **Workflows** an admin has the same
+way. Without a job grant, or with one for another job, starting a run is refused
+with the reason, before anything runs. On the workflow's page under **Workflows** an admin has the same
 controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
 **Pause** and **Deactivate** in the header menu, **Resume** on a paused
 workflow, and **Grant job**, **Change job** and **Revoke** under

@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
+import { routeLinkClick } from '../../../clientLinks'
 import { createAppRouter } from '../../../router'
+import { stringifySearch } from '../../../searchParams'
 
 const group = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -14,6 +16,7 @@ const group = (id: string, name: string, extra: Record<string, unknown> = {}) =>
   is_everyone: false,
   is_system: false,
   is_google_managed: false,
+  service_managed: false,
   member_count: 2,
   grant_count: 1,
   ...extra,
@@ -50,6 +53,11 @@ const OVERVIEW = {
   mcp_tool_grants: {},
   account_total: 5,
 }
+
+const MANAGED_GROUP = group('g-import', 'Imported finance', {
+  service_managed: true,
+  description: 'Imported for "Finance"',
+})
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -136,7 +144,13 @@ beforeEach(() => {
       )
     if (url.pathname === '/api/admin/access-overview') return json(overview)
     if (url.pathname === '/api/admin/super-admins') return json(SUPER_ADMINS)
-    if (url.pathname === '/api/admin/groups/g-adm/members') return json([])
+    if (url.pathname === '/api/admin/groups/member-search') return json({ matches: [] })
+    if (
+      ['/api/admin/groups/g-adm/members', '/api/admin/groups/g-import/members'].includes(
+        url.pathname,
+      )
+    )
+      return json([])
     if (url.pathname === '/api/admin/groups/g-fin/members')
       return json([
         { user_id: 'u1', email: 'ada@example.com', name: 'Ada', active: true, source: 'admin' },
@@ -170,7 +184,7 @@ function mount(url = '/admin/access', switches: Bootstrap['switches'] = undefine
       <RouterProvider router={createAppRouter(bootstrap, api, history)} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { bootstrap, history }
 }
 
 describe('/admin/access by group', () => {
@@ -196,6 +210,56 @@ describe('/admin/access by group', () => {
   it('takes a legacy ?group= link to the same group', async () => {
     mount('/admin/access?group=g-fin')
     expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
+  })
+
+  it('restores the managed view and a literal quoted search on mobile Back', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: media === '(max-width: 1023px)',
+      media,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    overview = { ...OVERVIEW, groups: [...OVERVIEW.groups, MANAGED_GROUP] }
+    const q = '"Finance"'
+    const { bootstrap, history } = mount(
+      '/admin/access' + stringifySearch({ open: MANAGED_GROUP.id, q }),
+    )
+    const back = await screen.findByRole('link', { name: 'Access' })
+    window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, history), {
+      once: true,
+    })
+    await user.click(back)
+    expect(await screen.findByRole('searchbox', { name: 'Search groups' })).toHaveValue(q)
+    expect(screen.getByRole('radio', { name: /Service-managed/ })).toBeChecked()
+    expect(screen.getByRole('link', { name: /^Imported finance/ })).toBeInTheDocument()
+  })
+
+  it('offers app-building grants for matching groups in the active view', async () => {
+    const user = userEvent.setup()
+    overview = {
+      ...OVERVIEW,
+      groups: [...OVERVIEW.groups, MANAGED_GROUP],
+      resources: [
+        ...OVERVIEW.resources,
+        {
+          ...OVERVIEW.resources[0],
+          type_key: 'data_app_authoring',
+          type_display: 'Build apps',
+          blocks: [],
+        },
+      ],
+    }
+    mount('/admin/access?capability=data_app_authoring&q=Imported')
+    const managedView = await screen.findByRole('radio', { name: /Service-managed/ })
+    expect(
+      screen.queryByRole('button', { name: 'Let Imported finance build apps' }),
+    ).not.toBeInTheDocument()
+    await user.click(managedView)
+    expect(
+      await screen.findByRole('button', { name: 'Let Imported finance build apps' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search groups' })).toHaveValue('Imported')
   })
 
   it('shows Admin as Content admin and leaves its members to a super admin', async () => {

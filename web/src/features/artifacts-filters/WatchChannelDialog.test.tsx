@@ -111,6 +111,31 @@ const AGENT = {
 }
 
 describe('WatchChannelDialog', () => {
+  it('offers Google Chat only while it is on, and says why it cannot be picked', async () => {
+    const withGoogleChat = (state: string) => () =>
+      json({
+        data: [],
+        default_channel_id: null,
+        manager_events: false,
+        ...SURFACES,
+        surfaces: { ...SURFACES.surfaces, google_chat: state === 'ready' },
+        surface_status: { ...SURFACES.surface_status, google_chat: state },
+      })
+    mount()
+    await screen.findByRole('radio', { name: /^Agnes/ })
+    expect(screen.queryByRole('radio', { name: /Google Chat/ })).toBeNull()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('not_reachable') })
+    const unreachable = await screen.findByRole('radio', { name: /Google Chat/ })
+    expect(unreachable).toBeDisabled()
+    expect(screen.getByText(/can't reach you in Google Chat/)).toBeInTheDocument()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('ready') })
+    expect(await screen.findByRole('radio', { name: /Google Chat/ })).toBeEnabled()
+  })
+
   it('creates a first URL channel and watches through it, the server making it the default', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({

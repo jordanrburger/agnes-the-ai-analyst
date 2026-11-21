@@ -6,7 +6,6 @@ import {
   CodeBlock,
   DebouncedSearchInput,
   IndexBody,
-  Note,
   StateView,
   StatusMark,
   Timestamp,
@@ -18,7 +17,7 @@ import { workflowsApi } from './api'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
 import { workflowError } from './errors'
 import { VERSION_KEY } from './keys'
-import { readinessHref } from './readiness'
+import { SavedVersionNote } from './SavedVersionNote'
 import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
 
@@ -31,7 +30,7 @@ function truncated(text: string): string {
   return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : text
 }
 
-function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | null) {
+export function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | null) {
   const client = useMemo(() => workflowsApi(api), [api])
   const latest = show.version
   const cached = version !== null && latest?.version_number === version ? latest.yaml : undefined
@@ -146,7 +145,6 @@ export function DefinitionTab({
     ),
   )
   const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null
-  const savedBlocked = saved !== null ? blockedReason?.(saved) : undefined
   const startEditing = () => {
     if (shown === null || current.yaml === undefined) return
     setSaved(null)
@@ -154,22 +152,14 @@ export function DefinitionTab({
   }
   const savedNote =
     saved !== null ? (
-      <Note
-        tone="neutral"
-        role="status"
-        heading={`Version ${saved} is saved and not active`}
-        actions={[
-          { label: 'Check readiness', href: readinessHref(show.artifact_id, saved) },
-          ...(onActivate && !savedBlocked
-            ? [{ label: `Activate version ${saved}`, onClick: () => onActivate(saved) }]
-            : []),
-        ]}
+      <SavedVersionNote
+        show={show}
+        version={saved}
+        canActivate={onActivate !== undefined}
+        onActivate={onActivate}
+        blockedReason={blockedReason}
         onDismiss={() => setSaved(null)}
-      >
-        {show.active_version
-          ? `Version ${show.active_version} still runs. Check that version ${saved} is ready, then activate it.`
-          : 'Nothing runs until you activate it. Check that it is ready first.'}
-      </Note>
+      />
     ) : null
 
   if (editing) {
@@ -178,6 +168,7 @@ export function DefinitionTab({
         api={api}
         show={show}
         start={editing}
+        canActivate={onActivate !== undefined}
         onCancel={() => setEditing(null)}
         onSaved={(version) => {
           setEditing(null)

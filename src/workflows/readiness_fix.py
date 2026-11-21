@@ -33,29 +33,31 @@ class Fix:
         self, *, admin: bool, owner: bool = False, manage: bool = True, settings: bool = True
     ) -> dict[str, Any]:
         steps = [{"id": step_id, "label": label} for step_id, label in self.steps]
+        shown = self._shown(admin=admin, owner=owner, manage=manage, settings=settings)
+        return {"fix_in_definition": False, **shown, "steps": steps}
+
+    def _shown(self, *, admin: bool, owner: bool, manage: bool, settings: bool) -> dict[str, Any]:
         if admin and settings and self.admin_text is not None:
             blocked = self.designer and not manage and self.admin_manage_ask_text is not None
             return {
                 "fix_text": self.admin_manage_ask_text if blocked else self.admin_text,
                 "fix_link": self.admin_extra_link or (None if blocked else self.link),
                 "fix_actor": self.actor,
-                "steps": steps,
+                "fix_in_definition": self.designer and not blocked,
             }
         if self.owner_only and not owner:
-            return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor, "steps": steps}
+            return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor}
         if self.settings_only and not settings:
             return {
                 "fix_text": self.super_ask_text or self.ask_text or self.text,
                 "fix_link": None,
                 "fix_actor": self.actor,
-                "steps": steps,
             }
         if self.designer and not manage:
             return {
                 "fix_text": self.manage_ask_text or self.text,
                 "fix_link": None,
                 "fix_actor": self.actor,
-                "steps": steps,
             }
         show_link = self.link is not None and (admin or not self.admin_link)
         text = self.text if admin or self.ask_text is None else self.ask_text
@@ -63,7 +65,7 @@ class Fix:
             "fix_text": text,
             "fix_link": self.link if show_link else None,
             "fix_actor": self.actor,
-            "steps": steps,
+            "fix_in_definition": self.designer,
         }
 
 
@@ -97,7 +99,13 @@ def absolute_url(link: str | None) -> str:
     return f"{origin}{link}" if origin else ""
 
 
-EMPTY_PROJECTION: dict[str, Any] = {"fix_text": None, "fix_link": None, "fix_actor": None, "steps": []}
+EMPTY_PROJECTION: dict[str, Any] = {
+    "fix_text": None,
+    "fix_link": None,
+    "fix_actor": None,
+    "fix_in_definition": False,
+    "steps": [],
+}
 
 
 def source_link(source_id: str) -> str:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from src.workflows import web_sources
+from src.workflows.dsl import EditorIcon
 
 Effect = Literal["read", "write"]
 Retry = Literal["safe", "keyed", "once"]
@@ -98,7 +99,154 @@ class ActionContract:
         return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def public(self) -> dict[str, Any]:
-        return {**self.definition(), "title": self.title, "fingerprint": self.fingerprint()}
+        body = self.definition()
+        body["inputs"] = [
+            {**shown, **_input_view(self, field)} for shown, field in zip(body["inputs"], self.inputs, strict=True)
+        ]
+        body["destinations"] = [
+            {**shown, **_input_text(self.name, field.path.removesuffix("[]"))}
+            for shown, field in zip(body["destinations"], self.destinations, strict=True)
+        ]
+        service, about = _ABOUT[self.name]
+        name, icon, _summary = _SERVICES[service]
+        return {
+            **body,
+            "title": self.title,
+            "service": name,
+            "service_icon": icon,
+            "description": about,
+            "fingerprint": self.fingerprint(),
+        }
+
+
+_SERVICES: dict[str, tuple[str, EditorIcon, str]] = {
+    "data": ("Agnes data", "data", "Query tables, find who to contact, search collections"),
+    "connections": ("Connections", "connection", "Call a tool of a connected system"),
+    "email": ("Email", "email", "Send an email, read the replies"),
+    "slack": ("Slack", "slack", "Post a message"),
+    "jira": ("Jira", "jira", "Create an issue"),
+    "linear": ("Linear", "linear", "Read issues and comments, comment"),
+    "artifacts": ("Artifacts", "artifact", "Publish a new version"),
+    "web": ("Web pages", "web", "Read public pages"),
+    "phone": ("Phone", "phone", "Call someone and ask questions"),
+    "agents": ("Agents", "agent", "Hand a task to an agent"),
+    "apps": ("Apps", "app", "Run a job of an app"),
+}
+
+
+def group_label(name: str) -> str:
+    return _SERVICES[_ABOUT[name][0]][0]
+
+
+def action_groups(names: list[str]) -> list[dict[str, Any]]:
+    members: dict[str, list[str]] = {}
+    for name in dict.fromkeys(names):
+        members.setdefault(_ABOUT[name][0], []).append(name)
+    return [
+        {"label": label, "icon": icon, "description": summary, "actions": members[key]}
+        for key, (label, icon, summary) in _SERVICES.items()
+        if key in members
+    ]
+
+
+_ABOUT: dict[str, tuple[str, str]] = {
+    "linear.read_issues": ("linear", "Lists the issues of a Linear project, or only those changed since a time."),
+    "linear.read_comments": ("linear", "Lists the comments in a Linear project, or only those added since a time."),
+    "linear.create_comment": ("linear", "Adds a comment to one Linear issue."),
+    "slack.post_message": ("slack", "Posts a message in a Slack channel."),
+    "jira.create_issue": ("jira", "Creates an issue in a Jira project."),
+    "artifact.update": ("artifacts", "Replaces an artifact's content with a new version written in Markdown."),
+    "agnes.query": ("data", "Runs one SQL query over Agnes tables with the owner's access and returns the rows."),
+    "tool.read": ("connections", "Calls one tool you pick from a connection; the tool only reads."),
+    "tool.write": ("connections", "Calls one tool you pick from a connection; the tool changes something."),
+    "agnes.recipients": ("data", "Runs one SQL query that returns the people this run may contact."),
+    "agnes.search_collection": ("data", "Finds the passages in a collection's documents that best match a question."),
+    "web.fetch": ("web", "Reads up to five public pages from the workflow's web domains, without signing in."),
+    "agent.start": ("agents", "Hands a task to an agent, which works on it on its own."),
+    "email.send": ("email", "Sends an email in the name of a person who agreed to it."),
+    "phone.call": ("phone", "An agent rings a phone number, asks up to five questions and returns the answers."),
+    "email.find_replies": ("email", "Reads the direct replies to an email an earlier step sent."),
+    "app.run_job": ("apps", "Starts one job of an app that runs as a service account and waits for it to finish."),
+}
+
+
+_INPUT_TEXT: dict[str, tuple[str, str]] = {
+    "since": ("Since", "Only what changed after this time, usually the previous successful run."),
+    "issue": ("Issue", "The Linear issue to comment on."),
+    "channel": ("Channel", "The Slack channel to post in."),
+    "text": ("Message", "What is posted; it may use values from earlier steps."),
+    "summary": ("Summary", "The new issue's title."),
+    "description": ("Description", "The new issue's longer text."),
+    "artifact": ("Artifact", "The Artifact that gets a new version."),
+    "markdown": ("Content", "The new version's content, in Markdown."),
+    "note": ("Version note", "A short note saved with the new version."),
+    "sql": ("Query", "The SQL query that reads Agnes data; it is fixed in the definition."),
+    "connection": ("Connection", "The connection whose tool is called."),
+    "tool": ("Tool", "The name of the connection's tool to call."),
+    "arguments": ("Arguments", "What the tool is called with."),
+    "key": ("Key column", "The column that names each person once."),
+    "email": ("Email column", "The column with each person's email address."),
+    "phone": ("Phone column", "The column with each person's phone number."),
+    "name": ("Name column", "The column with each person's name."),
+    "max": ("Most people", "The most people one run may contact, 1 to 500."),
+    "collection": ("Collection", "The collection to search."),
+    "query": ("Search for", "What to search for, in plain words; it may use values from earlier steps."),
+    "top_k": ("Results", "How many of the best matches to return, 1 to 20."),
+    "domains": ("Web domains", "The domains the step may read pages from."),
+    "urls": ("Pages", "The addresses of the pages to read, one per line."),
+    "agent": ("Agent", "The agent that does the work."),
+    "task": ("Task", "What the agent is asked to do."),
+    "to": ("To", "Who gets the email."),
+    "cc": ("Copy to", "Who gets a copy of the email."),
+    "subject": ("Subject", "The email's subject line."),
+    "questions": ("Questions", "What the agent asks, one question per line, at most 5."),
+    "brief": ("Brief", "What the agent knows before the call: who it calls and why."),
+    "language": ("Language", "The language of the call: cs or en."),
+    "send": ("Sent email", "The email step whose replies are read, such as $send.output."),
+    "app": ("App", "The service app whose job runs."),
+    "job": ("Job", "The name of the app's job to run."),
+    "from": ("Replies from", "Who the replies come from: the people the email was sent to."),
+}
+
+_CONTRACT_INPUT_TEXT: dict[tuple[str, str], tuple[str, str]] = {
+    ("linear.read_issues", "project"): ("Linear project", "The Linear project to read."),
+    ("linear.read_comments", "project"): ("Linear project", "The Linear project whose comments are read."),
+    ("jira.create_issue", "project"): ("Jira project", "The Jira project the issue is created in."),
+    ("linear.create_comment", "body"): ("Comment", "The comment's text; it may use values from earlier steps."),
+    ("email.send", "body"): ("Body", "The email's text; it may use values from earlier steps."),
+    ("agnes.recipients", "sql"): ("Query", "The SQL query that returns one row per person to contact."),
+    ("phone.call", "to"): ("Phone number", "The person to call."),
+    ("phone.call", "agent"): ("Calling agent", "The agent that makes the call and asks the questions."),
+}
+
+_INPUT_BINDINGS: dict[tuple[str, str], tuple[str, ...]] = {("phone.call", "agent"): ("agent",)}
+
+_SCHEMA_CONTROLS = {"string": "text_with_refs", "integer": "number", "string_list": "multiline"}
+_PICKED_CONTROLS = {("app.run_job", "app"): "service_app", ("app.run_job", "job"): "service_job"}
+
+
+def _input_text(contract_name: str, name: str) -> dict[str, str]:
+    label, help_text = _CONTRACT_INPUT_TEXT.get((contract_name, name)) or _INPUT_TEXT.get(
+        name, (name.replace("_", " ").capitalize(), "")
+    )
+    return {"label": label, "help": help_text}
+
+
+def _input_view(contract: ActionContract, field: InputField) -> dict[str, Any]:
+    view: dict[str, Any] = _input_text(contract.name, field.name)
+    kinds = _INPUT_BINDINGS.get((contract.name, field.name), ())
+    if field.destination:
+        kinds = next((d.binding_kinds for d in contract.destinations if d.path.removesuffix("[]") == field.name), ())
+    if field.destination or kinds:
+        view["control"] = "binding"
+        view["binding_kinds"] = list(kinds)
+    elif field.name == "sql":
+        view["control"] = "code"
+    elif (contract.name, field.name) in _PICKED_CONTROLS:
+        view["control"] = _PICKED_CONTROLS[(contract.name, field.name)]
+    else:
+        view["control"] = _SCHEMA_CONTROLS.get(field.schema)
+    return view
 
 
 _LINEAR_COMMENTS = {
@@ -254,7 +402,7 @@ _ACK = {
 _CONTRACTS: tuple[ActionContract, ...] = (
     ActionContract(
         name="linear.read_issues",
-        title="Linear: read issues",
+        title="Read Linear issues",
         provider="linear",
         effect="read",
         credential_source="owner_connection",
@@ -268,7 +416,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="linear.read_comments",
-        title="Linear: read comments",
+        title="Read Linear comments",
         provider="linear",
         effect="read",
         credential_source="owner_connection",
@@ -290,7 +438,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="linear.create_comment",
-        title="Linear: comment on an issue",
+        title="Comment on a Linear issue",
         provider="linear",
         effect="write",
         credential_source="owner_connection",
@@ -303,7 +451,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="slack.post_message",
-        title="Slack: post a message",
+        title="Post a Slack message",
         provider="slack",
         effect="write",
         credential_source="owner_connection",
@@ -316,7 +464,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="jira.create_issue",
-        title="Jira: create an issue",
+        title="Create a Jira issue",
         provider="jira",
         effect="write",
         credential_source="owner_connection",
@@ -337,7 +485,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="artifact.update",
-        title="Artifact: publish a new version",
+        title="Publish a new version of an artifact",
         provider="agnes",
         effect="write",
         credential_source="owner_service",
@@ -357,7 +505,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="agnes.query",
-        title="Agnes data: run a fixed query",
+        title="Run a fixed query",
         provider="agnes",
         effect="read",
         credential_source="owner_service",
@@ -369,7 +517,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name=TOOL_READ,
-        title="Connected tool: read with a tool the author picks",
+        title="Read with a tool of a connection",
         provider="connection",
         effect="read",
         credential_source="owner_connection",
@@ -385,7 +533,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name=TOOL_WRITE,
-        title="Connected tool: change something with a tool the author picks",
+        title="Change something with a tool of a connection",
         provider="connection",
         effect="write",
         credential_source="owner_connection",
@@ -401,7 +549,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="agnes.recipients",
-        title="Agnes data: a list of people to contact",
+        title="List the people to contact",
         provider="agnes",
         effect="read",
         credential_source="owner_service",
@@ -421,7 +569,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="agnes.search_collection",
-        title="Agnes data: search a collection",
+        title="Search a collection",
         provider="agnes",
         effect="read",
         credential_source="owner_service",
@@ -437,7 +585,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="web.fetch",
-        title="Web: read public pages",
+        title="Read public web pages",
         provider="agnes",
         effect="read",
         credential_source="owner_service",
@@ -453,7 +601,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="agent.start",
-        title="Agent: start a run",
+        title="Start an agent run",
         provider="agnes",
         effect="write",
         credential_source="owner_service",
@@ -545,7 +693,7 @@ EMAIL_SENDER_BINDING = "sender_person"
 _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ActionContract(
         name="email.send",
-        title="Email: send in a person's name",
+        title="Send an email in a person's name",
         provider="agnes",
         effect="write",
         credential_source="owner_service",
@@ -571,7 +719,7 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="phone.call",
-        title="Phone: an agent calls a person and asks questions",
+        title="Call a person and ask questions",
         provider="agnes",
         effect="write",
         credential_source="owner_service",
@@ -592,7 +740,7 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name="email.find_replies",
-        title="Email: read the direct replies to a sent message",
+        title="Read the replies to a sent email",
         provider="agnes",
         effect="read",
         credential_source="owner_service",
@@ -605,7 +753,7 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ),
     ActionContract(
         name=APP_JOB_CONTRACT,
-        title="Service app: run its job and wait for the result",
+        title="Run a job of an app",
         provider="agnes",
         effect="write",
         credential_source="owner_service",

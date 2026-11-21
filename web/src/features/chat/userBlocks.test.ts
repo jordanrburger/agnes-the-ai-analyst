@@ -58,3 +58,11 @@ describe('a question asked from Home about a meeting or an issue', () => {
     expect(userBlocks(text).question).toBe(text)
   })
 })
+
+describe('a message from the workflow diagram editor', () => {
+  it('shows only the person’s words, not the working copy that rode with them', () => {
+    const copy = { artifact_id: 'wf-1', base_version: 3, yaml: 'workflow: watch\n' }
+    const text = fence("From the workflow's diagram editor", JSON.stringify(copy), 'Rename it')
+    expect(userBlocks(text)).toMatchObject({ question: 'Rename it', rewritten: false, about: null })
+  })
+})

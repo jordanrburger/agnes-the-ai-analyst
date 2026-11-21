@@ -684,6 +684,30 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+CHECKED_FACTS_MARKER = "<!-- agnes:checked-facts -->"
+
+CHECKED_FACTS_PHRASE = "Never save a value you inferred or guessed"
+
+CHECKED_FACTS_RULE = f"""
+---
+
+## Say what you checked, and never save a guess {CHECKED_FACTS_MARKER}
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- {CHECKED_FACTS_PHRASE}: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
+def _with_checked_facts_rule(rendered: str) -> str:
+    if CHECKED_FACTS_MARKER in rendered and CHECKED_FACTS_PHRASE in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
+
+
 PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
 
 PERSONAL_INSTRUCTIONS_RULE = f"""
@@ -774,4 +798,4 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_personal_instructions(_with_period_bound_rule(_with_locale_rule(rendered)))
+    return _with_personal_instructions(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))

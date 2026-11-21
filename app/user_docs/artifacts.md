@@ -819,6 +819,8 @@ know, `https://<reader address>/p/<share id>`, keeps working.
 - A link opened very often from one address or one account slows down: after
   100 opens, one more every two seconds, and a burst beyond that gets "Try again
   in a moment".
+- Add `?lang=en` (any language code) to the readable link or the reader link to
+  open a document written in two languages in that language.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
@@ -1964,6 +1966,12 @@ channel becomes your default, so the next watch is one click; watching through
 another channel leaves the default as it is, and **Make default** on your
 watches page changes it. On everything you
 watch the eye sits on a filled background; select it again to stop.
+
+Your agent's answer reaches you in your Inbox, or in Telegram, Slack or Google
+Chat once {{ brand }} can reach you there; a choice you can't pick yet says what
+to do. A channel that keeps failing pauses itself, and the watches page shows
+the last error, such as the HTTP status a URL answered; a redirect counts as a
+failure.
 
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an

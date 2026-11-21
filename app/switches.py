@@ -1199,9 +1199,10 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The new look: a tinted shell with a raised content panel, one type scale and accent, "
             "the sidebar ordered by use, the Home page, and the chat, chat list, Inbox count and switched-off page "
-            "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
+            "behaviours that come with it. off: nobody gets it in the app and ?look=next does nothing. preview: "
             "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
-            "gets it, and ?look=current still takes one browser back to today's look."
+            "gets it, and ?look=current still takes one browser back to today's look. Signed-out pages "
+            "(sign-in, Log out, password reset, privacy) always use the new look, whatever this says."
         ),
     ),
     Switch(
@@ -3253,9 +3254,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
-            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
-            "important messages. Needs the Chat app installed for the organization and the service account key "
-            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
+            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
     ),
@@ -6853,6 +6854,46 @@ SWITCHES: tuple[Switch, ...] = (
             "15 minutes per process, during the group sync of any signed-in person; it deletes nothing and leaves "
             "existing groups as they are. Off: a group appears only when the first of its members is synced. "
             "Read on every group listing."
+        ),
+    ),
+    Switch(
+        name="diagram_full_screen",
+        purpose="rollout",
+        issue=7801,
+        introduced="2026-11-19",
+        config_keys=("features", "diagram_full_screen"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A diagram or chart in a web chat answer offers Open full screen in its toolbar, in place of the "
+            "toolbar's own full-screen toggle, and a diagram on a guide or documentation page offers it in place of "
+            "Open full size: the diagram opens on the whole screen, fitted to it, with Zoom in, Zoom out and Fit to "
+            "view, dragging to move it and Ctrl or Cmd with the scroll wheel to zoom. Off: the toolbar's own "
+            "full-screen toggle and Open full size, as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="computer_site_link",
+        purpose="rollout",
+        issue=7801,
+        introduced="2026-11-19",
+        config_keys=("features", "computer_site_link"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a computer's browser refuses a site because it is not among the computer's allowed sites, the "
+            "agent is told so and given a link for the person: it opens the computer's page with the site filled "
+            "into Add an allowed site, and the person adds it with one click. Agents still cannot change the "
+            "list. Needs `computer_browser`. Off: the agent sees only the browser's error, and the computer's "
+            "page ignores the filled-in site. Read when a conversation starts and on every page load."
         ),
     ),
 )

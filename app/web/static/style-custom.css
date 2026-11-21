@@ -1349,15 +1349,6 @@ footer {
     background: var(--background);
 }
 
-.feature-card {
-    display: flex;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: var(--ds-radius-card);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-}
-
 .pre-auth-privacy-link a {
     display: inline-block;
     padding: 2px 8px;
@@ -1478,23 +1469,12 @@ footer {
     z-index: 9999;
 }
 
-@media (max-width: 1024px) {
-    .feature-card {
-        padding: var(--space-3);
-    }
-}
-
 @media (max-width: 640px) {
     .version-badge,
     .pre-auth-privacy-link {
         position: static;
         width: fit-content;
         margin: var(--space-2) var(--space-3);
-    }
-
-    .feature-card {
-        padding: var(--space-3);
-        gap: var(--space-3);
     }
 }
 

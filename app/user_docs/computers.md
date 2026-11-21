@@ -36,6 +36,8 @@ When the agent needs your hands, for a sign-in, a code sent to your phone or a c
 
 To limit which sites the browser may open, list them: `agnes computer sites <computer> example.com app.example.com`. Other sites are refused. `agnes computer sites <computer>` shows the list and `--clear` allows any site again. A change applies to conversations that start afterwards. The computer's page lists them under **Allowed sites**, where you can add and remove them too. With saved logins on, the browser can also reach {{ brand }} itself, which its sign-in helper talks to. This limits the browser only, not the agent's other tools: the shell and Docker in the computer reach the internet through the host, and the sandbox's list of allowed hosts for commands does not apply inside a computer.
 
+Where your administrator has turned on links for refused sites, an agent whose browser is refused a site that is not on the list tells you which site it was and gives you a link. The link opens the computer in [Computers](/computers) with **Add an allowed site** filled in with that site; check that it is a site you want the browser to open and choose **Add site**. Nothing is added until you do, and agents still cannot change the list themselves. A site you add applies to conversations that start afterwards, so start a new conversation and ask again.
+
 If the computer was made from an out-of-date image, it has no browser: the computer's page and the agent panel say **This computer has no browser**, and the agent is told it has none. {{ brand }} builds a new image on the host; once it is ready, restart the computer (**Reset** keeps your files and logins).
 
 ## Saved logins

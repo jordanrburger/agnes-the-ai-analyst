@@ -88,7 +88,7 @@ wkWorkflowWatcher -> appState "Watch items, the failure streak reset, workflow p
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
 wkDeliveries -> slack "Artifact watch digests" "HTTPS"
 wkDeliveries -> telegram "Artifact watch digests" "HTTPS"
-wkDeliveries -> googleChat "Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person" "HTTPS"
+wkDeliveries -> googleChat "Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person" "HTTPS"
 wkDeliveries -> smtpRelay "Mention and expiry emails" "SMTP"
 wkDeliveries -> apiNotify "In-app notifications for mentions, expiry and agent results" "in-process"
 wkDeliveries -> appState "Delivery outbox, watch channels and agent webhooks" "SQL"

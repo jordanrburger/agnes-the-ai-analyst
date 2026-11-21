@@ -6,7 +6,7 @@ import {
   type StripFact,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
-import { humanize } from './present'
+import { humanize, type StepTitles } from './present'
 import type {
   NextSchedule,
   RunActivity,
@@ -182,13 +182,16 @@ export function stepPathText(step: Pick<RunStep, 'step_path' | 'branch'>): strin
   return `${step.branch}${step.step_path}`
 }
 
-export function stepName(step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>): string {
+export function stepName(
+  step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>,
+  titles?: StepTitles,
+): string {
   const words = step.branch
     ? repeatWords(step.branch)
     : step.iteration > 0
       ? [`round ${step.iteration + 1}`]
       : []
-  return [humanize(step.step_path), ...words].join(' · ')
+  return [titles?.get(step.step_path) ?? humanize(step.step_path), ...words].join(' · ')
 }
 
 export function previewOf(value: unknown): string | null {
@@ -281,9 +284,10 @@ export function runElapsed(
 }
 
 export function startedBy(
-  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
+  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id' | 'started_from'>,
 ): string {
   const who = run.initiator_name ?? (run.initiator_user_id ? 'A person' : null)
+  if (run.trigger_kind === 'webhook' && run.started_from === 'jira') return 'Jira'
   switch (run.trigger_kind) {
     case 'schedule':
     case 'webhook':
@@ -377,9 +381,9 @@ const MILESTONES: Record<string, string> = {
   data_read: 'Data read',
 }
 
-export function milestoneText(item: RunActivity): string {
+export function milestoneText(item: RunActivity, titles?: StepTitles): string {
   const where = item.step_path
-    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 })}`
+    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 }, titles)}`
     : ''
   switch (item.kind) {
     case 'run_finished':

@@ -1653,6 +1653,11 @@ class ChatRepository:
             )
         return None
 
+    def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_profile_sessions(user_email, profile, profile_subject_id)
+        return []
+
     def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
         if self._sessions_pg is not None:
             return self._sessions_pg.recently_active_session_ids(user_email, since)
