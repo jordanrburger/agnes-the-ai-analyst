@@ -357,13 +357,18 @@ a `503 data_app_files_unavailable` is a message for the user, not a retry. See
 Credentials the app needs for another system arrive in the container as
 **environment variables**, never in the repo: read `process.env.NAME` (or
 `os.environ["NAME"]`) at request time, and never log or return it (section 8).
-You cannot set a secret's value yourself, by design. Tell the user to run
-`agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
-input), and use `data_app_secrets_list(slug)` to see which names exist. A new or
+You cannot set a secret's value yourself, by design. In the web chat, send
+the person to the app's page, `/apps/detail/<slug>`, section **Environment**:
+they add the variable there with **Secret** switched on, and the value never
+passes through the chat. On a laptop, `agnes app secrets set <slug> NAME` does
+the same (the CLI asks for the value with hidden input). Use
+`data_app_secrets_list(slug)` to see which names exist. A new or
 changed secret reaches the running app only after a redeploy. Plain,
 non-sensitive configuration can be changed with `data_app_set_settings(slug,
 env={...})` (visible to the owner and admins, so never a credential); names
-starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
+starting `AGNES_` are reserved. Set only values the person gave you or you read
+from a source in this conversation; a value you inferred, such as an address
+derived from another address, waits until the person confirms it. `idle_timeout_s` and `sleep_mode` apply live,
 `env` needs a redeploy (`redeploy_required` in the answer).
 
 ## 12. Scheduled jobs
