@@ -1545,8 +1545,13 @@ export function MonitoringHome({
                   )}
                   {shownRows.length === 0 && (
                     <StateView
-                      state="empty"
-                      message={`No number in this check matches “${checkFilter}”. Clear the search to see all ${setRows.length}.`}
+                      state="nothing_found"
+                      message={`No number in this check matches “${checkFilter}”.`}
+                      action={
+                        <Button variant="secondary" size="small" onClick={() => setCheckFilter('')}>
+                          Clear search
+                        </Button>
+                      }
                     />
                   )}
                   <LandingList label="Numbers in this check">
