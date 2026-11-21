@@ -95,6 +95,7 @@ Composed artifacts take more operations: **Versions**, `references/composed.md`.
 |---|---|
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
+| `references/bilingual.md` | the person asks for the document in two or more languages, or you edit one that already has them |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
