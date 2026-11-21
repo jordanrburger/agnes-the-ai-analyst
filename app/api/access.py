@@ -98,6 +98,7 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     tool_registry_repo,
+    use_pg,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
@@ -303,6 +304,7 @@ class AccessOverviewGroup(BaseModel):
     super_admin_only: bool = False
     owner_id: str | None = None
     owner: str | None = None
+    service_managed: bool = False
 
 
 class AccessOverviewAudience(BaseModel):
@@ -392,13 +394,19 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
-    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
+    owner_ids = sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")})
+    accounts = users_repo()
+    owners = accounts.get_by_ids(owner_ids)
+    service_owner_ids = (
+        {account["id"] for account in accounts.list_service_accounts()} if owner_ids and use_pg() else set()
+    )
     groups = []
     for g in groups_rows:
         groups.append(
             {
                 "owner_id": g.get("owner_id"),
                 "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
+                "service_managed": g.get("owner_id") in service_owner_ids,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),

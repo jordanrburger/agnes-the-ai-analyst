@@ -981,6 +981,11 @@
             ],
             "title": "Owner Id"
           },
+          "service_managed": {
+            "default": false,
+            "title": "Service Managed",
+            "type": "boolean"
+          },
           "super_admin_only": {
             "default": false,
             "title": "Super Admin Only",

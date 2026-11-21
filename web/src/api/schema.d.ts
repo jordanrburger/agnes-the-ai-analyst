@@ -27769,6 +27769,7 @@ export interface components {
             origin?: unknown;
             owner?: string | null;
             owner_id?: string | null;
+            service_managed: boolean;
             super_admin_only: boolean;
         };
         AccessOverviewResource: {
