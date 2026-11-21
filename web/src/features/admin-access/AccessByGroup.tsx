@@ -145,9 +145,8 @@ export function useAccessByGroup({
           ),
       )
     : viewGroups
-  const implicitGroup = ownedGroups ? visibleGroups[0] : ordered[0]
   const selected: AccessGroup | undefined =
-    openedGroup ?? (!narrow && !open ? implicitGroup : undefined)
+    openedGroup ?? (!narrow && !open ? visibleGroups[0] : undefined)
   const badLink = Boolean(open) && overview.isSuccess && !openedGroup
   const activeLocalDialog = localDialog?.groupId === open ? localDialog?.kind : undefined
   useEffect(() => {

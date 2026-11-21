@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -252,6 +252,25 @@ describe('/admin/access by group', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Group views' })).not.toBeInTheDocument()
   })
 
+  it('keeps Delete bound to the search match when the owned groups switch is off', async () => {
+    const user = userEvent.setup()
+    const { history } = mount('/admin/access?q=Finance')
+    await user.click(await screen.findByRole('button', { name: 'More actions for Finance' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete group' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “Finance”?' })
+    expect(new URLSearchParams(history.location.search).get('open')).toBe('g-fin')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(calls).toEqual([])
+  })
+
+  it('leaves the detail closed when no group matches with the owned groups switch off', async () => {
+    mount('/admin/access?q=No-match')
+    expect(await screen.findByText('No group matches your search.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Grant access' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Everyone' })).not.toBeInTheDocument()
+  })
+
   it('restores the managed view and a literal quoted search on mobile Back', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (media: string) => ({
@@ -323,7 +342,8 @@ describe('/admin/access by group', () => {
     expect(screen.getByRole('combobox', { name: 'Make someone a super admin' })).toBeInTheDocument()
   })
 
-  it('shows the members of a unit group as read-only and offers to change its unit', async () => {
+  it('shows read-only unit group members and keeps Change unit bound to that group', async () => {
+    const user = userEvent.setup()
     groupList = [
       {
         ...group('g-fin', 'Finance'),
@@ -332,13 +352,19 @@ describe('/admin/access by group', () => {
         include_below: true,
       },
     ]
-    mount('/admin/access?open=g-fin')
+    const { history } = mount('/admin/access?q=Finance')
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
     expect(
       screen.getByText(/Members follow the directory: Sales and everything below it/),
     ).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('Add people by name or email')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Change unit' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Change unit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Change unit' })
+    expect(within(dialog).getByText(/^Members of Finance follow the directory/)).toBeInTheDocument()
+    expect(new URLSearchParams(history.location.search).get('open')).toBe('g-fin')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Finance' })).toBeInTheDocument()
   })
 
   it('creates a group from a unit after showing who would join', async () => {
