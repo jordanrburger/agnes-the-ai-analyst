@@ -3,7 +3,6 @@ import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
-import { BriefCard } from '../../patterns/BriefCard'
 import { CtaTile } from '../../patterns/ConnectTile'
 import { FactLine } from '../../patterns/FactLine'
 import { LandingArrange } from '../../patterns/LandingArrange'
@@ -35,8 +34,6 @@ import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayMod
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
-import { morningBrief } from './morningBrief'
-import { useBriefVisit } from './briefVisit'
 import type { ApiClient } from '../../api/client'
 import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
 import { isNewcomer } from './starters'
@@ -241,62 +238,15 @@ const SHARED_ARTIFACTS_KEY = ['home-dashboard', 'shared-artifacts'] as const
 const POPULAR_ARTIFACTS_KEY = ['home-dashboard', 'popular-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
 
-function MorningBrief({
-  client,
-  home,
-  layout,
-  since,
-  onDismiss,
-}: {
-  client: Client
-  home: ReturnType<typeof useHomeSummary>
-  layout: HomeLayout
-  since: Date
-  onDismiss: () => void
-}) {
-  const live = useLivePins(client)
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const items = morningBrief({
-    since,
-    schedules: home.summary.schedules,
-    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
-    updates: updates.data,
-    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
-  })
-  if (items.length === 0) return <TodayLine client={client} home={home} layout={layout} />
-  return (
-    <BriefCard
-      title="Since you were last here"
-      meta={<Timestamp value={since} focusable={false} />}
-      items={items}
-      onDismiss={onDismiss}
-    />
-  )
-}
-
 export function DayLead({
   client,
   home,
   layout,
-  userId,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
   layout: HomeLayout
-  userId: string
 }) {
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const visit = useBriefVisit(userId, updates.isSuccess && Boolean(home.summary.schedules))
-  if (visit.open)
-    return (
-      <MorningBrief
-        client={client}
-        home={home}
-        layout={layout}
-        since={visit.since}
-        onDismiss={visit.dismiss}
-      />
-    )
   return <TodayLine client={client} home={home} layout={layout} />
 }
 
@@ -361,8 +311,7 @@ function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => v
     enabled: noneOwn,
   })
   const sharedItems = recentArtifacts(shared.data ?? [], new Date(), true)
-  const noneShared =
-    noneOwn && ((shared.isSuccess && sharedItems.length === 0) || shared.isError)
+  const noneShared = noneOwn && ((shared.isSuccess && sharedItems.length === 0) || shared.isError)
   const popular = useQuery({
     queryKey: POPULAR_ARTIFACTS_KEY,
     queryFn: client.popularArtifacts,
@@ -388,12 +337,7 @@ function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => v
     )
   if (noneShared && (onAsk || popular.isPending || popularItems.length > 0))
     return (
-      <StartWith
-        client={client}
-        items={popularItems}
-        loading={popular.isPending}
-        onAsk={onAsk}
-      />
+      <StartWith client={client} items={popularItems} loading={popular.isPending} onAsk={onAsk} />
     )
   if (artifacts.isError)
     return (
@@ -666,6 +610,8 @@ export function HomeBlocks({
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
         onTrack={onTrack}
         brand={brand}
+        byAttention
+        agents={summary.agents}
       />
     ) : null,
     needs,

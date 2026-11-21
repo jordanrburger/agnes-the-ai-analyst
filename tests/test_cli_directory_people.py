@@ -384,7 +384,10 @@ def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
     monkeypatch.setattr("cli.commands.directory.api_get", fake)
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1"])
     assert result.exit_code == 0, result.output
-    assert seen["highlight"] == "access_group" and seen["access_group"] == "g1"
+    assert seen["highlight"] == "access_group" and seen["access_group"] == ["g1"]
+    result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1", "--access-group", "g2"])
+    assert result.exit_code == 0, result.output
+    assert seen["access_group"] == ["g1", "g2"]
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--highlight", "access_group"])
     assert result.exit_code == 2
 

@@ -1,6 +1,24 @@
-import { useId, useState, type PointerEvent } from 'react'
-import { rangeOf } from './RangeChart'
+import { useId, useState, type CSSProperties, type PointerEvent } from 'react'
 import './TileFigure.css'
+
+const RANGE_PERIODS = 6
+
+export interface RangeView {
+  low: number
+  high: number
+  periods: number
+}
+
+export function rangeOf(values: number[], periods = RANGE_PERIODS): RangeView | null {
+  const earlier = values.slice(0, -1).slice(-periods)
+  if (earlier.length < 3) return null
+  const low = Math.min(...earlier)
+  const high = Math.max(...earlier)
+  return { low, high, periods: earlier.length }
+}
+
+const percent = (value: number) => `${value}%`
+const box = (style: CSSProperties) => style
 
 export type TileShape = 'goal' | 'rate' | 'lower' | 'count' | 'money' | 'trend'
 
@@ -54,12 +72,14 @@ function scaleFor(values: number[], extra: number[]) {
   return (v: number) => H - PAD - ((v - min) / (max - min || 1)) * (H - PAD * 2)
 }
 
-function useScrub(count: number) {
+function useScrub(count: number, slots = false) {
   const [index, setIndex] = useState<number | null>(null)
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const share = Math.min(1, Math.max(0, (event.clientX - box.left) / (box.width || 1)))
-    setIndex(Math.round(share * (count - 1)))
+    setIndex(
+      slots ? Math.min(count - 1, Math.floor(share * count)) : Math.round(share * (count - 1)),
+    )
   }
   return { index, onPointerMove, onPointerLeave: () => setIndex(null) }
 }
@@ -71,7 +91,7 @@ function Tip({ data, index, left }: { data: TileFigureData; index: number; left:
     <span
       className="tile-figure__tip"
       data-side={left > 70 ? 'end' : left < 30 ? 'start' : undefined}
-      style={{ left: `${left}%` }}
+      style={box({ left: percent(left) })}
       aria-hidden="true"
     >
       {period && <span className="tile-figure__tip-period">{periodName(period)}</span>}
@@ -137,13 +157,13 @@ function Line({
       {scrub.index !== null && (
         <span
           className="tile-figure__cursor"
-          style={{ left: `${(at / last) * 100}%` }}
+          style={box({ left: percent((at / last) * 100) })}
           aria-hidden="true"
         />
       )}
       <span
         className="tile-figure__dot"
-        style={{ left: `${(at / last) * 100}%`, top: `${(y(values[at]!) / H) * 100}%` }}
+        style={box({ left: percent((at / last) * 100), top: percent((y(values[at]!) / H) * 100) })}
         aria-hidden="true"
       />
       {scrub.index !== null && <Tip data={data} index={at} left={(at / last) * 100} />}
@@ -161,7 +181,7 @@ function Bars({
   labels?: boolean
 }) {
   const { values, periods } = data
-  const scrub = useScrub(values.length)
+  const scrub = useScrub(values.length, true)
   const band = alert ? rangeOf(values) : null
   const top = Math.max(...values, band?.high ?? 0) || 1
   const pct = (v: number) => `${Math.max(3, (Math.max(0, v) / top) * 100)}%`
@@ -178,10 +198,10 @@ function Bars({
         {band && (
           <span
             className="tile-figure__bars-band"
-            style={{
+            style={box({
               bottom: pct(band.low),
               height: `calc(${pct(band.high)} - ${pct(band.low)})`,
-            }}
+            })}
           />
         )}
         {values.map((v, i) => (
@@ -189,7 +209,7 @@ function Bars({
             key={i}
             className="tile-figure__bar"
             data-on={i === at ? '' : undefined}
-            style={{ height: pct(v) }}
+            style={box({ height: pct(v) })}
           />
         ))}
         {scrub.index !== null && (
@@ -239,7 +259,10 @@ function Goal({ data, alert, wide }: { data: TileFigureData; alert?: boolean; wi
             aria-valuenow={Math.round(goalRatio(data) * 100)}
             aria-label={data.goalText ?? 'Progress to goal'}
           >
-            <span className="tile-figure__fill" style={{ width: `${goalRatio(data) * 100}%` }} />
+            <span
+              className="tile-figure__fill"
+              style={box({ width: percent(goalRatio(data) * 100) })}
+            />
           </div>
         )}
       </div>
@@ -261,7 +284,13 @@ export function TileFigure({
   wide?: boolean
 }) {
   const { shape, values } = data
-  if (shape === 'goal') return <Goal data={data} alert={alert} wide={wide} />
+  if (shape === 'goal')
+    return (
+      <>
+        <Goal data={data} alert={alert} wide={wide} />
+        {values.length > 1 && <span className="tw:sr-only">{historyText(data)}</span>}
+      </>
+    )
   if (values.length < 2) return null
   const body =
     shape === 'count' ? (
@@ -285,6 +314,17 @@ export function TileFigure({
         </div>
       )}
       {data.caption && <p className="tile-figure__caption">{data.caption}</p>}
+      <span className="tw:sr-only">{historyText(data)}</span>
     </div>
   )
+}
+
+function historyText({ values, periods, display }: TileFigureData) {
+  return values
+    .map((value, i) => {
+      const shown = display?.[i] ?? String(value)
+      const period = periods?.[i]
+      return period ? `${periodName(period)}: ${shown}` : shown
+    })
+    .join(', ')
 }

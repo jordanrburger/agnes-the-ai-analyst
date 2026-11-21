@@ -2736,7 +2736,8 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 ## Cover images and link previews
 
-Every artifact has one **cover image**, always 1200x630. Resolution on every
+Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
+the rendered screenshot. Resolution on every
 read, in order:
 
 1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
@@ -2851,7 +2852,7 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
 - **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
   Postgres-only; primary key `artifact_id, width`, rows cascade with the
   artifact) holds one WebP per width in `render.previews.sizes` (default
-  `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
+  `[720, 480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
   with its sha256, the head version number, the cover source, the sha256 of the
   cover it was made from and a 16 px blurred
   WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
@@ -2950,7 +2951,7 @@ about 40 bits, so they carry nothing from the title.
   The tags name the artifact (title, summary, cover, `og:url` = the readable
   link) only when `preview_tags` in `app/api/artifacts_reader.py` would show
   them on the reader host (`_anonymous_may_read`); otherwise a generic card,
-  "<instance> · Artifact · Sign in to view", whose image is
+  "<instance> · Artifact · Open in <instance>", whose image is
   `GET /artifacts/link-card.png`, drawn by `covers.render_card` without a
   title, summary or owner. Every response is `no-store`, `no-referrer`,
   `noindex` and carries a CSP of `default-src 'none'`; every value is

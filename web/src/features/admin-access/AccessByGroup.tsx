@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -12,7 +13,8 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
-import { OVERVIEW_KEY, accessApi, type OverviewGroup } from './api'
+import { GROUP_UNITS_KEY, MEMBERS_KEY, OVERVIEW_KEY, accessApi, type UnitChoice } from './api'
+import { ChangeUnitDialog } from './ChangeUnitDialog'
 import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
@@ -22,6 +24,7 @@ import { GroupMembers } from './GroupMembers'
 import { useConfirmOwned } from './ownedGroups'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
 import {
+  type AccessGroup,
   canRename,
   grantCount,
   grantsOf,
@@ -37,6 +40,7 @@ import {
 import { SuperAdmins } from './SuperAdmins'
 import { groupHref, groupName } from './model'
 import { pluralize } from '../../patterns/pluralize'
+import { isUnitGroup } from './unitGroups'
 
 export interface AccessByGroupProps {
   api: ApiClient
@@ -45,6 +49,7 @@ export interface AccessByGroupProps {
   dialog: 'new' | 'edit' | 'grant' | undefined
   buildApps: boolean
   ownedGroups: boolean
+  unitGroups: boolean
   onSearch: (
     next: {
       open?: string
@@ -67,6 +72,7 @@ export function useAccessByGroup({
   dialog,
   buildApps,
   ownedGroups,
+  unitGroups,
   onSearch,
 }: AccessByGroupProps) {
   const client = useMemo(() => accessApi(api), [api])
@@ -74,9 +80,11 @@ export function useAccessByGroup({
   const narrow = useNarrow(SPLIT_QUERY)
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
   const confirmOwned = useConfirmOwned()
+  const groupUnits = useQuery({ queryKey: GROUP_UNITS_KEY, queryFn: client.groupUnits })
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
+      queryClient.invalidateQueries({ queryKey: GROUP_UNITS_KEY }),
       queryClient.invalidateQueries({ queryKey: ['admin-access-member-search'] }),
     ])
   const waiting = useWaitingShares(api, refresh)
@@ -87,17 +95,26 @@ export function useAccessByGroup({
     enabled: memberTerm.length >= 2,
   })
   const [deleting, setDeleting] = useState(false)
+  const [changingUnit, setChangingUnit] = useState(false)
   const [busy, setBusy] = useState(false)
   const deletingNow = useRef(false)
 
-  const groups = overview.data?.groups
+  const groups = useMemo<AccessGroup[] | undefined>(
+    () =>
+      overview.data?.groups.map((group) => {
+        const unit = groupUnits.data?.get(group.id)
+        return unit ? { ...group, unit_path: unit.path, include_below: unit.includeBelow } : group
+      }),
+    [overview.data, groupUnits.data],
+  )
   const ordered = orderedGroups(groups ?? [])
-  const selected: OverviewGroup | undefined =
+  const selected: AccessGroup | undefined =
     ordered.find((g) => g.id === open) ?? (!narrow && !open ? ordered[0] : undefined)
   const badLink = Boolean(open) && overview.isSuccess && !ordered.some((g) => g.id === open)
   const selectedId = selected?.id
   useEffect(() => {
     setDeleting(false)
+    setChangingUnit(false)
   }, [selectedId])
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
@@ -166,8 +183,8 @@ export function useAccessByGroup({
   }
 
   const pane =
-    selected && overview.data ? (
-      <DetailPage<OverviewGroup>
+    selected && overview.data && !groupUnits.isPending ? (
+      <DetailPage<AccessGroup>
         key={selected.id}
         query={{ data: selected, isPending: false, isError: false }}
         wide
@@ -228,6 +245,11 @@ export function useAccessByGroup({
               : {
                   id: 'members',
                   title: 'Members',
+                  actions: isUnitGroup(group) ? (
+                    <Button size="small" variant="secondary" onClick={() => setChangingUnit(true)}>
+                      Change unit
+                    </Button>
+                  ) : undefined,
                   body: (
                     <GroupMembers
                       group={group}
@@ -328,6 +350,27 @@ export function useAccessByGroup({
           onCancel={() => setDeleting(false)}
           onConfirm={() => void remove()}
         />
+        {isUnitGroup(selected) && selected.unit_path ? (
+          <ChangeUnitDialog
+            open={changingUnit}
+            groupName={groupName(selected)}
+            current={{ path: selected.unit_path, includeBelow: selected.include_below !== false }}
+            preview={async (choice: UnitChoice) => {
+              const answer = await client.repointUnitGroup(selected.id, choice, true)
+              if (!answer.preview) throw new Error('No preview')
+              return answer.preview
+            }}
+            save={(choice: UnitChoice) => client.repointUnitGroup(selected.id, choice, false)}
+            onSaved={(result) => {
+              void queryClient.invalidateQueries({ queryKey: [...MEMBERS_KEY, selected.id] })
+              void refresh()
+              toast.success(
+                `${groupName(selected)} now follows the new unit: ${pluralize(result.joined, 'account')} joined, ${result.left} left`,
+              )
+            }}
+            onClose={() => setChangingUnit(false)}
+          />
+        ) : null}
         <GroupDialog
           open={dialog === 'edit' && !isSynced(selected)}
           mode="rename"
@@ -354,16 +397,17 @@ export function useAccessByGroup({
     pane,
     paneKey: selected?.id,
     recordOpen: Boolean(open),
-    empty: overview.isPending ? (
-      <StateView state="loading" message="Loading groups" />
-    ) : badLink ? (
-      <StateView
-        state="not_found"
-        message="That group does not exist any more. Pick one from the list."
-      />
-    ) : (
-      <StateView state="empty" message="Pick a group to see its members and what it can use." />
-    ),
+    empty:
+      overview.isPending || groupUnits.isPending ? (
+        <StateView state="loading" message="Loading groups" />
+      ) : badLink ? (
+        <StateView
+          state="not_found"
+          message="That group does not exist any more. Pick one from the list."
+        />
+      ) : (
+        <StateView state="empty" message="Pick a group to see its members and what it can use." />
+      ),
     dialogs: (
       <>
         <GroupDialog
@@ -371,10 +415,17 @@ export function useAccessByGroup({
           mode="create"
           initial={{ name: '', description: '' }}
           offerOwned={ownedGroups}
+          offerUnit={unitGroups ? { loadPreview: client.previewUnitGroup } : undefined}
           onSave={async (values) => {
-            const created = await client.createGroup(values.name, values.description, values.owned)
+            const created = values.unit
+              ? await client.createUnitGroup(values.name, values.description, values.unit)
+              : await client.createGroup(values.name, values.description, values.owned)
             await refresh()
-            toast.success(`${values.name} created`)
+            toast.success(
+              'joined' in created
+                ? `${values.name} created: ${pluralize(created.joined, 'account')} joined`
+                : `${values.name} created`,
+            )
             onSearch({ open: created.id, dialog: undefined }, true)
           }}
           onClose={() => onSearch({ dialog: undefined })}

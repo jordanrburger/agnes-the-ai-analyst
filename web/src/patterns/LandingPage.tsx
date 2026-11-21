@@ -36,7 +36,10 @@ export function LandingPage({
   children,
 }: LandingPageProps) {
   return (
-    <div className={narrow ? 'landing-page landing-page--narrow' : 'landing-page'} data-variant={variant}>
+    <div
+      className={narrow ? 'landing-page landing-page--narrow' : 'landing-page'}
+      data-variant={variant}
+    >
       <div className="landing-page__surface" aria-hidden="true">
         <Iridescence fade="none" follow={1.4} strength={1} detail={5} warp={1.4} sheen={0.22} />
       </div>

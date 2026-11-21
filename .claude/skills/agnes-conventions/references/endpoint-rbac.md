@@ -27,10 +27,31 @@ from app.auth.access import require_resource_access
 from app.resource_types import ResourceType
 
 @router.get("/{plugin_id}")
-async def detail(plugin_id: str,
+def detail(plugin_id: str,
     _u: dict = Depends(require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{plugin_id}"))):
     ...
 ```
+
+## `def` or `async def`
+
+An HTTP handler that does blocking work (reads app-state, touches files, or
+CPU work that can exceed 10 ms on production-size input) and needs nothing
+from the running loop is a plain `def`, which FastAPI runs in the
+threadpool; a step that holds the GIL past 10 ms in one native call (a long
+`re` match) goes to a subprocess instead. FastAPI still serializes an ordinary
+materialized return value on the loop, so a large one is encoded to its final bytes off the loop (a
+subprocess when one encoder call would hold the GIL past 10 ms) and returned
+as a `Response` of those bytes; measure it with gzip negotiated too, since the
+gzip middleware compresses an eligible body on the loop.
+Before converting an `async def` handler, check that no code awaits it
+directly. A cheap handler, one that awaits
+something, needs the running loop (`asyncio.create_task`), sets a `ContextVar`
+later code reads, or is a WebSocket endpoint stays `async def` and offloads
+every blocking or CPU-heavy step. Replacing a body parameter with a raw
+`Request` or a model return with a returned `Response` is an API contract
+change. `tests/test_event_loop_offload_guard.py` pins the auth dependencies
+and listed routes as `def`
+([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free), [`docs/event-loop.md`](../../../../docs/event-loop.md)).
 
 ## New resource type? (one file: `app/resource_types.py`)
 

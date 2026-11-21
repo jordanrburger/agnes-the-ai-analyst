@@ -37,8 +37,8 @@ def test_empty_schema_advertises_no_kwargs_param():
     assert "kwargs" not in (tool.input_schema.get("required") or [])
 
 
-def test_none_schema_advertises_an_empty_object_schema():
-    assert _tool(None).input_schema == {"type": "object", "properties": {}}
+def test_none_schema_advertises_an_open_object_schema():
+    assert _tool(None).input_schema == {"type": "object", "additionalProperties": True}
 
 
 def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
@@ -83,11 +83,12 @@ def test_a_schema_with_a_non_identifier_property_passes_arguments_through_only_w
     assert str(excinfo.value) == "lookup does not take: unknown. It takes weird-key."
 
 
-def test_an_empty_schema_refuses_any_argument_and_an_open_one_does_not():
+def test_an_empty_schema_refuses_any_argument_and_an_open_or_missing_one_does_not():
     with pytest.raises(ToolError) as excinfo:
         tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}, "lookup")
     assert str(excinfo.value) == "lookup does not take: a. It takes no arguments."
-    assert tg.passthrough_arguments(None, {"a": 1}, "lookup") == {}
+    assert tg.passthrough_arguments(None, {"a": 1}, "lookup") == {"a": 1}
+    assert tg.passthrough_arguments({"type": "object"}, {"a": 1}, "lookup") == {"a": 1}
     open_schema = {"type": "object", "properties": {"q": {}}, "additionalProperties": True}
     assert tg.passthrough_arguments(open_schema, {"q": "x", "a": 1}, "lookup") == {"q": "x"}
     patterned = {

@@ -31,6 +31,7 @@ export function TellSomeone({
   name,
   headline,
   about,
+  brand = 'Agnes',
   startOpen = false,
   message,
   whoHint = 'A person or a Slack channel',
@@ -39,6 +40,7 @@ export function TellSomeone({
   name: string
   headline?: string
   about: string
+  brand?: string
   startOpen?: boolean
   message?: string
   whoHint?: string
@@ -84,7 +86,7 @@ export function TellSomeone({
         />
       </FormGroup>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Agnes opens this in chat and sends it on Slack only after you approve the final message.
+        {brand} opens this in chat and sends it on Slack only after you approve the final message.
       </p>
       <span className="tw:inline-flex tw:gap-2">
         <Button

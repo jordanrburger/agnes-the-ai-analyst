@@ -1,17 +1,14 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { ListRow, Note, StateView } from '../../patterns'
+import { AppLink, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
-import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
-import { usePaneSectionTag } from '../../patterns/PaneHost'
-import { SectionCard } from '../../patterns/SectionCard'
-import { peopleApi, personKey } from './api'
+import { groupGone, peopleApi, personKey } from './api'
 import { linesMissing, linesName, personName, type LinesNode } from './model'
-import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
+import { OrgChart, OrgChartReserve, type OrgChartTop } from '../../patterns/OrgChart'
 import {
   EXPAND_CARD_LIMIT,
   collapseAllState,
@@ -21,7 +18,8 @@ import {
 } from '../../patterns/orgChartLayout'
 import { lensNoun, lensOn, toChartTree } from './orgChartNodes'
 import { expandNotice } from './expandNotice'
-import { GroupLensPicker } from './GroupLensPicker'
+import { groupsExportKey } from './GroupsKey'
+import type { GroupsLayer } from './useGroupsLayer'
 import { ReportingChartControls } from './ReportingChartControls'
 import { REVEAL_PAGE, personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
@@ -29,7 +27,6 @@ import { NOT_IN_DIRECTORY_PARAM, unitListHref, type PeopleGroup } from './people
 
 export type ReportingLinesShow = 'people' | 'agents'
 
-const FIND_LIMIT = 8
 const RETRY_LABEL = 'These people could not be loaded. Press Enter to try again.'
 const OUTSIDE_HREF = unitListHref(NOT_IN_DIRECTORY_PARAM)
 
@@ -56,74 +53,48 @@ function viewUnavailable(error: unknown): boolean {
   )
 }
 
-function groupGone(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 404) return false
-  const detail = error.detail
-  return (
-    typeof detail === 'object' &&
-    detail !== null &&
-    'error' in detail &&
-    (detail as { error: unknown }).error === 'people_group_not_found'
-  )
-}
-
 function status(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined
 }
 
-async function findPeople(term: string): Promise<PersonOption[]> {
-  const found = await peopleApi.search({ q: term, limit: FIND_LIMIT })
-  return found.data
-    .filter((row) => row.kind === 'person' && row.email)
-    .map((row) => ({ id: row.email ?? row.key, email: row.email ?? row.key, name: row.name }))
-}
-
 export function ReportingTree({
   show,
-  views,
   group,
-  accessGroup,
+  accessGroups,
   unit,
-  filter,
-  onAgents,
+  layer,
+  hovered,
   selected,
   onOpenPerson,
   onOpenAgent,
   onClearGroup,
-  onAccessGroup,
+  onClearWho,
   levels,
   from,
   focus,
   viewer,
   isAdmin,
-  onLevels,
-  onResetDisplay,
   onFrom,
   onFocus,
-  onFind,
 }: {
   show: ReportingLinesShow
-  views?: ReactNode
   group?: PeopleGroup
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
-  filter?: ReactNode
-  onAgents?: (shown: boolean) => void
+  layer?: GroupsLayer
+  hovered?: string
   selected?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
   onClearGroup?: () => void
-  onAccessGroup?: (id: string | undefined) => void
+  onClearWho?: () => void
   levels: number
   from: string | undefined
   focus: string | undefined
   viewer: string | undefined
   isAdmin: boolean
-  onLevels: (levels: number) => void
-  onResetDisplay?: () => void
   onFrom: (email: string | undefined) => void
   onFocus: (email: string | undefined) => void
-  onFind: (email: string) => void
 }) {
   const startCard = useQuery({
     queryKey: personKey(from ?? ''),
@@ -131,10 +102,8 @@ export function ReportingTree({
     enabled: Boolean(from),
   })
   const above = startCard.data?.manager ?? undefined
-  const findId = useId()
-  const sectionTag = usePaneSectionTag()
   const includeAgents = show === 'agents'
-  const lens = { group, accessGroup, unit }
+  const lens = { group, accessGroups, unit }
   const {
     first,
     tree,
@@ -170,7 +139,7 @@ export function ReportingTree({
     viewer,
     depth: levels - 1,
     highlight: group,
-    accessGroup,
+    accessGroups,
     unit,
   })
   useEffect(() => {
@@ -192,16 +161,18 @@ export function ReportingTree({
     () => (canOpenAgent ? (id: string) => openRef.current.agent?.(id) : undefined),
     [canOpenAgent],
   )
+  const membership = layer?.membership
   const chartTree = useMemo(
     () =>
       toChartTree(tree, you, isOpen, {
         group,
-        accessGroup,
+        accessGroups,
         unit,
+        layer: membership ? { membership, hovered } : undefined,
         onOpenPerson: opener,
         onOpenAgent: agentOpener,
       }),
-    [tree, you, isOpen, group, accessGroup, unit, opener, agentOpener],
+    [tree, you, isOpen, group, accessGroups, unit, membership, hovered, opener, agentOpener],
   )
   const stubs = useMemo(() => {
     if (full) return undefined
@@ -220,11 +191,12 @@ export function ReportingTree({
   useEffect(() => {
     if (expandLimit > 0) advance.current()
   }, [expandLimit, tree.nodes.size])
-  if (first.isPending) return <StateView state="loading" message="Loading the org chart" />
+  const framed = (content: ReactNode) => <OrgChartReserve>{content}</OrgChartReserve>
+  if (first.isPending) return framed(<StateView state="loading" message="Loading the org chart" />)
   if (first.isError) {
     const missing = missingParam(first.error)
     if (missing === 'focus' || missing === 'root')
-      return (
+      return framed(
         <StateView
           state="nothing_found"
           message={`${(missing === 'focus' ? focus : from) ?? ''} is not in the reporting lines. Open their card from People, or start from the top.`}
@@ -238,48 +210,47 @@ export function ReportingTree({
               From the top
             </Button>
           }
-        />
+        />,
       )
     if (groupGone(first.error))
-      return (
+      return framed(
         <StateView
           state="nothing_found"
           message="That group is not shown in People any more. Choose another group."
           action={
-            <>
-              {onAccessGroup && <GroupLensPicker onChange={onAccessGroup} />}
-              {onClearGroup && <Button onClick={onClearGroup}>Clear the group</Button>}
-            </>
+            onClearGroup ? <Button onClick={onClearGroup}>Clear the group</Button> : undefined
           }
-        />
+        />,
       )
     if (viewUnavailable(first.error))
-      return (
+      return framed(
         <StateView
           state="nothing_found"
-          message="You are not in the directory yet, so there is no unit of yours to highlight. Pick a unit in Filter, or show everyone."
-          action={onClearGroup ? <Button onClick={onClearGroup}>Show everyone</Button> : undefined}
-        />
+          message="You are not in the directory yet, so there is no unit of yours to highlight. Pick a unit under Who in Display, or show the whole company."
+          action={
+            onClearWho ? <Button onClick={onClearWho}>Show the whole company</Button> : undefined
+          }
+        />,
       )
     if (status(first.error) === 422 && focus && from)
-      return (
+      return framed(
         <StateView
           state="nothing_found"
           message={`${focus ?? ''} is not under ${from ?? ''} in the reporting lines.`}
           action={<Button onClick={() => onFrom(undefined)}>Open their line from the top</Button>}
-        />
+        />,
       )
-    return (
+    return framed(
       <StateView
         state="failed"
         message={`The org chart could not be loaded. ${humanError(first.error)}`}
         action={<Button onClick={() => void first.refetch()}>Try again</Button>}
-      />
+      />,
     )
   }
   const outside = first.data.outside_directory_count
   if (first.data.directory_empty || tree.roots.length === 0)
-    return (
+    return framed(
       <StateView
         state="empty"
         size="page"
@@ -290,7 +261,7 @@ export function ReportingTree({
             : 'An admin imports an HR export or connects the identity provider; reporting lines follow each person’s manager.'
         }
         action={isAdmin ? emptyAdminAction() : undefined}
-      />
+      />,
     )
 
   const start = from ? tree.nodes.get(personId(from)) : undefined
@@ -335,10 +306,6 @@ export function ReportingTree({
           onMore: moreRoots,
         }
       : undefined
-  const mine =
-    viewer && you && !first.data.viewer_outside_directory
-      ? { id: you, label: 'My place', onFar: () => onFocus(viewer) }
-      : undefined
   const active = focusId ?? (!paths && you && tree.nodes.has(you) ? you : undefined)
   const [one, many] = lensNoun(lens)
   const where =
@@ -375,62 +342,42 @@ export function ReportingTree({
         )}
       </span>
     )
-  ) : group === 'access_group' ? (
-    <span>Pick a group to light up its members.</span>
   ) : undefined
 
-  return (
-    <SectionCard
-      id="org-chart"
-      title="Org chart"
-      titleAs={sectionTag}
-      description={
-        <>
-          {first.data.viewer_outside_directory &&
-            !focus &&
-            !from &&
-            'You are not in the directory yet, so the tree opens from the top. '}
-          A card is a person; <b>Agent</b> marks an agent under the person who answers for it and{' '}
-          <b>Agent-led</b> an agent that leads a unit. Open a card to see who sits under it; arrow
-          keys follow the drawing and Enter opens the person.
-        </>
-      }
-    >
-      <div className="index-toolbar">
-        {views}
-        <div className="index-toolbar__search">
-          <PersonPicker
-            id={findId}
-            source="reporting-lines"
-            search={findPeople}
-            aria-label="Find a person"
-            placeholder="Find a person…"
-            onChange={(person) => {
-              if (person) onFind(person.email)
-            }}
-          />
-        </div>
-      </div>
+  const notes = [
+    first.data.viewer_outside_directory && !focus && !from ? (
+      <span key="you">You are not in the directory yet, so the tree opens from the top.</span>
+    ) : null,
+    outside > 0 && !from ? (
+      <AppLink key="outside" href={OUTSIDE_HREF}>
+        {`${pluralize(outside, 'person has', 'people have')} an account but ${pluralWord(outside, 'is', 'are')} not in the directory`}
+      </AppLink>
+    ) : null,
+  ].filter((note) => note !== null)
+  const line =
+    summary || notes.length > 0 ? (
+      <>
+        {summary}
+        {notes.map((note, index) => (
+          <Fragment key={note.key}>
+            {(summary || index > 0) && ' · '}
+            {note}
+          </Fragment>
+        ))}
+      </>
+    ) : undefined
+
+  return framed(
+    <>
       <ReportingChartControls
         startLabel={startLabel}
         from={Boolean(from)}
         up={
           from && above ? { name: personName(above), onUp: () => onFrom(above.email) } : undefined
         }
-        filter={filter}
-        accessGroup={
-          group === 'access_group' && onAccessGroup
-            ? { value: accessGroup, onChange: onAccessGroup }
-            : undefined
-        }
-        levels={levels}
-        agents={includeAgents}
-        onAgents={onAgents}
         onTop={goTop}
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
-        onLevels={onLevels}
-        onResetDisplay={onResetDisplay}
       />
       {notice}
       <OrgChart
@@ -455,21 +402,14 @@ export function ReportingTree({
           if (node) openStub(node)
         }}
         top={topMore}
-        mine={mine}
         exportName="org-chart"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
-        summary={summary}
+        exportKey={layer ? groupsExportKey(layer) : undefined}
+        summary={line}
         selected={selected}
-        lensOn={lensOn(lens)}
+        lensOn={lensOn(lens) || Boolean(layer)}
         fit={lensOn(lens)}
       />
-      {outside > 0 && !from && (
-        <ListRow
-          muted
-          href={OUTSIDE_HREF}
-          title={`${pluralize(outside, 'person has', 'people have')} an account but ${pluralWord(outside, 'is', 'are')} not in the directory`}
-        />
-      )}
-    </SectionCard>
+    </>,
   )
 }

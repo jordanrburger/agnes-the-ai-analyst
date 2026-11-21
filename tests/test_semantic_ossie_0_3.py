@@ -74,7 +74,7 @@ def switch_off():
 def test_switch_off_keeps_today_behaviour(switch_off):
     refused = dv.validate_document(DOC_0_3)
     assert not refused.ok
-    assert "'semantic_model' is a required property" in refused.errors[0]
+    assert "this instance accepts 0.2.0.dev0" in refused.errors[0]
     assert dv.validate_document(DOC_0_2).ok
     assert get_semantic_schema(["metric"])["spec_version"] == "0.2.0.dev0"
 

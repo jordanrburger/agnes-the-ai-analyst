@@ -16,6 +16,7 @@ export interface CommentReplyItem {
 }
 
 export interface CommentThreadProps {
+  id?: string
   author: CommentPerson
   when?: string
   meta?: string
@@ -62,6 +63,7 @@ function Byline({
 }
 
 export function CommentThread({
+  id,
   author,
   when,
   meta,
@@ -80,6 +82,7 @@ export function CommentThread({
 }: CommentThreadProps) {
   return (
     <article
+      id={id}
       className="comment-thread"
       data-active={active || undefined}
       data-muted={muted || undefined}

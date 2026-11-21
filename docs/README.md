@@ -67,6 +67,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
 - [`workflows.md`](workflows.md) — declarative workflows stored as Artifacts: the language, the action contracts, the validator, and the data-model rules (identity, approvals, receipts, budget, lifecycle) behind the `agent_workflows` switch
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
+- [`sharepoint-purview-labels.md`](sharepoint-purview-labels.md) — keeping SharePoint files out by Purview sensitivity label: settings, the audit-first pilot, and the command or query that proves each acceptance criterion
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
@@ -126,6 +127,7 @@ Working on the Agnes codebase.
 - [`../CLAUDE.md`](../CLAUDE.md) — hard rules and a routing map for AI agents changing this repo
 - [`codex-development.md`](codex-development.md) — developing Agnes with Codex: trust, hooks in worktrees, the generated kit layer, known gaps
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
+- [`event-loop.md`](event-loop.md) — keeping blocking and CPU-heavy work off the asyncio event loop: how to offload, what the move changes, finding offenders
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)

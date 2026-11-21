@@ -11,7 +11,14 @@ import { useStreamSealing } from './streamSealing'
 import { stripTrailerFences } from './trailerFences'
 import { fenceRawSvg } from './rawSvgFence'
 
-const HELD_FENCES = [...DIAGRAM_LANGUAGES, 'svg', 'sources', 'next_actions', 'run_report']
+const HELD_FENCES = [
+  ...DIAGRAM_LANGUAGES,
+  'svg',
+  'sources',
+  'next_actions',
+  'run_report',
+  'builder_patch',
+]
 
 export const AnswerMarkdown = ({
   text,

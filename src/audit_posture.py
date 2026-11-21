@@ -392,6 +392,7 @@ POSTURE: dict[str, str] = {
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "sharepoint_acl.sync_triggered",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "sharepoint.access_walk_requested",
+    "POST /api/admin/sharepoint/connections/{connection_id}/labels/probe": "sharepoint_connection.label_probe",
     "POST /api/admin/sharepoint/connections/{connection_id}/scopes/load": "sharepoint.scope_load_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
@@ -497,6 +498,9 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/directory/sources/{source}": "directory.source_rank",
     "POST /api/admin/directory/main-source/preview": "directory.main_source_preview",
     "PUT /api/admin/directory/main-source": "directory.main_source_set",
+    "POST /api/admin/unit-groups": "unit_group.created",
+    "POST /api/admin/unit-groups/preview": "unit_group.previewed",
+    "PATCH /api/admin/unit-groups/{group_id}": "unit_group.repointed",
     "PATCH /api/admin/directory/people/{person}": "directory.person_set",
     "DELETE /api/admin/directory/people/{person}/edits/{field}": "directory.edit_release",
     "POST /api/admin/directory/people/{person}/link": "directory.link",
@@ -1716,6 +1720,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/access/resources/{resource_type}/search": "exempt:ui_support",
     "GET /api/admin/grants": "exempt:ui_support",
     "GET /api/admin/groups": "exempt:ui_support",
+    "GET /api/admin/unit-groups": "exempt:ui_support",
+    "GET /api/admin/unit-groups/{group_id}": "exempt:ui_support",
     "GET /api/admin/groups/{group_id}": "exempt:ui_support",
     "GET /api/admin/groups/{group_id}/members": "exempt:ui_support",
     "GET /api/admin/groups/reach": "exempt:ui_support",
@@ -1933,6 +1939,8 @@ READ_POSTURE: dict[str, str] = {
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/labels/summary": "sharepoint_connection.labels_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/labels/items": "sharepoint_connection.labels_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
         "sharepoint_connection.webhook_secret_status_read"
     ),

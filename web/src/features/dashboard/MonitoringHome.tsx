@@ -31,8 +31,7 @@ import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
-import { rangeOf } from '../../patterns/RangeChart'
-import { TileFigure, periodName } from '../../patterns/TileFigure'
+import { TileFigure, rangeOf } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
 import { changeOf, formatValue, planOf, tileLabel } from './tileView'
@@ -47,7 +46,13 @@ type SetRow = components['schemas']['MonitoringSetOut']
 type Finding = components['schemas']['MonitoringFindingOut']
 type Evaluation = components['schemas']['MonitoringEvaluationOut']
 type Entry = { set: SetRow; indicator: Indicator }
-type PinRemoval = { name: string; pinId?: string; setId?: string }
+type PinRemoval = {
+  name: string
+  pinId?: string
+  setId?: string
+  unsure?: boolean
+  followedIn?: string
+}
 type Opened = {
   set: SetRow
   indicator?: Indicator
@@ -144,17 +149,16 @@ interface MonitoringSurface {
   matches: (pin: HomePin) => boolean
   tracks: (pin: HomePin) => boolean
   attention: (pin: HomePin) => boolean
-  lastCheckedAt?: string
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
   describeFinding: (findingId: string) => DescribedFinding | undefined
   findingFor: (pin: HomePin) => (DescribedFinding & { id: string }) | undefined
+  opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
+  confirmUnpin: (pin: HomePin) => void
   openFinding: (findingId: string, draft?: boolean) => void
   dismissFinding: (findingId: string) => void
   findingSettled: (findingId: string) => boolean
   busy: boolean
-  opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
-  summary?: string
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
@@ -195,12 +199,7 @@ function PanelChart({
   const fine = fineSeries(series, unit)
   const range = rangeOf(values)
   return (
-    <figure
-      className="tw:m-0"
-      aria-label={`${label}: ${series
-        .map((point) => `${periodName(point.period)} ${formatValue(point.value, unit, fine)}`)
-        .join(', ')}`}
-    >
+    <figure className="tw:m-0" aria-label={label}>
       <TileFigure
         wide
         alert={alert}
@@ -215,6 +214,7 @@ function PanelChart({
               ? `Usual range ${formatValue(range.low, unit, fine)}–${formatValue(range.high, unit, fine)}`
               : undefined,
             target === null ? undefined : `Goal ${formatValue(target, unit, fine)}`,
+            `Lowest ${formatValue(Math.min(...values), unit, fine)}, highest ${formatValue(Math.max(...values), unit, fine)}`,
           ]
             .filter(Boolean)
             .join(' · '),
@@ -233,6 +233,7 @@ export function MonitoringHome({
   api,
   enabled,
   onAsk,
+  brand = 'Agnes',
   query,
   onQuery,
   children,
@@ -240,6 +241,7 @@ export function MonitoringHome({
   api: ApiClient
   enabled: boolean
   onAsk?: (text: string) => void
+  brand?: string
   query: MonitoringQuery
   onQuery: (patch: MonitoringQuery) => void
   children: ReactNode
@@ -248,8 +250,9 @@ export function MonitoringHome({
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PinRemoval | null>(null)
   const [shownName, setShownName] = useState<string>()
-  const [shownStatus, setShownStatus] = useState<MetricStatus>()
+  const [shownPin, setShownPin] = useState<string>()
   const [draftFirst, setDraftFirst] = useState(false)
+  const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [selected, setSelected] = useState<{
     setId: string
     indicatorId: string
@@ -422,12 +425,16 @@ export function MonitoringHome({
               body: { set_id: target.setId!, selected: false },
             }),
           ),
-    onSuccess: () => {
+    onSuccess: (_result, target) => {
       void cache.invalidateQueries({ queryKey: MONITORING_KEY })
       void cache.invalidateQueries({ queryKey: PINS_KEY })
       setRemoving(null)
       close()
-      toast('Unpinned numbers and stopped their automatic tracking')
+      toast(
+        target.followedIn
+          ? `Unpinned “${target.name}”. You still follow “${target.followedIn}”.`
+          : 'Unpinned numbers and stopped their automatic tracking',
+      )
     },
     onError: () =>
       toast('Could not unpin the numbers. Refresh your indicators and try again.', 'error'),
@@ -506,8 +513,9 @@ export function MonitoringHome({
     returnTo.current =
       active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null
   }
-  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus) => {
+  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus, pinId?: string) => {
     remember()
+    setShownPin(pinId)
     setDraftFirst(false)
     setShownStatus(status)
     const open = (brief.data?.findings ?? []).filter(
@@ -556,29 +564,36 @@ export function MonitoringHome({
       checking && assessment && 'Checking again',
     ].filter(Boolean)
     const text = `${alias}${named || entry.set.scope === 'shared' ? `${entry.set.name}: ` : ''}${[lead, ...notes].join(' · ')}`
+    const problem = paused
+      ? 'Checks paused'
+      : failed && !checking
+        ? 'Last check failed'
+        : observation?.status === 'unavailable'
+          ? 'Couldn’t read this number at the last check'
+          : null
     return (
-      <p className="metric-tile__why" key={entry.indicator.id}>
+      <p
+        className="metric-tile__why"
+        data-problem={problem ? '' : undefined}
+        key={entry.indicator.id}
+      >
         <ButtonInline
           variant="link-reverse"
           color="muted"
-          className="tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
-          style={{ display: 'inline' }}
+          className="metric-tile__why-link tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
           title={text}
           onClick={() => openEntry(entry, alias ? entry.indicator.name : displayName)}
         >
-          {text}
+          <span className="metric-tile__check-full">{text}</span>
+          {problem && <span className="metric-tile__check-problem">{problem}</span>}
         </ButtonInline>
       </p>
     )
   }
+  const partial = !brief.isSuccess || !!brief.data?.has_more || !!cursor || !!query.numbers?.trim()
   const surface: MonitoringSurface = {
     matches: () => true,
-    tracks: (pin) => forPin(pin).length > 0,
-    lastCheckedAt: (brief.data?.data ?? [])
-      .map((set) => set.evaluation?.result?.evaluated_at)
-      .filter((at): at is string => !!at)
-      .sort()
-      .at(-1),
+    tracks: (pin) => partial || forPin(pin).length > 0,
     attention: (pin) =>
       forPin(pin).some((entry) => {
         if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
@@ -588,22 +603,6 @@ export function MonitoringHome({
         )
         return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
       }),
-    opener: (pin, status) => {
-      const entry = forPin(pin)[0]
-      return entry
-        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status)
-        : undefined
-    },
-    summary: (brief.data?.data ?? [])
-      .filter(
-        (set) =>
-          set.enabled !== false && set.evaluation?.result?.summary && !set.evaluation?.outdated,
-      )
-      .sort((a, b) =>
-        (b.evaluation?.result?.evaluated_at ?? '').localeCompare(
-          a.evaluation?.result?.evaluated_at ?? '',
-        ),
-      )[0]?.evaluation?.result?.summary,
     findingSettled: (findingId) => {
       const finding = brief.data?.findings.find((row) => row.id === findingId)
       return !!(finding && (finding.acknowledged || finding.snoozed || finding.status !== 'open'))
@@ -616,7 +615,7 @@ export function MonitoringHome({
         kind: 'acknowledge',
         id: finding.id,
         revision: finding.attention_revision,
-        message: 'Marked as not a problem. Agnes tells you again if it changes.',
+        message: `Marked as not a problem. ${brand} tells you again if it changes.`,
       })
     },
     openFinding: (findingId, draft = false) => {
@@ -625,6 +624,23 @@ export function MonitoringHome({
       setShownName(surface.describeFinding(findingId)?.name)
       setSelected(null)
       onQuery({ finding: findingId, set: undefined })
+    },
+    confirmUnpin: (pin) =>
+      setRemoving({
+        pinId: pin.id,
+        name: tileLabel(pin.query_name, pin.query_description),
+        unsure: forPin(pin).length === 0,
+      }),
+    opener: (pin, status) => {
+      const entries = forPin(pin)
+      const found = surface.findingFor(pin)
+      const owner = found
+        ? brief.data?.findings.find((row) => row.id === found.id)?.indicator_id
+        : undefined
+      const entry = entries.find((row) => row.indicator.id === owner) ?? entries[0]
+      return entry
+        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status, pin.id)
+        : undefined
     },
     describeFinding: (findingId) => {
       const finding = brief.data?.findings.find((row) => row.id === findingId)
@@ -825,9 +841,10 @@ export function MonitoringHome({
       (opened?.finding?.evidence ?? assessment?.evidence ?? []).includes(item.id),
     ) ?? []
   const close = () => {
-    setDraftFirst(false)
     setSelected(null)
     setShownName(undefined)
+    setShownPin(undefined)
+    setDraftFirst(false)
     setShownStatus(undefined)
     onQuery({ finding: undefined, set: undefined })
     const back = returnTo.current
@@ -856,19 +873,19 @@ export function MonitoringHome({
   const seen = !!(openFinding?.acknowledged ?? briefRow?.acknowledged)
   const findingSeen: ReactNode = snoozedUntil ? (
     <>
-      Snoozed until <Timestamp value={snoozedUntil} mode="absolute" />. Agnes reminds you then, or
+      Snoozed until <Timestamp value={snoozedUntil} mode="absolute" />. {brand} reminds you then, or
       sooner if this changes in a way that matters.
     </>
   ) : seen ? (
-    'You marked this as seen. Agnes tells you again if it changes in a way that matters.'
+    `You marked this as seen. ${brand} tells you again if it changes in a way that matters.`
   ) : null
   const panelHeadline = opened?.finding?.headline ?? assessment?.headline ?? null
   const panelExplanationRaw =
     opened?.finding?.explanation ??
     assessment?.explanation ??
     (wholeSet
-      ? (setResult?.summary ?? 'Agnes hasn’t run this check yet.')
-      : 'Agnes hasn’t checked this number yet. It joins the next scheduled check.')
+      ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
+      : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
   const panelExplanation =
     panelHeadline && panelExplanationRaw.replace(/\.$/, '') === panelHeadline.replace(/\.$/, '')
       ? null
@@ -896,7 +913,7 @@ export function MonitoringHome({
   const panelSubtitle = opened ? (
     <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
       {numberStatus ? (
-        <span className="metric-tile__state" data-tone={numberStatus.tone} style={{ margin: 0 }}>
+        <span className="metric-tile__state" data-tone={numberStatus.tone} data-flush="">
           <span className="metric-tile__state-dot" aria-hidden="true" />
           {numberStatus.label}
         </span>
@@ -916,6 +933,7 @@ export function MonitoringHome({
     </span>
   ) : undefined
   const snapshotChanges = comparisons(observation)
+  const ownPin = opened?.indicator?.source.home_pin_id
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
@@ -938,15 +956,28 @@ export function MonitoringHome({
                 href: sourceHref(opened.indicator.source)!,
               }
             : null,
-          opened.indicator?.source.home_pin_id
+          !ownPin && shownPin
+            ? {
+                label: 'Unpin from Home',
+                danger: true,
+                separator: true,
+                onSelect: () =>
+                  setRemoving({
+                    pinId: shownPin,
+                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
+                    followedIn: opened.set.name,
+                  }),
+              }
+            : null,
+          ownPin
             ? {
                 label: 'Unpin and stop checking',
                 danger: true,
                 separator: true,
                 onSelect: () =>
                   setRemoving({
-                    pinId: opened.indicator!.source.home_pin_id!,
-                    name: opened.indicator!.name,
+                    pinId: ownPin,
+                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
                   }),
               }
             : automaticSet && opened.followed !== false
@@ -1000,7 +1031,7 @@ export function MonitoringHome({
             setAdding(false)
           }}
           onDismiss={() => setAdding(false)}
-          empty="No accessible indicator sets yet. Ask Agnes to create one."
+          empty={`No accessible indicator sets yet. Ask ${brand} to create one.`}
         />
       )}
       {enabled && detailOpen && (
@@ -1017,7 +1048,9 @@ export function MonitoringHome({
           }
           closeLabel="Close"
         >
-          {linked.isPending && <StateView state="loading" message="Loading what Agnes found" />}
+          {linked.isPending && (
+            <StateView state="loading" message={`Loading what ${brand} found`} />
+          )}
           {linked.isError && (
             <SectionFailed
               title="This check is no longer available. Your access to its sources may have changed."
@@ -1097,7 +1130,7 @@ export function MonitoringHome({
                 </SidePanelSection>
               )}
               <SidePanelSection
-                title="What Agnes found"
+                title={`What ${brand} found`}
                 description={
                   checkedAt ? (
                     <>
@@ -1109,10 +1142,10 @@ export function MonitoringHome({
                 {panelHeadline && <p className="tw:m-0 tw:font-semibold">{panelHeadline}</p>}
                 {panelExplanation && <ProseBlock source={panelExplanation} />}
                 {(details?.data_stale || details?.outdated) && (
-                  <StateView
-                    state="empty"
-                    message="This is from an earlier check. The data has changed since, so it may no longer hold."
-                  />
+                  <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                    This is from an earlier check. The data has changed since, so it may no longer
+                    hold.
+                  </p>
                 )}
                 <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                   {openFinding && !findingSeen && (
@@ -1180,24 +1213,25 @@ export function MonitoringHome({
                 {resolvedFinding?.resolved_at && (
                   <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
                     Resolved <Timestamp value={resolvedFinding.resolved_at} mode="relative" />.
-                    Agnes no longer sees this as a concern.
+                    {brand} no longer sees this as a concern.
                   </p>
                 )}
                 {openFinding && (
                   <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
                     {findingSeen
                       ? findingSeen
-                      : 'Only for you. If this changes in a way that matters, Agnes tells you again.'}
+                      : `Only for you. If this changes in a way that matters, ${brand} tells you again.`}
                   </p>
                 )}
               </SidePanelSection>
-              {openFinding && (
+              {openFinding && onAsk && (
                 <SidePanelSection
                   title="Tell someone"
                   description="Ask the people behind this number what happened."
                 >
                   <TellSomeone
                     key={openFinding.id}
+                    brand={brand}
                     startOpen={draftFirst}
                     name={panelName}
                     headline={panelHeadline ?? undefined}
@@ -1247,7 +1281,11 @@ export function MonitoringHome({
         }
         body={
           removing?.pinId
-            ? 'This removes the number from Home and stops its automatic tracking.'
+            ? removing.followedIn
+              ? `This removes the pin and its own automatic check. You still follow “${removing.followedIn}”, so the number stays on Home until you stop following it.`
+              : removing.unsure
+                ? 'This removes the number from Home and stops any automatic tracking of it.'
+                : 'This removes the number from Home and stops its automatic tracking.'
             : 'This removes every number in this set from Home and stops their automatic tracking.'
         }
         confirmLabel={removing?.pinId ? 'Unpin' : 'Unpin all numbers'}

@@ -28,10 +28,14 @@ export function ReportNumberPanel({
   number,
   agentName,
   onClose,
+  brand = 'Agnes',
+  canChat = true,
 }: {
   number: SuggestedNumber | null
   agentName: string
   onClose: () => void
+  brand?: string
+  canChat?: boolean
 }) {
   const excerpt = number ? reportExcerpt(number.summary, number.headline) : undefined
   return (
@@ -47,14 +51,16 @@ export function ReportNumberPanel({
             <Button asChild variant="secondary" size="small">
               <AppLink href={number.href}>Read the full report</AppLink>
             </Button>
-            <Button
-              variant="invisible"
-              size="small"
-              onClick={() => askInChat(reportQuestion(number, agentName))}
-            >
-              <Sparkles size={14} aria-hidden />
-              Ask Agnes about it
-            </Button>
+            {canChat && (
+              <Button
+                variant="invisible"
+                size="small"
+                onClick={() => askInChat(reportQuestion(number, agentName))}
+              >
+                <Sparkles size={14} aria-hidden />
+                Ask {brand} about it
+              </Button>
+            )}
           </div>
         )
       }

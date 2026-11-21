@@ -1,12 +1,11 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import { AppLink, ListRow, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { pluralize } from '../../patterns/pluralize'
 import { LandingList, LandingSection } from '../../patterns/LandingPage'
 import { InlineAnswer, ResolveRow } from '../../patterns/Resolve'
 import { SectionFailed } from '../../patterns/SectionEmpty'
@@ -25,12 +24,11 @@ import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { TellSomeone, adminMessage } from './TellSomeone'
 import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
-import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
+import { lastShape, useRememberShape } from './lastShape'
 import { buildDigest, type DigestLine } from '../agent-fixes/digest'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
-import { DONE_ID } from './DoneForYou'
-import { WEEK_RUNS_KEY, weekDots, weekStart, weekTally, type WeekDot } from './week'
+import { WEEK_RUNS_KEY, weekDots, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
 
 export const NEEDS_SHOWN = 5
@@ -77,7 +75,8 @@ const AGENT_ASKS: Readonly<Record<string, string>> = {
   'Raise budget': 'needs a bigger run budget',
 }
 
-export const runOnly = (item: DayItem) => item.kind === 'agent' && !(item.action.label in AGENT_ASKS)
+export const runOnly = (item: DayItem) =>
+  item.kind === 'agent' && !(item.action.label in AGENT_ASKS)
 
 function agentNeed(item: AgentDay, now: Date): AgentDay {
   const when = item.at ? relativeAgo(item.at, now) : ''
@@ -1070,7 +1069,8 @@ export function WhatsNext({
             <div className="whats-next__lane" data-lane="start">
               <p className="whats-next__head">Put an agent to work</p>
               <p className="whats-next__quiet">
-                Agents check your data on a schedule and report back here, so Home fills in on its own.
+                Agents check your data on a schedule and report back here, so Home fills in on its
+                own.
               </p>
               <Button asChild variant="secondary" size="small">
                 <AppLink href="/agents?view=templates">Browse agent templates</AppLink>
@@ -1092,7 +1092,9 @@ export function WorkspaceUpkeep() {
       title="Workspace upkeep"
       count={pending ? undefined : upkeep.length}
       quietPending={pending && lastShape('upkeep') === 0}
-      quiet={!pending && upkeep.length === 0 ? 'Nothing to look after in your workspace' : undefined}
+      quiet={
+        !pending && upkeep.length === 0 ? 'Nothing to look after in your workspace' : undefined
+      }
       aside={<span className="workspace-upkeep__who">Only admins see this</span>}
     >
       {pending

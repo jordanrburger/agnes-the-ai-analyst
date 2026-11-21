@@ -1,5 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { ChartLine, Pencil, Plus, RotateCw, Sparkles } from '@keboola/design/icons'
+import { ChartLine, Pencil, Plus, RotateCw, SearchIcon, Sparkles } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
@@ -24,6 +24,7 @@ import {
 } from '../../patterns/MetricTile'
 import { SectionEmpty, SectionFailed } from '../../patterns/SectionEmpty'
 import { DebouncedSearchInput } from '../../patterns/DebouncedSearchInput'
+import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import {
   PINS_KEY,
@@ -231,6 +232,7 @@ function PinnedTile({
     onRetry: retry,
   })
   const remove = () => onRemove(pin)
+  const openEarly = monitoring?.opener(pin, flagged)
   if (!pin.available) {
     const why = unavailableOf(pin)
     return (
@@ -259,6 +261,7 @@ function PinnedTile({
         label={label}
         href={href}
         onRemove={remove}
+        onOpen={openEarly}
         state={{ kind: 'loading' }}
       />
     )
@@ -277,6 +280,7 @@ function PinnedTile({
           href={href}
           source={source}
           onRemove={remove}
+          onOpen={openEarly}
           state={{
             kind: 'unavailable',
             title: blocked.title,
@@ -297,6 +301,7 @@ function PinnedTile({
         href={href}
         source={source}
         onRemove={remove}
+        onOpen={openEarly}
         state={{
           kind: 'unavailable',
           title: FAILED_TITLE,
@@ -317,6 +322,7 @@ function PinnedTile({
         href={href}
         source={source}
         onRemove={remove}
+        onOpen={openEarly}
         updated={value.refreshed_at}
         state={{
           ...view.state,
@@ -698,24 +704,8 @@ export function AddTileDialog({
       retry: false,
     })),
   })
-  const [known, setKnown] = useState<Set<string> | null>(null)
-  useEffect(() => {
-    if (!open) setKnown(null)
-    else if (!known && catalog.isSuccess)
-      setKnown(
-        new Set(
-          (catalog.data?.metrics ?? [])
-            .filter((m) =>
-              unpinnableReason(queryClient.getQueryData<TileData>(metricTileKey(m.metric_id))),
-            )
-            .map((m) => m.metric_id),
-        ),
-      )
-  }, [open, known, catalog.isSuccess, catalog.data, queryClient])
   const reasons = metrics.map((m, index) =>
-    metricPressed(m) || !known?.has(m.metric_id)
-      ? null
-      : unpinnableReason(metricValues[index]?.data),
+    metricPressed(m) ? null : unpinnableReason(metricValues[index]?.data),
   )
   const pinnable = metrics.filter((_, index) => reasons[index] === null)
   const unpinnable = metrics.flatMap((metric, index) => {
@@ -977,6 +967,73 @@ export function inOrder(list: HomePinList, ids: string[]): HomePinList {
   return { ...list, pins }
 }
 
+export function NumberSearch({ q, onCommit }: { q: string; onCommit: (value: string) => void }) {
+  const [open, setOpen] = useState(q !== '')
+  const [focusTo, setFocusTo] = useState<'input' | 'toggle' | null>(null)
+  const [round, setRound] = useState(0)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (q) setOpen(true)
+  }, [q])
+  useEffect(() => {
+    if (focusTo === 'input' && open) input.current?.focus()
+    if (focusTo === 'toggle' && !open) toggle.current?.focus()
+    if (focusTo) setFocusTo(null)
+  }, [focusTo, open])
+  const empty = () => (input.current?.value ?? '').trim() === ''
+  const close = (focus: boolean) => {
+    setOpen(false)
+    if (focus) setFocusTo('toggle')
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (empty()) close(true)
+    else {
+      onCommit('')
+      setRound((n) => n + 1)
+      setFocusTo('input')
+    }
+  }
+  if (!open)
+    return (
+      <IconButton
+        ref={toggle}
+        variant="invisible"
+        size="icon-sm"
+        label="Find a number"
+        aria-expanded={false}
+        onClick={() => {
+          setOpen(true)
+          setFocusTo('input')
+        }}
+      >
+        <SearchIcon aria-hidden size={16} />
+      </IconButton>
+    )
+  return (
+    <div
+      className="number-search"
+      onKeyDown={onKeyDown}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null) && empty())
+          close(false)
+      }}
+    >
+      <DebouncedSearchInput
+        key={round}
+        q={q}
+        inputRef={input}
+        label="Find a number"
+        placeholder="Find a number"
+        onCommit={onCommit}
+      />
+    </div>
+  )
+}
+
 export function Tiles({
   client,
   isAdmin = false,
@@ -1110,30 +1167,28 @@ export function Tiles({
     })
   }
   const remove = (pin: HomePin) => {
+    if (monitoring?.tracks(pin)) {
+      monitoring.confirmUnpin(pin)
+      return
+    }
     const order = list.map((p) => p.id)
     unpin.mutate(pin, {
       onSuccess: () =>
-        toast(
-          monitoring?.tracks(pin)
-            ? `Unpinned “${tileLabel(pin.query_name, pin.query_description)}”. Agnes stopped checking it.`
-            : `Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`,
-          '',
-          {
-            action: {
-              label: 'Undo',
-              onClick: () =>
-                void client
-                  .repin(pin)
-                  .then((restored) =>
-                    client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
-                  )
-                  .then((data) =>
-                    queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
-                  )
-                  .catch(() => toast.error('Could not put the tile back.')),
-            },
+        toast(`Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`, '', {
+          action: {
+            label: 'Undo',
+            onClick: () =>
+              void client
+                .repin(pin)
+                .then((restored) =>
+                  client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
+                )
+                .then((data) =>
+                  queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
+                )
+                .catch(() => toast.error('Could not put the tile back.')),
           },
-        ),
+        }),
       onError: () => toast.error('Could not remove the tile. Try again.'),
     })
   }
@@ -1193,6 +1248,8 @@ export function Tiles({
   )
   const shownExtras = monitoredExtras
   const shownSuggested = suggested.filter((item) => matchesAllTerms([item.label], numberSearch))
+  const sectionFailed =
+    allFailed && !editing && shownExtras.length === 0 && shownSuggested.length === 0
   const openedReport = suggested.find((item) => item.key === report)
   const noneYet = (
     <SectionEmpty
@@ -1237,6 +1294,9 @@ export function Tiles({
         title="Your numbers"
         aside={
           <>
+            {monitoring && (filled > 6 || !!numberSearch) && (
+              <NumberSearch q={numberSearch} onCommit={monitoring.onSearch} />
+            )}
             {monitoring?.controls}
             {filled > 0 && !addTile ? (
               canAdd ? (
@@ -1259,15 +1319,7 @@ export function Tiles({
           </>
         }
       >
-        {!(allFailed && !editing) && monitoring?.status}
-        {monitoring && (filled > 12 || !!numberSearch) && (
-          <DebouncedSearchInput
-            q={numberSearch}
-            onCommit={monitoring.onSearch}
-            label="Find your numbers"
-            placeholder="Find your numbers"
-          />
-        )}
+        {monitoring?.status}
         {numberSearch &&
           monitoring?.settled &&
           !pins.isPending &&
@@ -1293,7 +1345,7 @@ export function Tiles({
           </MetricTileGrid>
         ) : pins.isError ? (
           <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
-        ) : allFailed && !editing ? (
+        ) : sectionFailed ? (
           <SectionFailed
             title="Your numbers didn’t load"
             onRetry={() => tiles.forEach((tile) => void tile.refetch())}
@@ -1380,6 +1432,8 @@ export function Tiles({
               agents?.find((agent) => agent.id === openedReport?.agentId)?.name ?? 'Your agent'
             }
             onClose={() => setReport(null)}
+            brand={brand}
+            canChat={!!onTrack}
           />
         )}
         <AddTileDialog

@@ -37,7 +37,7 @@ export function useSettledHeight<T extends HTMLElement>(section: string, settled
     } catch {
       return
     }
-  })
+  }, [section, settled])
   const reserved = settled ? undefined : lastShape(`${section}:px`)
   return { ref, style: reserved ? { minHeight: reserved } : undefined }
 }

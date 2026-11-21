@@ -26,6 +26,7 @@ export interface ApprovalView {
   preview: ApprovalPreview | null
   facts: ApprovalFact[]
   code: string
+  codeOpen: boolean
   cut: boolean
   message?: string
   detailsLabel: string
@@ -124,24 +125,236 @@ const titleCase = (slug: string) =>
 
 export const CANT_UNDO = "This can't be undone."
 
-const COMPOUND = /;|&&|\|\||\||>|`|\$\(/
+const COMMAND_CUT_AT = 2000
+
+const BARE = /[\w \t./:=@%+,~-]/
+
+const EXPANDS_IN_QUOTES = /[$`\\]/
+
+const oneInvocation = (command: string) => {
+  if (command.length >= COMMAND_CUT_AT) return false
+  let quote: string | null = null
+  for (const char of command.trim()) {
+    if (quote === null) {
+      if (char === '"' || char === "'") quote = char
+      else if (!BARE.test(char)) return false
+    } else if (char === quote) quote = null
+    else if (quote === '"' && EXPANDS_IN_QUOTES.test(char)) return false
+  }
+  return quote === null
+}
 
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
-const DANGEROUS: readonly (readonly [RegExp, string])[] = [
-  [/(^|[;&|]\s*)(sudo\s+)?(rm|rmdir|shred)\s|\s-delete\b|(^|[;&|]\s*)truncate\s/, 'Delete files?'],
-  [/\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i, 'Delete data?'],
-]
+const DELETERS: ReadonlySet<string> = new Set(['rm', 'rmdir', 'shred', 'truncate'])
+
+const WRAPPERS: ReadonlySet<string> = new Set([
+  'sudo',
+  'doas',
+  'env',
+  'command',
+  'nice',
+  'ionice',
+  'nohup',
+  'setsid',
+  'time',
+  'exec',
+  'timeout',
+  'stdbuf',
+  'busybox',
+  'xargs',
+])
+
+const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+
+const LEADERS: ReadonlySet<string> = new Set([
+  'then',
+  'do',
+  'else',
+  'elif',
+  'if',
+  'while',
+  'until',
+  '!',
+  '{',
+])
+
+const RUNS_THE_REST: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir'])
+
+const ASSIGNMENT = /^[A-Za-z_]\w*=/
+
+const SEPARATOR = /[;&|\n]/
+
+const MAX_NESTING = 3
+
+interface Enclosing {
+  closer: string
+  quote: string | null
+  words: string[]
+  word: string | null
+}
+
+const simpleCommands = (script: string) => {
+  const commands: string[][] = []
+  let words: string[] = []
+  let word: string | null = null
+  let quote: string | null = null
+  const enclosing: Enclosing[] = []
+  let unread = false
+  const endWord = () => {
+    if (word === 'case' && words.every((before) => LEADERS.has(before))) unread = true
+    if (word !== null) words.push(word)
+    word = null
+  }
+  const endCommand = () => {
+    endWord()
+    if (words.length > 0) commands.push(words)
+    words = []
+  }
+  const enter = (closer: string, outer: string | null) => {
+    enclosing.push({ closer, quote: outer, words, word })
+    words = []
+    word = null
+    quote = null
+  }
+  const leave = () => {
+    endCommand()
+    const outer = enclosing.pop()
+    if (!outer) return
+    words = outer.words
+    quote = outer.quote
+    word = outer.word === null && quote === null ? null : (outer.word ?? '')
+  }
+  for (let at = 0; at < script.length; at += 1) {
+    const char = script.charAt(at)
+    const next = script.charAt(at + 1)
+    if (quote === "'") {
+      if (char === "'") quote = null
+      else word = (word ?? '') + char
+    } else if (char === '`' && enclosing.at(-1)?.closer === '`') leave()
+    else if (char === '`' || (char === '$' && next === '(')) {
+      enter(char === '`' ? '`' : ')', quote)
+      if (char === '$') at += 1
+    } else if (char === '$' && next === '{') {
+      const end = script.indexOf('}', at)
+      const expansion = script.slice(at, end === -1 ? script.length : end + 1)
+      if (end === -1 || /\$\(|`/.test(expansion)) {
+        unread = true
+        word = `${word ?? ''}\${`
+        at += 1
+      } else {
+        word = (word ?? '') + expansion
+        at += expansion.length - 1
+      }
+    } else if (char === '\\' && next) {
+      if (next !== '\n') word = (word ?? '') + next
+      at += 1
+    } else if (quote === '"') {
+      if (char === '"') quote = null
+      else word = (word ?? '') + char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      word = word ?? ''
+    } else if (char === '#' && word === null) {
+      const lineEnd = script.indexOf('\n', at)
+      at = lineEnd === -1 ? script.length : lineEnd - 1
+    } else if (char === '(') {
+      endCommand()
+      enter(')', null)
+    } else if (char === ')') {
+      if (enclosing.at(-1)?.closer === ')') leave()
+      else endCommand()
+    } else if (SEPARATOR.test(char)) endCommand()
+    else if (char === ' ' || char === '\t' || char === '\r') endWord()
+    else word = (word ?? '') + char
+  }
+  const closed = quote === null && enclosing.length === 0
+  while (enclosing.length > 0) leave()
+  endCommand()
+  return { commands, sure: closed && !unread }
+}
+
+const programName = (word: string | undefined) => (word ?? '').split('/').pop() ?? ''
+
+const programs = (words: readonly string[]) => {
+  const found: number[] = []
+  let expecting = true
+  let wrapped = false
+  let afterOption = false
+  words.forEach((word, at) => {
+    if (word === 'xargs' || (expecting && WRAPPERS.has(programName(word)))) {
+      expecting = true
+      wrapped = true
+      afterOption = false
+    } else if (RUNS_THE_REST.has(word)) {
+      expecting = true
+      wrapped = false
+    } else if (!expecting) return
+    else if (!wrapped) {
+      if (LEADERS.has(word) || ASSIGNMENT.test(word)) return
+      found.push(at)
+      expecting = false
+    } else if (word.startsWith('-')) afterOption = true
+    else if (/^\d/.test(word) || ASSIGNMENT.test(word)) afterOption = false
+    else {
+      found.push(at)
+      expecting = afterOption
+      wrapped = afterOption
+      afterOption = false
+    }
+  })
+  return found
+}
+
+const shellScripts = (words: readonly string[]) => {
+  const flag = words.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word))
+  if (flag === -1) return []
+  for (let at = flag; at < words.length; at += 1) {
+    const word = words[at] ?? ''
+    if (!/^[-+]/.test(word)) return [word]
+    if (/^[-+][A-Za-z]*[oO]$/.test(word)) at += 1
+  }
+  return []
+}
+
+const NAMES_A_DELETE = /(^|[^\w.-])(rm|rmdir|shred|truncate)(\s|$)|\s-delete\b/m
+
+const scriptDeletes = (script: string, nesting: number): boolean => {
+  const { commands, sure } = simpleCommands(script)
+  if (commands.some((words) => commandDeletes(words, nesting))) return true
+  return !sure && NAMES_A_DELETE.test(script)
+}
+
+const commandDeletes = (words: readonly string[], nesting: number): boolean =>
+  programs(words).some((at) => {
+    const name = programName(words[at])
+    const rest = words.slice(at + 1)
+    if (DELETERS.has(name)) return true
+    if (name === 'find' && rest.includes('-delete')) return true
+    const scripts = name === 'eval' ? [rest.join(' ')] : SHELLS.has(name) ? shellScripts(rest) : []
+    if (scripts.length > 0 && nesting >= MAX_NESTING) return true
+    return scripts.some((script) => scriptDeletes(script, nesting + 1))
+  })
+
+const DELETES_DATA = /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i
+
+const deleteTitle = (command: string) => {
+  if (scriptDeletes(command, 0)) return 'Delete files?'
+  return DELETES_DATA.test(command) ? 'Delete data?' : null
+}
+
+const SENDS =
+  /\s(?:-d|--data\S*|--json|-F|--form\S*|-T|--upload-file|--post-\S+|--body-\S+)(?=[\s=]|$)/
+
+const SENDS_BY_METHOD = /\s(?:-X|--request|--method)[\s=]*(?:post|put|patch|delete)(?=\s|$)/i
+
+const READS =
+  /^\s*(?:curl|wget)(?:\s+(?:-[sSLfIkq]+|--(?:silent|show-error|location|fail|head|insecure|compressed|quiet)))*\s+(['"]?)https?:\/\/[^\s'"]+\1\s*$/
 
 const PLAIN: readonly (readonly [RegExp, string])[] = [
-  [/^\s*agnes\s+(push|admin)\b/, 'Change settings or data on the server?'],
-  [
-    /^\s*curl\s.*\s(-X\s*(POST|PUT|PATCH|DELETE)|-d|--data\S*|-F|--form)\b/i,
-    'Send data to a website?',
-  ],
-  [/^\s*(curl|wget)\s/, 'Read from a website?'],
+  [/^\s*agnes\s+(push|admin)(\s|$)/, 'Change settings or data on the server?'],
   [/^\s*(\S*\/)?python[\d.]*\s/, 'Run a script?'],
-  [/^\s*git\s+push\b/, 'Publish code changes?'],
+  [/^\s*git\s+push(\s|$)/, 'Publish code changes?'],
 ]
 
 const REMOVE = /^\s*(?:sudo\s+)?rm\s+((?:-[\w-]+\s+)*)(['"]?)([^\s'";&|*?]+)\2\s*$/
@@ -163,40 +376,58 @@ const agnesDeleteTitle = (command: string) => {
   return match ? `Delete the ${titleCase(match[3] ?? '')} ${match[1]?.toLowerCase()}?` : null
 }
 
+const websiteTitle = (command: string) => {
+  if (!/^\s*(curl|wget)\s/.test(command)) return null
+  if (SENDS.test(command) || SENDS_BY_METHOD.test(command)) return 'Send data to a website?'
+  return READS.test(command) ? 'Read from a website?' : null
+}
+
 export const cutNotice = (bash: boolean) =>
   `Only the beginning of this ${bash ? 'command' : 'call'} is shown, because it is too long to show in full. Allowing it runs all of it.`
 
 const cutMeaning = (shown: string): CommandMeaning => {
-  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(shown))
-  return dangerous
-    ? { title: dangerous[1], consequence: CANT_UNDO, danger: true }
-    : { title: null, danger: false }
+  const deletes = deleteTitle(shown)
+  return deletes
+    ? { title: deletes, consequence: CANT_UNDO, danger: true, open: true }
+    : { title: null, danger: false, open: true }
 }
 
 export interface CommandMeaning {
   title: string | null
   consequence?: string
   danger: boolean
+  open: boolean
 }
 
 export const commandMeaning = (command: string, description = ''): CommandMeaning => {
   const described = description.trim().replace(/[.:]+$/, '')
   const own = described ? `${capitalized(described)}?` : null
-  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(command))
-  if (dangerous) {
+  const one = oneInvocation(command)
+  const deletes = deleteTitle(command)
+  if (deletes) {
     return {
-      title: removeTitle(command) ?? dangerous[1],
+      title: (one ? removeTitle(command) : null) ?? deletes,
       consequence: CANT_UNDO,
       danger: true,
+      open: true,
     }
   }
+  if (!one) return { title: own, danger: false, open: true }
   const deleting = agnesDeleteTitle(command)
-  if (deleting) return { title: deleting, danger: true }
-  if (/^\s*agnes\s+query\b/.test(command) && !COMPOUND.test(command) && !WRITES.test(command))
-    return { title: own ?? 'Look up data?', consequence: 'Nothing is changed.', danger: false }
-  if (own || COMPOUND.test(command)) return { title: own, danger: false }
+  if (deleting) return { title: deleting, danger: true, open: true }
+  if (/^\s*agnes\s+query\s/.test(command) && !WRITES.test(command)) {
+    return {
+      title: own ?? 'Look up data?',
+      consequence: 'Nothing is changed.',
+      danger: false,
+      open: own !== null,
+    }
+  }
+  if (own) return { title: own, danger: false, open: true }
+  const website = websiteTitle(command)
+  if (website) return { title: website, danger: false, open: false }
   const plain = PLAIN.find(([pattern]) => pattern.test(command))
-  return { title: plain?.[1] ?? null, danger: false }
+  return { title: plain?.[1] ?? null, danger: false, open: false }
 }
 
 const DESTRUCTIVE_BUTTONS = {
@@ -364,6 +595,7 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     preview,
     facts,
     code: ownMessage ? '' : code,
+    codeOpen: meaning?.open === true,
     cut,
     message,
     detailsLabel: detailsLabel(message, bash, preview?.kind),

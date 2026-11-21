@@ -150,6 +150,7 @@ export {
   type DisplayField,
   type DisplayLayout,
   type DisplayMenuProps,
+  type DisplaySection,
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
@@ -313,6 +314,7 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchDrawn,
   type IndexSearchLocal,
   type IndexSearchServer,
   type QueryLike,
