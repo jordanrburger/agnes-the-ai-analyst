@@ -74,8 +74,8 @@ class WorkflowRunCardOut(BaseModel):
     expires_at: datetime
     expired: bool
     delivery: Literal["card", "link"] = Field(
-        description="`link` when the chat cannot show the card (Slack, Teams, Telegram, the API): the agent "
-        "gives the person `link` instead."
+        description="`card` only for a web chat session of the person; `link` everywhere else (Slack, Teams, "
+        "Telegram, an outside MCP client, the API), where the agent gives the person `link` instead."
     )
     link: str | None = Field(default=None, description="With `delivery: link`: the absolute address of `href`.")
 
@@ -98,9 +98,13 @@ def _person_and_session(request: Request, user: Any) -> tuple[dict[str, Any], st
         )
     else:
         person_id, session_id = str(user["id"]), credential_chat_session_id(request)
+    from app.auth.access import is_user_admin
+    from app.auth.elevation import elevation_paused
+
     person = users_repo().get_by_id(person_id)
     if person is None or person.get("active") is False or not is_person(person):
         raise _refuse("principal_not_supported", 403, "only a person starts a workflow run")
+    person["is_admin"] = is_user_admin(person_id) and not elevation_paused(person_id)
     return person, session_id
 
 
@@ -109,10 +113,10 @@ def _delivery(session_id: str | None, person: dict[str, Any]) -> Literal["card",
     from src.repositories import chat_session_repo
 
     if not session_id:
-        return "card"
+        return "link"
     session = chat_session_repo().get_session(session_id)
     if session is None or str(session.user_email).lower() != str(person.get("email") or "").lower():
-        return "card"
+        return "link"
     surface = getattr(session.surface, "value", session.surface)
     return "card" if surface == Surface.WEB.value else "link"
 

@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import {
   AppLink,
@@ -42,12 +42,12 @@ function budget(card: RunCard): string | null {
   return Number.isFinite(usd) ? `Budget cap ${formatUsd(usd)} a run` : null
 }
 
-function RunLine({ run, label }: { run: RunCardRun; label: string }) {
+function RunLine({ run, label, known }: { run: RunCardRun; label: string; known: boolean }) {
   const mark = runMark({ state: run.state, cancel_requested_at: null })
   return (
     <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
       <span>{label}</span>
-      <StatusMark tone={mark.tone} label={mark.label} />
+      {known && <StatusMark tone={mark.tone} label={mark.label} />}
       <AppLink href={run.href}>
         {run.mode === 'test' ? 'Open the test run' : 'Open the run'}
       </AppLink>
@@ -62,8 +62,10 @@ export function WorkflowRunCard({
   card: RunCard
   client: WorkflowRunCardClient
 }) {
+  const queryClient = useQueryClient()
+  const key = runCardKey(card.artifact_id, card.offer_id)
   const query = useQuery({
-    queryKey: runCardKey(card.artifact_id, card.offer_id),
+    queryKey: key,
     queryFn: () => client.card(card),
     initialData: card,
     initialDataUpdatedAt: 0,
@@ -78,15 +80,24 @@ export function WorkflowRunCard({
   const fields = card.fields ?? null
   const [values, setValues] = useState<FormValues>(() => (fields ? formValues(fields) : {}))
   const [error, setError] = useState('')
+  const [lastTest, setLastTest] = useState<RunCardRun | null>(null)
   const start = useMutation({
-    mutationFn: async (kind: Kind) => {
+    mutationFn: async (kind: Kind): Promise<RunCardRun | null> => {
       const input = fields ? formAnswers(fields, values) : null
-      if (kind === 'live') await client.run(current, input)
-      else await client.test(current, input)
+      const fresh = await client.card(current)
+      queryClient.setQueryData(key, fresh)
+      const right = kind === 'live' ? fresh.live : fresh.test
+      if (fresh.activation_id !== card.activation_id || fresh.expired || !right.allowed) return null
+      if (kind === 'test') return client.test(fresh, input)
+      await client.run(fresh, input)
+      return null
     },
     meta: { success: { inPlace: true }, errorShownInline: true },
     onMutate: () => setError(''),
-    onSuccess: () => void query.refetch(),
+    onSuccess: (run) => {
+      if (run) setLastTest(run)
+      void query.refetch()
+    },
     onError: (failure: unknown) => setError(workflowError(failure)),
   })
 
@@ -105,6 +116,12 @@ export function WorkflowRunCard({
   const open = !used && !expired && !outOfDate && refusal === null
   const busyKind = start.isPending ? start.variables : null
   const facts = [current.summary, budget(current)].filter(Boolean)
+  const tested =
+    lastTest && lastTest.id !== current.started_test?.id
+      ? { run: lastTest, known: false }
+      : current.started_test
+        ? { run: current.started_test, known: true }
+        : null
 
   return (
     <ChatCard label={`Run ${current.title}`}>
@@ -123,8 +140,8 @@ export function WorkflowRunCard({
           <RunCardFields offerId={card.offer_id} schema={fields} onValuesChange={setValues} />
         </Suspense>
       )}
-      {current.started_test && <RunLine run={current.started_test} label="Test run started" />}
-      {used && <RunLine run={used} label="Started by you" />}
+      {tested && <RunLine run={tested.run} known={tested.known} label="Test run started" />}
+      {used && <RunLine run={used} known label="Started by you" />}
       {!used && expired && (
         <p className="tw:m-0 tw:text-sm">
           This card is more than a day old. Ask again to run it, or{' '}

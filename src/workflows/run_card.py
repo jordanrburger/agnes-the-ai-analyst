@@ -59,9 +59,28 @@ def _definition(activation: dict[str, Any] | None) -> dict[str, Any]:
     return (version or {}).get("definition") or {}
 
 
-def _named_submitter(activation: dict[str, Any] | None, person_id: str) -> bool:
-    pinned = ((activation or {}).get("pins") or {}).get("form") or {}
-    return person_id in (pinned.get("submitter_user_ids") or [])
+def _current(workflow: dict[str, Any], activation: dict[str, Any] | None) -> bool:
+    return (
+        activation is not None
+        and activation.get("authority_epoch") == workflow.get("authority_epoch")
+        and activation.get("owner_user_id") == workflow.get("owner_user_id")
+    )
+
+
+def _named_submitter(
+    workflow: dict[str, Any], activation: dict[str, Any] | None, definition: dict[str, Any], person_id: str
+) -> bool:
+    from src.workflows import rights
+
+    if activation is None or not _current(workflow, activation) or not rights.user_is_active(person_id):
+        return False
+    pinned = (activation.get("pins") or {}).get("form") or {}
+    schema = form_rules.schema_for(definition)
+    return (
+        schema is not None
+        and pinned.get("schema_digest") == form_rules.schema_digest(schema)
+        and person_id in (pinned.get("submitter_user_ids") or [])
+    )
 
 
 def _may_start_live(
@@ -105,9 +124,7 @@ def _refusal(
         )
     if workflow.get("paused_at") is not None:
         return "workflow_paused", "It is paused. It can run again once its owner or a deputy resumes it on its page."
-    if activation.get("authority_epoch") != workflow.get("authority_epoch") or activation.get(
-        "owner_user_id"
-    ) != workflow.get("owner_user_id"):
+    if not _current(workflow, activation):
         return (
             "needs_reactivation",
             "Its owner has to activate it again first: what it may do changed since it was activated.",
@@ -134,25 +151,28 @@ def _run_ref(row: dict[str, Any] | None, person_id: str, artifact_id: str, opens
 
 
 def _started(
-    offer_id: str, activation_id: str | None, artifact_id: str, person_id: str, opens: bool
+    offer_id: str, activation_ids: list[str], artifact_id: str, person_id: str, opens: bool
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     from src.repositories import workflow_activations_repo, workflow_runs_repo
 
-    if not activation_id:
-        return None, None
-    activation = workflow_activations_repo().get(activation_id)
-    if activation is None or activation.get("artifact_id") != artifact_id:
-        return None, None
     key = idempotency_key(offer_id)
     repo = workflow_runs_repo()
-    live = repo.find_by_trigger(activation_id, "form", f"form:{person_id}:{key}") or repo.find_by_trigger(
-        activation_id, "manual", f"live:{key}"
-    )
-    test = repo.find_by_trigger(activation_id, "manual", f"test:{key}")
-    return (
-        _run_ref(live, person_id, artifact_id, opens),
-        _run_ref(test, person_id, artifact_id, opens),
-    )
+    live = test = None
+    for activation_id in dict.fromkeys(activation_ids):
+        activation = workflow_activations_repo().get(activation_id)
+        if activation is None or activation.get("artifact_id") != artifact_id:
+            continue
+        live = live or _run_ref(
+            repo.find_by_trigger(activation_id, "form", f"form:{person_id}:{key}")
+            or repo.find_by_trigger(activation_id, "manual", f"live:{key}"),
+            person_id,
+            artifact_id,
+            opens,
+        )
+        test = test or _run_ref(
+            repo.find_by_trigger(activation_id, "manual", f"test:{key}"), person_id, artifact_id, opens
+        )
+    return live, test
 
 
 def card(
@@ -164,7 +184,7 @@ def card(
     activation_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import at_least, effective_level
     from src.repositories import artifacts_repo, users_repo, workflow_activations_repo, workflows_repo
     from src.workflows import exposure
     from src.workflows.engine import runs as engine_runs
@@ -181,12 +201,13 @@ def card(
     caller_level = effective_level(caller, artifact) if exposure.can_see(caller, workflow) else None
     person_level = effective_level(person, artifact) if exposure.can_see(person, workflow) else None
     deputy = engine_runs.deputy_of(artifact_id, person_id)
-    submitter = _named_submitter(activation, person_id)
+    definition = _definition(activation)
+    submitter = _named_submitter(workflow, activation, definition, person_id)
     if caller_level is None and not deputy and not submitter:
         raise CardNotFound(artifact_id)
-    definition = _definition(activation)
     declares = form_rules.declares_form(definition)
-    schema = form_rules.schema_for(definition) if declares else None
+    reads = caller_level is not None
+    schema = form_rules.schema_for(definition) if declares and (reads or submitter) else None
     owner_id = workflow.get("owner_user_id")
     owner = users_repo().get_info_by_ids([owner_id]).get(owner_id) or {} if owner_id else {}
     owner_name = owner.get("name") or owner.get("email") or None
@@ -201,14 +222,12 @@ def card(
     if refusal is not None:
         live_reason = live_reason or refusal[1]
         test_reason = test_reason or refusal[1]
-    opens = person_level is not None or deputy
-    started_live, started_test = (
-        _started(offer, activation_id or (activation or {}).get("id"), artifact_id, person_id, opens)
-        if offer_id
-        else (None, None)
-    )
+    opens = deputy or (person_level is not None and at_least(person_level, "manage"))
+    offered = [value for value in (activation_id, (activation or {}).get("id")) if value]
+    started_live, started_test = _started(offer, offered, artifact_id, person_id, opens) if offer_id else (None, None)
     path = workflow_path(artifact_id)
-    usd = (definition.get("budget") or {}).get("usd")
+    usd = (definition.get("budget") or {}).get("usd") if reads else None
+    to_form = declares and (submitter or person_id == owner_id)
     return {
         "offer_id": offer,
         "artifact_id": artifact_id,
@@ -218,7 +237,7 @@ def card(
         "instance": instance,
         "version": (activation or {}).get("version_number"),
         "activation_id": (activation or {}).get("id"),
-        "summary": _one_line(definition.get("goal")),
+        "summary": _one_line(definition.get("goal")) if reads or submitter else None,
         "fields": schema,
         "budget_usd": None if usd is None else str(usd),
         "live": {"allowed": live_reason is None, "reason": live_reason},
@@ -226,7 +245,7 @@ def card(
         "refusal": None if refusal is None else {"code": refusal[0], "message": refusal[1]},
         "started_live": started_live,
         "started_test": started_test,
-        "href": f"{path}/form" if declares else path,
+        "href": f"{path}/form" if to_form else path,
         "expires_at": expires_at,
         "expired": moment >= expires_at,
     }

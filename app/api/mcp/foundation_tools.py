@@ -21674,8 +21674,9 @@ def register_foundation_tools(
         first). You never start the run: the card shows the workflow's title, its active version, what it does,
         its form fields when it starts from a form and its budget cap, with **Run** and **Test run**; the person's
         click starts it with their own rights. In your reply say in one short sentence what the card does and do
-        not repeat its contents. Afterwards, when the person asks how it went, call this again: ``started_live``
-        and ``started_test`` name the runs the card started, and ``workflow_run_show`` reads one.
+        not repeat its contents. Afterwards, when the person asks how it went, find the run with ``workflow_runs``
+        (newest first; ``workflow_form_runs`` for a form they only submit) and read it with ``workflow_run_show``;
+        calling this again shows a new card.
 
         Args:
             artifact_id: The workflow's artifact id, share id, or reader link.
@@ -21683,8 +21684,8 @@ def register_foundation_tools(
         Returns ``{"status": "shown", "run_card": ...}``. ``{"status": "refused", "reason", "message"}`` when the
         person may start neither a live nor a test run (not activated, paused, activated again needed, not
         theirs, a deputy, an instance workflow and they are not an admin): tell them the ``message``.
-        ``{"status": "link", "link", "message"}`` where no card can show (Slack, Teams, Telegram): give them the
-        ``link`` to the workflow's page, where they start it. Free and read-only. Mirrors
+        ``{"status": "link", "link", "message"}`` where no card can show (Slack, Teams, Telegram, an outside MCP
+        client): give them the ``link`` to the workflow's page, where they start it. Free and read-only. Mirrors
         ``GET /api/workflows/{id}/run-card``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -21702,8 +21703,8 @@ def register_foundation_tools(
                 "status": "link",
                 "link": data.get("link") or data.get("href"),
                 "title": data.get("title"),
-                "message": "This chat cannot show the Run card. Give the person this link to the workflow's page, "
-                "where they start the run themselves.",
+                "message": "No Run card can show here. Give the person this link to the workflow's page, where "
+                "they start the run themselves.",
             }
         return {
             "status": "shown",

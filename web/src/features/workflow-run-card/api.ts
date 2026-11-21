@@ -12,6 +12,35 @@ export const runCardKey = (artifactId: string, offerId: string) =>
 
 export const runCardIdempotencyKey = (offerId: string) => `run-card:${offerId}`
 
+const canonical = (value: unknown): string =>
+  Array.isArray(value)
+    ? `[${value.map(canonical).join(',')}]`
+    : value !== null && typeof value === 'object'
+      ? `{${Object.keys(value)
+          .sort()
+          .map(
+            (key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`,
+          )
+          .join(',')}}`
+      : JSON.stringify(value)
+
+const digest = (text: string): string => {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+export const testIdempotencyKey = (offerId: string, input: Record<string, unknown> | null) =>
+  input === null
+    ? runCardIdempotencyKey(offerId)
+    : `${runCardIdempotencyKey(offerId)}:${digest(canonical(input))}`
+
+const runPath = (artifactId: string, runId: string) =>
+  `/workflows/${encodeURIComponent(artifactId)}?tab=runs&run=${encodeURIComponent(runId)}`
+
 export function workflowRunCardApi(api: ApiClient) {
   const workflows = workflowsApi(api)
   return {
@@ -36,13 +65,19 @@ export function workflowRunCardApi(api: ApiClient) {
       }
       await workflows.startRun(card.artifact_id, key)
     },
-    test: async (card: RunCard, input: Record<string, unknown> | null): Promise<void> => {
-      await workflows.startTestRun(
+    test: async (card: RunCard, input: Record<string, unknown> | null): Promise<RunCardRun> => {
+      const run = await workflows.startTestRun(
         card.artifact_id,
         undefined,
         input ?? undefined,
-        runCardIdempotencyKey(card.offer_id),
+        testIdempotencyKey(card.offer_id, input),
       )
+      return {
+        id: run.id,
+        mode: run.mode,
+        state: run.state,
+        href: runPath(card.artifact_id, run.id),
+      }
     },
   }
 }

@@ -40,8 +40,8 @@ const part = (result: unknown): ToolPart => ({
   result: result as ToolPart['result'],
 })
 
-function renderCard(initial: RunCard) {
-  let current = initial
+function renderCard(initial: RunCard, server: Partial<RunCard> = {}) {
+  let current = { ...initial, ...server }
   const run = vi.fn(async () => {
     current = {
       ...current,
@@ -84,6 +84,13 @@ describe('WorkflowRunCard', () => {
   it('says Yours on the person’s own workflow', () => {
     renderCard(card({ owner_name: null, yours: true }))
     expect(screen.getByText('Version 3 · Yours')).toBeInTheDocument()
+  })
+
+  it('starts nothing when the workflow was activated again before the click', async () => {
+    const { run } = renderCard(card(), { activation_id: 'act2', version: 4 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }))
+    expect(await screen.findByText('Out of date')).toBeInTheDocument()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it('says why a button is off and shows an expired card without buttons', () => {

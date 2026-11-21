@@ -42,7 +42,7 @@ def test_the_owner_runs_from_the_card_once_and_the_card_names_the_run(svc, seede
     assert shown.status_code == 200, shown.text
     card = shown.json()
     assert (card["version"], card["activation_id"], card["summary"]) == (1, activation["id"], "Triage a request")
-    assert (card["budget_usd"], card["fields"], card["refusal"], card["delivery"]) == ("1", None, None, "card")
+    assert (card["budget_usd"], card["fields"], card["refusal"], card["delivery"]) == ("1", None, None, "link")
     assert card["live"] == {"allowed": True, "reason": None} and card["test"]["allowed"] is True
 
     key = {"idempotency_key": f"run-card:{card['offer_id']}"}
@@ -64,7 +64,7 @@ def test_a_named_submitter_sends_the_form_but_may_not_test_and_a_stranger_sees_n
     card = _card(client, aid, OTHER).json()
     assert card["fields"]["required"] == ["title"] and card["href"].endswith("/form")
     assert card["live"]["allowed"] is True
-    assert card["test"] == {"allowed": False, "reason": "Only its owner or one of its Editors starts a test run."}
+    assert card["test"]["allowed"] is False and card["test"]["reason"]
 
     sent = client.post(
         f"/api/workflows/{aid}/form-runs",
@@ -81,6 +81,20 @@ def test_a_named_submitter_sends_the_form_but_may_not_test_and_a_stranger_sees_n
     assert reloaded["started_live"]["href"].endswith("/form")
 
     assert _card(client, aid, THIRD).status_code == 404
+
+
+def test_a_deputy_is_refused_and_sees_nothing_of_the_definition(svc, seeded_app_both, switch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import workflow_authority_repo
+
+    client = seeded_app_both["client"]
+    aid, _activation = _world(svc)
+    workflow_authority_repo().set_deputy(aid, THIRD, OWNER, datetime.now(UTC) + timedelta(days=7))
+
+    card = _card(client, aid, THIRD).json()
+    assert card["refusal"]["code"] == "deputy_cannot_start"
+    assert (card["summary"], card["fields"], card["budget_usd"]) == (None, None, None)
 
 
 def test_a_paused_workflow_is_refused_with_its_reason(svc, seeded_app_both, switch):

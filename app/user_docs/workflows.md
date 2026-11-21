@@ -261,9 +261,9 @@ Ask your agent in the web chat to run a workflow ("run my weekly cloud cost chec
 - **Run** starts a live run and **Test run** a test run, exactly as **Run now** and a test run on the workflow page do. For a workflow that starts from a form, **Run** sends the form.
 - A button you may not use is turned off and says why: only the owner starts a live run of their workflow (the people a form names may send its form), and an Editor starts only a test run.
 - After the click the card shows the run, its state and a link to it. Ask the agent how it went: it reads the run for you.
-- Each card starts one live run. Clicking again, or reloading the page, shows the same run instead of starting another. A card more than a day old says it expired, and a card shown before the workflow was activated again says it is out of date; ask again for a new one.
+- Each card starts one live run. Clicking again, or reloading the page, shows the same run instead of starting another. A test run with other answers in the form starts another test run. A card more than a day old says it expired, and a card shown before the workflow was activated again says it is out of date; ask again for a new one.
 - When you may not run the workflow at all, the agent says why instead of showing a card: it has no active version, it is paused, its owner has to activate it again, it is not yours and you are not an Editor, you are its deputy (a deputy pauses, resumes and runs failed runs again, but does not start runs), or it is an instance workflow and you are not an admin.
-- In Slack, Teams or Telegram no card can show, so the agent gives you a link to the workflow's page (or its form), where you start the run.
+- In Slack, Teams, Telegram or an AI app connected to {{ brand }} no card can show, so the agent gives you a link to the workflow's page (or its form), where you start the run.
 
 ### Test a version before activating it
 

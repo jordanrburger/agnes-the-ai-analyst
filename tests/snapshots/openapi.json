@@ -172561,7 +172561,7 @@
             "title": "Budget Usd"
           },
           "delivery": {
-            "description": "`link` when the chat cannot show the card (Slack, Teams, Telegram, the API): the agent gives the person `link` instead.",
+            "description": "`card` only for a web chat session of the person; `link` everywhere else (Slack, Teams, Telegram, an outside MCP client, the API), where the agent gives the person `link` instead.",
             "enum": [
               "card",
               "link"
