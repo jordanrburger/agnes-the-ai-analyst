@@ -2,10 +2,12 @@ import { Button, ButtonInline, Skeleton, Tooltip, TooltipProvider } from '@keboo
 import { Check, CircleAlert, Pin, PinOff, Plus, Sparkles } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
+import { OverflowMenu } from './OverflowMenu'
 import { CtaTile } from './ConnectTile'
 import { DeltaChip, type DeltaMovement, type DeltaTone } from './DeltaChip'
 import { MetricCard, MetricCardGrid } from './MetricCard'
 import { Timestamp } from './Timestamp'
+import { TileFigure, type TileFigureData } from './TileFigure'
 import './patterns.css'
 import './LandingPage.css'
 
@@ -37,7 +39,12 @@ export type MetricTileState =
       value: string
       count?: MetricCount
       change?: MetricChange
+      vs?: string
+      plan?: string
+      planTone?: 'good' | 'bad'
+      planRatio?: number
       spark?: number[]
+      figure?: TileFigureData
       note?: ReactNode
     }
   | { kind: 'loading' }
@@ -64,6 +71,23 @@ export interface MetricTileProps {
   problem?: MetricProblem
   select?: MetricTileSelect
   after?: ReactNode
+  status?: MetricStatus
+  onOpen?: () => void
+  wide?: boolean
+  shaped?: boolean
+  finding?: MetricFinding
+}
+
+export interface MetricFinding {
+  headline: string
+  detail?: string
+  actions?: ReactNode
+}
+
+export interface MetricStatus {
+  label: string
+  tone: 'good' | 'warn' | 'bad' | 'neutral'
+  detail?: string
 }
 
 export interface MetricTileSelect {
@@ -239,6 +263,23 @@ function Actions({
   )
 }
 
+function CardMenu({
+  label,
+  onAsk,
+  onRemove,
+}: {
+  label: string
+  onAsk?: () => void
+  onRemove?: () => void
+}) {
+  const items = [
+    ...(onAsk ? [{ label: 'Ask why it changed', onSelect: onAsk }] : []),
+    ...(onRemove ? [{ label: 'Remove from Home', onSelect: onRemove, danger: true }] : []),
+  ]
+  if (items.length === 0) return null
+  return <OverflowMenu label={`More for ${label}`} variant="invisible" items={items} />
+}
+
 function selectProps(label: string, select?: MetricTileSelect) {
   if (!select) return {}
   return {
@@ -278,6 +319,20 @@ function selectProps(label: string, select?: MetricTileSelect) {
   }
 }
 
+function StatusLine({ status }: { status: MetricStatus }) {
+  return (
+    <p
+      className="metric-tile__state"
+      data-tone={status.tone}
+      title={status.detail ? `${status.label} · ${status.detail}` : status.label}
+    >
+      <span className="metric-tile__state-dot" aria-hidden="true" />
+      {status.label}
+      {status.detail && <span className="metric-tile__state-plan"> · {status.detail}</span>}
+    </p>
+  )
+}
+
 function ReadyTile({
   props,
   state,
@@ -285,18 +340,49 @@ function ReadyTile({
   props: MetricTileProps
   state: Extract<MetricTileState, { kind: 'ready' }>
 }) {
-  const { label, href, source, updated, stale, onAsk, onRemove, problem, select } = props
+  const { label, href, source, updated, stale, onAsk, onRemove, problem, select, status, onOpen } =
+    props
   const shown = useCountUp(state.count, state.value)
+  const picked = selectProps(label, select)
+  const { wide, finding, shaped } = props
+  const alert = status?.tone === 'bad'
+  const figure = shaped ? state.figure : undefined
+  const chart =
+    figure && !problem ? <TileFigure data={figure} alert={alert} wide={wide} /> : undefined
   return (
     <MetricCard
-      {...selectProps(label, select)}
+      {...picked}
       label={label}
-      href={href}
+      href={onOpen ? undefined : href}
+      onOpen={onOpen}
+      mark={picked.mark}
       state="ready"
       stale={stale}
       value={shown}
       delta={state.change}
+      vs={shaped ? state.vs : undefined}
+      whole={shaped && !select}
       spark={problem ? undefined : state.spark}
+      shape={shaped ? (figure?.shape ?? 'single') : undefined}
+      wide={wide}
+      figure={
+        wide && finding ? (
+          <div className="metric-tile__wide">
+            {chart}
+            <div className="metric-tile__finding">
+              <p className="metric-tile__finding-text">
+                {finding.headline}
+                {finding.detail && <span> {finding.detail}</span>}
+              </p>
+              {finding.actions && (
+                <div className="metric-tile__finding-actions">{finding.actions}</div>
+              )}
+            </div>
+          </div>
+        ) : (
+          chart
+        )
+      }
       foot={
         source || updated || stale ? (
           <Foot source={source} updated={updated} stale={stale} />
@@ -304,13 +390,16 @@ function ReadyTile({
       }
       actions={
         select ? (
-          selectProps(label, select).actions
+          picked.actions
+        ) : shaped && (onAsk || onRemove) ? (
+          <CardMenu label={label} onAsk={onAsk} onRemove={onRemove} />
         ) : onAsk || onRemove ? (
           <Actions label={label} onAsk={onAsk} onRemove={onRemove} />
         ) : undefined
       }
     >
-      {state.note && <p className="metric-tile__why">{state.note}</p>}
+      {status && <StatusLine status={status} />}
+      {state.note && <p className="metric-tile__why metric-tile__note">{state.note}</p>}
       {problem && <Problem problem={problem} />}
       {props.after}
     </MetricCard>
@@ -346,6 +435,7 @@ export function MetricTile(props: MetricTileProps) {
       ) : (
         <Unavailable state={state} />
       )}
+      {props.status && <StatusLine status={props.status} />}
       {props.after}
     </MetricCard>
   )
@@ -434,7 +524,10 @@ export function MetricTileSuggested({
   tagHint,
   change,
   stale,
+  note,
+  onOpen,
 }: {
+  onOpen?: () => void
   label: string
   value: string
   href: string
@@ -444,6 +537,7 @@ export function MetricTileSuggested({
   tagHint?: string
   change?: MetricChange
   stale?: boolean
+  note?: string
 }) {
   return (
     <AppLink
@@ -452,17 +546,41 @@ export function MetricTileSuggested({
       data-state="suggested"
       data-link=""
       data-stale={stale ? '' : undefined}
+      aria-haspopup={onOpen ? 'dialog' : undefined}
+      onClick={(event) => {
+        if (!onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+          return
+        event.preventDefault()
+        onOpen()
+      }}
     >
       <span className="metric-tile__head">
-        <span className="metric-tile__label">{label}</span>
-        <span className="metric-tile__tag" title={tagHint}>
-          {tag}
+        <span className="metric-tile__label" title={label}>
+          {label}
         </span>
+        {!note && (
+          <span className="metric-tile__tag" title={tagHint}>
+            {tag}
+          </span>
+        )}
       </span>
       <span className="metric-tile__top">
         <span className="metric-tile__value">{value}</span>
       </span>
       <span className="metric-tile__chips">{change && <DeltaChip {...change} />}</span>
+      {note && (
+        <span className="metric-tile__why" title={note}>
+          {note}
+        </span>
+      )}
+      {note && (
+        <span className="metric-tile__source-line" title={tagHint}>
+          {stale && <span className="metric-tile__stale">Stale · </span>}
+          {tag}
+          {at ? ' · ' : ''}
+          {at && <Timestamp value={at} mode="relative" focusable={false} />}
+        </span>
+      )}
       <span className="metric-tile__trend" />
       <span className="metric-tile__foot">
         {from && (

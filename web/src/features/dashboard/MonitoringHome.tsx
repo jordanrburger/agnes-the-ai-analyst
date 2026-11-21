@@ -1,29 +1,44 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
 import {
   AppLink,
   ConfirmAction,
+  KindTile,
   ListRow,
+  OverflowMenu,
   ResourcePicker,
   StateView,
   StatusMark,
   Timestamp,
   matchesAllTerms,
+  type OverflowMenuItem,
+  type StatusTone,
 } from '../../patterns'
 import { DeltaChip } from '../../patterns/DeltaChip'
 import { LandingList } from '../../patterns/LandingPage'
-import { MetricTile } from '../../patterns/MetricTile'
+import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
+import { rangeOf } from '../../patterns/RangeChart'
+import { TileFigure, periodName } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
-import { changeOf, formatValue, tileLabel } from './tileView'
+import { changeOf, formatValue, planOf, tileLabel } from './tileView'
+import { TellSomeone } from './TellSomeone'
 import { metricHref } from './metricTiles'
-import { PINS_KEY, type HomePin } from './api'
+import { PINS_KEY, type HomePin, type HomePinList } from './api'
 
 type Source = components['schemas']['MonitoringSourceOut']
 type Observation = components['schemas']['MonitoringObservationOut']
@@ -127,8 +142,14 @@ function comparisons(observation?: Observation) {
 
 interface MonitoringSurface {
   matches: (pin: HomePin) => boolean
+  tracks: (pin: HomePin) => boolean
+  attention: (pin: HomePin) => boolean
   matchesSearch: (pin: HomePin) => boolean
-  decoration: (pin: HomePin, unpin: () => void) => ReactNode
+  decoration: (pin: HomePin) => ReactNode
+  describeFinding: (findingId: string) => DescribedFinding | undefined
+  findingFor: (pin: HomePin) => (DescribedFinding & { id: string }) | undefined
+  opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
+  confirmUnpin: (pin: HomePin) => void
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
@@ -137,6 +158,67 @@ interface MonitoringSurface {
   onSearch: (search: string) => void
   settled: boolean
 }
+export interface DescribedFinding {
+  name: string
+  headline: string
+  severity: string
+  settled: boolean
+}
+
+const readable = (name: string) =>
+  /^[a-z0-9]+(_[a-z0-9]+)+$/.test(name)
+    ? (name.charAt(0).toUpperCase() + name.slice(1)).replace(/_/g, ' ')
+    : name
+
+const fineSeries = (series: { value: number }[] | null | undefined, unit: string | null) =>
+  unit === '%' && (series ?? []).some((point) => !Number.isInteger(point.value))
+
+function PanelChart({
+  series,
+  target,
+  unit,
+  alert,
+  label,
+}: {
+  series: { period: string; value: number }[]
+  target: number | null
+  unit: string | null
+  alert: boolean
+  label: string
+}) {
+  const values = series.map((point) => point.value)
+  const fine = fineSeries(series, unit)
+  const range = rangeOf(values)
+  return (
+    <figure
+      className="tw:m-0"
+      aria-label={`${label}: ${series
+        .map((point) => `${periodName(point.period)} ${formatValue(point.value, unit, fine)}`)
+        .join(', ')}`}
+    >
+      <TileFigure
+        wide
+        alert={alert}
+        data={{
+          shape: 'rate',
+          values,
+          periods: series.map((point) => point.period),
+          display: values.map((value) => formatValue(value, unit, fine)),
+          target,
+          caption: [
+            range
+              ? `Usual range ${formatValue(range.low, unit, fine)}–${formatValue(range.high, unit, fine)}`
+              : undefined,
+            target === null ? undefined : `Goal ${formatValue(target, unit, fine)}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }}
+      />
+    </figure>
+  )
+}
+
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
 
@@ -146,6 +228,7 @@ export function MonitoringHome({
   api,
   enabled,
   onAsk,
+  brand = 'Agnes',
   query,
   onQuery,
   children,
@@ -153,6 +236,7 @@ export function MonitoringHome({
   api: ApiClient
   enabled: boolean
   onAsk?: (text: string) => void
+  brand?: string
   query: MonitoringQuery
   onQuery: (patch: MonitoringQuery) => void
   children: ReactNode
@@ -160,6 +244,8 @@ export function MonitoringHome({
   const cache = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PinRemoval | null>(null)
+  const [shownName, setShownName] = useState<string>()
+  const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [selected, setSelected] = useState<{
     setId: string
     indicatorId: string
@@ -277,6 +363,7 @@ export function MonitoringHome({
       revision?: number
       selected?: boolean
       indicator?: boolean
+      message?: string
     }) => {
       if (action.kind === 'follow')
         return unwrap(
@@ -311,10 +398,10 @@ export function MonitoringHome({
         }),
       )
     },
-    onSuccess: () => {
+    onSuccess: (_data, action) => {
       void cache.invalidateQueries({ queryKey: MONITORING_KEY })
       void cache.invalidateQueries({ queryKey: PINS_KEY })
-      toast('Monitoring updated')
+      toast(action.message ?? 'Monitoring updated')
     },
     onError: () => toast('Could not update monitoring. Try again or refresh.', 'error'),
   })
@@ -408,19 +495,35 @@ export function MonitoringHome({
           monitoringSourceKey(entry.indicator.source) === monitoringSourceKey(source),
       )
   }
-  const openEntry = (entry: Entry, displayName?: string) => {
-    const finding = brief.data?.findings.find((row) => row.indicator_id === entry.indicator.id)
+  const returnTo = useRef<HTMLElement | null>(null)
+  const remember = () => {
+    const active = document.activeElement
+    if (returnTo.current?.isConnected) return
+    returnTo.current =
+      active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null
+  }
+  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus) => {
+    remember()
+    setShownStatus(status)
+    const open = (brief.data?.findings ?? []).filter(
+      (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
+    )
+    const finding = open.find((row) => !row.acknowledged && !row.snoozed) ?? open[0]
+    setShownName(displayName)
     onQuery({ finding: finding?.id, set: undefined })
     setSelected(
       finding ? null : { setId: entry.set.id, indicatorId: entry.indicator.id, displayName },
     )
   }
-  const assessmentNote = (entry: Entry, snapshot: boolean, displayName?: string) => {
+  const tileCheck = (entry: Entry, displayName?: string, named = false) => {
     const observation = observationFor(entry)
     const assessment = assessmentFor(entry)
     const evaluation = entry.set.evaluation
     const latest = entry.set.latest_evaluation
-    const { target, previous } = comparisons(observation)
+    const paused = entry.set.enabled === false
+    const checking = latest?.status === 'queued' || latest?.status === 'running'
+    const failed = latest?.status === 'failed'
+    const attention = !paused && !evaluation?.outdated && assessment?.status === 'attention'
     const alias =
       displayName &&
       displayName !== entry.indicator.name &&
@@ -428,78 +531,135 @@ export function MonitoringHome({
       matchesAllTerms(entry.indicator.name, query.numbers)
         ? `${entry.indicator.name} · `
         : ''
+    const state = paused
+      ? 'Checks paused'
+      : observation?.status === 'stale' || evaluation?.data_stale
+        ? 'Last check used stale data'
+        : evaluation?.outdated
+          ? 'Last check is out of date'
+          : observation?.status === 'unavailable'
+            ? 'Couldn’t read this number at the last check'
+            : null
+    const lead = attention
+      ? assessment.headline
+      : (state ??
+        assessment?.headline ??
+        (checking ? 'Checking now' : failed ? 'Last check failed' : 'Not checked yet'))
+    const notes = [
+      attention && state,
+      failed && assessment && 'Last check failed',
+      checking && assessment && 'Checking again',
+    ].filter(Boolean)
+    const text = `${alias}${named || entry.set.scope === 'shared' ? `${entry.set.name}: ` : ''}${[lead, ...notes].join(' · ')}`
+    const problem = paused
+      ? 'Checks paused'
+      : failed && !checking
+        ? 'Last check failed'
+        : observation?.status === 'unavailable'
+          ? 'Couldn’t read this number at the last check'
+          : null
     return (
-      <ListRow
-        key={entry.indicator.id}
-        title={`${alias}${entry.set.name} · ${entry.set.scope === 'shared' ? 'Shared assessment' : 'Personal assessment'}`}
-        sub={
-          <>
-            {snapshot && typeof observation?.value === 'number' && (
-              <>
-                Monitoring snapshot: {formatValue(observation.value, observation.unit ?? null)} ·{' '}
-                {verification(observation)} · {observation.period && <>{observation.period} · </>}
-                {target && <DeltaChip {...target} />}
-                {previous && <DeltaChip {...previous} />}
-              </>
-            )}
-            {evaluation?.result?.evaluated_at && (
-              <>
-                <Timestamp value={evaluation.result.evaluated_at} mode="relative" /> ·{' '}
-              </>
-            )}
-            {entry.set.enabled === false
-              ? 'Monitoring paused'
-              : observation?.status === 'stale' || evaluation?.data_stale
-                ? 'Historical assessment; source data is stale'
-                : evaluation?.outdated
-                  ? 'Assessment is outdated; evaluate again'
-                  : observation?.status === 'unavailable'
-                    ? 'Monitoring value unavailable; open the source or try evaluating again'
-                    : (assessment?.headline ?? 'Waiting for the first monitoring assessment')}
-            {latest?.status === 'failed' &&
-              (evaluation?.result
-                ? ' · Latest evaluation failed; previous assessment retained'
-                : ' · Latest evaluation failed; no assessment available yet')}
-            {latest?.status === 'queued' && ' · Evaluation queued'}
-            {latest?.status === 'running' && ' · Evaluation running'}
-          </>
-        }
-        onClick={() => openEntry(entry, alias ? entry.indicator.name : displayName)}
-      />
+      <p className="metric-tile__why" data-problem={problem ? '' : undefined} key={entry.indicator.id}>
+        <ButtonInline
+          variant="link-reverse"
+          color="muted"
+          className="tw:relative tw:z-10 tw:text-left tw:focus-visible:ring-inset"
+          style={{ display: 'inline' }}
+          title={text}
+          onClick={() => openEntry(entry, alias ? entry.indicator.name : displayName)}
+        >
+          <span className="metric-tile__check-full">{text}</span>
+          {problem && <span className="metric-tile__check-problem">{problem}</span>}
+        </ButtonInline>
+      </p>
     )
   }
   const surface: MonitoringSurface = {
     matches: () => true,
+    tracks: (pin) => forPin(pin).length > 0,
+    attention: (pin) =>
+      forPin(pin).some((entry) => {
+        if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
+        if (assessmentFor(entry)?.status !== 'attention') return false
+        const open = (brief.data?.findings ?? []).filter(
+          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
+        )
+        return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
+      }),
+    confirmUnpin: (pin) =>
+      setRemoving({ pinId: pin.id, name: tileLabel(pin.query_name, pin.query_description) }),
+    opener: (pin, status) => {
+      const entry = forPin(pin)[0]
+      return entry
+        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status)
+        : undefined
+    },
+    describeFinding: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      if (!finding) return undefined
+      const indicator = brief.data?.data
+        .flatMap((set) => set.indicators ?? [])
+        .find((row) => row.id === finding.indicator_id)
+      const pinId = indicator?.source.home_pin_id
+      const pin = pinId
+        ? cache.getQueryData<HomePinList>(PINS_KEY)?.pins.find((row) => row.id === pinId)
+        : undefined
+      const name = pin
+        ? tileLabel(pin.query_name, pin.query_description)
+        : indicator?.name && readable(indicator.name)
+      return name
+        ? {
+            name,
+            headline: finding.headline,
+            severity: finding.severity,
+            settled: !!(finding.acknowledged || finding.snoozed),
+          }
+        : undefined
+    },
+    findingFor: (pin) => {
+      for (const entry of forPin(pin)) {
+        const open = (brief.data?.findings ?? []).find(
+          (row) =>
+            row.indicator_id === entry.indicator.id &&
+            row.status === 'open' &&
+            !row.acknowledged &&
+            !row.snoozed,
+        )
+        const described = open && surface.describeFinding(open.id)
+        if (open && described) return { ...described, id: open.id }
+      }
+      return undefined
+    },
     matchesSearch: (pin) => !!query.numbers?.trim() && forPin(pin).length > 0,
-    decoration: (pin, unpin) => {
+    decoration: (pin) => {
       const entries = forPin(pin)
-      return (
-        <>
-          {entries.length ? (
-            entries.map((entry) =>
-              assessmentNote(entry, true, tileLabel(pin.query_name, pin.query_description)),
-            )
-          ) : query.numbers ? (
-            <StateView
-              state="empty"
-              message="Clear search to see this number’s stored assessment."
-              action={
-                <ButtonInline
-                  color="link"
-                  onClick={() => onQuery({ numbers: undefined, cursor: undefined })}
-                >
-                  Clear search
-                </ButtonInline>
-              }
-            />
-          ) : (
-            <StatusMark tone="running" label="Monitoring setup pending" />
-          )}
-          <ButtonInline color="link" onClick={unpin}>
-            Unpin and stop tracking this pin
-          </ButtonInline>
-        </>
-      )
+      if (entries.length)
+        return entries.map((entry) =>
+          tileCheck(entry, tileLabel(pin.query_name, pin.query_description), entries.length > 1),
+        )
+      if (query.numbers)
+        return (
+          <StateView
+            state="empty"
+            message="Clear search to see this number’s stored assessment."
+            action={
+              <ButtonInline
+                color="link"
+                onClick={() => onQuery({ numbers: undefined, cursor: undefined })}
+              >
+                Clear search
+              </ButtonInline>
+            }
+          />
+        )
+      if (!brief.isSuccess)
+        return (
+          <p className="metric-tile__why" aria-hidden>
+            &nbsp;
+          </p>
+        )
+      if (brief.data?.has_more || cursor) return null
+      return <p className="metric-tile__why">Not checked yet</p>
     },
     extras: (pins) => {
       const pinned = new Set(
@@ -545,6 +705,7 @@ export function MonitoringHome({
               <MetricTile
                 label={entry.indicator.name}
                 href={sourceHref(entry.indicator.source)}
+                onOpen={() => openEntry(entry)}
                 source={`Monitoring snapshot · ${verification(observation)}`}
                 updated={observation?.refreshed_at}
                 stale={observation?.status === 'stale' || entry.set.evaluation?.outdated}
@@ -575,7 +736,7 @@ export function MonitoringHome({
                     {observation?.period && (
                       <StateView state="empty" message={observation.period} />
                     )}
-                    {entries.map((item) => assessmentNote(item, false))}
+                    {entries.map((item) => tileCheck(item, undefined, entries.length > 1))}
                   </>
                 }
               />
@@ -585,9 +746,9 @@ export function MonitoringHome({
     },
     followSets: () => setAdding(true),
     controls: (
-      <ButtonInline color="link" onClick={() => setAdding(true)}>
-        Follow indicator sets
-      </ButtonInline>
+      <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
+        Follow number sets
+      </Button>
     ),
     status: (
       <>
@@ -615,7 +776,7 @@ export function MonitoringHome({
     ),
     search: query.numbers ?? '',
     onSearch: (value) => onQuery({ numbers: value || undefined, cursor: undefined }),
-    settled: brief.isSuccess,
+    settled: !brief.isPending,
   }
   const automaticSet =
     !!opened?.set.indicators?.length &&
@@ -633,15 +794,171 @@ export function MonitoringHome({
     ) ?? []
   const close = () => {
     setSelected(null)
+    setShownName(undefined)
+    setShownStatus(undefined)
     onQuery({ finding: undefined, set: undefined })
+    const back = returnTo.current
+    returnTo.current = null
+    if (back) requestAnimationFrame(() => back.isConnected && back.focus({ preventScroll: true }))
   }
+  const panelName =
+    shownName ??
+    (opened?.finding ? surface.describeFinding(opened.finding.id)?.name : undefined) ??
+    opened?.indicator?.name ??
+    (opened && !opened.finding ? opened.set.name : undefined) ??
+    opened?.finding?.headline ??
+    'Number'
+  const setResult = details?.result
+  const wholeSet = !!opened && !opened.indicator && !opened.finding
+  const resolvedFinding = opened?.finding?.status === 'resolved' ? opened.finding : undefined
+  const openFinding = opened?.finding?.status === 'open' ? opened.finding : undefined
+  const briefRow = openFinding
+    ? brief.data?.findings.find((row) => row.id === openFinding.id)
+    : undefined
+  const snoozedUntil = openFinding?.snoozed
+    ? openFinding.snoozed_until
+    : briefRow?.snoozed
+      ? briefRow.snoozed_until
+      : null
+  const seen = !!(openFinding?.acknowledged ?? briefRow?.acknowledged)
+  const findingSeen: ReactNode = snoozedUntil ? (
+    <>
+      Snoozed until <Timestamp value={snoozedUntil} mode="absolute" />. {brand} reminds you then, or
+      sooner if this changes in a way that matters.
+    </>
+  ) : seen ? (
+    `You marked this as seen. ${brand} tells you again if it changes in a way that matters.`
+  ) : null
+  const panelHeadline = opened?.finding?.headline ?? assessment?.headline ?? null
+  const panelExplanationRaw =
+    opened?.finding?.explanation ??
+    assessment?.explanation ??
+    (wholeSet
+      ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
+      : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
+  const panelExplanation =
+    panelHeadline && panelExplanationRaw.replace(/\.$/, '') === panelHeadline.replace(/\.$/, '')
+      ? null
+      : panelExplanationRaw
+  const checkedAt =
+    opened?.finding || assessment || observation || (wholeSet && setResult)
+      ? setResult?.evaluated_at
+      : undefined
+  const setNeedsAttention = !!setResult?.assessments.some((row) => row.status === 'attention')
+  const panelTone: { tone: StatusTone; label: string } = resolvedFinding
+    ? { tone: 'ready', label: 'Resolved' }
+    : openFinding || assessment?.status === 'attention' || (wholeSet && setNeedsAttention)
+      ? { tone: 'needs-you', label: 'Needs attention' }
+      : assessment?.status === 'okay' || (wholeSet && setResult)
+        ? { tone: 'ready', label: 'Normal' }
+        : assessment
+          ? { tone: 'unavailable', label: 'Couldn’t judge' }
+          : { tone: 'scheduled', label: 'Not checked yet' }
+  const numberStatus: MetricStatus | undefined =
+    panelTone.tone === 'needs-you'
+      ? { label: 'Needs attention', tone: 'bad' }
+      : panelTone.tone === 'ready' && !resolvedFinding && !wholeSet
+        ? shownStatus
+        : undefined
+  const panelSubtitle = opened ? (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
+      {numberStatus ? (
+        <span className="metric-tile__state" data-tone={numberStatus.tone} style={{ margin: 0 }}>
+          <span className="metric-tile__state-dot" aria-hidden="true" />
+          {numberStatus.label}
+        </span>
+      ) : (
+        <StatusMark
+          tone={panelTone.tone}
+          label={panelTone.label === 'Normal' ? 'Within its usual range' : panelTone.label}
+        />
+      )}
+      <span>
+        {opened.set.scope === 'shared'
+          ? `Shared check · ${opened.set.name}`
+          : opened.indicator?.source.home_pin_id
+            ? 'Pinned on your Home'
+            : opened.set.name}
+      </span>
+    </span>
+  ) : undefined
+  const snapshotChanges = comparisons(observation)
+  const panelMenu: OverflowMenuItem[] = opened
+    ? (
+        [
+          {
+            label: 'Check now',
+            disabled:
+              mutation.isPending ||
+              !opened.set.capabilities.evaluate ||
+              ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? ''),
+            disabledReason: !opened.set.capabilities.evaluate
+              ? 'Only the owner of this check can run it now.'
+              : ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? '')
+                ? 'A check is already running.'
+                : undefined,
+            onSelect: () => mutation.mutate({ kind: 'evaluate', id: opened.set.id }),
+          },
+          opened.indicator && sourceHref(opened.indicator.source)
+            ? {
+                label: opened.indicator.source.kind === 'metric' ? 'Open metric' : 'Open artifact',
+                href: sourceHref(opened.indicator.source)!,
+              }
+            : null,
+          opened.indicator?.source.home_pin_id
+            ? {
+                label: 'Unpin and stop checking',
+                danger: true,
+                separator: true,
+                onSelect: () =>
+                  setRemoving({
+                    pinId: opened.indicator!.source.home_pin_id!,
+                    name: opened.indicator!.name,
+                  }),
+              }
+            : automaticSet && opened.followed !== false
+              ? {
+                  label: 'Unpin all numbers in this check',
+                  danger: true,
+                  separator: true,
+                  onSelect: () => setRemoving({ setId: opened.set.id, name: opened.set.name }),
+                }
+              : opened.followed === false
+                ? null
+                : opened.set.following_set
+                  ? {
+                      label: 'Stop following this check',
+                      separator: true,
+                      onSelect: () =>
+                        void mutation
+                          .mutateAsync({ kind: 'follow', id: opened.set.id, selected: false })
+                          .then(close, () => undefined),
+                    }
+                  : opened.indicator
+                    ? {
+                        label: 'Stop following this number',
+                        separator: true,
+                        onSelect: () =>
+                          void mutation
+                            .mutateAsync({
+                              kind: 'follow',
+                              id: opened.indicator!.id,
+                              indicator: true,
+                              selected: false,
+                            })
+                            .then(close, () => undefined),
+                      }
+                    : null,
+        ] as (OverflowMenuItem | null)[]
+      ).filter((item): item is OverflowMenuItem => item !== null)
+    : []
   return (
     <MonitoringContext.Provider value={enabled && brief.data !== null ? surface : null}>
       {children}
       {enabled && (
         <ResourcePicker
           open={adding}
-          title="Follow indicator sets"
+          title="Follow number sets"
           kinds={kinds}
           submitLabel={(count) => `Follow ${count}`}
           onSubmit={async (chosen) => {
@@ -650,7 +967,7 @@ export function MonitoringHome({
             setAdding(false)
           }}
           onDismiss={() => setAdding(false)}
-          empty="No accessible indicator sets yet. Ask Agnes to create one."
+          empty={`No accessible indicator sets yet. Ask ${brand} to create one.`}
         />
       )}
       {enabled && detailOpen && (
@@ -659,72 +976,224 @@ export function MonitoringHome({
           onOpenChange={(open) => {
             if (!open) close()
           }}
-          title={opened?.finding?.headline ?? opened?.indicator?.name ?? 'Monitoring assessment'}
-          subtitle={opened?.set.name}
+          title={panelName}
+          subtitle={panelSubtitle}
+          lead={<KindTile kind="metrics" size={28} />}
+          leadEnd={
+            opened ? <OverflowMenu label={`More for ${panelName}`} items={panelMenu} /> : undefined
+          }
+          closeLabel="Close"
         >
-          {detailOpen && linked.isPending && (
-            <StateView state="loading" message="Loading assessment" />
-          )}
-          {detailOpen && linked.isError && (
+          {linked.isPending && <StateView state="loading" message={`Loading what ${brand} found`} />}
+          {linked.isError && (
             <SectionFailed
-              title="This assessment is unavailable. Your source access may have changed."
+              title="This check is no longer available. Your access to its sources may have changed."
               onRetry={() => void linked.refetch()}
             />
           )}
           {opened && (
-            <>
-              <SidePanelSection title="Assessment">
-                <ProseBlock
-                  source={
-                    opened.finding?.explanation ??
-                    assessment?.explanation ??
-                    details?.result?.summary ??
-                    'This indicator has not been assessed yet.'
+            <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
+              {observation && checkedAt && (
+                <SidePanelSection
+                  title="The number"
+                  description={
+                    observation.refreshed_at ? (
+                      <>
+                        Value as of <Timestamp value={observation.refreshed_at} mode="relative" />
+                        {observation.period ? ` · ${observation.period}` : ''}
+                      </>
+                    ) : (
+                      observation.period
+                    )
                   }
-                />
-                {details?.result?.evaluated_at && (
-                  <Timestamp value={details.result.evaluated_at} mode="relative" />
-                )}
-                {(details?.data_stale || details?.outdated) && (
-                  <StateView
-                    state="empty"
-                    message="This is a historical assessment. Evaluate again for a current assessment."
-                  />
-                )}
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={
-                    mutation.isPending ||
-                    !opened.set.capabilities.evaluate ||
-                    ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? '')
+                  end={
+                    sourceHref(observation.source) ? (
+                      <AppLink href={sourceHref(observation.source)!}>
+                        {observation.source.kind === 'metric' ? 'Open metric' : 'Open artifact'}
+                      </AppLink>
+                    ) : undefined
                   }
-                  disabledReason={
-                    !opened.set.capabilities.evaluate
-                      ? 'Only the set owner can request an evaluation.'
-                      : ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? '')
-                        ? 'An evaluation is already queued or running.'
-                        : undefined
-                  }
-                  onClick={() => mutation.mutate({ kind: 'evaluate', id: opened.set.id })}
                 >
-                  Evaluate now
-                </Button>
+                  <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    <span className="tw:text-xl tw:font-semibold">
+                      {typeof observation.value === 'number'
+                        ? formatValue(
+                            observation.value,
+                            observation.unit ?? null,
+                            fineSeries(observation.series, observation.unit ?? null),
+                          )
+                        : 'Couldn’t read the value'}
+                    </span>
+                    {typeof observation.value === 'number' &&
+                      planOf(
+                        observation.value,
+                        observation.target ?? null,
+                        observation.unit ?? null,
+                      ) && (
+                        <span className="tw:text-sm tw:font-medium">
+                          {planOf(
+                            observation.value,
+                            observation.target ?? null,
+                            observation.unit ?? null,
+                          )}
+                        </span>
+                      )}
+                    {snapshotChanges.previous && (
+                      <DeltaChip {...snapshotChanges.previous} short={undefined} />
+                    )}
+                  </span>
+                  {observation.series && observation.series.length > 1 && (
+                    <PanelChart
+                      series={observation.series}
+                      target={observation.target ?? null}
+                      unit={observation.unit ?? null}
+                      alert={assessment?.status === 'attention'}
+                      label={panelName}
+                    />
+                  )}
+                  <StatusMark
+                    tone={verification(observation) === 'Verified' ? 'ready' : 'unavailable'}
+                    label={
+                      verification(observation) === 'Verified'
+                        ? 'Approved definition'
+                        : verification(observation) === 'Verification lapsed'
+                          ? 'Approval lapsed'
+                          : 'Definition not approved yet'
+                    }
+                  />
+                </SidePanelSection>
+              )}
+              <SidePanelSection
+                title={`What ${brand} found`}
+                description={
+                  checkedAt ? (
+                    <>
+                      Checked <Timestamp value={checkedAt} mode="relative" />
+                    </>
+                  ) : undefined
+                }
+              >
+                {panelHeadline && <p className="tw:m-0 tw:font-semibold">{panelHeadline}</p>}
+                {panelExplanation && <ProseBlock source={panelExplanation} />}
+                {(details?.data_stale || details?.outdated) && (
+                  <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                    This is from an earlier check. The data has changed since, so it may no longer
+                    hold.
+                  </p>
+                )}
+                <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                  {openFinding && !findingSeen && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={mutation.isPending}
+                        onClick={() =>
+                          mutation.mutate({
+                            kind: 'acknowledge',
+                            id: openFinding.id,
+                            revision: openFinding.attention_revision,
+                          })
+                        }
+                      >
+                        Mark as seen
+                      </Button>
+                      <Button
+                        variant="invisible"
+                        size="small"
+                        disabled={mutation.isPending}
+                        onClick={() =>
+                          mutation.mutate({
+                            kind: 'snooze',
+                            id: openFinding.id,
+                            revision: openFinding.attention_revision,
+                          })
+                        }
+                      >
+                        Remind me tomorrow
+                      </Button>
+                    </>
+                  )}
+                  {opened.followed === false && (
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutation.mutate({ kind: 'follow', id: opened.set.id, selected: true })
+                      }
+                    >
+                      Follow
+                    </Button>
+                  )}
+                  {onAsk && (
+                    <Button
+                      variant="invisible"
+                      size="small"
+                      onClick={() =>
+                        onAsk(
+                          `${
+                            panelHeadline
+                              ? `Tell me more about ${panelName}: ${panelHeadline}`
+                              : `How is ${panelName} doing?`
+                          } (monitoring set ${opened.set.id}${opened.indicator ? `, indicator ${opened.indicator.id}` : ''})`,
+                        )
+                      }
+                    >
+                      Ask in chat
+                    </Button>
+                  )}
+                </span>
+                {resolvedFinding?.resolved_at && (
+                  <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                    Resolved <Timestamp value={resolvedFinding.resolved_at} mode="relative" />.
+                    {brand} no longer sees this as a concern.
+                  </p>
+                )}
+                {openFinding && (
+                  <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                    {findingSeen
+                      ? findingSeen
+                      : `Only for you. If this changes in a way that matters, ${brand} tells you again.`}
+                  </p>
+                )}
               </SidePanelSection>
-              {evidence.length > 0 && (
-                <SidePanelSection title="Based on">
-                  <LandingList label="Assessment evidence">
+              {openFinding && onAsk && (
+                <SidePanelSection
+                  title="Tell someone"
+                  description="Ask the people behind this number what happened."
+                >
+                  <TellSomeone
+                    key={openFinding.id}
+                    brand={brand}
+                    name={panelName}
+                    headline={panelHeadline ?? undefined}
+                    about={`monitoring set ${opened.set.id}${opened.indicator ? `, indicator ${opened.indicator.id}` : ''}`}
+                  />
+                </SidePanelSection>
+              )}
+              {evidence.some(
+                (item) =>
+                  readable(
+                    item.title ??
+                      item.source?.metric_id ??
+                      item.source?.key ??
+                      item.source?.query_name ??
+                      item.id,
+                  ).toLowerCase() !== panelName.toLowerCase(),
+              ) && (
+                <SidePanelSection title="Sources">
+                  <LandingList label="Sources">
                     {evidence.map((item) => (
                       <ListRow
                         key={item.id}
-                        title={
+                        title={readable(
                           item.title ??
-                          item.source?.metric_id ??
-                          item.source?.key ??
-                          item.source?.query_name ??
-                          item.id
-                        }
-                        sub={item.kind}
+                            item.source?.metric_id ??
+                            item.source?.key ??
+                            item.source?.query_name ??
+                            item.id,
+                        )}
                         href={item.source ? sourceHref(item.source) : undefined}
                         interactive={!!item.source && !!sourceHref(item.source)}
                       />
@@ -732,138 +1201,7 @@ export function MonitoringHome({
                   </LandingList>
                 </SidePanelSection>
               )}
-              {observation && (
-                <SidePanelSection title="Monitoring snapshot">
-                  <StateView
-                    state="empty"
-                    message={
-                      typeof observation.value === 'number'
-                        ? formatValue(observation.value, observation.unit ?? null)
-                        : 'Source value unavailable'
-                    }
-                  />
-                  {sourceHref(observation.source) && (
-                    <AppLink href={sourceHref(observation.source)!}>
-                      {observation.source.kind === 'metric' ? 'Open metric' : 'Open artifact'}
-                    </AppLink>
-                  )}
-                  <StatusMark
-                    tone={verification(observation) === 'Verified' ? 'ready' : 'unavailable'}
-                    label={verification(observation)}
-                  />
-                  {observation.refreshed_at && (
-                    <Timestamp value={observation.refreshed_at} mode="relative" />
-                  )}
-                </SidePanelSection>
-              )}
-              {opened.finding && (
-                <SidePanelSection title="Situation">
-                  <StateView
-                    state="empty"
-                    message="Acknowledging does not resolve the situation. A materially changed revision can appear during a snooze."
-                  />
-                  <Button
-                    variant="secondary"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        kind: 'acknowledge',
-                        id: opened.finding!.id,
-                        revision: opened.finding!.attention_revision,
-                      })
-                    }
-                  >
-                    Acknowledge
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        kind: 'snooze',
-                        id: opened.finding!.id,
-                        revision: opened.finding!.attention_revision,
-                      })
-                    }
-                  >
-                    Snooze 1 day
-                  </Button>
-                </SidePanelSection>
-              )}
-              <SidePanelSection title="Following">
-                <StateView
-                  state="empty"
-                  message={
-                    opened.indicator?.source.home_pin_id || automaticSet
-                      ? 'Home pins are monitored automatically. Removing this tracking also unpins the corresponding numbers.'
-                      : opened.followed === false
-                        ? 'You are not currently following this set.'
-                        : opened.set.following_set
-                          ? 'You follow this whole indicator set.'
-                          : 'You follow individual indicators.'
-                  }
-                />
-                <ButtonInline
-                  color="link"
-                  disabled={mutation.isPending}
-                  onClick={async () => {
-                    if (opened.indicator?.source.home_pin_id) {
-                      setRemoving({
-                        pinId: opened.indicator.source.home_pin_id,
-                        name: opened.indicator.name,
-                      })
-                      return
-                    }
-                    if (automaticSet && opened.followed !== false) {
-                      setRemoving({ setId: opened.set.id, name: opened.set.name })
-                      return
-                    }
-                    if (opened.followed === false)
-                      await mutation.mutateAsync({
-                        kind: 'follow',
-                        id: opened.set.id,
-                        selected: true,
-                      })
-                    else if (opened.set.following_set)
-                      await mutation.mutateAsync({
-                        kind: 'follow',
-                        id: opened.set.id,
-                        selected: false,
-                      })
-                    else if (opened.indicator)
-                      await mutation.mutateAsync({
-                        kind: 'follow',
-                        id: opened.indicator.id,
-                        indicator: true,
-                        selected: false,
-                      })
-                    close()
-                  }}
-                >
-                  {opened.indicator?.source.home_pin_id
-                    ? 'Unpin and stop tracking this pin'
-                    : automaticSet
-                      ? 'Unpin this set’s numbers'
-                      : opened.followed === false
-                        ? 'Follow this set'
-                        : opened.set.following_set
-                          ? 'Stop following this set'
-                          : 'Stop following this indicator'}
-                </ButtonInline>
-                {onAsk && (
-                  <ButtonInline
-                    color="link"
-                    onClick={() =>
-                      onAsk(
-                        `Explain or configure monitoring for indicator set ${opened.set.id}${opened.indicator ? ` and indicator ${opened.indicator.id}` : ''}. Use stored evidence and distinguish verified numbers from agent judgment.`,
-                      )
-                    }
-                  >
-                    Ask in chat
-                  </ButtonInline>
-                )}
-              </SidePanelSection>
-            </>
+            </div>
           )}
         </SidePanel>
       )}

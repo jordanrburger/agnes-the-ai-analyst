@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
@@ -483,21 +483,176 @@ describe('Monitored numbers on Home', () => {
     expect(await screen.findByText('€1,200')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
     expect(mutations).toEqual([])
-    await userEvent.click(
-      await screen.findByRole('button', { name: /Finance.*Personal assessment/ }),
-    )
+    expect(screen.queryByText('Needs attention')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Costs increased' }))
     await screen.findByRole('dialog', { name: 'Revenue MTD' })
-    await userEvent.click(screen.getByRole('button', { name: 'Unpin and stop tracking this pin' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Unpin and stop checking' }))
     expect(mutations).toEqual([])
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(mutations).toEqual([])
-    await userEvent.click(screen.getByRole('button', { name: 'Unpin and stop tracking this pin' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Unpin and stop checking' }))
     await userEvent.click(screen.getByRole('button', { name: /^Unpin$/ }))
     await waitFor(() => expect(screen.queryByText('€1,200')).not.toBeInTheDocument())
     expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
     expect(screen.queryByText('€1,000')).not.toBeInTheDocument()
     expect(mutations).toEqual(['DELETE /api/me/home/pins/p1'])
     expect(onAsk).not.toHaveBeenCalled()
+  })
+})
+
+describe('Monitoring line on a pinned number', () => {
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  const source = { kind: 'artifact', artifact_id: 'a1', query_name: 'churn', home_pin_id: 'p1' }
+  const pins = {
+    pins: [
+      { id: 'p1', ...source, query_description: 'Churned accounts', available: true, position: 0 },
+    ],
+    limit: 8,
+  }
+  const set = {
+    id: 's1',
+    name: 'Home numbers',
+    scope: 'personal',
+    indicators: [{ id: 'i1', name: 'Churned accounts', source }],
+    capabilities: { manage: true, evaluate: true },
+    evaluation: {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        evaluated_at: new Date().toISOString(),
+        observations: [{ indicator_id: 'i1', source, status: 'ready', value: 4 }],
+        assessments: [
+          {
+            indicator_id: 'i1',
+            headline: 'Churn is above its usual range',
+            explanation: 'Four accounts left',
+            evidence: [],
+            status: 'attention',
+            severity: 'warning',
+            material_change: true,
+            material_change_reason: '',
+          },
+        ],
+        evidence: [],
+      },
+    },
+  }
+  const finding = (id: string, status: string, acknowledged = false) => ({
+    id,
+    set_id: 's1',
+    indicator_id: 'i1',
+    status,
+    acknowledged,
+    snoozed: false,
+    attention_revision: 1,
+    evaluation_id: 'e1',
+  })
+  function serve(briefBody: unknown, opened: string[] = []) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url)
+      const path = url.pathname
+      if (path === '/api/v1/monitoring/brief') return json(briefBody)
+      if (path === '/api/me/home/pins') return json(pins)
+      if (path === '/api/artifacts/a1/data/churn')
+        return json({ columns: ['value'], rows: [[4]], refreshed_at: new Date().toISOString() })
+      if (path === '/api/me/home/tile-candidates')
+        return json({ candidates: [], usage: [], metrics: [] })
+      if (path === '/api/v1/monitoring/findings') {
+        const id = url.searchParams.get('finding_id') ?? ''
+        opened.push(id)
+        return json({ data: [finding(id, 'open')] })
+      }
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path === '/api/v1/monitoring/deliveries') return json({})
+      throw new Error(`Unexpected ${path}`)
+    })
+  }
+  function show(onQuery: (patch: { finding?: string }) => void = () => undefined) {
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{}} onQuery={onQuery}>
+          <Tiles client={homeDashboardApi(api)} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('marks a number that needs attention and opens its open finding, not a resolved one', async () => {
+    serve({
+      data: [set],
+      findings: [finding('old', 'resolved'), finding('seen', 'open', true), finding('new', 'open')],
+      selected_count: 1,
+      has_more: false,
+    })
+    const patches: { finding?: string }[] = []
+    show((patch) => patches.push(patch))
+    expect(await screen.findByText('Needs attention')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Churn is above its usual range' }))
+    expect(patches.at(-1)?.finding).toBe('new')
+    expect(screen.queryByText('Monitoring setup pending')).not.toBeInTheDocument()
+  })
+
+  it('offers Mark as seen until the finding itself says it was seen', async () => {
+    const acknowledged = { value: false }
+    serve({ data: [set], findings: [], selected_count: 1, has_more: false })
+    const fetchFirst = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url)
+      if (url.pathname === '/api/v1/monitoring/findings')
+        return json({ data: [finding('f9', 'open', acknowledged.value)] })
+      return fetchFirst(input, init)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{ finding: 'f9' }} onQuery={() => undefined}>
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Mark as seen' })).toBeInTheDocument()
+    view.unmount()
+    acknowledged.value = true
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MonitoringHome api={api} enabled query={{ finding: 'f9' }} onQuery={() => undefined}>
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/You marked this as seen/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mark as seen' })).not.toBeInTheDocument()
+  })
+
+  it('says a number is not checked yet only when every monitored set is loaded', async () => {
+    serve({ data: [], findings: [], selected_count: 0, has_more: false })
+    show()
+    await waitFor(() => expect(screen.getByText('Not checked yet')).toBeInTheDocument())
+    expect(
+      screen.queryByRole('button', { name: /Unpin and stop tracking/ }),
+    ).not.toBeInTheDocument()
+    cleanup()
+    serve({ data: [], findings: [], selected_count: 0, has_more: true, next_cursor: 'c2' })
+    show()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'More monitored sets' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Remove Churned accounts from Home' }),
+      ).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Not checked yet')).not.toBeInTheDocument()
   })
 })
 
@@ -585,7 +740,7 @@ describe('Monitoring review regressions', () => {
     )
     expect(await screen.findByText('30%')).toBeInTheDocument()
     expect(screen.queryByText('38.4%')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /costs.*Personal assessment/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^costs:/ }))
     await screen.findByRole('dialog', { name: 'Gross margin' })
     expect(opened).toEqual(['costs'])
   })
@@ -700,7 +855,7 @@ describe('Monitoring review regressions', () => {
         </MonitoringHome>
       </QueryClientProvider>,
     )
-    expect(await screen.findByRole('link', { name: 'Verify margin' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Verify margin' })).toBeInTheDocument()
     expect(screen.getByRole('searchbox')).toHaveValue('zlutoucky hre')
     expect(searches).toContain('zlutoucky hre')
     await userEvent.click(screen.getByRole('button', { name: /Region Žluťoučký hřebec26/ }))
@@ -788,11 +943,13 @@ describe('Monitoring review regressions', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('42')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Evaluate now' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(queuedReads).toBeGreaterThan(0))
     completed = true
     expect(await screen.findByText('84', undefined, { timeout: 5_000 })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Evaluate now' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(requests).toBe(2))
   })
 })

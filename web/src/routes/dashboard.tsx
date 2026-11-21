@@ -118,7 +118,7 @@ function DashboardRoute() {
         )
       }
       lead={
-        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
+        <DayLead client={client} home={home} layout={layout} />
       }
       hero={
         bootstrap.user.can_chat !== false ? (
@@ -137,6 +137,7 @@ function DashboardRoute() {
         api={api}
         enabled={!!bootstrap.home?.monitored_indicators}
         onAsk={onTrack}
+        brand={brand}
         query={{
           numbers: search.monitoring_numbers,
           finding: search.monitoring_finding,

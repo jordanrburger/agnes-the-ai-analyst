@@ -339,6 +339,63 @@
   color: var(--ds-accent-warn-ink);
 }
 
+.metric-tile__state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 8px 0 0;
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13, 1.4);
+  font-weight: var(--fw-500, 500);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ds-text-primary);
+}
+
+.metric-tile__state-plan {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--fw-400, 400);
+  color: var(--ds-text-secondary);
+}
+
+.metric-tile__state-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-text-muted);
+}
+
+.metric-tile__state[data-tone='good'] .metric-tile__state-dot {
+  background: var(--ds-accent-success-icon, var(--ds-accent-success-ink));
+}
+
+.metric-tile__state[data-tone='warn'] .metric-tile__state-dot {
+  background: var(--ds-accent-warn-icon, var(--ds-accent-warn-ink));
+}
+
+.metric-tile__state[data-tone='bad'] {
+  color: var(--ds-accent-danger-ink);
+}
+
+.metric-tile__state[data-tone='bad'] .metric-tile__state-dot {
+  background: var(--ds-accent-danger-icon, var(--ds-accent-danger-ink));
+}
+
+.metric-tile__source-line {
+  display: block;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12, 1.4);
+  color: var(--ds-text-muted);
+}
+
+
 .metric-tile__why {
   margin: 6px 0 0;
   font-size: var(--fs-13, 13px);
