@@ -108,7 +108,7 @@ import json as json_lib
 import mimetypes
 import sys
 import time
-from enum import Enum
+from enum import Enum, StrEnum
 from pathlib import Path
 from urllib.parse import quote
 
@@ -1541,6 +1541,13 @@ def readiness_app(
 
 
 secrets_app = typer.Typer(help="Manage a hosted app's secrets; their values are never shown.")
+
+
+class TokenKind(StrEnum):
+    service = "service"
+    personal = "personal"
+
+
 data_apps_app.add_typer(secrets_app, name="secrets", rich_help_panel=_SECTION_ACCESS)
 
 
@@ -1574,6 +1581,14 @@ def secrets_set(
     slug: str = typer.Argument(..., help="App slug"),
     name: str = typer.Argument(..., help="Environment variable name the app reads, e.g. API_KEY"),
     from_stdin: bool = typer.Option(False, "--from-stdin", help="Read the value from stdin instead of a hidden prompt"),
+    token_kind: TokenKind | None = typer.Option(
+        None, "--token-kind", help="Whose token it is: service (recommended) or personal; recorded in the audit log"
+    ),
+    token_owner: str | None = typer.Option(
+        None,
+        "--token-owner",
+        help="The person, team or technical account that owns the token; recorded in the audit log",
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Set or rotate one secret (hidden prompt or --from-stdin, never an argument).
@@ -1588,7 +1603,12 @@ def secrets_set(
     if not value:
         typer.echo("The secret value is empty.", err=True)
         raise typer.Exit(1)
-    resp = api_put(f"/api/data-apps/{slug}/secrets/{quote(name, safe='')}", json={"value": value})
+    payload: dict[str, str] = {"value": value}
+    if token_kind is not None:
+        payload["token_kind"] = token_kind.value
+    if token_owner:
+        payload["token_owner"] = token_owner
+    resp = api_put(f"/api/data-apps/{slug}/secrets/{quote(name, safe='')}", json=payload)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 200:

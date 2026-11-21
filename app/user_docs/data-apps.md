@@ -570,8 +570,19 @@ agnes app secrets unset <slug> WEATHER_API_KEY
 agnes app deploy <slug>                         # apply env and secret changes
 ```
 
-The chat assistant can change plain settings and remove a secret for you, but it
-never sets a secret's value: you type that yourself.
+In the web chat you never type a secret into the conversation. When an app needs
+one, the assistant shows a card with a secure form: the value goes from your
+browser straight to the app's encrypted secrets and never reaches the chat or the
+assistant. The form asks whose token it is. A **service token** belongs to a team
+or a technical account and keeps working when people leave, so the form
+recommends it; a **personal access token** makes the app act as that person and
+stops working when they leave or lose access. The audit log records who set or
+replaced the secret and who owns the token, never the value. After saving, the
+card offers to redeploy the app, because a running app keeps the old value until
+then. The owner, a collaborator or an admin can use the card, the same people who
+can set secrets on the app's page or with `agnes app secrets set`, which also
+takes `--token-kind service|personal` and `--token-owner "<name>"`. The assistant
+can also change plain settings and remove a secret for you.
 
 ## Seeing how often an app is used
 

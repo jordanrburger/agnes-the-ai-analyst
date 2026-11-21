@@ -880,6 +880,14 @@ _Avoid_: Valid until, expiry, expiration, revoke date
 A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
+**App secret**:
+A value an App needs from another system, such as an API token, stored encrypted with the App and handed to it as an environment variable on its next deploy; nobody can read it back. The owner, a Collaborator or an Admin sets, replaces or removes one on the App's page, with `agnes app secrets set`, or in the secure form the web chat offers, so the value never passes through the chat. It belongs to the App: it moves with the App to a new owner and is deleted with it. The audit log records who set or replaced it and, for a token, whether it is a Service token or a personal access token and who owns it, never the value.
+_Avoid_: App credential, env secret, vault entry
+
+**Service token**:
+A token of another system, kept as an App secret, that belongs to a team or a technical account there rather than to one person, so the App keeps working when people leave. The secret form recommends it over a personal access token, which makes the App act as that person and stops working when they leave or lose access. Not a token of an Agnes Service account.
+_Avoid_: Bot token, system token, team token
+
 **Push address**:
 A git address of one App's repository with a credential in it, for pushing the App's code. The owner, a Collaborator or an Admin gets one in the Code section of the App's page or with `agnes app git-credential`; it works for 24 hours and only for that App's repository, and each one is a new credential. Not the App's address, which opens the App.
 _Avoid_: Git credential, clone URL, push token

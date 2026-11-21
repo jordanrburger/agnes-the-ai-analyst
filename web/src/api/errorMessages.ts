@@ -160,6 +160,8 @@ const MESSAGES: Record<string, Message> = {
   reserved_secret_name: reservedName,
   secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
   too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  token_owner_contains_secret:
+    'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
   secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
   secrets_unreadable:
     'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',

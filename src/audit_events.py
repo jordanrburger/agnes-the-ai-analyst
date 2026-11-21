@@ -3890,7 +3890,8 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.secret_set": AuditEvent(
         "data_app.secret_set",
         "mutation",
-        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+        "One secret of a hosted data app was set or rotated; params carry the name, whether a stored value was "
+        "replaced (`rotated`) and, when given, whose token it is (`token_kind`, `token_owner`), never the value.",
     ),
     "data_app.secret_unset": AuditEvent(
         "data_app.secret_unset",

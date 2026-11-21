@@ -1071,6 +1071,14 @@ def test_data_app_trash_listing_follows_live_switches(seeded_app, monkeypatch):
         assert listed == ({"catalog", *names} if apps_on and trash_on else {"catalog"})
 
 
+def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
+    names = ("agent_secret_offer", "agent_settings_get")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}
+    listed = _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1", AGNES_AGENT_PROFILES_ENABLED="0")
+    assert listed == {"catalog", "agent_secret_offer"}
+
+
 def test_list_tools_hides_the_agent_tools_while_agent_profiles_are_off(seeded_app, monkeypatch):
     names = ("agent_list", "agent_ask")
     assert _switch_listing(monkeypatch, names, AGNES_AGENT_PROFILES_ENABLED="0") == {"catalog"}

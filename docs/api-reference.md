@@ -10594,11 +10594,15 @@ cap), `data_app_file_delete`.
 
 **Secrets (write-only).** `PUT /{slug}/secrets` replaces the whole encrypted set
 (`{"secrets": {NAME: value}}`, unchanged). The per-key routes are the ones a
-UI or an agent-adjacent workflow uses, all owner/Admin only and `400
+UI or an agent-adjacent workflow uses, all for the owner, a Collaborator or an Admin, and `400
 linked_app_not_hosted` on a linked app: `GET /{slug}/secrets` answers
 `{"secrets": [{"name", "updated_at"}]}` - names only, never a value, not even
 masked; `PUT /{slug}/secrets/{name}` with `{"value": "..."}` merges one secret
-into the set and answers `{"name", "updated_at", "redeploy_required"}`;
+into the set and answers `{"name", "updated_at", "redeploy_required"}`; the
+optional `token_kind` (`service` or `personal`) and `token_owner` (the person,
+team or technical account that owns the token, up to 120 characters, `422
+token_owner_contains_secret` when it holds the value) say whose token the value
+is and go only to the audit entry;
 `DELETE /{slug}/secrets/{name}` removes one (`404 secret_not_found`) and
 answers `{"name", "removed", "redeploy_required"}`. A name is an environment
 variable name (`[A-Za-z_][A-Za-z0-9_]{0,63}`, `422 invalid_secret_name`); any
@@ -10608,11 +10612,16 @@ names (`422 too_many_secrets`). The app receives each secret as an environment
 variable after its next deploy, so `redeploy_required` is `true` while the app
 is running. `updated_at` is `null` for a secret last written by the whole-set
 `PUT`. A missing vault key is `409 vault_key_not_configured`. Audit actions
-`data_app.secret_set`, `data_app.secret_unset`, `data_app.secrets_list` (names
-only, never values). CLI: `agnes app secrets ls|set|unset` - `set` reads the
-value from a hidden prompt or `--from-stdin`, never an argument. MCP:
+`data_app.secret_set` (the name, `rotated` when it replaced a stored value,
+and `token_kind`/`token_owner` when given), `data_app.secret_unset`,
+`data_app.secrets_list` (names only, never values). CLI: `agnes app secrets
+ls|set|unset` - `set` reads the value from a hidden prompt or `--from-stdin`,
+never an argument, and takes `--token-kind` and `--token-owner`. MCP:
 `data_app_secrets_list` and `data_app_secret_unset` only - a vault write is
-never MCP-exposed.
+never MCP-exposed. In the web chat, `agent_secret_offer` with `kind
+data_app_secret` and `ref <slug>/<NAME>` shows a card whose form sends the
+value from the person's browser to `PUT /{slug}/secrets/{name}` and then offers
+`POST /{slug}/deploy`; the tool reads only `GET /{slug}/secrets`.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
 (60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too) and `files_cache_ttl_s`
