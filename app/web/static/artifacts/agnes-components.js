@@ -173,10 +173,6 @@
     return !Array.isArray(info.reader_filters) || !!info.reader_time_range;
   }
 
-  function readerParameters() {
-    return typeof window.Agnes.freshness === "function" && !!window.Agnes.freshness().reader_parameters;
-  }
-
   function takesRange(info) {
     return !!rangeOf(info) || !!(info && info.reader_time_range);
   }
@@ -250,8 +246,7 @@
       }
     });
     if (selection.range && echo.time_range && ISO_DATE.test(echo.time_range.to)) {
-      var end = readerParameters() ? shiftDay(echo.time_range.to, -1) : echo.time_range.to;
-      parts.push("period: " + echo.time_range.from + " to " + end);
+      parts.push("period: " + echo.time_range.from + " to " + shiftDay(echo.time_range.to, -1));
     } else if (selection.range && echo.params && echo.params.from && echo.params.to) {
       parts.push("period: " + echo.params.from + " to " + echo.params.to);
     }
@@ -935,7 +930,7 @@
   });
 
   function reportScope(el) {
-    return attr(el, "scope") === "report" && !attr(el, "for") && readerParameters();
+    return attr(el, "scope") === "report" && !attr(el, "for");
   }
 
   function rangeTargets(el) {
@@ -982,11 +977,8 @@
       var self = this;
       var customOption = node("option", null, "Custom range");
       customOption.value = "custom";
-      customOption.hidden = true;
-      customOption.disabled = true;
       var visibility = function () {
         self.hidden = !anyTargetAllowsRange(self);
-        customOption.hidden = customOption.disabled = !readerParameters();
       };
       whenReady().then(visibility);
       document.addEventListener("agnes:data", visibility);

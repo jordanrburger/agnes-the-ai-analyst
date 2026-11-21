@@ -169,6 +169,13 @@ export function improvementApi(api: ApiClient) {
           api.GET('/api/memory/curated-questions', { params: { query: { limit: 200 } } }),
         )
       ).questions,
+    passToOwners: (id: string, reason: string): Promise<Proposal> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/decision-owners', {
+          params: { path: { proposal_id: id } },
+          body: { reason },
+        }),
+      ),
     cosign: (id: string, domainId: string): Promise<Proposal> =>
       unwrap(
         api.PUT('/api/memory/proposals/{proposal_id}/cosign', {

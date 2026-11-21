@@ -103,6 +103,14 @@ class WatchChannelUpdate(BaseModel):
     )
 
 
+class WatchUpdate(BaseModel):
+    events: list[_Event] = Field(
+        min_length=1,
+        description="Change kinds to deliver from now on — version, comment, read, expiry. Kinds the watch "
+        "already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
+    )
+
+
 class WatchCreate(BaseModel):
     channel: str | None = Field(
         default=None,
@@ -364,6 +372,36 @@ def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any 
         action="artifact.watch.create",
         resource=pub["id"],
         params={"watch_id": row["id"], "channel_id": row["channel_id"], "events": row["events"]},
+    )
+    return row
+
+
+@router.patch(
+    "/api/artifacts/{artifact_id}/watches/{watch_id}",
+    response_model=ArtifactWatch,
+    response_model_exclude_unset=True,
+)
+def update_watch(
+    watch_id: str, body: WatchUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    """Change which kinds of change one of your watches delivers. The watch
+    keeps its id and anything already queued for its channel's next digest.
+    Kinds the watch already has stay allowed; a kind it gains passes the same
+    check as a new watch (read and expiry only while you can manage the
+    artifact)."""
+    user, pub, level = ctx
+    uid = _person(user)
+    try:
+        row = svc.update_watch(
+            actor=_actor(user, level=level), artifact_id=pub["id"], watch_id=watch_id, events=body.events
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=uid,
+        action="artifact.watch.update",
+        resource=pub["id"],
+        params={"watch_id": watch_id, "events": row["events"]},
     )
     return row
 

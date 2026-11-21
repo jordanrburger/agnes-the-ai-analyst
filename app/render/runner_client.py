@@ -39,3 +39,15 @@ def _call(method: str, path: str, *, json: dict | None = None, params: dict | No
 
 def run(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
     return _call("POST", "/renders/run", json=spec, timeout=timeout)
+
+
+def preview_shot(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+    return _call("POST", "/previews/shot", json=spec, timeout=timeout)
+
+
+def preview_recycle(reason: str) -> dict[str, Any]:
+    return _call("POST", "/previews/recycle", json={"reason": reason}, timeout=60)
+
+
+def preview_status() -> dict[str, Any]:
+    return _call("GET", "/previews/status", timeout=5)

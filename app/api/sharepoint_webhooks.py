@@ -52,6 +52,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
@@ -149,7 +150,7 @@ def _verified_notifications(notifications: List[Any], secret: str) -> List[Dict[
 @router.post("/sharepoint/{connection_id}")
 async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Response:
     """Graph validation handshake + change-notification delivery — see the
-    module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+    module docstring for the full contract. ``200``/``202``/``413``/``499``, or ``503``
     when a notification that passed the ``clientState`` check could not be
     recorded (Graph retries it); never a status that reveals whether
     ``connection_id`` names a real SharePoint connection or a configured secret."""
@@ -159,7 +160,11 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
         # effects (Graph's own contract: echo verbatim within 10s).
         return PlainTextResponse(validation_token, status_code=200)
 
-    body = await _read_bounded_body(request)
+    try:
+        body = await _read_bounded_body(request)
+    except ClientDisconnect:
+        logger.warning("sharepoint webhook: the sender closed the connection before the body was read")
+        return Response(status_code=499)
 
     try:
         payload = json.loads(body) if body else {}

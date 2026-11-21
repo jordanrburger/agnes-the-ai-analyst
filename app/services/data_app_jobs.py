@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -185,7 +186,7 @@ def start_run(
         if not sending:
             _abandon(run, credentials, RunnerUnavailable("the apps runner did not answer"))
             _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed", extra=audit_extra)
-            report_job_problems([row["id"]])
+            report_job_problems([row["id"]], ended={run_id})
             raise
         logger.warning("job run %s: the runner did not confirm the start; the reaper settles it", run_id)
         _audit_start(row, job, run_id, triggered_by, actor_id, outcome="start_unconfirmed", extra=audit_extra)
@@ -193,7 +194,7 @@ def start_run(
     except Exception as exc:
         _abandon(run, credentials, exc)
         _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed", extra=audit_extra)
-        report_job_problems([row["id"]])
+        report_job_problems([row["id"]], ended={run_id})
         raise
     _audit_start(row, job, run_id, triggered_by, actor_id, outcome="started", extra=audit_extra)
     return {**run, "started_at": _mark_started(repo, run), "credential_ids": credentials}
@@ -434,7 +435,7 @@ def settle_run(run_id: str) -> None:
     try:
         outcome = _reap_one(api._runner(), repo, run, datetime.now(UTC))
         if outcome is not None:
-            report_job_problems([str(run["app_id"])])
+            report_job_problems([str(run["app_id"])], ended={str(run_id)})
     except (RunnerUnavailable, RunnerError):
         logger.info("job run %s: the runner did not answer; the next check settles it", run_id)
 
@@ -475,7 +476,7 @@ def _remove_orphans(runner: Any, repo: Any, listed: list[dict]) -> int:
     return removed
 
 
-def reap_runs(now: datetime | None = None, touched: set[str] | None = None) -> dict[str, int]:
+def reap_runs(now: datetime | None = None, touched: dict[str, set[str]] | None = None) -> dict[str, int]:
     from app.api import data_apps as api
 
     now = now or datetime.now(UTC)
@@ -495,7 +496,7 @@ def reap_runs(now: datetime | None = None, touched: set[str] | None = None) -> d
         if outcome is not None:
             counts[outcome] += 1
             if touched is not None:
-                touched.add(str(run["app_id"]))
+                touched.setdefault(str(run["app_id"]), set()).add(str(run["id"]))
     if listed is not None:
         counts["orphans"] = _remove_orphans(runner, repo, listed)
     return counts
@@ -538,15 +539,22 @@ def run_data_app_jobs_due(payload: dict | None = None) -> dict[str, Any]:
     if not use_pg():
         return {"skipped": "requires_postgres_backend"}
     now = datetime.now(UTC)
-    touched: set[str] = set()
+    touched: dict[str, set[str]] = {}
     allowed = starts_allowed()
     reaped = reap_runs(now, touched) if allowed or data_app_jobs_repo().running_runs() else {}
     started = len(start_due_runs(now)) if allowed else 0
-    report_job_problems(sorted(touched))
+    waiting = data_app_jobs_repo().runs_ended_since_app_change(
+        now - ANNOUNCE_WITHIN, PROBLEM_STATUSES, skip_trigger_prefix=grammar.WORKFLOW_TRIGGER_PREFIX
+    )
+    retry = {run["id"] for run in waiting}
+    report_job_problems(sorted(touched), ended=set().union(*touched.values()), retry=retry)
+    quiet = sorted({run["app_id"] for run in waiting} - touched.keys())
+    report_job_problems(quiet, retry=retry, waiting_only=True)
     return {"reaped": reaped, "started": started}
 
 
 PROBLEM_STATUSES = frozenset({grammar.FAILED, grammar.TIMED_OUT, grammar.LOST})
+ANNOUNCE_WITHIN = timedelta(hours=1)
 
 
 def problem_source(slug: str) -> str:
@@ -562,22 +570,27 @@ def instance_workflow_job_run_ids(run_ids: list[str]) -> set[str]:
     return data_app_jobs_repo().instance_job_run_ids(run_ids, owner) if owner else set()
 
 
-def report_job_problems(app_ids: list[str]) -> None:
+def report_job_problems(
+    app_ids: list[str], *, ended: Collection[str] = (), retry: Collection[str] = (), waiting_only: bool = False
+) -> None:
     for app_id in app_ids:
         try:
             row = data_apps_repo().get(app_id)
             if row is None:
                 continue
-            _report_app(row)
+            _report_app(row, ended, retry=retry, waiting_only=waiting_only)
         except Exception:
             logger.warning("could not report job problems of app %s", app_id, exc_info=True)
 
 
-def _report_app(row: dict) -> None:
-    from app.services.service_problems import Problem
+def _report_app(
+    row: dict, ended: Collection[str] = (), *, retry: Collection[str] = (), waiting_only: bool = False
+) -> None:
+    from app.services.service_problems import Problem, owes_announcement
 
     if service_account_of(row) is None:
-        _report(row["slug"], row.get("name") or row["slug"], [])
+        if not waiting_only:
+            _report(row["slug"], row.get("name") or row["slug"], [])
         return
     repo = data_app_jobs_repo()
     names = {job["name"] for job in repo.list_jobs(row["id"])}
@@ -585,18 +598,36 @@ def _report_app(row: dict) -> None:
     delegated = instance_workflow_job_run_ids(
         [str(run["id"]) for (_, name), run in last.items() if name in names and run["status"] in PROBLEM_STATUSES]
     )
-    problems = [
-        Problem(key=name, title=f"Job {name} {run['status'].replace('_', ' ')}", body=run.get("summary") or None)
+    failing = [
+        (name, run)
         for (_, name), run in sorted(last.items())
         if name in names and run["status"] in PROBLEM_STATUSES and str(run["id"]) not in delegated
     ]
-    _report(row["slug"], row.get("name") or row["slug"], problems)
+    announce = {name for name, run in failing if str(run["id"]) in ended}
+    waiting = {name: _aware(run["finished_at"]) for name, run in failing if str(run["id"]) in retry}
+    if waiting_only and not owes_announcement(problem_source(row["slug"]), waiting):
+        return
+    problems = [
+        Problem(key=name, title=f"Job {name} {run['status'].replace('_', ' ')}", body=run.get("summary") or None)
+        for name, run in failing
+    ]
+    _report(row["slug"], row.get("name") or row["slug"], problems, announce, waiting)
 
 
-def _report(slug: str, name: str, problems: list) -> None:
+def _report(
+    slug: str, name: str, problems: list, announce: Collection[str] = (), retry: Mapping[str, datetime] | None = None
+) -> None:
     from app.services.service_problems import report_problems
 
-    report_problems(problem_source(slug), problems, complete=True, label=f"App {name} jobs", url=f"/apps/detail/{slug}")
+    report_problems(
+        problem_source(slug),
+        problems,
+        complete=True,
+        label=f"App {name} jobs",
+        url=f"/apps/detail/{slug}",
+        announce=announce,
+        retry=retry,
+    )
 
 
 def revoke_running_run_credentials(row: dict) -> bool:

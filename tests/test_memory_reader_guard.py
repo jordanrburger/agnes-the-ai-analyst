@@ -61,6 +61,7 @@ WRITES = {
     "exclusive",
     "finish_attempt",
     "finish_evaluation",
+    "give_way_kept_evidence",
     "lease_evaluation",
     "lock",
     "lock_items",

@@ -391,6 +391,8 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         return f"Use 1 to {info.get('max_length', 100)} characters for the name."
     if code == "invalid_label" and isinstance(info.get("message"), str):
         return plain_sentence(info["message"])
+    if code == "service_app_share_admin_only" and isinstance(info.get("message"), str):
+        return plain_sentence(info["message"])
     if code in _ALERT_MESSAGE_CODES and isinstance(info.get("message"), str):
         return plain_sentence(info["message"])
     if code == "invalid_description":
@@ -428,7 +430,7 @@ def _detail(resp, names: tuple[str, ...] = ()) -> str:
         return _validation_message(detail)
     if isinstance(detail, dict):
         code = str(detail.get("error", ""))
-        if code == "recipient_missing_package_grant" and detail.get("hint"):
+        if code in ("recipient_missing_package_grant", "service_app_share_needs_confirmation") and detail.get("hint"):
             return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
         if code == "broad_share_needs_confirmation" and detail.get("rls_package_ids") and detail.get("hint"):
             return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
@@ -560,7 +562,8 @@ def list_apps(
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to. --scope trash lists the apps you moved to trash.
+    You see apps you own, collaborate on or were granted access to. An app that runs as a service account
+    reads ``hosted (service app)`` in KIND. --scope trash lists the apps you moved to trash.
     """
     if scope not in ("auto", "trash"):
         typer.echo("Error: --scope must be one of auto, trash", err=True)
@@ -607,11 +610,12 @@ def list_apps(
         )
         return
 
-    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} {'VISIBILITY':16s} URL")
+    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':20s} {'STATE':13s} {'VISIBILITY':16s} URL")
     for a in apps:
+        kind = f"{a.get('kind', '')} (service app)" if a.get("service_account") else a.get("kind", "")
         typer.echo(
             f"{a.get('slug', ''):20s} {a.get('name', ''):20s} "
-            f"{a.get('kind', ''):8s} {_state_word(a):13s} "
+            f"{kind:20s} {_state_word(a):13s} "
             f"{'Visible as admin' if a.get('visible_as_admin') else '':16s} {a.get('url', '')}"
         )
 
@@ -960,7 +964,11 @@ def git_credential(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Mint a fresh git push credential (clone URL) for an app (owner/Admin)."""
+    """Get a new push address for an app.
+
+    A git address with a credential in it that works for 24 hours and only for
+    this app's repository. The owner, a collaborator or an Admin can get one.
+    """
     resp = api_post(f"/api/data-apps/{slug}/git-credential")
     if resp.status_code == 404:
         _not_found(slug)
@@ -1700,8 +1708,8 @@ def share_app(
         "--confirm-broad-share",
         help=(
             "Required to share broadly (a group, or --everyone) on an app that has declared"
-            " data packages and is still in 'owner' data identity — otherwise refused with a"
-            " 409 explaining why."
+            " data packages and is still in 'owner' data identity, or (admins only) on a Service"
+            " app — otherwise refused with a 409 explaining why."
         ),
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -1717,7 +1725,9 @@ def share_app(
 
     If the app has declared data packages (``agnes app show``'s
     ``Packages:`` line) and is still in ``owner`` data identity, a broad
-    share needs ``--confirm-broad-share`` — see the printed hint.
+    share needs ``--confirm-broad-share`` — see the printed hint. A Service
+    app (one that runs as a service account) is shared with a group only by
+    an admin, with ``--confirm-broad-share``.
     """
     if private and (group or everyone):
         typer.echo("--private cannot be combined with --group/--everyone.", err=True)
@@ -1929,7 +1939,10 @@ def set_identity(
     confirm_broad_share: bool = typer.Option(
         False,
         "--confirm-broad-share",
-        help="Required if this would leave an ALREADY broadly-shared app in 'owner' identity with packages declared.",
+        help=(
+            "Required if this would leave an ALREADY broadly-shared app in 'owner' identity with packages declared,"
+            " or binds an already shared app to a service account."
+        ),
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

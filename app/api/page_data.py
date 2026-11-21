@@ -29,6 +29,8 @@ class MemoryReviewPageData(BaseModel):
     team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
+    business_owner_routing: bool | None = None
+    decision_owner: bool | None = None
     question_decide: bool | None = None
     metric_notes: bool | None = None
     questions: bool | None = None
@@ -114,6 +116,11 @@ class NotSharedReason(BaseModel):
     name: str
 
 
+class ArtifactUnavailableReason(BaseModel):
+    kind: Literal["artifact_unavailable"]
+    share: str
+
+
 class BridgeReason(BaseModel):
     kind: Literal["bridge"]
     href: str
@@ -144,7 +151,15 @@ class ErrorPage(BaseModel):
     title: str
     explain: str
     tone: Literal["gone", "locked", "broken", "wait"]
-    reason: NotSharedReason | BridgeReason | ViewAsSelfReason | ViewAsReason | AdminElevationPausedReason | None
+    reason: (
+        NotSharedReason
+        | ArtifactUnavailableReason
+        | BridgeReason
+        | ViewAsSelfReason
+        | ViewAsReason
+        | AdminElevationPausedReason
+        | None
+    )
     request_id: str | None
     debug: ErrorDebug | None
 

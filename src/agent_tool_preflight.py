@@ -358,13 +358,28 @@ def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
         raise RuntimeError("the probe registry disagrees with the registration result")
     registered = set(probe.registered.values())
     members = {dto.tool_id: dto.model_dump(mode="json") for dto in listing.entries if dto.tool_id in registered}
+    read_only = _docker_read_only_resolver()
     return _Membership(
         members=members,
         skipped={**listing.skipped, **probe.rejected},
-        asks_approval=lambda _row, _source: True,
-        approval_frame=lambda row, source: f"mcp__agnes__{(source or {}).get('name')}.{row['exposed_name']}",
+        asks_approval=lambda row, source: read_only(_docker_approval_frame(row, source)) != row["tool_id"],
+        approval_frame=_docker_approval_frame,
         approval_engine=False,
     )
+
+
+def _docker_approval_frame(row: dict[str, Any], source: dict[str, Any] | None) -> str:
+    return f"mcp__agnes__{(source or {}).get('name')}.{row['exposed_name']}"
+
+
+def _docker_read_only_resolver() -> Callable[[Any], str | None]:
+    from app.chat.tool_approvals import read_only_frame_resolver
+
+    try:
+        return read_only_frame_resolver()
+    except Exception:
+        logger.warning("tool check: could not read which tools an admin marked read-only", exc_info=True)
+        return lambda _name: None
 
 
 def _resolve_engine(

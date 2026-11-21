@@ -735,6 +735,7 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
         "status": pub["status"],
         "head_version": 1,
         "url": pub["url"],
+        "share_url": pub["share_url"],
     }
 
     visibility = c.put(f"{base}/visibility", json={"visibility": "public"}, headers=tok)

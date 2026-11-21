@@ -4,6 +4,7 @@ import { StateView } from '../patterns'
 import { chatApi } from '../features/chat/api'
 import { useWorkflowSession } from '../features/chat/useWorkflowSession'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
+import { ChatHandoffPending } from '../features/chat/ChatHandoffPending'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 import { StreamSealingContext } from '../features/chat/streamSealing'
@@ -49,6 +50,9 @@ const withoutKeys = (search: ChatSearch, drop: readonly string[]): ChatSearch =>
 export const Route = createFileRoute('/chat')({
   validateSearch,
   component: SealedChatRoute,
+  pendingComponent: ChatHandoffPending,
+  pendingMs: 0,
+  pendingMinMs: 0,
 })
 
 function SealedChatRoute() {
@@ -113,8 +117,6 @@ function ChatRoute() {
       workflow={workflow}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
-      branded={instance.has_logo ?? false}
-      brandMark={bootstrap.nav?.brand.logo_mark ?? null}
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}

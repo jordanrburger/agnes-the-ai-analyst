@@ -326,6 +326,28 @@ def watch_list(
         typer.echo(_watch_line(wt))
 
 
+@watch_app.command("update")
+def watch_update(
+    artifact_id: str = _ARTIFACT,
+    watch_id: str = typer.Argument(...),
+    events: str = typer.Option(
+        ...,
+        "--events",
+        help="Comma-separated subset of version,comment,read,expiry; adding read or expiry needs an artifact you can manage",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change which kinds of change one watch delivers.
+
+    Anything already queued for the watch is kept.
+    """
+    resp = api_patch(f"/api/artifacts/{artifact_id}/watches/{watch_id}", json={"events": _events(events)})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    typer.echo(json.dumps(row, indent=2, default=str) if as_json else f"watching — {_watch_line(row)}")
+
+
 @watch_app.command("remove")
 def watch_remove(artifact_id: str = _ARTIFACT, watch_id: str = typer.Argument(...)):
     """Stop one watch.

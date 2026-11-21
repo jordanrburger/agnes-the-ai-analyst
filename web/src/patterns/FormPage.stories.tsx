@@ -130,6 +130,7 @@ function PackageSettingsPage({
               options: [
                 { value: 'eu', label: 'Europe' },
                 { value: 'us', label: 'United States' },
+                { value: 'ap', label: 'Asia Pacific', unavailable: 'Not offered on this plan' },
               ],
             },
             { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },

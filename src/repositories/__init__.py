@@ -70,7 +70,12 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import (
+    BigQueryRegistryIdTaken,
+    HelpRateLimited,
+    PoliciedRowDistributionError,
+    RequiresPostgresBackend,
+)
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -82,6 +87,7 @@ __all__ = [
     "RequiresPostgresBackend",
     "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
+    "HelpRateLimited",
     # Core user / RBAC cluster
     "users_repo",
     "user_groups_repo",
@@ -265,6 +271,7 @@ __all__ = [
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
     "sharepoint_facts_docs_repo",
+    "sharepoint_label_observations_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -293,6 +300,9 @@ __all__ = [
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
     "directory_repo",
+    "directory_imports_repo",
+    "directory_hr_repo",
+    "directory_scim_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -341,6 +351,9 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_reader_drafts_repo",
+    "artifact_response_receipts_repo",
+    "artifact_thumbs_repo",
     "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
@@ -394,6 +407,8 @@ __all__ = [
     "agent_execution_profiles_repo",
     "computers_repo",
     "render_jobs_repo",
+    "artifact_previews_repo",
+    "artifacts_overview_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -418,6 +433,7 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_classification_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
     "voice_outbound_calls_repo",
@@ -435,6 +451,16 @@ __all__ = [
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
     "teams_threads_repo",
+    "job_descriptions_repo",
+    "help_records_repo",
+    "directory_corrections_repo",
+    "directory_changes_repo",
+    "unit_groups_repo",
+    "agent_place_repo",
+    "agent_units_repo",
+    "agent_responsibilities_repo",
+    "capabilities_repo",
+    "capability_evidence_repo",
 ]
 
 
@@ -1158,6 +1184,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "sharepoint_facts_docs": {
         PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
     },
+    "sharepoint_label_observations": {
+        PG: ("src.repositories.sharepoint_label_observations_pg", "SharepointLabelObservationsPgRepository"),
+    },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
     },
@@ -1210,6 +1239,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "directory": {
         PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
+    },
+    "directory_imports": {
+        PG: ("src.repositories.directory_imports_pg", "DirectoryImportsPgRepository"),
+    },
+    "directory_hr": {
+        PG: ("src.repositories.directory_hr_pg", "DirectoryHrPgRepository"),
+    },
+    "directory_scim": {
+        PG: ("src.repositories.directory_scim_pg", "DirectoryScimPgRepository"),
     },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
@@ -1428,6 +1466,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
+    "artifact_reader_drafts": {
+        PG: ("src.repositories.artifact_reader_drafts_pg", "ArtifactReaderDraftsPgRepository"),
+    },
+    "artifact_response_receipts": {
+        PG: ("src.repositories.artifact_response_receipts_pg", "ArtifactResponseReceiptsPgRepository"),
+    },
+    "artifact_thumbs": {
+        PG: ("src.repositories.artifact_thumbs_pg", "ArtifactThumbsPgRepository"),
+    },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
@@ -1513,6 +1560,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
+    "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
+    "artifacts_overview": {PG: ("src.repositories.artifacts_overview_pg", "ArtifactsOverviewPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1568,6 +1617,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
+    },
+    "session_classification": {
+        PG: ("src.repositories.session_classification_pg", "SessionClassificationPgRepository"),
     },
     "session_topic_findings": {
         PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
@@ -1641,6 +1693,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "teams_threads": {
         PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
+    "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
+    "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
+    "unit_groups": {PG: ("src.repositories.unit_groups_pg", "UnitGroupsPgRepository")},
+    "directory_corrections": {
+        PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
+    },
+    "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
+    "agent_units": {PG: ("src.repositories.agent_units_pg", "AgentUnitsPgRepository")},
+    "agent_responsibilities": {
+        PG: ("src.repositories.agent_responsibilities_pg", "AgentResponsibilitiesPgRepository"),
+    },
+    "capabilities": {PG: ("src.repositories.capabilities_pg", "CapabilitiesPgRepository")},
+    "capability_evidence": {PG: ("src.repositories.capability_evidence_pg", "CapabilityEvidencePgRepository")},
 }
 
 
@@ -2342,6 +2408,10 @@ def sharepoint_facts_docs_repo() -> Any:
     return _build("sharepoint_facts_docs")
 
 
+def sharepoint_label_observations_repo() -> Any:
+    return _build("sharepoint_label_observations")
+
+
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
@@ -2442,6 +2512,18 @@ def google_group_sync_state_repo() -> Any:
 
 def directory_repo() -> Any:
     return _build("directory")
+
+
+def directory_imports_repo() -> Any:
+    return _build("directory_imports")
+
+
+def directory_hr_repo() -> Any:
+    return _build("directory_hr")
+
+
+def directory_scim_repo() -> Any:
+    return _build("directory_scim")
 
 
 def source_user_credentials_repo() -> Any:
@@ -2624,6 +2706,18 @@ def artifact_recent_opens_repo() -> Any:
 
 def artifact_sheet_drafts_repo() -> Any:
     return _build("artifact_sheet_drafts")
+
+
+def artifact_reader_drafts_repo() -> Any:
+    return _build("artifact_reader_drafts")
+
+
+def artifact_response_receipts_repo() -> Any:
+    return _build("artifact_response_receipts")
+
+
+def artifact_thumbs_repo() -> Any:
+    return _build("artifact_thumbs")
 
 
 def artifact_working_copies_repo() -> Any:
@@ -2833,6 +2927,14 @@ def render_jobs_repo() -> Any:
     return _build("render_jobs")
 
 
+def artifact_previews_repo() -> Any:
+    return _build("artifact_previews")
+
+
+def artifacts_overview_repo() -> Any:
+    return _build("artifacts_overview")
+
+
 def computer_logins_repo() -> Any:
     return _build("computer_logins")
 
@@ -2905,6 +3007,10 @@ def session_taxonomy_repo() -> Any:
 
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
+
+
+def session_classification_repo() -> Any:
+    return _build("session_classification")
 
 
 def session_topic_findings_repo() -> Any:
@@ -3041,6 +3147,46 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def job_descriptions_repo() -> Any:
+    return _build("job_descriptions")
+
+
+def help_records_repo() -> Any:
+    return _build("help_records")
+
+
+def directory_changes_repo() -> Any:
+    return _build("directory_changes")
+
+
+def unit_groups_repo() -> Any:
+    return _build("unit_groups")
+
+
+def directory_corrections_repo() -> Any:
+    return _build("directory_corrections")
+
+
+def agent_place_repo() -> Any:
+    return _build("agent_place")
+
+
+def agent_units_repo() -> Any:
+    return _build("agent_units")
+
+
+def agent_responsibilities_repo() -> Any:
+    return _build("agent_responsibilities")
+
+
+def capabilities_repo() -> Any:
+    return _build("capabilities")
+
+
+def capability_evidence_repo() -> Any:
+    return _build("capability_evidence")
 
 
 def access_policy_writers_repo() -> Any:

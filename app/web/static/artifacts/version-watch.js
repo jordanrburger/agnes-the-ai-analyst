@@ -47,6 +47,15 @@ html.agnes-presenting .pubwatch { display: none; }
 `;
 
   function reload() {
+    if (guest) {
+      var drafts = window.AgnesGuestDrafts;
+      if (drafts && typeof drafts.mayLeave === "function" && !drafts.mayLeave()) { return; }
+      stopped = true;
+      var url = new URL(window.location.href);
+      url.searchParams.set("latest", "1");
+      window.location.assign(url.pathname + url.search);
+      return;
+    }
     stopped = true;
     window.location.reload();
   }

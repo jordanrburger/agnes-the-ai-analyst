@@ -17,6 +17,7 @@ import type {
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
+  DataAppPushAddress,
   DataAppReadiness,
   DataAppSecretsList,
   DataAppSecretSetResult,
@@ -74,14 +75,15 @@ export function filesUnavailableReason(error: unknown): string | null {
 export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
   try {
-    const detail = JSON.parse(error.message) as { error?: string; hint?: string }
+    const detail = JSON.parse(error.message) as { error?: string; hint?: string; message?: string }
     if (
       detail.error === 'broad_share_needs_confirmation' ||
-      detail.error === 'recipient_missing_package_grant'
+      detail.error === 'recipient_missing_package_grant' ||
+      detail.error === 'service_app_share_needs_confirmation'
     ) {
       return {
         error: detail.error,
-        hint: detail.hint ?? 'Resend with confirmation to proceed anyway.',
+        hint: detail.message ?? detail.hint ?? 'Resend with confirmation to proceed anyway.',
       }
     }
   } catch {
@@ -138,6 +140,10 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     stop: (slug: string): Promise<DataAppStopResult> =>
       unwrap(api.POST('/api/data-apps/{slug}/stop', { params: { path: { slug } } })),
+    pushAddress: (slug: string): Promise<DataAppPushAddress> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/git-credential', { params: { path: { slug } } }),
+      ) as Promise<DataAppPushAddress>,
     logs: (slug: string, tail = 200): Promise<DataAppLogs> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/logs', {

@@ -946,6 +946,7 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
                 "handoff_id": r["id"],
                 "from_agent": agent_label(_agent(r["from_agent_id"])),
                 "to_agent": agent_label(_agent(r["to_agent_id"])),
+                "to_agent_id": str(r["to_agent_id"]),
                 "goal": r["goal"],
                 "status": _step_status(r),
                 "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
@@ -1070,6 +1071,10 @@ def _message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, di
                 "from_agent": agent_label(_agent(row["from_agent_id"])),
                 "to_agent": agent_label(target),
                 "other_owner": other_owner_name(target, str(person_id)),
+                "from_agent_owner": other_owner_name(_agent(row["from_agent_id"]), str(person_id)),
+                "from_agent_id": str(row["from_agent_id"]),
+                "to_agent_id": str(row["to_agent_id"]),
+                "goal": row.get("goal"),
             }
         elif chains_on and row.get("chain_id") and str(row["chain_id"]) == handoff_id:
             if handoff_id not in chains:

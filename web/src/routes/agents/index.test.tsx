@@ -1338,7 +1338,7 @@ describe('AgentsPage', () => {
     expect(
       await within(dialog).findByText('Saving shares it and marks it ready.'),
     ).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(calls).toEqual([])
 

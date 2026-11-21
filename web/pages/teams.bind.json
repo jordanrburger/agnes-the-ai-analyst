@@ -7,11 +7,8 @@
     "spa": true,
     "title": "Link Microsoft Teams",
     "chrome": "app",
-    "guard": "teams_bot",
     "admin": false,
     "private": true
   },
-  "gate": {
-    "skip": "Behind the teams_bot switch, which is off on the gate server, so the route answers 404 there."
-  }
+  "gate": {}
 }

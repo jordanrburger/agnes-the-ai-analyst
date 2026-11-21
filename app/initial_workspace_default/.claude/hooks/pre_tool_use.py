@@ -191,6 +191,7 @@ ARTIFACT_WRITE_PROMPT_PREFIXES = (
     "agnes artifact channel update",
     "agnes artifact channel remove",
     "agnes artifact watch add",
+    "agnes artifact watch update",
     "agnes artifact watch remove",
     "agnes artifact follow add",
     "agnes artifact follow remove",

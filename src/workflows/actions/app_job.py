@@ -182,7 +182,7 @@ class AppRunJob:
         import uuid
 
         from app.services import data_app_jobs as jobs_service
-        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
+        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX, WORKFLOW_TRIGGER_PREFIX
         from src.data_apps.runner_client import RunnerUnavailable
         from src.repositories import workflow_job_grants_repo
         from src.repositories.workflow_job_links_pg import LinkExists, insert_link_in
@@ -196,7 +196,7 @@ class AppRunJob:
         triggered_by = (
             f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{ctx.owner_user_id}:{ctx.root_run_id}"
             if ctx.mode == "live" and is_instance_owner(ctx.owner_user_id)
-            else f"workflow:{ctx.root_run_id}"
+            else f"{WORKFLOW_TRIGGER_PREFIX}{ctx.root_run_id}"
         )
 
         def link_first(conn: Any) -> None:

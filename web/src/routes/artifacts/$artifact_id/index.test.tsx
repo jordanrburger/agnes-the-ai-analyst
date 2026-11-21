@@ -132,7 +132,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Rotate link…']) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Reset link…']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -141,13 +141,11 @@ describe('artifact viewer', () => {
   })
 
   it('drops the way back to Artifacts when framed in the Inbox pane', async () => {
-    const user = userEvent.setup()
     mount('owner', {}, `/artifacts/${ID}`, true)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Open full page/ })).toHaveAttribute(
       'href',
       `/artifacts/${ID}?standalone=1`,
     )
@@ -166,7 +164,7 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Share/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
   })
@@ -181,7 +179,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('radio', { name: /^Decisions/ })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Copy for an AI assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Download Markdown' })).not.toBeInTheDocument()
@@ -960,6 +958,9 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(frame, { type: 'pub-present-state', active: true })
     expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
     fromFrame(frame, { type: 'pub-bridge', data: false, present: true })
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present' }), '*')
+    frame.dispatchEvent(new Event('load'))
+    fromFrame(frame, { type: 'pub-bridge', data: false, present: true, ready: true })
     const asked = send.mock.calls
       .map((call) => call[0] as { type?: string; req?: string; auto?: boolean })
       .find((m) => m.type === 'pub-present')
@@ -1102,17 +1103,11 @@ describe('artifact viewer parity with the reader', () => {
     )
   })
 
-  it('opens the version on screen full screen in a new tab from the bar and from ⋯', async () => {
-    const user = userEvent.setup()
+  it('opens the version on screen as a full page in a new tab from the bar', async () => {
     window.history.replaceState(null, '', '?version=1')
     mount('read', {}, `/artifacts/${ID}?version=1`)
     await readingFrame()
-    expect(screen.getByRole('link', { name: /^Open in new tab/ })).toHaveAttribute(
-      'href',
-      `/artifacts/${ID}?version=1&standalone=1`,
-    )
-    await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Open full page/ })).toHaveAttribute(
       'href',
       `/artifacts/${ID}?version=1&standalone=1`,
     )
@@ -1205,6 +1200,37 @@ describe('artifact viewer parity with the reader', () => {
       expect(posted).toEqual([
         { body: 'Looks off', selector: { exact: 'EMEA grew', prefix: '', suffix: '' }, version: 2 },
       ]),
+    )
+  })
+
+  it('comments on each new selection while Comments is open, and keeps a half-written comment on its passage', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    const frame = await readingFrame()
+    await settled()
+    await user.click(screen.getByRole('button', { name: /^Comments/ }))
+    await screen.findByPlaceholderText('Comment on the whole page…')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “EMEA grew”')).toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-select', exact: 'APAC fell', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “APAC fell”')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Comment on this passage…'), 'Why?')
+    fromFrame(frame, {
+      type: 'pub-select',
+      exact: 'LATAM flat',
+      prefix: '',
+      suffix: '',
+      pending: true,
+    })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await user.click(await screen.findByRole('button', { name: 'Move it there' }))
+    expect(await screen.findByText('On “LATAM flat”')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Comment on this passage…')).toHaveValue('Why?')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    await screen.findByRole('button', { name: 'Move it there' })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Move it there' })).not.toBeInTheDocument(),
     )
   })
 

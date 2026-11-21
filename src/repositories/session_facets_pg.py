@@ -27,8 +27,14 @@ from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql, started_by_sql
+from src.repositories.session_taxonomy_pg import (
+    CURRENT_SIGNAL_SQL,
+    not_private_only_sql,
+    not_private_sql,
+    started_by_sql,
+)
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _DELETE_CHUNK = 1000
 
@@ -1036,6 +1042,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -1043,7 +1050,9 @@ class SessionFacetsPgRepository:
         rows is worse than one with no count at all.
         """
         table = SessionFacet.__table__
-        terms: list[Any] = [_not_private()]
+        terms: list[Any] = [
+            sa.text(not_private_only_sql(SessionFacet.__tablename__)) if include_held else _not_private()
+        ]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
         terms.extend(_audience_terms(started_by, user_id, agent_id))
@@ -1122,6 +1131,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1158,6 +1168,7 @@ class SessionFacetsPgRepository:
             signal=signal,
             memory_reached=memory_reached,
             correct_refusal=correct_refusal,
+            include_held=include_held,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1404,7 +1415,7 @@ class SessionFacetsPgRepository:
             )
 
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
-        params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
+        params = {"before": before, "limit": limit, "after": after, "clients": list(STORED_CLIENTS)}
         with self._engine.connect() as conn:
             return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
 

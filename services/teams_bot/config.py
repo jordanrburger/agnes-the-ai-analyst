@@ -17,12 +17,6 @@ class TeamsSettings:
         return bool(self.app_id and self.tenant_id)
 
 
-def teams_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("teams_bot"))
-
-
 def _text(key: str) -> str:
     from app.instance_config import get_value
 

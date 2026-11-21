@@ -36,10 +36,9 @@ value or secret*:
 - **Configuration and secrets** — a setting is an `instance.yaml` overlay key
   editable in `/admin/server-config`, a secret is a vault row; both read on
   every call, never a new env var.
-- **New features ship behind a rollout switch** — a `Switch` with
-  `purpose="rollout"`, `default=False`, `issue` and `introduced`, decided before
-  coding; bug and security fixes, copy, refactors, tooling, tests, docs and an
-  additive low-risk improvement exempted with a reason in the PR are not features (`CONTRIBUTING.md` → *New features ship behind a rollout switch*).
+- **A verified feature ships enabled unless it needs a switch.** Use a switch only for a staged rollout
+  or rapid independent shutdown. Reuse one suitable control across the
+  feature's entry points. See [When a feature needs a rollout switch](../../../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 A fifth rule, *Tests are the exception, not the default* (`CONTRIBUTING.md`), is
 guidance: no new test unless an exception applies; reviewers recommend,

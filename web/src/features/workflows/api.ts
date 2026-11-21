@@ -1,8 +1,10 @@
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
+import { serviceAppsOf, type ServiceApp } from './instanceJob'
 import type { RunQuery } from './runsFilter'
 import type {
+  AppJob,
   EventWebhook,
   EventWebhookSecret,
   FormReceipt,
@@ -28,6 +30,7 @@ import type {
   NextSchedule,
   WorkflowRun,
   WorkflowRunCancel,
+  WorkflowRerun,
   WorkflowRunDetail,
   RunsSummary,
   WorkflowReadiness,
@@ -37,6 +40,7 @@ import type {
   WorkflowSaved,
   WorkflowShow,
   WorkflowValidation,
+  WorkflowJobGranted,
   WorkflowTemplateDetail,
   WorkflowTemplateList,
   RecipientsPreview,
@@ -114,12 +118,33 @@ export function workflowsApi(api: ApiClient) {
       ),
     validate: (yaml: string, instance: boolean): Promise<WorkflowValidation> =>
       unwrap(api.POST('/api/workflows/validate', { body: { yaml, instance } })),
-    create: (yaml: string, title: string | null): Promise<WorkflowSaved> =>
+    create: (yaml: string, title: string | null, instance = false): Promise<WorkflowSaved> =>
       unwrap(
         api.POST('/api/workflows', {
-          body: { yaml, instance: false, ...(title ? { title } : {}) },
+          body: { yaml, instance, ...(title ? { title } : {}) },
         }),
       ),
+    grantJob: (id: string, app: string, job: string): Promise<WorkflowJobGranted> =>
+      unwrap(
+        api.PUT('/api/workflows/{artifact_id}/job-grant', {
+          params: { path: { artifact_id: id } },
+          body: { app, job },
+        }),
+      ),
+    revokeJob: (id: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/job-grant', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    serviceApps: async (): Promise<ServiceApp[]> =>
+      serviceAppsOf(
+        await unwrap(
+          api.GET('/api/data-apps', { params: { query: { view: 'instance', kind: 'hosted' } } }),
+        ),
+      ),
+    appJobs: async (slug: string): Promise<AppJob[]> =>
+      (await unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } }))).data,
     saveVersion: (id: string, yaml: string, base: number): Promise<WorkflowSaved> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/versions', {
@@ -367,6 +392,10 @@ export function workflowsApi(api: ApiClient) {
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
       irreversible(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    rerunRun: (runId: string): Promise<WorkflowRerun> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/rerun', { params: { path: { run_id: runId } } }),
       ),
     reconcileInvocation: (
       runId: string,

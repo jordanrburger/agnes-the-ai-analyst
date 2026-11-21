@@ -74,6 +74,7 @@ from src.corporate_memory.proposal_combine import (
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
+from src.corporate_memory.evidence_attach import attach_evidence
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
     GAP_KNOWLEDGE,
@@ -395,7 +396,7 @@ class _Run:
             self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
         self._bring_definition_hold(proposal_id, signal)
         try:
-            self.proposals.add_evidence(proposal_id, [_evidence(signal)])
+            attach_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise

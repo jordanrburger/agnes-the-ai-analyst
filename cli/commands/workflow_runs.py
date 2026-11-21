@@ -221,6 +221,24 @@ def workflow_cancel(run_id: str = typer.Argument(..., metavar="RUN"), as_json: b
     _show(body, as_json, "Already finished." if body["already_finished"] else f"Cancelling run {body['run_id']}")
 
 
+@workflow_app.command("rerun", rich_help_panel="Run and own")
+def workflow_rerun(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
+    """Run a failed live run again from its failed step.
+
+    The owner or an active deputy, once per run. The new run takes over every step that succeeded, without running
+    or approving it again, and runs the rest.
+    """
+    resp = api_post(f"/api/workflow-runs/{run_id}/rerun", json={})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    taken = [step["step_path"] for step in body.get("takes_over") or []]
+    line = f"Started run {body['id']} ({body['state']}), running {run_id} again from its failed step"
+    if taken:
+        line += f"; takes over {len(taken)} {'step' if len(taken) == 1 else 'steps'}: {', '.join(taken)}"
+    _show(body, as_json, line)
+
+
 @workflow_app.command("reconcile", rich_help_panel="Run and own")
 def workflow_reconcile(
     run_id: str = typer.Argument(..., metavar="RUN"),

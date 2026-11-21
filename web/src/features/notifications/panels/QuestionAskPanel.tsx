@@ -1,6 +1,6 @@
 import { Button, Checkbox, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import {
@@ -22,23 +22,27 @@ import {
 import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
 import { Unavailable } from './Unavailable'
+import { PassToOwnersDialog } from '../../improvement/PassToOwnersDialog'
 
 export interface QuestionAskPanelProps {
   api: ApiClient
   item: NotificationItem
   askId: string
   now: Date
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type Settle =
   | { action: 'answer'; text: string; merge: string[] }
   | { action: 'not_me' }
   | { action: 'dismiss' }
+  | { action: 'ask_owners'; reason: string }
 
 const REASON_TEXT: Record<string, string> = {
   metric_owner: 'You own a metric this question is about.',
   teacher: 'You taught Agnes about this topic before.',
   curator: 'You curate this area of knowledge.',
+  decision_owner: 'You decide for this area, and nobody closer to the topic could be asked.',
   admin: 'Nobody closer to the topic could be asked, so it came to an admin.',
 }
 
@@ -47,12 +51,13 @@ function askedBy(count: number | null | undefined): string {
   return `${pluralize(count, 'person', 'people')} asked this in conversations with Agnes.`
 }
 
-export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProps) {
+export function QuestionAskPanel({ api, item, askId, now, onDirtyChange }: QuestionAskPanelProps) {
   const client = useMemo(() => questionAskApi(api), [api])
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const [same, setSame] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState(false)
+  const [passing, setPassing] = useState(false)
   const ask = useQuery({
     queryKey: ASK_KEYS.ask(askId),
     queryFn: () => client.get(askId),
@@ -64,10 +69,16 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
         ? client.answer(askId, step.text, step.merge)
         : step.action === 'not_me'
           ? client.notMe(askId)
-          : client.dismiss(askId),
+          : step.action === 'ask_owners'
+            ? client.askOwners(askId, step.reason)
+            : client.dismiss(askId),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ASK_KEYS.ask(askId) }),
     meta: { success: { inPlace: true } },
   })
+  const dirty = text.trim() !== '' && !settle.isSuccess
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
   const mark = (
     <InboxMark
       kind={item.kind}
@@ -137,6 +148,16 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           >
             {busy && step === 'not_me' ? 'Passing on…' : 'Not me'}
           </Button>
+          {data.can_ask_decision_owners && (
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={busy}
+              onClick={() => setPassing(true)}
+            >
+              Ask the Decision Owners
+            </Button>
+          )}
           <Button
             variant="invisible"
             size="small"
@@ -147,9 +168,23 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           </Button>
         </>
       }
-      footnote="Your answer is checked before it reaches anyone else. Not me passes the question to the next person likely to know. Dismiss closes it for everyone."
+      footnote={
+        data.can_ask_decision_owners
+          ? 'Your answer is checked before it reaches anyone else. Not me passes the question to the next person likely to know. Ask the Decision Owners sends it, with your reason, to the people who decide for this area. Dismiss closes it for everyone.'
+          : 'Your answer is checked before it reaches anyone else. Not me passes the question to the next person likely to know. Dismiss closes it for everyone.'
+      }
     >
-      <LeaveGuard dirty={text.trim() !== '' && !settle.isSuccess} />
+      <LeaveGuard dirty={dirty} />
+      <PassToOwnersDialog
+        open={passing}
+        busy={busy && step === 'ask_owners'}
+        body="The people who decide for this area get it as a decision request, first in their list, with your reason. Nobody else is asked it while they decide."
+        error={step === 'ask_owners' && settle.error ? askErrorText(settle.error) : undefined}
+        onCancel={() => setPassing(false)}
+        onConfirm={(reason) =>
+          settle.mutate({ action: 'ask_owners', reason }, { onSuccess: () => setPassing(false) })
+        }
+      />
       <ConfirmAction
         open={confirming}
         title="Dismiss this question for everyone?"
@@ -195,7 +230,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           })}
         </div>
       )}
-      {settle.error && step !== 'dismiss' && (
+      {settle.error && step !== 'dismiss' && step !== 'ask_owners' && (
         <Note tone="danger" role="alert">
           {askErrorText(settle.error)}
         </Note>

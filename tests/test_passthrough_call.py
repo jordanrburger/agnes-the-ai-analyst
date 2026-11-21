@@ -162,6 +162,33 @@ def test_a_tool_error_is_an_upstream_error(seeded_app, monkeypatch):
     assert outcome.reason == "tool_error"
 
 
+def test_audit_params_name_the_attributed_run_and_keep_artifact_and_plain_calls_unchanged(seeded_app, monkeypatch):
+    import json
+
+    from app.api.mcp_policy import caller_authority
+    from app.services.passthrough_call import PassthroughContext, RunAttribution, reader_context
+    from src.repositories import audit_repo
+
+    seed = _seed()
+    _connect(monkeypatch, seed["source_id"])
+    plain = PassthroughContext(authority=caller_authority(ANALYST))
+    run = reader_context(ANALYST, RunAttribution("certified_query:q1", "check", "a certified query"))
+    with _upstream(return_value=_result()):
+        for ctx in (plain, _ctx(), run):
+            assert _call(seed["tool_id"], ctx=ctx).kind == "ok"
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=3)
+    params = [r["params"] if isinstance(r["params"], dict) else json.loads(r["params"]) for r in rows]
+    base = {"tool_id": seed["tool_id"], "is_error": False, "credential": "user"}
+    assert sorted(params, key=json.dumps) == sorted(
+        [
+            base,
+            {**base, "artifact_id": "art1", "artifact_version": 3, "run_id": "run1"},
+            {**base, "via": "certified_query:q1", "run_kind": "check"},
+        ],
+        key=json.dumps,
+    )
+
+
 def test_a_missing_reader_credential_at_forward_needs_a_connection(seeded_app, monkeypatch):
     from connectors.mcp.client import ReaderCredentialRequired
 

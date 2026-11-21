@@ -24,9 +24,11 @@ export const hasDataAppNote = (
 export const DataAppNotes = ({
   parts,
   paneErrored,
+  credentials = true,
 }: {
   parts: readonly MessagePart[]
   paneErrored: ReadonlySet<string>
+  credentials?: boolean
 }) => {
   const origin = window.location.origin
   const notes = parts.flatMap((part) => {
@@ -34,6 +36,7 @@ export const DataAppNotes = ({
     const result = part.result
     const directive = directiveOf(result)
     if (directive?.render === 'data_app_credentials') {
+      if (!credentials) return []
       const href = linkable(directive.url, origin)
       return [
         <div key={part.tool_use_id} className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">

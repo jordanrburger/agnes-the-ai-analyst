@@ -35,7 +35,7 @@ export function editedBuckets(iso: string | null | undefined, now: Date): string
   return out
 }
 
-const ACCESS = ['Private', 'Selected', 'Everyone', 'Public link'] as const
+const ACCESS = ['Private', 'People and groups', 'Everyone', 'Public link'] as const
 const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }

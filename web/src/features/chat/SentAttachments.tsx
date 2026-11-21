@@ -1,3 +1,4 @@
+import { ContextChip } from '@keboola/design'
 import { ResourceChip } from '../../patterns/ResourceChip'
 import type { ChatApi } from './api'
 import { askContextHref, askContextResource } from './askContextBlock'
@@ -36,6 +37,7 @@ export const SentAttachments = ({
           />
         </span>
       )}
+      {blocks.view && <ContextChip label={blocks.view.title} excerpt={blocks.view.state} />}
       {blocks.run && <ResourceChip kind="data" glyph="flag" name={blocks.run} neutral size="sm" />}
       {blocks.about && (
         <span className="tw:inline-flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">

@@ -18,6 +18,7 @@ class CertifiedQuery(Base):
     question: Mapped[str] = mapped_column(Text, nullable=False)
     sql: Mapped[str] = mapped_column(Text, nullable=False)
     parameters: Mapped[list] = mapped_column(JSONB, nullable=False)
+    inputs: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     metric_id: Mapped[str | None] = mapped_column(String, nullable=True)
     definition: Mapped[dict] = mapped_column(JSONB, nullable=False)
     definition_hash: Mapped[str] = mapped_column(String, nullable=False)

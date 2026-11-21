@@ -41,6 +41,10 @@ def _bounds(policy_sql: str) -> tuple[datetime | None, ...]:
     return tuple(zoned_bound(node) for node in statement.find_all(exp.CurrentTimestamp))
 
 
+def time_dependent(policy_sql: str | None) -> bool:
+    return bool(policy_sql) and bool(_bounds(policy_sql))
+
+
 def has_future_bound(policy_sql: str | None, now: datetime | None = None) -> bool:
     if not policy_sql:
         return False

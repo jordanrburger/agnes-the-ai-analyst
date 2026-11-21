@@ -314,6 +314,7 @@ class ApprovalRequestFrame(_TurnStamped):
     request_id: str
     tool: str
     command: str
+    command_cut: bool | None = None
     reason: str
     timeout_seconds: int
     plan: str | None = None

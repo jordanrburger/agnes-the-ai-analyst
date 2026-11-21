@@ -13,8 +13,6 @@ from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
-WITHDRAW_SWITCH = "issue_withdraw"
-RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -183,18 +181,6 @@ def triage_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
-
-
-def withdraw_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(WITHDRAW_SWITCH))
-
-
-def relink_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:

@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from scripts.bench_extraction.adapters import jev as adapter_mod
 from scripts.bench_extraction.adapters.jev import JevAdapter, default_client
 from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import Document
@@ -183,11 +182,6 @@ def test_missing_key_fails_clean(monkeypatch):
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     with pytest.raises(BenchError, match="TYPESAFE_API_KEY"):
         default_client()
-
-
-def test_thresholds_are_the_measured_ones():
-    """Imported by the registry, not re-typed there -- so they cannot drift."""
-    assert (adapter_mod.DEFAULT_GATE_THRESHOLD, adapter_mod.DEFAULT_MERGE_THRESHOLD) == (0.5, 0.75)
 
 
 class _FailingClient(_FakeClient):

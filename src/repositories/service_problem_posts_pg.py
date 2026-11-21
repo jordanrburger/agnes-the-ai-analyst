@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -92,6 +93,20 @@ class ServiceProblemPostsPgRepository:
                 {"days": keep_days},
             )
         return int(result.rowcount or 0)
+
+    def last_queued_at(self, source: str, event_keys: Sequence[str]) -> dict[str, datetime]:
+        if not event_keys:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT k.event_key, max(p.created_at) FROM service_problem_posts p "
+                    "CROSS JOIN LATERAL jsonb_array_elements_text(p.event_keys) AS k(event_key) "
+                    "WHERE p.source = :source AND k.event_key = ANY(CAST(:keys AS text[])) GROUP BY k.event_key"
+                ),
+                {"source": source, "keys": list(event_keys)},
+            ).all()
+        return {str(key): at for key, at in rows}
 
     def get(self, post_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

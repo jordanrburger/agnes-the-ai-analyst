@@ -1,3 +1,4 @@
+import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
 import type { DataAppRow } from '../data-apps-index/types'
@@ -111,16 +112,15 @@ export function appMatches(app: DataAppRow, q: string | undefined): boolean {
   const haystack = [app.name, app.slug, app.effective_description, app.owner_email]
     .map((part) => part ?? '')
     .join(' ')
-    .toLowerCase()
-  return q
-    .toLowerCase()
+  const folded = foldText(haystack)
+  return foldText(q)
     .split(/\s+/)
     .filter(Boolean)
-    .every((term) => haystack.includes(term))
+    .every((term) => folded.includes(term))
 }
 
 function titleHasEvery(row: ArtifactRowData, terms: readonly string[]): boolean {
-  const title = (row.title ?? '').toLowerCase()
+  const title = foldText(row.title ?? '')
   return terms.every((term) => title.includes(term))
 }
 
@@ -133,7 +133,9 @@ export function mergeRows(
   if (apps.length === 0) return [...pages]
   if (sort === 'relevance') {
     const all = [...pages, ...apps]
-    const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const terms = foldText(q ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
     if (terms.length === 0) return all
     return [
       ...all.filter((row) => titleHasEvery(row, terms)),

@@ -74,7 +74,7 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
     }
 
 
-MAX_LIST_LIMIT = 100
+MAX_LIST_LIMIT = 200
 
 
 MAX_QUERY_LENGTH = 2000

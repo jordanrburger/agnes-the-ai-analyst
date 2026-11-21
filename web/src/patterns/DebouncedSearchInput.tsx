@@ -1,13 +1,22 @@
 import { SearchInput } from '@keboola/design'
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 
 const SEARCH_DELAY_MS = 300
+
+export interface SearchSuggestions {
+  listId: string
+  open: boolean
+  activeId?: string
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void
+}
 
 export interface DebouncedSearchInputProps {
   q: string | undefined
   label: string
   placeholder: string
   inputRef?: Ref<HTMLInputElement>
+  suggestions?: SearchSuggestions
+  maxLength?: number
   onCommit: (next: string) => void
 }
 
@@ -16,6 +25,8 @@ export function DebouncedSearchInput({
   label,
   placeholder,
   inputRef,
+  suggestions,
+  maxLength,
   onCommit,
 }: DebouncedSearchInputProps) {
   const [draft, setDraft] = useState(q ?? '')
@@ -39,12 +50,18 @@ export function DebouncedSearchInput({
     <SearchInput
       ref={inputRef}
       className="fbar__search-input"
-      role="searchbox"
+      role={suggestions ? 'combobox' : 'searchbox'}
       aria-label={label}
+      aria-autocomplete={suggestions ? 'list' : undefined}
+      aria-expanded={suggestions?.open}
+      aria-controls={suggestions?.open ? suggestions.listId : undefined}
+      aria-activedescendant={suggestions?.open ? suggestions.activeId : undefined}
+      onKeyDown={suggestions?.onKeyDown}
       placeholder={placeholder}
-      aria-keyshortcuts="/"
+      aria-keyshortcuts={inputRef ? '/' : undefined}
       autoComplete="off"
       value={draft}
+      maxLength={maxLength}
       disableDebounce
       allowClear
       onValueChange={setDraft}

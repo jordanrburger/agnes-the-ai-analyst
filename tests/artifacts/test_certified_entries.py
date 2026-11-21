@@ -55,6 +55,7 @@ def certified(pg_engine, repos, catalog, sync_states, monkeypatch):
         question="What is the total above a threshold?",
         sql=SQL,
         parameters=PARAMETERS,
+        inputs=[],
         metric_id=None,
         definition=snapshot,
         definition_hash=binder.hash_snapshot(snapshot),

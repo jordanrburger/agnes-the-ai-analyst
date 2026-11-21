@@ -45,6 +45,7 @@ from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
+    TOOL_ERROR_LIMIT,
     compact_aggregate_result,
     compact_graph_result,
     compact_listing,
@@ -61,6 +62,7 @@ from src.mcp_tooling import (
     resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +76,14 @@ def _self_call_tls() -> ssl.SSLContext:
 
 
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls())
+    return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
+
+
+def _with_unmatched_reasons(fn):
+    from src.directory.unmatched import REASONS, words
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{UNMATCHED_REASONS}", words(REASONS))
+    return fn
 
 
 def _with_paid_fetch_guidance(fn):
@@ -192,7 +201,9 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
 
 
 def _markdown_label(text: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
+    from src.artifacts.share_markdown import markdown_label
+
+    return markdown_label(text)
 
 
 def _path_segment(value: object) -> str:
@@ -253,7 +264,7 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-_ERROR_BODY_LIMIT = 600
+_ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
 
 
 def _message_error(detail: dict, message: str) -> str:
@@ -273,17 +284,40 @@ def _message_error(detail: dict, message: str) -> str:
     return f"{head}{tail}{details}"
 
 
+_BARE_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _code_sentence(code: str) -> str:
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
+
+
+def _field_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+
+
 def _plain_error(detail: Any) -> str | None:
+    if isinstance(detail, str):
+        return _code_sentence(detail) if _BARE_ERROR_CODE.match(detail) else None
     if not isinstance(detail, dict):
         return None
     message = _text(detail.get("message"))
     if message:
         return _message_error(detail, message)
     code = _text(detail.get("code"))
-    if not code or not set(detail) <= {"code", "message"}:
+    if code and set(detail) <= {"code", "message"}:
+        return _code_sentence(code)
+    error = detail.get("error")
+    if code or not isinstance(error, str) or not _BARE_ERROR_CODE.match(error):
         return None
-    words = code.replace("_", " ")
-    return f"{words[:1].upper()}{words[1:]}. ({code})"
+    rest = [f"{key}: {_field_text(value)}" for key, value in detail.items() if key not in {"error", "message"}]
+    return " ".join([_code_sentence(error), ", ".join(rest)]) if rest else _code_sentence(error)
+
+
+def _with_share_markdown(row: Any) -> Any:
+    from src.artifacts.share_markdown import with_share_markdown
+
+    return with_share_markdown(row)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -1056,6 +1090,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "certified_query_run",
     "decisions_list",
     "decision_get",
     "decision_requests_list",
@@ -1068,6 +1103,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_request_list",
     "data_request_get",
     "data_request_resolve",
+    "record_help",
+    "help_records_list",
+    "help_record_decide",
+    "capability_confirm",
     "data_request_start",
     "wallet_overview",
     "wallet_purchases",
@@ -1127,6 +1166,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_get",
+    "agent_responsibilities_propose",
+    "capability_propose",
     "agent_secret_offer",
     "connections_list",
     "connection_offer",
@@ -1241,6 +1282,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_dismiss",
     "admin_session_taxonomy",
     "admin_session_analysis_status",
+    "session_ratings",
+    "admin_session_sensitivity_backfill_estimate",
     "admin_session_analysis_history",
     "documentation_api",
     # The user guide shipped with the instance (app/user_docs/). Triple-surface
@@ -1251,6 +1294,49 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "documentation_get",
     "directory_person",
     "directory_unit",
+    "admin_directory_sync_status",
+    "admin_directory_sync_run",
+    "directory_search",
+    "directory_units",
+    "directory_reporting_lines",
+    "directory_groups",
+    "directory_group",
+    "directory_route",
+    "directory_resolve",
+    "directory_changes",
+    "directory_job_description",
+    "directory_job_description_set",
+    "directory_correction_report",
+    "directory_correction_confirm",
+    "admin_directory_corrections",
+    "admin_directory_correction_decide",
+    "admin_directory_orphans",
+    "admin_directory_person_set",
+    "admin_directory_person_release",
+    "admin_directory_person_get",
+    "admin_directory_differences",
+    "admin_directory_unmatched",
+    "admin_directory_link",
+    "admin_directory_unlink",
+    "admin_directory_alias_add",
+    "admin_directory_alias_remove",
+    "admin_directory_departed",
+    "admin_directory_main_source",
+    "admin_directory_main_source_preview",
+    "admin_directory_only_in_provider",
+    "admin_directory_provider_notices",
+    "admin_directory_source_rank",
+    "admin_directory_source_update",
+    "admin_directory_import_plan",
+    "admin_directory_import_get",
+    "admin_directory_import_history",
+    "admin_directory_import_apply",
+    "admin_directory_import_revert",
+    "admin_directory_sources",
+    "admin_directory_source_remove",
+    "find_capability",
+    "capabilities_list",
+    "capability_declare",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -1709,6 +1795,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_form_submit",
     "workflow_form_runs",
     "workflow_cancel_run",
+    "workflow_rerun",
     "workflow_reconcile",
     "workflow_runs",
     "workflow_runs_summary",
@@ -1736,6 +1823,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_delete",
     "design_system_import_examples",
     "admin_artifacts_usage",
+    "admin_artifacts_overview",
+    "admin_artifacts_public_link_off",
+    "admin_artifacts_previews_retry",
     "admin_artifacts_transfer",
     "admin_artifacts_deactivated_owners",
     "admin_artifacts_owned_by",
@@ -1751,6 +1841,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_channel_test",
     "artifact_watch_add",
     "artifact_watch_list",
+    "artifact_watch_update",
     "artifact_watch_remove",
     "artifact_follow_list",
     "artifact_follow_add",
@@ -2007,6 +2098,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
         "agent_secret_offer",
         "agent_exchanges_list",
         "agent_exchange_get",
@@ -2070,9 +2162,6 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
-
-
-ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", "issue_connector_get"})
 
 
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2217,7 +2306,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
-WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
+WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run", "workflow_rerun"})
 
 WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
     {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
@@ -2238,13 +2327,13 @@ ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
-)
-
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
-
-PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
-    {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
+    {
+        "assigned_issues_list",
+        "resolve_assigned_issue",
+        "assigned_issue_awaiting_reporter",
+        "issue_reassign",
+        "issue_mark_duplicate",
+    }
 )
 
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2256,6 +2345,7 @@ METRIC_GOVERNANCE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "certified_queries_list",
         "certified_query_get",
+        "certified_query_run",
         "certification_request_suggest",
         "certification_request_file",
         "certification_request_list",
@@ -2298,6 +2388,69 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
+PEOPLE_TOOL_NAMES = frozenset(
+    {
+        "directory_search",
+        "directory_units",
+        "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
+        "directory_route",
+        "directory_resolve",
+        "directory_changes",
+        "directory_job_description",
+        "directory_job_description_set",
+        "directory_correction_report",
+        "directory_correction_confirm",
+        "admin_directory_corrections",
+        "admin_directory_correction_decide",
+        "admin_directory_orphans",
+        "agent_responsibilities_propose",
+        "capability_propose",
+        "admin_directory_person_get",
+        "admin_directory_unmatched",
+        "admin_directory_link",
+        "admin_directory_unlink",
+        "admin_directory_alias_add",
+        "admin_directory_alias_remove",
+        "admin_directory_departed",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_provider_notices",
+    }
+)
+DIRECTORY_TOOL_NAMES = frozenset(
+    {
+        "directory_person",
+        "directory_unit",
+        "admin_directory_person_set",
+        "admin_directory_person_release",
+        "admin_directory_differences",
+        "admin_directory_source_rank",
+        "admin_directory_source_update",
+        "admin_directory_import_plan",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
+        "admin_directory_import_apply",
+        "admin_directory_import_revert",
+        "admin_directory_sources",
+        "admin_directory_source_remove",
+    }
+)
+DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
+CAPABILITIES_TOOL_NAMES = frozenset(
+    {
+        "record_help",
+        "help_records_list",
+        "help_record_decide",
+        "find_capability",
+        "capabilities_list",
+        "capability_declare",
+        "capability_confirm",
+    }
+)
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
@@ -2312,9 +2465,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         False,
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
-    (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
-    (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
         | {
@@ -2339,7 +2490,13 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         False,
     ),
     (METRIC_GOVERNANCE_TOOL_NAMES, "features", "metric_governance_enabled", "", False),
-    (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (
+        AGENT_PROFILE_TOOL_NAMES | {"capability_propose"},
+        "agent_profiles",
+        "enabled",
+        "AGNES_AGENT_PROFILES_ENABLED",
+        True,
+    ),
     (
         frozenset({"admin_session_analysis_status", "admin_session_analysis_history"}),
         "session_analysis",
@@ -2584,6 +2741,18 @@ def feature_hidden_tool_names() -> frozenset[str]:
         if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
     try:
+        from src.directory.resolve import directory_enabled
+        from src.people.switch import people_enabled
+
+        people_on = people_enabled()
+        directory_on = directory_enabled()
+    except Exception:  # noqa: BLE001
+        people_on = directory_on = False
+    if not directory_on:
+        hidden |= DIRECTORY_TOOL_NAMES
+    if not people_on:
+        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES | DIRECTORY_SYNC_TOOL_NAMES
+    try:
         from app.chat.user_memory import chat_user_memory_available
 
         memory_available = chat_user_memory_available()
@@ -2608,6 +2777,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         skill_read_on = False
     if not skill_read_on:
         hidden.add("skill_read")
+    try:
+        from app.instance_config import get_session_sensitivity_config
+
+        sensitivity_on = get_session_sensitivity_config() is not None
+    except Exception:
+        sensitivity_on = False
+    if not sensitivity_on:
+        hidden |= SESSION_SENSITIVITY_TOOL_NAMES
     try:
         from src.workflows import exposure
 
@@ -2787,6 +2964,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_get",
+                "agent_responsibilities_propose",
+                "capability_propose",
                 "agent_secret_offer",
                 "connections_list",
                 "connection_offer",
@@ -2921,38 +3100,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         responder_queues_on = False
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
-    try:
-        from src.issue_participants import participants_on
-
-        participants_switch_on = participants_on()
-    except Exception:  # noqa: BLE001
-        participants_switch_on = False
-    if not participants_switch_on:
-        hidden |= PARTICIPANT_TOOL_NAMES
-    try:
-        from src.issue_duplicates import duplicates_on
-
-        duplicates_switch_on = responder_queues_on and duplicates_on()
-    except Exception:  # noqa: BLE001
-        duplicates_switch_on = False
-    if not duplicates_switch_on:
-        hidden.add("issue_mark_duplicate")
-    try:
-        from src.issue_awaiting import awaiting_on
-
-        awaiting_switch_on = awaiting_on()
-    except Exception:  # noqa: BLE001
-        awaiting_switch_on = False
-    if not awaiting_switch_on:
-        hidden |= AWAITING_REPORTER_TOOL_NAMES
-    try:
-        from src.issue_answer_hold import answer_first_on
-
-        answer_first_switch_on = answer_first_on()
-    except Exception:  # noqa: BLE001
-        answer_first_switch_on = False
-    if not answer_first_switch_on:
-        hidden.add("issue_escalate")
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -3420,7 +3567,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+
+        Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
+        word adds a pass over the corpus, and on a very large collection a long
+        sentence can run out of time and come back with few or no results; then
+        retry with fewer, more specific words (names, identifiers, rare terms).
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -3532,7 +3684,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -3557,8 +3709,9 @@ def register_foundation_tools(
         Collections leg of this fan-out is not gated by Stack membership
         either — see ``collections_search``'s note.
 
-        The chunk leg carries the same three surprises as
-        ``collections_search``: matching is whole
+        The chunk leg carries the same surprises as
+        ``collections_search``, including its time limit: send 2 to 4 distinctive
+        keywords, not a whole sentence. Matching is whole
         word, and there is no wildcard. An empty result is not evidence that
         you lack access — it carries ``searched_collections``,
         ``searched_tables`` and a ``hint`` saying which of the two it is;
@@ -4148,11 +4301,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_query_get(query_id: str) -> dict:
-        """Read one certified query: its SQL template, parameters and certification state.
+        """Read one certified query: its SQL template, parameters, inputs and certification state.
 
         Adapt the SQL by binding its `$name` parameters; use it only as
         certified when `certification.state` is `certified`. The reference
-        result is not returned here.
+        result is not returned here. `inputs` lists the MCP tool calls the SQL
+        reads by name, each with its source, tool, arguments (a `"$name"`
+        argument takes that parameter's value) and the typed columns its rows
+        become; it is empty when the query reads registered tables only.
 
         Args:
             query_id: The query's id or slug as `certified_queries_list` reports it.
@@ -4168,6 +4324,46 @@ def register_foundation_tools(
             body = r.json()
             body.pop("reference", None)
             return body
+
+    @tool(read_only=True)
+    async def certified_query_run(query_id: str, params: dict[str, Any] | None = None) -> dict:
+        """Run a certified query as yourself and get its rows, with its certification state.
+
+        Use this to get the number a certified query answers, never by copying
+        its SQL; a query whose `inputs` are not empty can only be run this way.
+        It runs on the server with your own access: your tables, your tool grants
+        and your own sign-in to each source its inputs read, and every run calls
+        the input tools again. The reply is `{id, slug, columns, rows, row_count,
+        truncated, row_scope, certification, check, inputs_meta, source}`; `source`
+        is always `server`. Say the number is certified only when
+        `certification.state` is `certified`, `check.health` is not `lapsed` and
+        `row_scope` is null. `row_scope` is present when an access policy
+        filtered the rows: the result is YOUR slice, not the certified
+        organization-wide figure, so state that qualification in your answer. `truncated: true` means the rows stop at
+        the instance's row limit. An input that cannot be read fully fails the
+        whole run with an `input_*` code and no rows; `input_needs_connection`
+        carries `connect_url`, where the person connects their account.
+
+        Args:
+            query_id: The query's id or slug as `certified_queries_list` reports it.
+            params: A value for each declared parameter, typed as `certified_query_get` lists it
+                (a date is "YYYY-MM-DD"); a parameter left out takes its default.
+
+        Mirrors ``POST /api/certified-queries/{id}/run`` and ``agnes certified-query run``.
+        """
+        from app.api.query import query_timeout_s
+        from app.instance_config import artifacts_limits
+
+        timeout = query_timeout_s() + artifacts_limits()["query_timeout_s"] + _QUERY_TOOL_GRACE_S
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/certified-queries/{_path_segment(query_id)}/run",
+                json={"params": params or {}},
+                headers=headers_fn(),
+                timeout=timeout,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "certified_query_run", hint="narrow it with its parameters")
 
     @tool(read_only=True)
     async def decisions_list(query: str = "", domain_id: str = "", limit: int = 50) -> dict:
@@ -4543,6 +4739,122 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/admin/data-requests/{_path_segment(request_id)}/resolve",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def record_help(what: str, ref: str = "", run_id: str = "", capability: str = "") -> dict:
+        """Record that you helped the person you work for, in one line they confirm from their Inbox.
+
+        At the end of a session or run in which you did something concrete for the person you work
+        for that no automatic record catches, state it in one line (up to 120 characters, your own
+        words, never a quote of the conversation), e.g. "Reconciled the March Stripe payouts". The
+        person confirms it from their Inbox; it then counts on your owner's card; only the two of
+        them see the line. At most 3 per session. Refused for your owner themself (``help_self``),
+        and from a person's own credential (``help_agent_required``). ``help_rate_limited`` means it
+        was NOT kept. ``capability`` names one of your own or your owner's Capabilities this help
+        belongs to; an unknown name is ignored.
+
+        Args:
+            what: The one line, up to 120 characters.
+            ref: Optional pointer to the result (a link, a table, an artifact id), up to 500 characters.
+            run_id: Optional id of the scheduled run this happened in.
+            capability: Optional name of the Capability this help belongs to, up to 80 characters.
+
+        Mirrors ``POST /api/v1/help-records`` and ``agnes help-records record``.
+        """
+        payload: dict[str, Any] = {"what": what}
+        if ref.strip():
+            payload["ref"] = ref.strip()
+        if run_id.strip():
+            payload["run_id"] = run_id.strip()
+        if capability.strip():
+            payload["capability"] = capability.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/help-records",
+                json=payload,
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def help_records_list(as_: str = "all", state: str = "", cursor: str = "") -> dict:
+        """List the Help Records you are a party to, newest first.
+
+        Each item carries ``helper`` (the agent's owner), ``helped``, ``agent``, ``what``, ``state``
+        (``recorded``, ``confirmed``, ``declined``, ``hidden``) and ``you_are`` (``helper`` or
+        ``helped``). Nobody else's records are listed.
+
+        Args:
+            as_: ``all`` (default), ``helper`` (records your agents made) or ``helped`` (records about you).
+            state: Optional state filter.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/v1/help-records`` and ``agnes help-records list``.
+        """
+        params: dict[str, Any] = {"as": as_ or "all"}
+        if state.strip():
+            params["state"] = state.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/v1/help-records", params=params, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "help_records_list", hint="narrow with `state`")
+
+    @tool(read_only=False, idempotent=True)
+    async def help_record_decide(record_id: str, decision: str) -> dict:
+        """Confirm, decline or hide a Help Record, for the person themself; an agent run is refused.
+
+        Only the helped person confirms or declines, and only a record still ``recorded``; either party
+        hides it. The decide route takes the person's own credential, so from an agent run it answers
+        ``person_credential_required``.
+
+        Args:
+            record_id: The Help Record id.
+            decision: ``confirm``, ``decline`` or ``hide``.
+
+        Mirrors ``POST /api/v1/help-records/{record_id}/decide`` and ``agnes help-records decide``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/help-records/{_path_segment(record_id)}/decide",
+                json={"decision": decision},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_confirm(evidence_key: str, capability_id: str = "") -> dict:
+        """Say that a piece of work someone did for you helped, from the key in your Inbox item, for the person themself; an agent run is refused.
+
+        It counts on the holder's card as one confirmation; nobody else sees which piece of work it
+        was. ``capability_id`` picks one of the holder's Capabilities listed in the item's
+        ``choices``; without it the suggested one is used, or none. A second answer is refused
+        (``capability_evidence_decided``); the route takes the person's own credential, so from an
+        agent run it answers ``person_credential_required``.
+
+        Args:
+            evidence_key: The key from the Inbox item (``target_id`` of a ``capability_evidence`` item).
+            capability_id: Optional id of one of the holder's Capabilities.
+
+        Mirrors ``POST /api/v1/capability-evidence/{evidence_key}/confirm`` and ``agnes capabilities confirm``.
+        """
+        payload: dict[str, Any] = {}
+        if capability_id.strip():
+            payload["capability_id"] = capability_id.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/capability-evidence/{_path_segment(evidence_key)}/confirm",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -5344,10 +5656,10 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def ask_contact(contact_email: str, question: str, tried: str) -> dict:
-        """Ask one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass the contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
+        """Ask your owner or one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass your owner's email (always allowed) or a contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
 
         Args:
-            contact_email: Email of a person on your contact list.
+            contact_email: Email of your owner or of a person on your contact list.
             question: What you need to know, in a few plain sentences.
             tried: What you already tried or checked, so the person does not repeat it.
 
@@ -5590,11 +5902,23 @@ def register_foundation_tools(
         lifecycle: str | None = None,
         template_name: str | None = None,
         template_description: str | None = None,
+        parent_agent_id: str | None = None,
+        unit_path: list[str] | None = None,
+        backup_user_id: str | None = None,
+        leads_unit: str | None = None,
+        responsibilities: list[str] | None = None,
+        capabilities: list[dict] | None = None,
         computer: str | None = None,
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`; `timezone` applies only to new routines and changed times, and a routine sent back with the cadence `agent_settings_get` shows keeps its own time and time zone. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
+
+        Where the agent sits: `parent_agent_id` puts it under another agent of the same person, by that agent's id or its exact name (`""` removes it; the agent then follows that agent's unit; two agents with the name answer `parent_ambiguous`), `unit_path` places it in a directory unit other than the owner's, `backup_user_id` names the colleague who answers for it when the owner cannot (`""` removes the backup). Refusals: `agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, `people_disabled`.
+
+        ``leads_unit`` makes this agent lead an agent-led unit of that name, under its own unit; the agents under it are the unit's members, and ``""`` removes the unit (the agents stay under the agent). Placing an agent or naming a unit never needs `instructions`: pass only the place fields, and leave the agent's instructions as they are unless the person asks to change them. Refusals: ``agent_unit_name_invalid``, ``agent_unit_name_taken``, ``agent_unit_lead_invalid``, ``people_disabled``.
+
+        ``responsibilities`` is the full list (at most 10, each 1 to 300 characters) of what the agent answers for; it replaces the agent's list. ``capabilities`` is a list of ``{"name", "description"}`` (at most 10) added to the agent's Capabilities, or changing the description of one it holds. An agent proposes both with ``agent_responsibilities_propose`` and ``capability_propose``. Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``.
 
         In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
@@ -5633,8 +5957,19 @@ def register_foundation_tools(
             "template_name": template_name,
             "template_description": template_description,
             "computer": computer.strip() if computer is not None else None,
+            "responsibilities": list(responsibilities) if responsibilities is not None else None,
+            "capabilities": [dict(item) for item in capabilities] if capabilities is not None else None,
         }
         payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
+        place: dict[str, Any] = {
+            "parent_agent_id": parent_agent_id,
+            "unit_path": unit_path,
+            "backup_user_id": backup_user_id,
+            "leads_unit": leads_unit,
+        }
+        for key, value in place.items():
+            if value is not None:
+                payload["patch"][key] = (value.strip() if isinstance(value, str) else list(value)) or None
         if agent_id.strip():
             payload["agent_id"] = agent_id.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
@@ -5657,6 +5992,53 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=False)
+    async def agent_responsibilities_propose(responsibilities: list[str], reason: str = "") -> dict:
+        """Propose what this agent answers for: its Responsibilities, as the full list that replaces the one it has. Use it from an agent run when the person you work for, or its owner, asked what you take care of, or when your work shows a duty nobody wrote down. It records a proposal and nothing else: nothing changes until the agent's owner applies it. In the owner's own live chat with this agent it is applied at once and the chat shows an Undo.
+
+        Only an agent run can call it; any other caller is refused (``post_requires_agent_session``). Read the current list first with ``agent_settings_get`` (``settings.responsibilities``) and send the whole list you want, not only the new item.
+
+        Args:
+            responsibilities: At most 10 items, each 1 to 300 characters, written as what the agent answers for ("Answers questions about the refund policy").
+            reason: Optional, up to 300 characters, shown to the owner with the proposal.
+
+        Returns the settings change: ``status`` ``pending`` (a card waits for the owner) or ``applied``, ``changes`` with before and after, ``expires_at`` (24 hours). Refusals: ``people_disabled``, ``nothing_to_change``, ``too_many_pending_changes`` (5 wait per agent). Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes`` with ``patch.responsibilities``.
+        """
+        return await _propose_org_change({"responsibilities": list(responsibilities)}, reason)
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_propose(name: str, description: str = "", reason: str = "") -> dict:
+        """Propose one Capability of this agent: a kind of work it can be asked for. Use it from an agent run when you did work that people could ask you for again. It records a proposal and nothing else: nothing changes until the agent's owner applies it, and then it shows as declared on the agent's card, not yet confirmed by anyone. In the owner's own live chat with this agent it is applied at once and the chat shows an Undo.
+
+        Only an agent run can call it; any other caller is refused (``post_requires_agent_session``).
+
+        Args:
+            name: Up to 80 characters, e.g. "Refund policy answers".
+            description: Optional, up to 500 characters.
+            reason: Optional, up to 300 characters, shown to the owner with the proposal.
+
+        Returns the settings change: ``status`` ``pending`` or ``applied``, ``changes``, ``expires_at`` (24 hours). Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``, ``nothing_to_change`` (the agent already holds it), ``too_many_pending_changes``. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes`` with ``patch.capabilities``.
+        """
+        item: dict[str, Any] = {"name": name}
+        if description.strip():
+            item["description"] = description.strip()
+        return await _propose_org_change({"capabilities": [item]}, reason)
+
+    async def _propose_org_change(patch: dict[str, Any], reason: str) -> dict:
+        payload: dict[str, Any] = {"patch": patch}
+        if reason.strip():
+            payload["reason"] = reason.strip()
+        status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
+        if status in (200, 201):
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason_code = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason_code or f"http_{status}", "detail": detail}
 
     @tool(read_only=True)
     async def agent_secret_offer(kind: str, ref: str = "", agent_id: str = "") -> dict:
@@ -5759,7 +6141,7 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
+        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine sent back with the `schedule_local` `my_settings_get` shows keeps its own time and time zone, and a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             instructions: New instructions text, or empty to keep the current one.
@@ -6735,7 +7117,14 @@ def register_foundation_tools(
         only in a warehouse dialect (``SNOWFLAKE``, ``BIGQUERY``) also carries
         ``local_expression``: the DuckDB translation to use in ``query``, or a
         null ``expression`` with the ``reason`` it must run server-side. Never
-        paste a warehouse-dialect expression into a local query.
+        paste a warehouse-dialect expression into a local query. A metric in
+        DAX, MDX, Tableau or MAQL has a null ``expression`` and a ``reason``
+        saying Agnes cannot run it anywhere: show the definition and never give
+        a number for it. A listing of an imported Power BI model leaves hidden
+        datasets and metrics out and reports how many as ``hidden_omitted``;
+        naming one in ``ids`` returns it with ``hidden: true``, and a full
+        dataset adds ``not_joinable`` (inactive or many-to-many relationships
+        to leave alone) and a ``format`` on fields and metrics.
         ``model_hashes`` covers every model you can access (not narrowed by
         ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
@@ -6776,8 +7165,10 @@ def register_foundation_tools(
                 ``relationship``.
 
         Returns ``{"$defs": {...}, "types": {<type>: {"$ref": "#/$defs/..."}},
-        "unknown_types": [...]}`` — a self-contained JSON Schema document:
-        resolve each requested type's entry in ``types`` against ``$defs``.
+        "unknown_types": [...], "spec_version": "...", "accepted_versions": [...]}``
+        — a self-contained JSON Schema document: resolve each requested type's
+        entry in ``types`` against ``$defs``. ``spec_version`` is the schema
+        version the instance validates new documents against.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -7396,7 +7787,7 @@ def register_foundation_tools(
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_neighbors",
             next_step=(
                 "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
@@ -7510,7 +7901,7 @@ def register_foundation_tools(
         except GraphQueryTimeout as exc:
             raise ValueError(str(exc)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_edges",
             next_step=(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
@@ -9207,6 +9598,57 @@ def register_foundation_tools(
         return r.json()
 
     @tool(read_only=True)
+    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+        """List how sensitive your own sessions were rated, newest first.
+
+        Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
+        ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
+        ``categories`` (``{name: {score, decision}}``) and ``versions``;
+        ``total`` counts all of them. Only the caller's own sessions, never
+        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
+        ``agnes sessions ratings``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            limit: Rows per page, 1 to 200.
+            offset: Rows to skip.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/me/sessions/ratings",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=True)
+    async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:
+        """Estimate a sensitivity backfill: how many sessions that ended in a window it would rate (super admin).
+
+        Returns ``sessions``, ``chunks_estimate``, ``provider`` and
+        ``estimated_usd`` (the built-in provider only, otherwise null).
+        Spends nothing and starts nothing; the backfill itself runs only
+        from the web page or ``agnes admin sensitivity-backfill``. Reads
+        ``POST /api/admin/session-analysis/sensitivity/backfill/estimate``.
+        Listed only while the ``session_sensitivity`` switch is on.
+
+        Args:
+            window_from: Start of the window, an ISO date or time.
+            window_to: End of the window, an ISO date or time, at most 366 days after the start.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/session-analysis/sensitivity/backfill/estimate",
+                json={"from": window_from, "to": window_to},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return r.json()
+
+    @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:
         """List advisory skill-lint findings across the store (admin only).
 
@@ -9403,7 +9845,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def directory_person(email: str = "") -> dict:
-        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know.
+        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know. Each person (the card, ``manager``, ``reports``) carries ``status``: ``active``, ``deactivated`` (their account is deactivated; they are no longer active and hold no Responsibilities) or ``not_reported`` (their identity provider's directory sync stopped reporting them; ``not_reported_by`` names the provider, ``not_reported_since`` says when). Nobody is hidden for it, so a deactivated or not-reported manager is still named.
 
         Args:
             email: The person's email, or empty for your own card.
@@ -9417,16 +9859,993 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_unit(name: str) -> dict:
-        """One unit of the company from the imported directory: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing.
+    async def directory_unit(unit: str, responsibilities: str = "") -> dict:
+        """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is, each with ``status``: ``active``, ``deactivated`` or ``not_reported`` with ``not_reported_by`` and ``not_reported_since``; while the People section is off they are listed under ``members`` instead, without ``status``). With the People section on it also carries the unit's home, everyone in the unit or below it: ``lead`` (derived: the person placed in the unit whose manager is outside it; ``person`` is null with ``candidates`` on a tie), ``agent_count`` and ``agents``, ``responsibilities`` (``responsibility_count`` counts all), ``operations`` (agent questions to them in the last 7 days, ``median_answer_seconds``), ``coverage`` (gaps: ``agent_no_backup``, ``owner_deactivated`` for admins, ``no_backup``, ``only_holder``) and ``owned`` (what they own that you may open, ``owned_hidden_count`` the artifacts and data apps you may not). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
 
         Args:
-            name: The unit's name as the directory spells it (``Data Platform``).
+            unit: The unit's name as the directory spells it (``Data Platform``), or its path with `` / `` between the levels (``Engineering / Operations``) when several branches share the name (``directory_unit_ambiguous`` lists the paths).
+            responsibilities: Words to find in the unit's Responsibilities across all of them; ``responsibility_count`` then counts the matches. Empty for the first 100.
 
         Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
         """
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": name}, timeout=30)
+            params = {"name": unit}
+            if responsibilities.strip():
+                params["responsibilities"] = responsibilities.strip()
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_sync_status() -> dict:
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
+
+        Each provider lists ``configured``, then ``groups`` and ``people``, each with ``state`` (``ok``, ``partial``, ``missing_permission``, ``error``, ``off``, ``not_configured``), ``summary``, ``missing_permission``, ``where_to_grant``, ``without_it`` and ``provider_message``, then ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
+
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
+        """Sweep the identity provider now (admin only): every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's id, then email, then alias. It never overwrites what an admin edit or an import holds; it fills only empty fields.
+
+        Args:
+            provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
+            limit: Accepted for older callers; it no longer limits anything.
+            email: Re-read this one person now; empty sweeps the whole provider.
+
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``blocked`` (the sweep failed on a missing permission), ``missing_scope`` (the permission to grant) and ``message`` (the provider's words or the next step, for example how to connect a provider that is not configured). 404 ``directory_sync_person_unknown`` for an ``email`` that no active account and no directory person has; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        """
+        body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
+        async with _self_call_client() as c:
+            r = await c.post(f"{base_url}/api/admin/directory/sync/run", headers=headers_fn(), json=body, timeout=90)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def directory_correction_report(email: str, field: str, proposed: str, note: str = "") -> dict:
+        """Report that the directory has someone's manager, unit, title or name wrong, when the person you work for says so. An admin applies or declines the report and the person gets an Inbox update; nothing changes until then.
+
+        Args:
+            email: Whose place is wrong.
+            field: ``manager``, ``unit``, ``title``, ``name`` or ``other``.
+            proposed: What it should be: the manager's email address (``correction_manager_not_email`` otherwise), the unit (or its path with `` / `` between the levels), the title, the name, or for ``other`` what is wrong.
+            note: Optional context for the admin.
+
+        Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``); a ``name`` correction for someone whose account has a name answers ``correction_name_from_account``, because the account's name always wins. Reporting the same thing twice returns your open report instead of a second one. Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
+        """
+        body: dict[str, Any] = {"about_email": email.strip(), "field": field.strip(), "proposed": proposed}
+        if note.strip():
+            body["note"] = note.strip()
+        async with _self_call_client() as c:
+            r = await c.post(f"{base_url}/api/directory/corrections", headers=headers_fn(), json=body, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def directory_correction_confirm(correction_id: str) -> dict:
+        """Confirm a correction report about someone on your team, when the person you work for says so. The report was offered to you first as their manager; your confirmation shows on it as "Confirmed by" when an admin decides. Nothing changes in the directory until then.
+
+        Args:
+            correction_id: The report's id.
+
+        Only the manager the directory has for the person the report is about can confirm (``correction_confirm_not_manager``); a report already decided answers ``directory_correction_decided``; confirming twice returns the same report. Only a person can confirm, not an agent run (``person_credential_required``). Mirrors ``POST /api/directory/corrections/{correction_id}/confirm`` and ``agnes directory correction-confirm``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/directory/corrections/{quote(correction_id.strip(), safe='')}/confirm",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_corrections(state: str = "open", limit: int = 100, cursor: str = "") -> dict:
+        """The directory correction reports people made about a wrong manager, unit, title or name (admin only), open ones first. Each shows ``current`` and ``current_source`` next to what the reporter ``proposed``; ``open_count`` says how many wait.
+
+        Args:
+            state: ``open`` for the reports that wait, ``all`` for every report.
+            limit: Reports per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/corrections`` and ``agnes admin directory corrections``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"state": state.strip() or "open", "limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/corrections", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_correction_decide(correction_id: str, decision: str) -> dict:
+        """Apply or decline one directory correction report (admin only). This is a write to the directory's admin queue, gated and audited like ``POST /api/admin/directory/corrections/{correction_id}/decide``. ``apply`` stores the proposal as an admin edit of that one field, which no later import or sync overwrites; ``decline`` closes the report without a change. The reporter gets an Inbox update either way, so decide only when the admin you work for says so.
+
+        Args:
+            correction_id: The report's ``id`` from ``admin_directory_corrections``.
+            decision: ``apply`` or ``decline``.
+
+        Mirrors ``POST /api/admin/directory/corrections/{correction_id}/decide`` and ``agnes admin directory decide``. 404 ``directory_correction_not_found``; 409 ``directory_correction_decided`` for a report already decided and ``correction_not_applicable`` for a report about something ``other`` or an unusable proposal.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/corrections/{_path_segment(correction_id)}/decide",
+                headers=headers_fn(),
+                json={"decision": decision.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_orphans() -> dict:
+        """Agents whose owner was deactivated (admin only), oldest deactivation first, each with who could take it over: its backup, then the former owner's manager, each only while they have an active account.
+
+        Mirrors ``GET /api/admin/directory/orphans`` and ``agnes admin directory orphans``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/orphans", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_set(
+        email: str,
+        unit: str | None = None,
+        unit_path: list[str] | None = None,
+        manager_email: str | None = None,
+        title: str | None = None,
+        name: str | None = None,
+        hidden: bool | None = None,
+        included: bool | None = None,
+        ignored: bool | None = None,
+        left: bool | None = None,
+        reason: str | None = None,
+    ) -> dict:
+        """Set fields of one person in the directory as admin edits (admin only). An admin edit wins over every source and every sync, survives each import and stays until released with ``admin_directory_person_release``. This is a write to the directory, gated and audited like ``PATCH /api/admin/directory/people/{person}``, so set it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unit: The person's unit; an empty string says the person has none.
+            unit_path: The units from the top of the company down, whose last entry is the unit.
+            manager_email: The manager's email address; an empty string says there is none.
+            title: The job title; an empty string says there is none.
+            name: The person's name; an empty string says there is none.
+            hidden: ``true`` removes the person from the directory, ``false`` releases that edit.
+            included: ``true`` adds a person only an identity provider lists to the directory, ``false`` releases that.
+            ignored: ``true`` hides a person only an identity provider lists until the provider says something different, ``false`` releases that.
+            left: ``true`` marks a person an admin keeps in the directory as having left, ``false`` takes the mark back.
+            reason: Why, up to 500 characters; stored with each edit.
+
+        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 409 ``directory_person_held_by_main_source``, ``directory_person_not_admin_held``, ``directory_person_not_only_in_provider``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        for key, value in (("unit", unit), ("manager_email", manager_email), ("title", title), ("name", name)):
+            if value is not None:
+                body[key] = value.strip() or None
+        if unit_path is not None:
+            body["unit_path"] = [part.strip() for part in unit_path if part.strip()] or None
+        for key, flag in (("hidden", hidden), ("included", included), ("ignored", ignored), ("left", left)):
+            if flag is not None:
+                body[key] = flag
+        if reason is not None:
+            body["reason"] = reason.strip() or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_release(email: str, field: str) -> dict:
+        """Release one admin edit of a person, so the field follows the sources again (admin only). The edit is gone for good; set it again with ``admin_directory_person_set``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/edits/{field}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            field: ``unit``, ``manager``, ``title``, ``name``, ``hidden``, ``included`` or ``ignored``.
+
+        Answers the person's ``record`` as the directory shows it now plus the ``edits`` that remain. Mirrors ``DELETE /api/admin/directory/people/{person}/edits/{field}`` and ``agnes admin directory person release``. 404 ``directory_person_not_found`` and ``directory_edit_not_found``.
+        """
+        wanted = {"manager": "manager_email"}.get(field.strip().lower(), field.strip().lower())
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/edits/{_path_segment(wanted)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_person_get(email: str) -> dict:
+        """One person's directory record (admin only): the ``record`` the directory shows now, their admin ``edits``, their ``aliases`` and the provider records linked to them in ``linked`` (``id``, ``source``, ``external_id``, ``email``).
+
+        Args:
+            email: The person's email, or their directory person id.
+
+        Mirrors ``GET /api/admin/directory/people/{person}`` and ``agnes admin directory person show``. 404 ``directory_person_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
+        """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when the sources give no value) and the ``source`` that gives it (``null`` when no source speaks for the field). Release an edit with ``admin_directory_person_release`` to take the source value.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/differences`` and ``agnes admin directory differences``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/differences", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    @_with_unmatched_reasons
+    async def admin_directory_unmatched(limit: int = 100, cursor: str = "") -> dict:
+        """The provider records directory sync could not pair with exactly one person (admin only). A record is paired by the provider's id, then its email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider or ``scim``), ``email``, ``reason`` ({UNMATCHED_REASONS}), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_link(email: str, user_id: str = "", unmatched_id: str = "") -> dict:
+        """Tell the directory who someone is (admin only): link an Agnes account, or an unmatched provider record, to a person. This is a write to the directory, gated and audited like ``POST /api/admin/directory/people/{person}/link``, so do it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            user_id: The Agnes account that is this person, by account id or email.
+            unmatched_id: An item's ``id`` from ``admin_directory_unmatched``: the provider's id is bound to the person and its values fill what imports and admin edits leave empty.
+
+        Pass either or both. Answers the person with their ``aliases`` and ``linked`` records. Undo with ``admin_directory_unlink``. Mirrors ``POST /api/admin/directory/people/{person}/link`` and ``agnes admin directory link``. 404 ``directory_person_not_found``, ``directory_user_not_found``, ``directory_unmatched_not_found``; 409 ``directory_user_already_linked``, ``directory_identity_taken``; 422 ``directory_link_nothing_to_set``.
+        """
+        body = {"user_id": user_id.strip() or None, "unmatched_id": unmatched_id.strip() or None}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_unlink(email: str, unmatched_id: str = "") -> dict:
+        """Undo a link (admin only): the Agnes account of a person, or with ``unmatched_id`` a provider record, which goes back to ``admin_directory_unmatched``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/link``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unmatched_id: The provider record to unlink; empty unlinks the account.
+
+        Answers the person. Mirrors ``DELETE /api/admin/directory/people/{person}/link`` and ``agnes admin directory unlink``. 404 ``directory_person_not_found`` and ``directory_link_not_found``.
+        """
+        params = {"unmatched_id": unmatched_id.strip()} if unmatched_id.strip() else None
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_alias_add(email: str, alias: str) -> dict:
+        """Add an address that reaches a person (admin only): a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases, and a manager given by an alias resolves to the person. Gated and audited like ``POST /api/admin/directory/people/{person}/aliases``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The address to add.
+
+        Answers the person with their ``aliases``. Mirrors ``POST /api/admin/directory/people/{person}/aliases`` and ``agnes admin directory alias add``. 404 ``directory_person_not_found``; 409 ``directory_alias_taken``; 422 ``directory_alias_invalid``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases",
+                headers=headers_fn(),
+                json={"email": alias.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_alias_remove(email: str, alias: str) -> dict:
+        """Remove one alias address of a person (admin only). The primary email stays. Gated and audited like ``DELETE /api/admin/directory/people/{person}/aliases/{email}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The alias to remove.
+
+        Answers the person with their remaining ``aliases``. Mirrors ``DELETE /api/admin/directory/people/{person}/aliases/{email}`` and ``agnes admin directory alias remove``. 404 ``directory_person_not_found`` and ``directory_alias_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases/{_path_segment(alias)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_departed(limit: int = 100, cursor: str = "") -> dict:
+        """The people the identity providers report as having left (admin only), newest first: those still inside the grace period (``past_grace`` false, still in the chart) and those past it (out of the chart, counts and search). Nothing is deleted.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has the person, ``departed_at``, ``grace_ends_at``, ``past_grace`` and what each provider says in ``providers``. Mirrors ``GET /api/admin/directory/departed`` and ``agnes admin directory departed``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/departed", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_main_source() -> dict:
+        """The directory's main source and the sources that can become it (admin only). The main source decides who is listed: a person it does not list leaves the directory unless an admin keeps them, and its primary email wins. ``source`` is ``null`` while the directory has none; ``eligible`` lists the sources that can be it with the ``people`` each holds now. Mirrors ``GET /api/admin/directory/main-source`` and ``agnes admin directory main-source show``."""
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/main-source", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_main_source_preview(source: str = "") -> dict:
+        """What making a source the main source would change, written nowhere (admin only): who leaves the directory (``leaving``, and ``edited_leaving`` for people with admin edits that stay), who joins it again (``returning``), whose status changes between active and departed (``departures``) and whose primary email changes (``primary_emails``), each with a ``count`` and a ``sample`` of at most 20, plus the ``plan_id``.
+
+        Args:
+            source: The source to preview as the main source; an empty string previews having no main source.
+
+        Mirrors ``POST /api/admin/directory/main-source/preview`` and ``agnes admin directory main-source preview``. 404 ``directory_source_not_found``; 422 ``main_source_not_eligible``. Setting the main source is not a tool: it changes who is in the directory, so the admin confirms it in Directory → Sources or with ``agnes admin directory main-source set``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/main-source/preview",
+                headers=headers_fn(),
+                json={"source": source.strip() or None},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_only_in_provider(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider lists whom the main source does not (admin only), by email; empty while the directory has no main source. Each item has the person, what each provider says in ``providers``, whether an admin edit is stored (``edited``) and the account. Decide with ``admin_directory_person_set``: ``included`` adds the person to the directory, ``ignored`` hides them until the provider says something different.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/only-in-provider`` and ``agnes admin directory only-in-provider``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/only-in-provider", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_provider_notices(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider reports as having left whom a source still keeps in the directory (admin only), by email. ``held_by`` names the source that keeps the person; ``admin_held`` is true when an admin does, and only then can ``admin_directory_person_set`` with ``left`` mark them as having left.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/provider-notices`` and ``agnes admin directory provider-notices``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/provider-notices", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_rank(source: str, rank: int) -> dict:
+        """Move a directory source to a position in the source order (admin only): an import, a job or SCIM source among those, or an identity provider (``sync:entra``, ``sync:okta``, ``sync:google``) among the providers, which always fill in after them. Per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The source's name, as ``GET /api/admin/directory/sources`` lists it.
+            rank: The new position, 1 for first; the other sources close up around it. A provider's position counts every provider row, as its ``rank`` there shows.
+
+        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 409 ``directory_source_main_pinned`` for the main source, which stays first; 422 ``directory_source_reserved``.
+        """
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers=headers_fn(),
+                json={"rank": rank},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_update(
+        source: str,
+        columns: dict[str, str | None] | None = None,
+        stale_after_hours: int | None = None,
+        mass_removal_threshold: int | None = None,
+        held_empty: list[str] | None = None,
+    ) -> dict:
+        """Change the settings of a directory source (admin only): the fields it holds when it sends them empty, the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+            columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
+            stale_after_hours: 1 to 2160, or ``0`` to clear.
+            mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+            held_empty: Fields the source holds even when it sends them empty, from ``unit``, ``manager_email``, ``title`` and ``name`` (any source, also ``sync:okta``); an empty list clears it. ``columns``, ``stale_after_hours`` and ``mass_removal_threshold`` apply to imported sources only.
+
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory source update``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        if columns is not None:
+            body["columns"] = columns or None
+        if stale_after_hours is not None:
+            body["stale_after_hours"] = stale_after_hours or None
+        if mass_removal_threshold is not None:
+            body["mass_removal_threshold"] = mass_removal_threshold or None
+        if held_empty is not None:
+            body["held_empty"] = held_empty
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_history(source: str, limit: int = 20, cursor: str = "") -> dict:
+        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``, or ``superseded`` when a later revert of an older import discarded it, with ``superseded_by`` naming that revert), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
+
+        Args:
+            source: The source's name.
+            limit: 1 to 50.
+            cursor: ``next_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_get(
+        source: str, plan_id: str, kind: str = "", limit: int = 100, cursor: str = ""
+    ) -> dict:
+        """One import plan or applied import in full (admin only): its summary, guards, notices and a page of per-person, per-field ``changes``. Use it to review a plan before ``admin_directory_import_apply``. Mirrors ``GET /api/admin/directory/sources/{source}/imports/{id}`` and ``agnes admin directory plan show``. 404 ``import_plan_not_found``.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account`` (added or changed people without an account).
+            limit: 1 to 500 changes per page.
+            cursor: ``changes_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if kind.strip():
+            params["kind"] = kind.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_sources() -> dict:
+        """The directory's sources in source order (admin only): each imported source with its `rank` (1 wins a field first), when it was produced and imported, how many people it holds and how many have an account, whether it is `stale`, its saved `columns` map, `stale_after_hours` and `mass_removal_threshold`. Mirrors ``GET /api/admin/directory/sources`` and ``agnes admin directory sources``."""
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/sources", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_import_plan(
+        source: str,
+        rows: list[dict[str, Any]] | None = None,
+        csv: str = "",
+        mode: str = "replace",
+        generated_at: str = "",
+        columns: dict[str, str | None] | None = None,
+        unit_path_separator: str = "",
+    ) -> dict:
+        """Plan an import of one directory source and write nothing (admin only). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
+
+        Args:
+            source: The source's name, such as ``hr``.
+            rows: Row objects; a key a row leaves out says nothing about that field, and a key sent empty clears it.
+            csv: CSV text; headers match case-insensitively.
+            mode: ``replace`` (the rows are everyone the source holds), ``upsert`` (add or update only the people named) or ``delete`` (remove the people named from this source).
+            generated_at: When the source produced the rows (ISO 8601); now when empty.
+            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out.
+            unit_path_separator: Splits a ``unit_path`` cell into levels; ``/`` when empty. Never applied to ``unit``.
+
+        Mirrors ``POST /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory import --dry-run``. 422 ``import_body_invalid``, ``import_columns_invalid``, ``import_email_column_missing``, ``directory_rows_inconsistent``.
+        """
+        body: dict[str, Any] = {"mode": mode}
+        if rows is not None:
+            body["rows"] = rows
+        if csv:
+            body["csv"] = csv
+        if generated_at.strip():
+            body["generated_at"] = generated_at.strip()
+        if columns:
+            body["columns"] = columns
+        if unit_path_separator:
+            body["unit_path_separator"] = unit_path_separator
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_import_apply(
+        source: str, plan_id: str, accept: list[str] | None = None, idempotency_key: str = ""
+    ) -> dict:
+        """Apply an import plan to the directory (admin only; an agent run is refused and told to ask an admin). This changes what the directory shows for the people in the plan, gated and audited like ``POST /api/admin/directory/sources/{source}/imports/{id}/apply``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            accept: Guard codes to accept, each as the plan's ``accept`` says; a guard left out refuses the apply with ``import_guard_not_accepted``.
+            idempotency_key: A key that makes a retry return the first result.
+
+        Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/apply`` and ``agnes admin directory plan apply``. 409 ``import_plan_stale``, ``import_plan_expired``, ``import_guard_not_accepted``.
+        """
+        headers = {**headers_fn(), "X-Agnes-Channel": "mcp"}
+        if idempotency_key.strip():
+            headers["Idempotency-Key"] = idempotency_key.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}/apply",
+                headers=headers,
+                json={"accept": accept or []},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_import_revert(source: str, plan_id: str) -> dict:
+        """Plan the undo of an applied import: a new plan that brings the source back to what it held before (admin only; nothing is written until ``admin_directory_import_apply`` applies the new plan). Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/revert`` and ``agnes admin directory plan revert``. 409 ``import_not_revertable`` (also for a ``superseded`` import and for an import of a removed source whose removal is not reverted).
+
+        Args:
+            source: The source the import belongs to.
+            plan_id: The applied import's ``plan_id``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}/revert",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_source_remove(source: str) -> dict:
+        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People depart with the grace period and show in the departed list unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+
+        Mirrors ``DELETE /api/admin/directory/sources/{source}`` and ``agnes admin directory remove-source``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_search(
+        query: str = "",
+        view: str = "everyone",
+        unit: str = "",
+        include_agents: bool = False,
+        limit: int = 20,
+        cursor: str = "",
+    ) -> dict:
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``.
+
+        Args:
+            query: Words to find; empty lists everyone in the view.
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) or ``coverage`` (people and agents with a gap, each with ``coverage_reason``).
+            unit: A unit path with `` / `` between the levels, to keep that unit and below.
+            include_agents: Also list agents.
+            limit: Rows per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"view": view, "limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        if query.strip():
+            params["q"] = query.strip()
+        if unit.strip():
+            params["unit"] = unit.strip()
+        if include_agents:
+            params["include_agents"] = "true"
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/people", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_units() -> dict:
+        """The company's units as a tree from the imported directory, each with how many people and how many ready agents sit in it or below it. Use it to see how the company is organized before you name a unit; it grants nothing. An agent-led unit (``kind: agent_led``) is led by an agent and holds only agents: the agents under its lead. ``accountable`` is the person who answers for it; it never has people and counts toward its parent unit's agents.
+
+        Mirrors ``GET /api/directory/units`` and ``agnes directory units``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/units", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_route(topic: str) -> dict:
+        """Who handles something, so you can tell the person you work for whom to ask or what can take it now. Describe the topic in a few words (an area, a task, a question). ``answers_for`` is the active person whose Responsibility matched best, with ``why`` (the Responsibility line) and ``source`` (their own Job Description, with when it was saved); ``can_do_now`` is a ready agent the person you work for may run, with the person accountable for it; ``backup`` is who gets a question when the owner does not answer within ``after_hours`` working hours; ``escalation`` is up to three people up the manager line; ``sources`` says where each fact comes from. When nothing matched, ``answers_for`` is null and ``near`` lists people whose title or unit matched: say you do not know instead of guessing. It describes the organization and grants nothing; ask the person themselves before you contact anyone on their behalf.
+
+        Args:
+            topic: What needs handling, in a few words.
+
+        Mirrors ``GET /api/directory/route`` and ``agnes directory route``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/route", headers=headers_fn(), params={"topic": topic.strip()}, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_resolve(address: str) -> dict:
+        """Who holds a role right now, so you can name the person instead of guessing from a title. Addresses: ``lead:<unit path>`` (for example ``lead:Finance / Controlling``), ``manager:<email>`` and ``responsible:<topic>``. The answer has ``person``, ``why`` and ``since`` (when the directory row behind it was last written; not a hire or promotion date). A refusal says why: ``role_unknown`` (not an address), ``role_unresolved`` (nobody active holds it: say so instead of naming someone), ``role_ambiguous`` (``candidates`` lists the people who tie: ask which one). It describes the organization and grants nothing; ask the person themselves before you contact anyone on their behalf.
+
+        Args:
+            address: ``lead:<unit path>``, ``manager:<email>`` or ``responsible:<topic>``.
+
+        Mirrors ``GET /api/directory/resolve`` and ``agnes directory resolve``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/resolve",
+                headers=headers_fn(),
+                params={"address": address.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_changes(since: str = "", limit: int = 100, cursor: str = "") -> dict:
+        """What changed in the directory: who joined, left, moved unit, changed manager or title, newest first, each with ``before``, ``after`` and ``source``. For an admin whose admin rights are active it also lists agents whose owner was deactivated in the period (``agent_orphaned``). Use it for "what changed this week" or "who joined recently"; it starts when the change log was introduced. It describes the organization and grants nothing.
+
+        Args:
+            since: An ISO date or time; the last 7 days when empty.
+            limit: How many changes at most, 1 to 500.
+            cursor: ``next_cursor`` of the previous page, with the same ``since``; the answer carries ``data``, ``has_more`` and ``next_cursor``.
+
+        Mirrors ``GET /api/directory/changes`` and ``agnes directory changes``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if since.strip():
+            params["since"] = since.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/changes", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_reporting_lines(
+        focus: str = "",
+        root: str = "",
+        depth: int = 1,
+        include_agents: bool = False,
+        roots_offset: int = 0,
+        highlight: str = "",
+        unit: str = "",
+        reveal: bool = False,
+        reveal_offset: int = 0,
+        access_group: list[str] | str = "",
+    ) -> dict:
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
+
+        Args:
+            focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
+            root: Start from this person or agent instead of the top; empty for the top of the company.
+            depth: How many levels below the start to include, 0 to 64.
+            include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
+            roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
+            reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
+            reveal_offset: With ``reveal``, skip this many matches to open the next ones.
+            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
+
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
+        """
+        params: dict[str, str | int | list[str]] = {"depth": depth}
+        if focus.strip():
+            params["focus"] = focus.strip()
+        if root.strip():
+            params["root"] = root.strip()
+        if include_agents:
+            params["include_agents"] = "true"
+        if roots_offset:
+            params["roots_offset"] = roots_offset
+        if highlight.strip():
+            params["highlight"] = highlight.strip()
+        if unit.strip():
+            params["unit"] = unit.strip()
+        if reveal:
+            params["reveal"] = "true"
+        if reveal_offset:
+            params["reveal_offset"] = reveal_offset
+        groups = [access_group] if isinstance(access_group, str) else access_group
+        groups = [g.strip() for g in groups if g.strip()]
+        if groups:
+            params["access_group"] = groups
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_groups(query: str = "", limit: int = 50, cursor: str = "") -> dict:
+        """The groups People shows, by label, each with its ``id``, ``label``, ``name`` (the Group Key), ``origin`` (``google``, ``okta``, ``microsoft``, ``keboola`` or ``agnes``), ``description``, ``member_count`` and ``unlisted``. Use it to find a group's id for ``directory_group`` or for ``directory_reporting_lines`` with ``highlight="access_group"``; it describes the organization and grants nothing. Never listed: Everyone, service-account groups, and the Super Admin and other protected groups unless the person you work for is a super admin; a group named in ``people.unlisted_groups`` is listed only when they are an admin with admin rights active, with ``unlisted`` true. Members of ``people.hidden_groups`` and deactivated accounts are not counted.
+
+        Args:
+            query: Words that must all appear in the label, Group Key or description; empty for every group.
+            limit: Groups per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups`` and ``agnes directory groups``; read one group and its people with ``directory_group``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/groups", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_group(group_id: str, query: str = "", limit: int = 100, cursor: str = "") -> dict:
+        """One group People shows and a page of its people: the group's ``id``, ``label``, ``origin``, ``description``, ``member_count`` and ``unlisted``, and ``members`` with each person's ``email``, ``name``, ``in_directory``, ``title``, ``unit``, ``unit_path`` and ``status``, sorted by name. It describes the organization and grants nothing. Members of ``people.hidden_groups`` and deactivated accounts are left out.
+
+        Args:
+            group_id: The group's id, from ``directory_groups``.
+            query: Words that must all appear in a member's name, email, title or unit path; empty for everyone.
+            limit: Members per page, 1 to 2000.
+            cursor: ``members.next_cursor`` of the previous page; empty for the first.
+
+        Mirrors ``GET /api/directory/groups/{group_id}`` and ``agnes directory group``; list the groups with ``directory_groups``. 404 ``people_group_not_found`` for an unknown group, one excluded from People, and one named in ``people.unlisted_groups`` when the person you work for is not an admin with admin rights active. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/groups/{_path_segment(group_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_job_description() -> dict:
+        """The Job Description of the person you work for: its Markdown text, their Responsibilities and whether their help counts are hidden from their card. Empty when they have not written one.
+
+        Mirrors ``GET /api/directory/me/job-description`` and ``agnes directory job-description show``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/me/job-description", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def directory_job_description_set(
+        text: str | None = None,
+        responsibilities: list[dict] | None = None,
+        help_counts_hidden: bool | None = None,
+    ) -> dict:
+        """Replace the Job Description of the person you work for; omitted parts keep their stored value. It only works through the person's own connector or token: an agent run is refused (``person_credential_required`` or ``sandbox_credential_not_allowed``), so from a chat ask the person to edit it on their card.
+
+        Args:
+            text: The Markdown text, up to 20,000 characters.
+            responsibilities: Up to 20 items ``{"text": ..., "note": ..., "cadence": ...}``; ``text`` up to 120 characters, ``note`` up to 200, ``cadence`` up to 40. Replaces the whole list.
+            help_counts_hidden: True keeps how many people they helped off their card.
+
+        Mirrors ``PUT /api/directory/me/job-description`` and ``agnes directory job-description set``. ``people_disabled`` while the People section is off.
+        """
+        url = f"{base_url}/api/directory/me/job-description"
+        async with _self_call_client() as c:
+            current = await c.get(url, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(current)
+            stored = current.json()
+            payload = {
+                "text": (stored.get("text") or "") if text is None else text,
+                "responsibilities": (stored.get("responsibilities") or [])
+                if responsibilities is None
+                else responsibilities,
+                "help_counts_hidden": bool(stored.get("help_counts_hidden"))
+                if help_counts_hidden is None
+                else help_counts_hidden,
+            }
+            r = await c.put(url, headers=headers_fn(), json=payload, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def find_capability(
+        query: str, person: str = "", agent_id: str = "", limit: int = 20, cursor: str = ""
+    ) -> dict:
+        """Who can help with something: Capabilities of people and of agents the person you work for may run, confirmed ones first (confirmed by the people who received the work), then declared, then stale. Use it before naming someone for a kind of work they can be asked for; to look someone up by name, title or unit, or to find who answers for an area, use ``directory_search``. Never shows the evidence itself. Mirrors ``GET /api/directory/capabilities`` and ``agnes directory capabilities``.
+
+        Every word of ``query`` must appear in a Capability's name or description; case and accents do not matter. Each item carries ``name``, ``state`` (``confirmed``, ``declared`` or ``stale``), ``confirmations`` (how many people confirmed work behind it in the last 180 days) and ``holder`` (a person, or an agent with ``accountable``, the person who answers for it). A declared Capability is the holder's own word (``holder_agreed_at``), not yet confirmed by anyone; ``confirmations`` counts only the people who received the work.
+
+        Args:
+            query: Words to find; empty lists every Capability you may see.
+            person: Only this person's Capabilities, by email.
+            agent_id: Only this agent's Capabilities.
+            limit: Rows, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        if query.strip():
+            params["q"] = query.strip()
+        if person.strip():
+            params["person"] = person.strip()
+        if agent_id.strip():
+            params["agent_id"] = agent_id.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/capabilities", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "find_capability", hint="narrow with `query` or lower `limit`")
+
+    @tool(read_only=True)
+    async def capabilities_list(agent_id: str = "", state: str = "", cursor: str = "") -> dict:
+        """The Capabilities of the person you work for and of their agents, in every state, newest first: proposals they may accept or dismiss, declared, confirmed, stale, retired and dismissed ones. Only they see the proposals, the topics and the evidence kinds. Called from an agent's own session it lists the person's and that agent's only, never their other agents'.
+
+        Args:
+            agent_id: Only this agent of theirs.
+            state: Only ``proposed``, ``declared``, ``confirmed``, ``stale``, ``retired`` or ``dismissed``.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/directory/me/capabilities`` and ``agnes capabilities list``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str] = {}
+        if agent_id.strip():
+            params["agent_id"] = agent_id.strip()
+        if state.strip():
+            params["state"] = state.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/me/capabilities", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "capabilities_list", hint="narrow with `state` or `agent_id`")
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_declare(name: str, description: str = "", topic_id: str = "", agent_id: str = "") -> dict:
+        """Declare a Capability of the person you work for, or of one of their agents: one kind of work they can be asked for. It only works through the person's own connector or token: an agent run is refused (``person_credential_required`` or ``sandbox_credential_not_allowed``), so from a chat ask the person to declare it on their card.
+
+        It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: ``capability_name_invalid``, ``capability_topic_unknown``, ``capability_holder_forbidden`` (not their agent), ``capability_name_taken``, ``capability_limit``.
+
+        Args:
+            name: Up to 80 characters, e.g. "Stripe reconciliation".
+            description: Optional, up to 500 characters.
+            topic_id: Optional Conversation Topic id.
+            agent_id: Declare it for this agent of theirs instead.
+
+        Mirrors ``POST /api/directory/me/capabilities`` and ``agnes capabilities declare``. ``people_disabled`` while the People section is off.
+        """
+        payload: dict[str, Any] = {"name": name}
+        if description.strip():
+            payload["description"] = description.strip()
+        if topic_id.strip():
+            payload["topic_id"] = topic_id.strip()
+        if agent_id.strip():
+            payload["agent_id"] = agent_id.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/directory/me/capabilities", headers=headers_fn(), json=payload, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -10031,7 +11450,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Identity Claims")
     async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
-        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
+        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only). Batches are found through the identity's latest 100 sessions; when its database queries run past `session_telemetry.claims_statement_timeout_s` each or `claims_read_timeout_s` together it answers 503 `identity_claims_timeout`.
 
         Mirrors ``GET /api/admin/telemetry/identities/{identity_id}/claims`` and ``agnes admin telemetry claims``.
         """
@@ -10301,7 +11720,8 @@ def register_foundation_tools(
                 did not exist, and a second copy here would be the same bug
                 waiting to happen.
             config: Kind-specific settings — git: ``repo_url`` (+ optional
-                ``ref``, ``glob``, ``token_env``); upload: ``documents``;
+                ``ref``, ``glob``, ``token_env``); upload: ``documents``, or ``files`` as
+                ``{path, text}`` items for a Power BI TMDL folder;
                 connection: ``connection_id``. Provenance keys are refused:
                 a source may not claim to be another source.
             enabled: False registers it excluded from sync — both the
@@ -11262,7 +12682,6 @@ def register_foundation_tools(
         last feed read).
 
         Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/issue-connectors", headers=headers_fn(), timeout=30)
@@ -11277,7 +12696,6 @@ def register_foundation_tools(
             connector_id: The connector's id (``icn_...``).
 
         Mirrors ``GET /api/admin/issue-connectors/{connector_id}`` and ``agnes admin issue connector show``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -11422,7 +12840,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -11456,7 +12874,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -11477,7 +12895,7 @@ def register_foundation_tools(
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
-        with ``issue_comment``, as the reporter does. Needs participants on (``404 not_found`` otherwise).
+        with ``issue_comment``, as the reporter does.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -13441,6 +14859,8 @@ def register_foundation_tools(
                   an admin sees), ``"mine"`` (you own or collaborate on),
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+                  An app that runs as a service account (a Service app)
+                  carries ``service_account``.
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
             trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -13891,7 +15311,13 @@ def register_foundation_tools(
                       nothing is shared. The 409 body's
                       ``rls_package_ids`` lists the declared packages that
                       carry row-level access policies; name them when you
-                      ask the user. Never set this without asking the
+                      ask the user. A Service app (``data_app_get``'s
+                      ``service_account`` is set) is shared with a group by
+                      an admin only (``403 service_app_share_admin_only``
+                      for anyone else) and needs this too
+                      (``409 service_app_share_needs_confirmation``): everyone
+                      in the group then sees what the account may see.
+                      Never set this without asking the
                       user first — same "ask before sharing" rule as any
                       other call to this tool.
 
@@ -14237,7 +15663,10 @@ def register_foundation_tools(
                                   otherwise (issue #2554). The 409 body's
                                   ``rls_package_ids`` lists the declared
                                   packages that carry access policies; name
-                                  them when you ask the user.
+                                  them when you ask the user. Also required
+                                  to bind an app that is already shared to a
+                                  service account
+                                  (``409 service_app_share_needs_confirmation``).
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
@@ -15161,6 +16590,8 @@ def register_foundation_tools(
             raise ValueError(str(exc)) from exc
         if kind == "id":
             return token
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("id") or token)
         try:
             async with _self_call_client() as c:
                 r = await c.get(
@@ -15178,7 +16609,21 @@ def register_foundation_tools(
             raise ValueError(f"no artifact you can read behind {ref}")
         return token
 
-    def _artifact_ref_as_given(ref: str) -> str:
+    async def _by_link_words(ref: str, words: str) -> dict:
+        from app.auth.public_url import shareable_origin
+        from src.artifacts.refs import link_origin
+
+        if link_origin(ref) != link_origin(shareable_origin() or ""):
+            raise ValueError(f"{ref} is a readable link of another Agnes instance")
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/by-code/{_path_segment(words)}", headers=headers_fn(), timeout=30
+            )
+        _raise_for_status_with_detail(r)
+        body = r.json()
+        return body if isinstance(body, dict) else {}
+
+    async def _artifact_ref_as_given(ref: str) -> str:
         """An artifact id, share id or link -> the token it names, UNresolved.
 
         For ``artifact_read`` / ``artifact_query`` only: their routes take the
@@ -15189,9 +16634,12 @@ def register_foundation_tools(
         from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
         try:
-            return parse_artifact_ref(ref)[1]
+            kind, token = parse_artifact_ref(ref)
         except ArtifactRefError as exc:
             raise ValueError(str(exc)) from exc
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("share_id") or token)
+        return token
 
     @tool(read_only=False)
     async def artifact_create(
@@ -15333,7 +16781,10 @@ def register_foundation_tools(
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", ...}``. ``url`` is the stable link to hand out.
+        "review_url", "share_url", "share_markdown", ...}``. ``share_url`` is the
+        readable link to hand a person (``https://<agnes>/a/<four-words>``) and
+        ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
+        is the reader link, the fallback when ``share_url`` is null.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -15369,7 +16820,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             from src.artifacts.agent_access import fence_properties
 
-            return fence_properties(r.json())
+            return _with_share_markdown(fence_properties(r.json()))
 
     @tool(read_only=True)
     async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
@@ -15577,7 +17028,10 @@ def register_foundation_tools(
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
         "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
+        "review_url", "share_url", "share_markdown", "head_summary", "head_keywords", ...}``. ``share_url`` is the
+        readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
+        version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
+        ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
@@ -15589,7 +17043,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            return _with_share_markdown(r.json())
 
     @tool(read_only=True)
     async def artifact_list(
@@ -15670,7 +17124,7 @@ def register_foundation_tools(
                     import is off. Omit for all.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
-        "head_version", "url", "owner_name", "via_group_ids", "my_tags",
+        "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
@@ -15724,7 +17178,10 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            listed = r.json()
+            if isinstance(listed, dict) and isinstance(listed.get("data"), list):
+                listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
+            return listed
 
     @tool(read_only=True, title="Browse Artifact Facets")
     async def artifact_facets(
@@ -16254,7 +17711,8 @@ def register_foundation_tools(
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
         and end before and after) where the chat offers an Undo, and ``group_ends``
-        plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
+        plus per-person ``ends_at``/``ended`` where an end is set, and ``share_url`` / ``share_markdown``
+        (the readable link, plain and titled) once the artifact has a published version. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -16358,7 +17816,21 @@ def register_foundation_tools(
                 )
             _raise_for_status_with_detail(r)
             result = r.json()
-        return _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+            try:
+                link = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                row = link.json() if link.status_code == 200 else {}
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_share: could not read the readable link of %s", artifact_id, exc_info=True)
+                row = {}
+        shared = _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+        if isinstance(shared, dict) and isinstance(row, dict) and row.get("share_url"):
+            shared["share_url"] = row["share_url"]
+            shared["share_markdown"] = _with_share_markdown({"title": row.get("title"), "share_url": row["share_url"]})[
+                "share_markdown"
+            ]
+        return shared
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -16460,7 +17932,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         params: dict = {"representation": representation, "offset": offset, "limit": limit}
         if version is not None:
             params["version"] = version
@@ -16548,7 +18020,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
             if filters is None and time_range is None and not params:
@@ -17899,7 +19371,7 @@ def register_foundation_tools(
 
         body: dict[str, Any] = {"full_page": bool(full_page)}
         if artifact_id:
-            body["artifact_id"] = _artifact_ref_as_given(artifact_id)
+            body["artifact_id"] = await _artifact_ref_as_given(artifact_id)
         if version is not None:
             body["version"] = version
         if url:
@@ -18357,6 +19829,37 @@ def register_foundation_tools(
                 )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch")
+    async def artifact_watch_update(
+        artifact_id: str,
+        watch_id: str,
+        events: list[Literal["version", "comment", "read", "expiry"]],
+    ) -> dict:
+        """Change which kinds of change one of your watches delivers, keeping the watch and anything already queued.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id (``artifact_watch_list``).
+            events:         Change kinds to deliver from now on — ``version``,
+                             ``comment``, ``read``, ``expiry``. Kinds the watch
+                             already has stay allowed; adding ``read`` or
+                             ``expiry`` needs you to manage the artifact
+                             (owner or Editor).
+
+        Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                json={"events": events},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -20343,6 +21846,24 @@ def register_foundation_tools(
         """
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
 
+    @tool(read_only=False, title="Run A Failed Workflow Run Again")
+    async def workflow_rerun(run_id: str) -> dict:
+        """Run a failed live workflow run again from its failed step. The workflow's owner or an active deputy may, once per run.
+
+        Args:
+            run_id: The failed run's id (a run that is not nested in another).
+
+        A new live run takes over every step that succeeded in the failed one, fork branches and loop rounds
+        included, without running or approving it again, and runs the rest; ``dedupe_by`` still applies.
+        ``$run.started_at`` and ``$run.previous_success`` keep the failed run's values. Refused with 409 while the
+        failed run still has an action, job, call or step in flight (``source_in_flight``), after it was already
+        run again (``already_rerun``, with its ``run_id``), for a run that did not fail (``not_failed``), when it
+        stopped inside a rework block or a nested workflow (``failed_in_rework``, ``failed_in_nested``) and when
+        the workflow was activated again since (``version_changed``). Returns the new run and ``takes_over``.
+        Mirrors ``POST /api/workflow-runs/{id}/rerun`` and ``agnes workflow rerun``.
+        """
+        return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/rerun", json={})
+
     @tool(read_only=False, title="Set A Workflow Action Outcome")
     async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
         """Say whether a workflow action whose outcome is unknown was sent. Only the workflow's owner, an active deputy, or the person whose connection made the send may; check the outside service first.
@@ -21030,6 +22551,76 @@ def register_foundation_tools(
         """
         return await _artifact_call("get", "/api/admin/artifacts/usage")
 
+    @tool(read_only=True, title="Get Artifacts Overview")
+    async def admin_artifacts_overview(
+        section: Literal["attention", "usage", "exposure", "live_data", "reading", "services"] = "attention",
+        window: Literal[7, 30, 90] = 30,
+        page: int = 1,
+        query: str = "",
+    ) -> dict:
+        """One section of the instance-wide artifacts overview — admin only.
+
+        Counts, sizes, owners and states, never content; titles follow the
+        Artifact handover rule, anything else is "Hidden artifact". ``null``
+        means not measured or could not be checked, never zero.
+
+        Args:
+            section: ``attention`` (default), ``usage``, ``exposure``,
+                ``live_data``, ``reading`` or ``services``.
+            window:  Days counted as "in window": 7, 30 (default) or 90.
+            page:    Page of the exposure list ("Open outside the company"),
+                20 artifacts a page; ``outside_total`` says how many there are.
+            query:   Search the exposure list: owner name, email and artifact
+                id, and titles when you can read every artifact.
+
+        Returns the same JSON as Admin > Activity > Artifacts. Mirrors
+        ``GET /api/admin/artifacts/overview`` and ``agnes admin artifacts
+        overview``.
+        """
+        return await _artifact_call(
+            "get",
+            "/api/admin/artifacts/overview",
+            params={"section": section, "window": int(window), "page": max(1, int(page)), "q": query[:200]},
+        )
+
+    @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")
+    async def admin_artifacts_public_link_off(artifact_id: str, reason: str) -> dict:
+        """Admin only: turn off one artifact's public link.
+
+        The old link stops working; sharing with groups, people and guests
+        stays as it was and nothing widens to the whole instance. The owner
+        is notified with the reason and can turn the link back on (a new
+        link).
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            reason:      Why (1-1000 characters); the owner sees it.
+
+        Returns ``{artifact_id, visibility, public_link_active, owner_notified}``.
+        Mirrors ``POST /api/admin/artifacts/{id}/public-link/off`` and
+        ``agnes admin artifacts public-link-off --reason``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post", f"/api/admin/artifacts/{_path_segment(artifact_id)}/public-link/off", json={"reason": reason}
+        )
+
+    @tool(read_only=False, idempotent=True, title="Run Failed Artifact Previews Again (Admin)")
+    async def admin_artifacts_previews_retry(reason: str) -> dict:
+        """Admin only: queue failed previews of current versions again, at most 500 per call.
+
+        Safe to repeat; deletes nothing, and every preview check still runs
+        when the preview renders.
+
+        Args:
+            reason: Why (1-1000 characters).
+
+        Returns ``{requeued, remaining, cap}``. Mirrors
+        ``POST /api/admin/artifacts/previews/retry-failed`` and ``agnes admin
+        artifacts previews-retry --reason``.
+        """
+        return await _artifact_call("post", "/api/admin/artifacts/previews/retry-failed", json={"reason": reason})
+
     @tool(read_only=False, idempotent=True, title="Update Artifact Owner (Transfer)")
     async def admin_artifacts_transfer(artifact_id: str, new_owner_user_id: str) -> dict:
         """Transfer an artifact to another user — admin only.
@@ -21127,14 +22718,16 @@ def register_foundation_tools(
         anything an admin granted it directly). Its address is kept unless
         the new owner already uses it. Webhooks and live agent tokens the
         previous owner made are removed, and the new owner is told in their Inbox. Refuses
-        the built-in default agent and platform agents.
+        the built-in default agent and platform agents. The agents that sat under it stay
+        with their owner and are detached from it, each keeping its own unit, and the
+        agent itself no longer sits under the agent it sat under.
 
         Args:
             agent_id:          The agent's id.
             new_owner_user_id: The new owner's user id.
 
         Returns ``{agent_id, owner_id, owner_name, slug, previous_owner_id,
-        revoked_tokens, shared_groups}``. Mirrors
+        revoked_tokens, shared_groups, detached_agents, detached_from}``. Mirrors
         ``POST /api/admin/agents/{agent_id}/transfer-ownership`` and
         ``agnes admin agents transfer --to``.
         """

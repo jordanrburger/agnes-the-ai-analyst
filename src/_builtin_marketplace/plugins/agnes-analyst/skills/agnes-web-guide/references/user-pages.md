@@ -204,6 +204,23 @@ user sees there, and when to send them.
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.
+- `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
+  (the default, and the last tab is remembered; a phone opens the list) is the
+  reporting lines, who reports to whom across the company as a tree of cards,
+  from the top or from one lead (`?from=`), with an agent under the person who
+  answers for it and units an agent leads drawn as a frame; `list` is who is who,
+  what they answer for and the agents they run — search finds a colleague by name,
+  title or a line of their Job Description ("Who handles payouts?" → here). Both
+  tabs share the views (Everyone, My unit, Leads, Agents) and a Unit filter that
+  also lists *Not in the directory* on the list. Opening a person or an agent
+  on either tab shows a side panel (`?person=` / `?agent=`); Back closes it. An
+  old `/people/list`, `/people/units` or units link lands in the right tab. Only
+  on an instance with the People section on.
+- `/people/{id}` — a person's page: their title, whom they report to, what
+  they answer for, their team, the agents of theirs the user may run, and
+  *Report a correction* when something is wrong. Opened from a row on People.
+- `/people/groups` — **Groups**, in the People menu: the access groups the user may see, each with its origin and how many people are in it; a click opens the group. Groups that are protected, belong to service accounts or are kept out of the listing by the People settings do not appear, and an admin with admin rights active sees an unlisted group marked Unlisted. Only on an instance with the People section on.
+- `/people/groups/{id}` — one group's page: its label, origin and description and the people in it, searchable by name, email, title or unit. Reached from a group chip on a person's panel, profile or card preview; the org chart's **Group** view lights up the same people.
 
 ## Data & semantics
 

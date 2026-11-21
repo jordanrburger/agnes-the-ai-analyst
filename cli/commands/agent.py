@@ -764,6 +764,49 @@ def _scope_lists(knowledge: list[str], plugins: list[str], connections: list[str
     return out
 
 
+def _place_changes(
+    parent_agent: str | None,
+    clear_parent_agent: bool,
+    unit: str | None,
+    clear_unit: bool,
+    backup: str | None,
+    clear_backup: bool,
+    leads_unit: str | None,
+    clear_leads_unit: bool,
+) -> dict:
+    changes: dict = {}
+    if parent_agent is not None:
+        if not parent_agent.strip():
+            typer.echo("Error: --parent-agent needs an agent id or name; --clear-parent-agent clears it.", err=True)
+            raise typer.Exit(2)
+        changes["parent_agent_id"] = parent_agent.strip()
+    if unit is not None:
+        path = [part.strip() for part in unit.split("/") if part.strip()]
+        if not path:
+            typer.echo("Error: --unit needs a unit path; --clear-unit clears it.", err=True)
+            raise typer.Exit(2)
+        changes["unit_path"] = path
+    if backup is not None:
+        if not backup.strip():
+            typer.echo("Error: --backup needs an account id; --clear-backup clears it.", err=True)
+            raise typer.Exit(2)
+        changes["backup_user_id"] = backup.strip()
+    if leads_unit is not None:
+        if not leads_unit.strip():
+            typer.echo("Error: --leads-unit needs a unit name; --clear-leads-unit removes the unit.", err=True)
+            raise typer.Exit(2)
+        changes["leads_unit"] = leads_unit.strip()
+    for clear, key in (
+        (clear_parent_agent, "parent_agent_id"),
+        (clear_unit, "unit_path"),
+        (clear_backup, "backup_user_id"),
+        (clear_leads_unit, "leads_unit"),
+    ):
+        if clear:
+            changes[key] = None
+    return changes
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -896,6 +939,24 @@ def update_agent(
     clear_knowledge: bool = typer.Option(False, "--clear-knowledge", help="Remove all knowledge"),
     clear_plugins: bool = typer.Option(False, "--clear-plugins", help="Remove all plugins"),
     clear_connections: bool = typer.Option(False, "--clear-connections", help="Remove all connections"),
+    parent_agent: str | None = typer.Option(
+        None, "--parent-agent", help="Put the agent under another agent of yours, by its id or exact name"
+    ),
+    clear_parent_agent: bool = typer.Option(
+        False, "--clear-parent-agent", help="Take the agent out from under its parent agent"
+    ),
+    unit: str | None = typer.Option(
+        None, "--unit", help='Place the agent in a directory unit, e.g. "Finance / Treasury"'
+    ),
+    clear_unit: bool = typer.Option(False, "--clear-unit", help="Clear the unit the agent is placed in"),
+    backup: str | None = typer.Option(None, "--backup", help="Account id of the colleague who backs the agent up"),
+    clear_backup: bool = typer.Option(False, "--clear-backup", help="Remove the agent's backup"),
+    leads_unit: str | None = typer.Option(
+        None, "--leads-unit", help="Make the agent lead an agent-led unit of this name"
+    ),
+    clear_leads_unit: bool = typer.Option(
+        False, "--clear-leads-unit", help="Remove the agent-led unit the agent leads"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings. Changes save at once.
@@ -903,8 +964,20 @@ def update_agent(
     Works with an interactive session or your own personal token.
     Sign-in modes and the action policy have their own commands:
     `agnes agent sign-ins` and `agnes agent action-policy`.
+
+    Where the agent sits (--parent-agent, --unit, --backup, --leads-unit and
+    their --clear- forms) is changed only by its owner and only while the
+    People section is on. An agent under another agent follows that agent's
+    unit. `agnes directory person EMAIL --json` shows a colleague's account id.
     """
-    for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
+    for value, clear, option in (
+        (model, clear_model, "model"),
+        (budget, clear_budget, "budget"),
+        (parent_agent, clear_parent_agent, "parent-agent"),
+        (unit, clear_unit, "unit"),
+        (backup, clear_backup, "backup"),
+        (leads_unit, clear_leads_unit, "leads-unit"),
+    ):
         if value is not None and clear:
             typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
             raise typer.Exit(2)
@@ -947,13 +1020,19 @@ def update_agent(
         payload["token_budget_monthly"] = None
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
+    payload.update(
+        _place_changes(
+            parent_agent, clear_parent_agent, unit, clear_unit, backup, clear_backup, leads_unit, clear_leads_unit
+        )
+    )
     if not payload and not surface:
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
             "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
             "--instructions, --knowledge, --plugin, --connection, --surface, --clear-knowledge, --clear-plugins, "
-            "--clear-connections.",
+            "--clear-connections, --parent-agent, --clear-parent-agent, --unit, --clear-unit, --backup, "
+            "--clear-backup, --leads-unit, --clear-leads-unit.",
             err=True,
         )
         raise typer.Exit(2)

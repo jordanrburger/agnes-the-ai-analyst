@@ -29,7 +29,8 @@ const PAUSE_WORDS: Record<string, string> = {
   ownership_transfer: 'it was handed to a new owner',
   owner_left: 'its owner left',
   consent_revoked: 'a consent it relies on was withdrawn',
-  failure_threshold: 'it failed too many times in a row',
+  failure_threshold:
+    'its runs kept failing, or one failed for a reason that will not go away on its own',
   owner_request: 'the owner paused it',
 }
 

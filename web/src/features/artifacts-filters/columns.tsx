@@ -10,13 +10,20 @@ import {
   Eye,
   Globe,
   Lock,
-  Maximize2,
+  ScanSearch,
   MessageSquare,
   Shield,
   Users,
   FolderIcon,
 } from '@keboola/design/icons'
-import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  Fragment,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import {
   formatExact,
   formatTimestamp,
@@ -28,7 +35,6 @@ import {
 } from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
-import { STATUS_WORDS } from '../../patterns/statusWords'
 import {
   KIND_HINTS,
   NOT_PUBLISHED,
@@ -39,7 +45,7 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { canPreview, coverImageUrl } from './ArtifactPreview'
+import { canPreview, coverImageUrl, isScreenshot } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
@@ -79,6 +85,7 @@ export interface RowContext {
   unpublished?: ReadonlySet<string>
   searchMode?: boolean
   pageLinks?: boolean
+  thumbFor?: (id: string) => string | null
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -606,7 +613,7 @@ export const ACCESS_ICON = {
 
 const ACCESS_SHORT = {
   only_owner: 'Private',
-  selected: 'Selected',
+  selected: 'People and groups',
   everyone: 'Everyone',
   public: 'Public link',
 } as const
@@ -622,7 +629,7 @@ function grantHint(row: ArtifactRowData, me: string | null): string {
   const label = row.access_label
   if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
-  if (label === 'selected') return 'Only the people and groups it is shared with can open it'
+  if (label === 'selected') return 'Only the people and groups it is shared with can open it.'
   if (label === 'everyone') return 'Everyone signed in can open it'
   if (label === 'public') return 'Anyone with the link can open it'
   return 'Who can open it is not known'
@@ -751,7 +758,7 @@ export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowCo
         aria-label={`Quick look at ${row.title || 'Untitled artifact'}`}
         onClick={() => open(row)}
       >
-        <Maximize2 aria-hidden size={15} />
+        <ScanSearch aria-hidden size={15} />
       </Button>
     </Tooltip>
   )
@@ -771,6 +778,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" data-row-activate-ignore>
+        {NO_HOVER && ctx.checked.size === 0 && (
+          <DropdownMenu.Item onSelect={() => ctx.onCheck(row, true)}>Select</DropdownMenu.Item>
+        )}
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
             <AppLink href={row.url} external>
@@ -801,7 +811,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
+          <DropdownMenu.Item
+            onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row)}
+          >
             Copy link
           </DropdownMenu.Item>
         )}
@@ -892,6 +904,63 @@ function PreviewLink({
 const NO_HOVER =
   typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches === true
 
+const LONG_PRESS_MS = 450
+const LONG_PRESS_SLOP = 10
+
+type PressProps = Pick<
+  HTMLAttributes<HTMLDivElement>,
+  | 'onPointerDown'
+  | 'onPointerMove'
+  | 'onPointerUp'
+  | 'onPointerCancel'
+  | 'onContextMenu'
+  | 'onClickCapture'
+  | 'style'
+>
+
+function useLongPressSelect(row: ArtifactRowData, ctx: RowContext): PressProps {
+  const timer = useRef<number | null>(null)
+  const origin = useRef<{ x: number; y: number } | null>(null)
+  const fired = useRef(false)
+  const cancel = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    timer.current = null
+  }
+  const select = () => {
+    cancel()
+    fired.current = true
+    ctx.onCheck(row, true)
+    navigator.vibrate?.(10)
+  }
+  return {
+    style: { WebkitTouchCallout: 'none' },
+    onPointerDown: (event) => {
+      fired.current = false
+      if (event.pointerType !== 'touch' || ctx.checked.size > 0) return
+      origin.current = { x: event.clientX, y: event.clientY }
+      cancel()
+      timer.current = window.setTimeout(select, LONG_PRESS_MS)
+    },
+    onPointerMove: (event) => {
+      const start = origin.current
+      if (!start || timer.current === null) return
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > LONG_PRESS_SLOP) cancel()
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onContextMenu: (event) => {
+      if (timer.current !== null) select()
+      if (fired.current) event.preventDefault()
+    },
+    onClickCapture: (event) => {
+      if (!fired.current) return
+      fired.current = false
+      event.preventDefault()
+      event.stopPropagation()
+    },
+  }
+}
+
 function ClassicGridPreview({
   row,
   ctx,
@@ -902,7 +971,7 @@ function ClassicGridPreview({
   preview: ReactNode
 }) {
   const [near, setNear] = useState(false)
-  const shown = NO_HOVER || near || ctx.checked.size > 0
+  const shown = near || ctx.checked.size > 0
   return (
     <div
       className="tw:relative tw:mb-2"
@@ -1030,8 +1099,8 @@ function cardStatus(row: ArtifactRowData): ReactNode {
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
-  if (row.status === 'final') return null
-  return <span className="artifact-card__warn">{STATUS_WORDS.draft}</span>
+  if (row.status === 'final') return <StatusMark tone="ready" label="Final" />
+  return null
 }
 
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
@@ -1267,13 +1336,17 @@ function CoverCard({
   row,
   ctx,
   preview,
+  press,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   preview: ReactNode
+  press: PressProps
 }) {
   return (
     <div
+      {...press}
+      data-card-id={row.id}
       className="artifact-card"
       data-selecting={ctx.checked.size > 0 ? '' : undefined}
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
@@ -1284,10 +1357,21 @@ function CoverCard({
   )
 }
 
-function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const titles = row.space_preview ?? []
+function SpaceCard({
+  row,
+  ctx,
+  press,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  press: PressProps
+}) {
+  const items = row.space_preview_items
+  const titles = items ? items.map((item) => item.title) : (row.space_preview ?? [])
   return (
     <div
+      {...press}
+      data-card-id={row.id}
       className="artifact-card"
       data-selecting={ctx.checked.size > 0 ? '' : undefined}
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
@@ -1295,7 +1379,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       <SpaceFolderCard
         seed={row.id}
         titles={titles}
-        cover={coverImageUrl(row)}
+        cover={isScreenshot(row) ? null : (ctx.thumbFor?.(row.id) ?? coverImageUrl(row))}
         badges={seen(ctx, 'marks') ? <CardBadges row={row} ctx={ctx} /> : null}
         select={<SelectCell row={row} ctx={ctx} />}
         actions={<WatchButton row={row} ctx={ctx} />}
@@ -1383,8 +1467,9 @@ export function ArtifactCard({
   ctx: RowContext
   preview?: ReactNode
 }) {
-  if (preview && ctx.look && row.is_space) return <SpaceCard row={row} ctx={ctx} />
-  if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
+  const press = useLongPressSelect(row, ctx)
+  if (preview && ctx.look && row.is_space) return <SpaceCard row={row} ctx={ctx} press={press} />
+  if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} press={press} />
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
@@ -1404,13 +1489,20 @@ export function ArtifactCard({
       : null,
     seen(ctx, 'edited') ? label : null,
   ].filter((part): part is string => part !== null)
+  const selecting = ctx.checked.size > 0 && !preview
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+    <div {...press} data-card-id={row.id} className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
       {preview && <ClassicGridPreview row={row} ctx={ctx} preview={preview} />}
       <TitleLine
         row={row}
         ctx={ctx}
-        lead={ctx.kinds ? <KindMark row={row} size={24} /> : undefined}
+        lead={
+          selecting ? (
+            <SelectCell row={row} ctx={ctx} />
+          ) : ctx.kinds ? (
+            <KindMark row={row} size={24} />
+          ) : undefined
+        }
         actions={
           <span className="tw:flex tw:items-center">
             <QuickLookButton row={row} ctx={ctx} />

@@ -97,7 +97,8 @@ const MESSAGES: Record<string, Message> = {
   external_url_requires_linked: 'An address can only be set on a linked app.',
   invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
   nothing_to_update: 'There is nothing to save yet. Change something first.',
-  owner_cannot_author: 'The owner of an app does not need to be added as an author.',
+  owner_cannot_author:
+    "The app's owner is no longer allowed to build apps, so code cannot be pushed to this app. Ask an admin to add the owner to a group with Build apps in Access.",
   not_a_draft: 'This action only applies to a draft.',
   parent_is_draft: 'A draft cannot have its own drafts. Create the draft from the main app.',
   invalid_branch: 'That branch name cannot be used. Pick a simpler branch name.',
@@ -182,6 +183,10 @@ const MESSAGES: Record<string, Message> = {
   prod_on_draft: 'A draft cannot be promoted or rolled back this way. Deploy it again instead.',
   broad_share_needs_confirmation:
     'This app is shared broadly, so this change needs your confirmation. Retry and confirm when asked.',
+  service_app_share_needs_confirmation:
+    'This app runs as a service account, so everyone it is shared with sees what that account can see. Retry and confirm when asked.',
+  service_app_share_admin_only:
+    'Only an admin shares an app that runs as a service account. Ask an admin to share it.',
   recipient_missing_package_grant:
     'Some people you share with have no access to the data this app uses. Grant them access first, or retry and confirm when asked.',
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
@@ -262,6 +267,18 @@ const MESSAGES: Record<string, Message> = {
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
   draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
   forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
+  people_disabled: 'The People section is switched off on this instance.',
+  capability_name_taken: 'You already have a capability with this name.',
+  capability_name_invalid: 'Give it a name of 1 to 80 characters.',
+  capability_limit: 'You already have 50 capabilities. Retire one first.',
+  capability_holder_forbidden: 'You can only declare a capability for an agent you own.',
+  capability_not_found: 'This capability no longer exists. Reload the page to see what is current.',
+  capability_state_invalid:
+    'This capability has changed meanwhile. Reload the page to see what is current.',
+  capability_evidence_not_found: 'This question is no longer open.',
+  capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  capability_evidence_choice_invalid:
+    'That capability can no longer be picked. Pick another one, or answer Yes without one.',
 }
 
 const CODE_SHAPE = /^[a-z][a-z0-9_]*$/

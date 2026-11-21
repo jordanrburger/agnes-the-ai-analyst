@@ -96,13 +96,26 @@ def _roundtrip_pairs() -> dict[str, str]:
     return pairs
 
 
+def _load_revisions_once(monkeypatch, cfg) -> None:
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(cfg)
+    original = ScriptDirectory.from_config
+    monkeypatch.setattr(
+        ScriptDirectory,
+        "from_config",
+        classmethod(lambda cls, config: script if config is cfg else original(config)),
+    )
+
+
 @pytest.mark.timeout(600)
-def test_pairwise_roundtrip(pg_engine):
+def test_pairwise_roundtrip(pg_engine, monkeypatch):
     from alembic import command
 
     pairs = _roundtrip_pairs()
     assert pairs, "no revision pairs found; the walk would check nothing"
     cfg = _alembic_config(str(pg_engine.url))
+    _load_revisions_once(monkeypatch, cfg)
 
     covered: list[tuple[str, str]] = []
     failures: list[str] = []

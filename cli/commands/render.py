@@ -57,6 +57,10 @@ def render_command(
         kind, token = ("url", target) if as_url else parse_artifact_ref(target)
     except ArtifactRefError:
         kind, token = "url", target
+    if kind == "words":
+        from cli.commands.artifact import by_link_words
+
+        kind, token = "share", str(by_link_words(target, token).get("share_id") or token)
     if kind == "url":
         body["url"] = token
     else:

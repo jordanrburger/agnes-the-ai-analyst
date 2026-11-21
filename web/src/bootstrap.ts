@@ -113,6 +113,7 @@ export const PageErrorSchema = z.object({
       z.object({ kind: z.literal('view_as_self') }),
       z.object({ kind: z.literal('view_as'), target_email: z.string() }),
       z.object({ kind: z.literal('admin_elevation_paused') }),
+      z.object({ kind: z.literal('artifact_unavailable'), share: z.string() }),
     ])
     .nullable(),
   request_id: z.string().nullable(),
@@ -225,12 +226,14 @@ export const BootstrapSchema = z.object({
     .object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
+      decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
       review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
+      business_owner_routing: z.boolean().optional(),
       question_decide: z.boolean().optional(),
       metric_notes: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
@@ -257,6 +260,7 @@ export const BootstrapSchema = z.object({
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
+      semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
@@ -277,9 +281,11 @@ export const BootstrapSchema = z.object({
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
+      unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
     })
@@ -314,8 +320,16 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     pathname: an exact entry wins, then a parameterized template that matches
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
+function tabSwitchedOff(bootstrap: Bootstrap, tab: SectionTab): boolean {
+  const guards = bootstrap.flags?.guards
+  if (!guards || tab.active) return false
+  const guard = bootstrap.routes.find((r) => r.path === tab.href.split('?')[0])?.guard
+  return guard !== undefined && guards[guard] === false
+}
+
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  const tabs = routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  return tabs.filter((tab) => !tabSwitchedOff(bootstrap, tab))
 }
 
 export function detailBackFor(

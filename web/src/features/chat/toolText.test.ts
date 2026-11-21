@@ -33,11 +33,35 @@ describe('tool step text', () => {
   it('rewrites a tool error into plain language and spots a missing connection', () => {
     expect(
       errorLine('Error executing tool query: 400 Bad Request — Query error: column x not found'),
-    ).toBe('Column x not found')
+    ).toBe("That lookup didn't work.")
+    expect(
+      errorLine(
+        "404: {'error': 'graph_disabled', 'hint': 'Ask an administrator to enable graph.enabled.'}",
+      ),
+    ).toBe('Company knowledge search is turned off. An admin can turn it on.')
+    expect(errorLine('400 Bad Request for http://localhost:8000/api/query')).toBe(
+      "That lookup didn't work.",
+    )
+    expect(errorLine('Table with name nope does not exist!')).toBe(
+      "Agnes looked for a table that doesn't exist here.",
+    )
+    expect(errorLine('remote_scan_too_large: the scan would read 9 GiB')).toBe(
+      'That question would scan too much data. Try narrowing it.',
+    )
+    expect(errorLine('Aggregate function SUM not allowed in WHERE clause')).toBe(
+      'Aggregate function SUM not allowed in WHERE clause',
+    )
+    expect(errorLine('Expected 512 columns, got 3')).toBe('Expected 512 columns, got 3')
+    expect(errorLine('Column order_date is ambiguous')).toBe('Column order_date is ambiguous')
+    expect(errorLine("404: {'error': 'graph_disabled'}", false)).toContain('graph_disabled')
+    expect(errorLine('The report is still being generated')).toBe(
+      'The report is still being generated',
+    )
     const missing =
       "You are not connected to 'Salesforce'. Connect it at /me/connections?source=sf.prod"
     expect(notConnectedTarget(missing)).toEqual({
       label: 'Salesforce',
+      sourceId: 'sf.prod',
       href: '/library?view=connections&sel=mcp_source%3Asf.prod',
     })
     expect(isFailedResult(null, missing)).toBe(true)
@@ -45,7 +69,7 @@ describe('tool step text', () => {
     expect(isFailedResult(false, 'Error-free run')).toBe(false)
     expect(
       errorLine(JSON.stringify({ error: 'query_failed', message: 'Column x not found' })),
-    ).toContain('Column x not found')
+    ).toContain("That lookup didn't work.")
   })
 
   it('counts a retry against one failure only', () => {
@@ -64,7 +88,7 @@ describe('tool step text', () => {
       args: {},
     }
     expect(runLabel([fail('a'), fail('b'), ok], false, 0, true)).toBe(
-      '3 steps · 1 retried · 1 failed',
+      "3 steps · 1 retried · 1 didn't work",
     )
   })
 
@@ -86,7 +110,7 @@ describe('tool step text', () => {
     const done = progressLine(finished, false, 0, true)
     const broken: ToolPart = { ...step('x', 'artifact_create', {}), state: 'output-error' }
     expect(progressLine([broken], false, 0, true)).not.toContain('Created')
-    expect(progressLine([broken], false, 0, true)).toContain('1 failed')
+    expect(progressLine([broken], false, 0, true)).toContain("1 didn't work")
     expect(done).not.toContain('Ran a command')
     expect(done).not.toContain('\n')
     expect(progressLine(finished.slice(2, 3), false, 0, true)).not.toContain('Ran a command')

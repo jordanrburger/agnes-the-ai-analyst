@@ -31,10 +31,14 @@
   var MARK = "agnes-diff-mark";
 
   var CSS =
-    ".agnes-diff-mark-new { background: rgba(34,197,94,.18) !important;" +
-    " box-shadow: inset 3px 0 0 var(--agnes-diff-new, #16a34a) !important; }\n" +
-    ".agnes-diff-mark-old { background: rgba(239,68,68,.14) !important;" +
-    " box-shadow: inset 3px 0 0 var(--agnes-diff-old, #dc2626) !important; }\n" +
+    ".agnes-diff-mark-new { --agnes-diff-tint: rgba(34,197,94,.18); --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
+    ".agnes-diff-mark-old { --agnes-diff-tint: rgba(239,68,68,.14); --agnes-diff-ink: var(--agnes-diff-old, #dc2626); }\n" +
+    ".agnes-diff-mark-new, .agnes-diff-mark-old { background: var(--agnes-diff-tint) !important;" +
+    " box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
+    ".agnes-diff-worded { background: color-mix(in srgb, var(--agnes-diff-tint) 40%, transparent) !important; }\n" +
+    ".agnes-diff-word { border-radius: 2px;" +
+    " background: color-mix(in srgb, var(--agnes-diff-ink) 35%, transparent) !important; }\n" +
+    ".agnes-diff-mark-old .agnes-diff-word { text-decoration: line-through; }\n" +
     ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
     ".agnes-diff-pill { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000;" +
     " display: flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-radius: 999px;" +
@@ -61,10 +65,15 @@
     var node = document.getElementById("agnes-embed-diff");
     if (!node) return null;
     var data = JSON.parse(node.textContent || "{}");
-    var keys = {};
+    var keys = Object.create(null);
     var list = data.keys || [];
     for (var i = 0; i < list.length; i++) keys[list[i]] = true;
-    return { side: data.side === "old" ? "old" : "new", keys: keys };
+    var words = Object.create(null);
+    var given = data.words && typeof data.words === "object" ? data.words : {};
+    for (var key in given) {
+      if (Object.prototype.hasOwnProperty.call(given, key) && Array.isArray(given[key])) words[key] = given[key];
+    }
+    return { side: data.side === "old" ? "old" : "new", keys: keys, words: words };
   }
 
   var state = { diff: null, marked: [], index: -1, pill: null, label: null, nav: [] };
@@ -89,8 +98,9 @@
       var el = nodes[i];
       if (isOurs(el)) continue;
       var key = truncate(normalize(el.textContent));
-      if (key && state.diff.keys[key]) {
+      if (key && state.diff.keys[key] === true) {
         el.classList.add(cls);
+        markWords(el, state.diff.words[key]);
         // Count only the outermost marked block: a <p> inside a marked <li>
         // is the same change, not a second one.
         var outer = true;
@@ -104,6 +114,65 @@
       }
     }
     state.marked = marked;
+  }
+
+  function textPositions(el) {
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    var positions = [];
+    var pending = null;
+    var node;
+    while ((node = walker.nextNode())) {
+      var text = node.nodeValue || "";
+      var i = 0;
+      while (i < text.length) {
+        var ch = String.fromCodePoint(text.codePointAt(i));
+        var at = { node: node, offset: i, end: i + ch.length };
+        i = at.end;
+        if (/[\u200b\u200c\u200d\u2060\ufeff]/.test(ch)) continue;
+        if (/\s/.test(ch)) {
+          if (positions.length && !pending) pending = at;
+          continue;
+        }
+        if (pending) {
+          positions.push(pending);
+          pending = null;
+        }
+        positions.push(at);
+      }
+    }
+    return positions;
+  }
+
+  function wrapPiece(node, start, end, cls) {
+    var middle = node.splitText(start);
+    middle.splitText(end - start);
+    var span = document.createElement("span");
+    span.className = cls;
+    middle.parentNode.replaceChild(span, middle);
+    span.appendChild(middle);
+  }
+
+  function markWords(el, ranges) {
+    if (!Array.isArray(ranges) || !ranges.length || el.classList.contains("agnes-diff-worded")) return;
+    if (el.parentElement && el.parentElement.closest(".agnes-diff-worded")) return;
+    var positions = textPositions(el);
+    var pieces = [];
+    for (var r = 0; r < ranges.length; r++) {
+      if (!Array.isArray(ranges[r])) continue;
+      var start = Math.max(0, Number(ranges[r][0]) || 0);
+      var end = Math.min(Number(ranges[r][1]) || 0, positions.length);
+      for (var k = start; k < end; k++) {
+        var at = positions[k];
+        var last = pieces[pieces.length - 1];
+        if (last && last.node === at.node && last.end === at.offset) last.end = at.end;
+        else pieces.push({ node: at.node, start: at.offset, end: at.end });
+      }
+    }
+    if (!pieces.length) return;
+    for (var p = pieces.length - 1; p >= 0; p--) {
+      wrapPiece(pieces[p].node, pieces[p].start, pieces[p].end, "agnes-diff-word");
+    }
+    el.classList.add("agnes-diff-worded");
   }
 
   function focusAt(i) {

@@ -475,7 +475,8 @@ capture's own transaction (`reconcile_superseded` in
 `src/corporate_memory/withdrawal.py`, called from
 `replace_for_conversation`). It looks only at `signal` evidence of the
 re-read conversation at the same conversation end; promotion evidence and
-evidence from an earlier, shorter state of the conversation are left alone.
+evidence from an earlier, shorter state of the conversation are left alone
+(unless `memory_reconcile_earlier_captures` is on, below).
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
@@ -532,6 +533,46 @@ capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
 abandoned after the same number of attempts, with the older signals still in
 place).
+
+**Evidence from an earlier capture of a conversation that kept going.** A
+conversation can be captured, then captured again after the person kept
+working in it, with a later conversation end. The later capture replaces the
+earlier one's signals, so without more, the earlier capture's proposal evidence
+stays live with no stored signal behind it (Loop health lists it as unbacked).
+With the `memory_reconcile_earlier_captures` switch on (off by default), the
+later capture reconciles that evidence by the rules above, for chat and
+analyst sessions alike: the earlier capture's signals count as the ones being
+replaced, and `signal` evidence of the conversation at any end up to the new
+one is considered. One rule differs. A row from an earlier end is re-pointed
+only to a new signal with the same normalized statement (of its own kind
+first, then of any kind), never by subject alone, because a later turn may
+correct a lesson under the same subject. The correction reaches the agent as
+a new statement instead of being folded silently into the old evidence. A
+re-pointed row moves to the new end. A row whose quote is still in the
+conversation is kept while `memory_keep_quoted_evidence` is on, and any other
+row is withdrawn, with the same audit rows. Withdrawn evidence is never
+restored by a later capture. Unlike the duplicate rule above for a re-read of
+the same end, a row from an earlier end whose new wording a withdrawn row of
+the same proposal already holds is withdrawn like an unmatched row, and the
+withdrawn row stays withdrawn. The evidence table does not record why a row
+was withdrawn, so a capture cannot tell a row a person withdrew from one a
+capture did. The known gap: that lesson, like one a capture missed with its
+quote gone and a later capture finds again word for word, stays without
+evidence from that conversation, and the agent, which skips statements already
+recorded as evidence, does not propose it again. With
+`memory_keep_quoted_evidence` on, a lesson whose quote is still in the
+conversation is kept rather than withdrawn, so it does not reach this case.
+
+A kept row can still meet a later signal from the same conversation that the
+agent attaches to the same proposal as the same lesson under new wording. When
+it does, the proposal's live `signal` evidence from that conversation marked
+`kept_reason = 'quote_in_conversation'`, at the incoming row's end or earlier,
+is withdrawn, with one `memory.evidence_superseded` audit row per conversation
+whose `reason` says a later capture backs the proposal. Nothing else is
+withdrawn there: no other evidence kind, no row a stored signal still backs,
+and no other proposal's evidence. Folding a signal into a proposal's statement
+as a caveat (`combine_into`) withdraws nothing, because the combined statement
+still holds the kept row's fact.
 
 A capture at the same version and conversation end (the conversation read
 again, for example after a facet prompt bump that leaves the signals prompt
@@ -1938,7 +1979,9 @@ analysis model (`session_analysis.model`, as facet extraction uses it), resolved
 routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
 last assistant answer without its `sources` block, capped at 16,000 characters, and the item
 titles and statements; never a full transcript, and never a private conversation, which the
-conversation set already leaves out. For each item the model answers `applies` and `used`.
+conversation set already leaves out. While session sensitivity is on, the conversation set holds
+only chats decided `normal`, and a chat is judged only while its whole content is checked, so an
+answer written after its last rating is never sent. For each item the model answers `applies` and `used`.
 
 Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
 fallback model is refused before it is called, so a truncated, refused or failed answer counts in

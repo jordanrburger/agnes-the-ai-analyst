@@ -908,9 +908,16 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     if native_sandbox:
         kind = f"native-{kind}"
 
+    from app.auth.pat_resolver import session_revoked
+
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
-        if cached and cached[2] == kind and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now:
+        if (
+            cached
+            and cached[2] == kind
+            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
+        ):
             return cached[0]
         _prune_mcp_token_cache(now)
 
@@ -1757,14 +1764,6 @@ def _marketplace_components(
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
     """``(files, hooks, mcp_servers)`` from the caller's stack, or all empty.
 
-    This is the kai-agent half of ``chat.bootstrap_marketplace``, and it is
-    deliberately a different SHAPE from the sibling providers'. They get the
-    marketplace as a directory and let the sandbox's own CLI install real
-    plugins (``app/chat/marketplace_payload.export_marketplace_tree`` +
-    ``app/chat/runner.py::_register_workspace_marketplace``). That is impossible
-    here: a plugin install writes state into the CLI's HOME registry, and Agnes
-    never enters this provider's sandbox — this tarball IS its project scope.
-
     So the plugins are flattened into project-scope files instead:
     ``.claude/skills/``, ``.claude/agents/``, ``.claude/commands/``, plus merged
     ``hooks`` and ``mcpServers`` blocks. Every component type still reaches the
@@ -1780,24 +1779,8 @@ def _marketplace_components(
     if owner is None:
         return empty
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_components
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        # Gated on delivery being enabled AT ALL, not on the provider being
-        # `kai-agent`: this route exists to serve the engine, so if it is being
-        # called the engine is in play, and the flattened shape is the only one
-        # it can receive. Reading the provider here would ALSO refuse the
-        # content on an instance whose `chat.provider` still says `docker` while
-        # the engine is configured — a distinction the caller has already
-        # settled by fetching this.
-        #
-        # The overlay file is the same one `app/main.py` boots the chat runtime
-        # from — not `switch_value()`, which would answer from the static base
-        # config the running chat config never reads (see `Switch.runtime_view`).
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return empty
         return materialize_plugin_components(conn, owner)
     except Exception:
         logger.warning("kai workspace: marketplace unavailable, shipping template only", exc_info=True)
@@ -1808,13 +1791,8 @@ def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> Plugin
     if owner is None:
         return None
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_roots
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return None
         return materialize_plugin_roots(conn, owner)
     except Exception:
         logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)
@@ -2159,7 +2137,9 @@ def _build_workspace_archive_once(
         # `is not None`: a zero-byte template file still gets the contract,
         # as it does natively.
         if claude_md is not None:
-            claude_md = ensure_provenance_rails(claude_md)
+            from app.chat.views_rails import sync_views_rails
+
+            claude_md = sync_views_rails(ensure_provenance_rails(claude_md))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)

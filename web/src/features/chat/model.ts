@@ -84,6 +84,7 @@ export interface ApprovalCard {
   requestId: string
   tool: string
   command: string
+  commandCut?: boolean
   plan: string
   preview: JsonValue | undefined
   toolUseId?: string

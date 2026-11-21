@@ -54,6 +54,7 @@ export function AskPalette({
     const el = dialog.current
     if (!el) return
     if (open && !el.open) {
+      setSending(false)
       if (initialValue) setValue(initialValue)
       el.showModal()
       composer.current?.focus()

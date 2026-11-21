@@ -1436,6 +1436,43 @@
   gap: 8px;
 }
 
+.agent-panel-compact__handoffs {
+  display: flex;
+  flex-direction: column;
+}
+
+.agent-panel-compact__row-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.agent-panel-compact__handoffs
+  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
+  .list-row__title {
+  padding-inline-end: 60px;
+}
+
+.agent-panel-compact__handoffs
+  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
+  :is(.list-row__sub, .list-row__note) {
+  padding-inline-end: 0;
+}
+
+.agent-panel-compact__handoffs
+  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
+  .list-row__action {
+  top: var(--list-row-inset);
+  transform: none;
+}
+
+@media (hover: none) {
+  .agent-panel-compact__handoffs
+    .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
+    .list-row__title {
+    padding-inline-end: 0;
+  }
+}
+
 .agent-panel-compact__fields {
   display: grid;
   gap: var(--space-4);
@@ -1455,9 +1492,19 @@
 }
 
 .agent-panel-compact .pattern-section__toggle {
-  font-size: var(--fs-14, 14px);
-  font-weight: var(--fw-600, 600);
-  line-height: var(--lh-14, 20px);
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-500, 500);
+  line-height: var(--lhr-13);
+}
+
+.agent-panel-compact .pattern-section__toggle:hover {
+  color: var(--ds-text-primary);
+}
+
+.agent-panel-compact .pattern-section__chevron {
+  width: 14px;
+  height: 14px;
 }
 
 .agent-panel-compact .pattern-section__heading > :first-child {
@@ -1469,7 +1516,8 @@
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
   line-height: var(--lhr-13);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1477,7 +1525,19 @@
 
 .agent-panel-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
+}
+
+.agent-panel-field [role='combobox'] {
+  min-width: 0;
+}
+
+.agent-panel-field [role='combobox'] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-panel-field__label {

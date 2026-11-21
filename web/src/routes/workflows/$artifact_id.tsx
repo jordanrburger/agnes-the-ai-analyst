@@ -9,6 +9,7 @@ import {
   withDesigner,
 } from '../../features/workflows/designer'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
+import { grantProblem } from '../../features/workflows/instanceJob'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
 import { useDesignerShell } from '../../features/workflows/useDesignerShell'
 import { SHOW_KEY } from '../../features/workflows/keys'
@@ -335,6 +336,24 @@ function WorkflowRoute() {
                   title: 'The activation was not opened',
                   detail: activateProblem,
                   onDismiss: () => setActivateProblem(null),
+                },
+              ]
+            : []),
+          ...(grantProblem(workflow)
+            ? [
+                {
+                  id: 'job-grant',
+                  tone: 'warn' as const,
+                  title: workflow.job_grant
+                    ? 'It may start a different job'
+                    : 'It may start no job yet',
+                  detail: grantProblem(workflow),
+                  action: mayOperate(workflow, role, 'grant_job')
+                    ? {
+                        label: workflow.job_grant ? 'Change job' : 'Grant job',
+                        href: `/workflows/${encodeURIComponent(id)}?tab=settings`,
+                      }
+                    : undefined,
                 },
               ]
             : []),

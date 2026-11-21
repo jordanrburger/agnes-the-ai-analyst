@@ -61,7 +61,7 @@ from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
+from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -72,7 +72,13 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
-from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
+from src.repositories import (
+    agent_runs_repo,
+    agent_tasks_repo,
+    chat_message_feedback_repo,
+    export_watermarks_repo,
+    session_facets_repo,
+)
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
     FacetExtractionError,
@@ -119,11 +125,16 @@ def walk_watermark_name(version: int) -> str:
 
 
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+DELIVERED_RESULT_WATERMARK = "session_facets:delivered_result"
 CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
 
 
 def note_ending_kept_rendering() -> None:
     export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_delivered_result_rendering() -> None:
+    export_watermarks_repo().set_if_absent(DELIVERED_RESULT_WATERMARK, datetime.now(UTC), "")
 
 
 def note_correct_refusal_cutover() -> None:
@@ -493,12 +504,33 @@ def with_public_host(records: list[ConversationRecord]) -> list[ConversationReco
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
     try:
         runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+        ends = {thread: end_reason(run) for thread, run in runs.items()}
+        delivering = {
+            thread: str(run["id"])
+            for thread, run in runs.items()
+            if ends[thread] == "completed" and run.get(TASK_YIELD) == "deliver"
+        }
+        delivered = agent_tasks_repo().delivered_results(delivering.values()) if delivering else {}
     except RequiresPostgresBackend:
         return records
-    return [
-        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
-        for record in records
-    ]
+    deliveries = {thread: delivered[run_id] for thread, run_id in delivering.items() if run_id in delivered}
+    topics = _chat_readiness([topic for topic, _text in deliveries.values()]) if deliveries else {}
+    out = []
+    for record in records:
+        if record.thread_id not in runs:
+            out.append(record)
+            continue
+        topic, text = deliveries.get(record.thread_id, (None, None))
+        readiness = topics.get(topic, "wait") if topic else None
+        out.append(
+            replace(
+                record,
+                run_end_reason=ends[record.thread_id],
+                delivered_result=text if readiness == "ready" else None,
+                delivery_readiness=readiness,
+            )
+        )
+    return out
 
 
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
@@ -548,6 +580,12 @@ def session_analysis_extractor(model: str | None, purpose: str) -> Any:
     )
 
 
+def _chat_readiness(thread_ids: list[str]) -> dict[str, str]:
+    from app.auth.session_sensitivity import chat_analysis_readiness
+
+    return chat_analysis_readiness(thread_ids)
+
+
 def run_session_facets(payload: dict) -> dict:
     """One tick: walk unprocessed chat conversations, extract, upsert, advance.
 
@@ -574,6 +612,7 @@ def run_session_facets(payload: dict) -> dict:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
     note_correct_refusal_cutover()
+    note_delivered_result_rendering()
     if personal_signals:
         note_ending_kept_rendering()
 
@@ -705,6 +744,13 @@ def run_session_facets(payload: dict) -> dict:
     # pay for) conversations a newer one had already done, every tick.
     cached = facets_repo.get_cache_keys("chat", [r.thread_id for r in page])
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
+    readiness = _chat_readiness([r.thread_id for r in candidates])
+    for r in candidates:
+        if r.delivery_readiness == "wait" and readiness.get(r.thread_id) == "ready":
+            readiness[r.thread_id] = "wait"
+    unrated = sum(1 for state in readiness.values() if state == "wait")
+    held = sum(1 for state in readiness.values() if state == "never")
+    candidates = [r for r in candidates if readiness.get(r.thread_id) == "ready"]
 
     processed = 0
     failed = 0
@@ -828,7 +874,7 @@ def run_session_facets(payload: dict) -> dict:
     #
     # Re-reading a held page is cheap: the conversations that succeeded are
     # cached and skipped without an LLM call.
-    if not exhausted:
+    if not exhausted and not unrated:
         # Monotonic guard. The scheduler's idempotency key only dedupes while
         # a keyed job is queued or running, and the manual enqueue path has no
         # key at all, so two handlers can overlap. Each reads the watermark
@@ -873,7 +919,9 @@ def run_session_facets(payload: dict) -> dict:
         "status": "ok",
         "processed": processed,
         "failed": failed,
-        "skipped_cached": len(page) - len(candidates),
+        "skipped_cached": len(page) - len(candidates) - unrated - held,
+        "waiting_for_rating": unrated,
+        "skipped_held": held,
         "signals_recaptured": recaptured,
         "budget_exhausted": exhausted,
         "feedback_refreshed": refreshed,
@@ -948,6 +996,13 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
     except Exception:
         logger.exception("memory-signals: could not read the pending captures")
         return 0
+    if not due:
+        return 0
+    readiness = _chat_readiness([row["thread_id"] for row in due])
+    for row in due:
+        if readiness.get(row["thread_id"]) == "never":
+            unreadable_capture("chat", row["thread_id"], row["conversation_end"], row["knowledge_signals"])
+    due = [row for row in due if readiness.get(row["thread_id"]) == "ready"]
     if not due:
         return 0
     records = chat_capture_records([row["thread_id"] for row in due])

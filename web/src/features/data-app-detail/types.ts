@@ -24,6 +24,10 @@ export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
 export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
 export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
+export interface DataAppPushAddress {
+  git_clone_url: string
+}
+
 export interface DataAppUsage {
   slug: string
   usage_tracking: boolean
@@ -107,6 +111,9 @@ export interface DataAppTable {
 }
 
 export interface BroadShareConfirmation {
-  error: 'broad_share_needs_confirmation' | 'recipient_missing_package_grant'
+  error:
+    | 'broad_share_needs_confirmation'
+    | 'recipient_missing_package_grant'
+    | 'service_app_share_needs_confirmation'
   hint: string
 }
