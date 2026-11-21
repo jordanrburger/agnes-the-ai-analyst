@@ -14839,7 +14839,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, open_world=True)
-    async def data_app_job_run(slug: str, job: str) -> dict:
+    async def data_app_job_run(slug: str, job: str, params: dict[str, Any] | None = None) -> dict:
         """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 
         Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's
@@ -14849,6 +14849,10 @@ def register_foundation_tools(
         Args:
             slug: The app's slug.
             job:  The job's name from ``data_app_jobs_list``.
+            params: Values for the params the job declares (``params`` in ``data_app_jobs_list``), by name.
+                A name the job does not declare, a missing required param or a wrong type is refused with
+                ``422 data_app_job_params_invalid``. The job reads them from ``/data/params.json`` and
+                ``AGNES_JOB_PARAM_<NAME>``. Params are not secret.
 
         Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
         ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
@@ -14858,6 +14862,7 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
                 headers=headers_fn(),
+                json={"params": params} if params else {},
                 timeout=120,
             )
             _raise_for_status_with_detail(r)

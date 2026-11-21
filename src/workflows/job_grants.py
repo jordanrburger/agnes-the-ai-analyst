@@ -11,6 +11,7 @@ SERVICE_ACCOUNT_CHANGED = "service_account_changed"
 JOB_HAS_SCHEDULE = "job_has_schedule"
 JOB_NOT_FOUND = "job_not_found"
 APP_NOT_RUNNABLE = "app_not_runnable"
+JOB_PARAMS_INVALID = "job_params_invalid"
 
 
 REFUSAL_MESSAGES = {
@@ -24,6 +25,8 @@ REFUSAL_MESSAGES = {
     SERVICE_ACCOUNT_INACTIVE: "the service account the job runs as is not active",
     JOB_NOT_FOUND: "the app no longer declares the granted job; deploy it again or grant another job",
     APP_NOT_RUNNABLE: "the app is not deployed and running; start or deploy it first",
+    JOB_PARAMS_INVALID: "the step's params do not fit the params the job declares in its jobs.json; fix the step "
+    "or the app",
 }
 
 
@@ -80,8 +83,13 @@ def start_refusal(artifact_id: str, definition: dict[str, Any]) -> str | None:
     app_row = data_apps_repo().get(grant["app_id"])
     if app_row is None or not schedulable(app_row):
         return APP_NOT_RUNNABLE
-    if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+    job = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+    if job is None:
         return JOB_NOT_FOUND
+    from src.workflows.param_schema import literal_problems
+
+    if any(literal_problems(job.get("params"), call_input.get("params")) for call_input in steps):
+        return JOB_PARAMS_INVALID
     return check_job_start(artifact_id, grant["app_id"], grant["job_name"])
 
 

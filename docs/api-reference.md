@@ -5347,7 +5347,7 @@ person's identity binding): the `preset` (`entra`, located by `tenant_id`; `okta
 `generic`, located by `issuer`, an absolute https URL with no query or
 fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
 secret, the mandatory email-domain allowlist, the provider name (`display_name`,
-shown as "Sign in with <name>") and enable flag,
+shown as "Continue with <name>") and enable flag,
 plus the captured external-identity bindings. `GET /config` also returns
 `idp_registration` — per preset, what the identity provider's admin must
 register for this instance (redirect URI, app type, scopes, claims).
@@ -8438,7 +8438,7 @@ CLI: `agnes admin knowledge packaging run|status`. MCP:
 - /api/auth/login-options — public, unauthenticated. What the signed-out
   `/login`, `/login/email` and `/login/password` pages show: the sign-in
   providers `auth.providers` allows and are configured (label, link,
-  variant), the operator attribution, logo and hidden feature cards, the
+  variant), the operator attribution and logo, the
   message for an OAuth callback `error` code, and `next` when it is a
   same-site path (otherwise dropped, also from the provider links).
   `allowed_domains` is filled only when email-link sign-in is offered.
@@ -10434,14 +10434,18 @@ on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|roll
 
 **Jobs (Postgres-backed instances only, rollout switch `data_app_jobs`).** The
 jobs of an app are what the `agnes-config/jobs.json` of its deployed version
-declares (`[{"name", "command", "schedule", "timeout_s"}]`, at most 20; a deploy
+declares (`[{"name", "command", "schedule", "timeout_s", "params"}]`, at most 20; a deploy
 answers how it applied the file under `jobs`: `status` `applied`, `skipped` or
 `error` with the refused check, the jobs, which were `added`, `changed`,
 `removed` and `unchanged`, and `enabled`). `GET /{slug}/jobs` answers
-`{data: [{name, command, schedule, schedule_words, timeout_s, deployment_id,
-defined_at, next_run_at, last_run}], has_more, next_cursor, enabled}`.
+`{data: [{name, command, schedule, schedule_words, timeout_s, params, deployment_id,
+defined_at, next_run_at, last_run}], has_more, next_cursor, enabled}`; `params` is the
+job's declared params as a JSON Schema object (null when it takes none).
 `POST /{slug}/jobs/{name}/runs` starts one run now and answers `202` with the run
-(`status: running`); `409 data_app_job_running` while a run of the job runs,
+(`status: running`, `params` as the job got them). The optional body `{"params": {...}}`
+gives values for the declared params; `422 data_app_job_params_invalid` with `problems`
+when a name is not declared, a required param is missing or a value has the wrong type.
+`409 data_app_job_running` while a run of the job runs,
 `409 data_app_jobs_disabled` (with `setting_href`) while the switch is off,
 `409 data_app_not_deployed` before the first deploy, `409
 data_app_not_running` while the app is stopped or failed, `409
@@ -10451,7 +10455,7 @@ data_app_job_not_found`, and `502 runner_unavailable` or `502 runner_error: …`
 when the apps-runner cannot start it (the run is then recorded `failed`). Audited
 as `data_app.job_run` (params `job`, `run_id`, `triggered_by`, `deployment_id`,
 `sha` (the deployed commit), `data_identity`, `service_account_id` for an app
-bound to a service account, and `outcome`); the scheduler's starts write the same action with
+bound to a service account, `param_names` (never the values), and `outcome`); the scheduler's starts write the same action with
 `triggered_by: schedule` and no user. `GET /{slug}/jobs/{name}/runs?limit=&cursor=`
 (default 20, max 50, newest first, the last 50 runs of a job are kept) answers
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,
@@ -13861,7 +13865,7 @@ While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}`
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
-Every single-agent read (the list endpoint omits it to stay cheap; the owner's own included) carries the run-start tool snapshot, labelled "Passthrough tools, checked at run start": `tools_label`, `tools_check` (`ok`, `failed` or `not_supported`), `tools_check_message` (set unless `ok`), `tools_checked_at`, `tools_engine`, `tools_unavailable` (tools the agent does not get for this person, each `{tool_id, name, source_id, source_name, reason, detail}`, where `reason` is a code of the effective-toolset resolver such as `no_grant_for_you`, `owner_only` or `source_hidden`, and `detail` is the sentence to show), `tools_limited` (offered but a call may be refused, each `{tool_id, name, source_id, source_name, code, message, remedy}`, for example `credential_missing`, `mutating_not_allowed_for_you` (a tool that changes data, which this person's own groups may not change with) or, on an unattended API run, `approval_required`) and `tools_hidden_unavailable` (how many unavailable tools the person may not be told about). `tool_id` and `name` are `null` where the person could not see the tool themselves, and a name or connection they cannot see is never revealed. The check is one snapshot taken when a run starts (a row read through this route is a fresh check) and the same fields ride the `POST /api/chat/sessions` response, the `POST /api/v1/agents/{slug}/responses` `200`, the result of a scheduled, triggered or queued run, and are written into the agent's instructions at spawn. A `failed` check is never an empty list: every renderer says the check failed. On the Docker engine the resolver answers `not_supported`; there the earlier warning for people who do not own the agent is carried in `tools_unavailable`, and nothing else is added. `agnes agent show` and `agnes agent ask` print the snapshot as a warning.
+Every single-agent read (the list endpoint omits it to stay cheap; the owner's own included) carries the run-start tool snapshot, labelled "Passthrough tools, checked at run start": `tools_label`, `tools_check` (`ok`, `failed` or `not_supported`), `tools_check_message` (set unless `ok`), `tools_checked_at`, `tools_engine`, `tools_unavailable` (tools the agent does not get for this person, each `{tool_id, name, source_id, source_name, reason, detail}`, where `reason` is a code of the effective-toolset resolver such as `no_grant_for_you`, `owner_only` or `source_hidden`, and `detail` is the sentence to show), `tools_limited` (offered but a call may be refused, each `{tool_id, name, source_id, source_name, code, message, remedy}`, for example `credential_missing`, `owner_credential_missing` (the agent signs in with its owner's account there, and that account is not connected), `mutating_not_allowed_for_you` (a tool that changes data, which this person's own groups may not change with) or, on an unattended API run, `approval_required`) `tools_hidden_unavailable` (how many unavailable tools the person may not be told about) and `tools_scope` (`all` for the default agent or an agent whose `connections_mode` is `all`, `selected` otherwise; the chat warns at conversation start only for `selected`). `tool_id` and `name` are `null` where the person could not see the tool themselves, and a name or connection they cannot see is never revealed. The check is one snapshot taken when a run starts (a row read through this route is a fresh check) and the same fields ride the `POST /api/chat/sessions` response, the `POST /api/v1/agents/{slug}/responses` `200`, the result of a scheduled, triggered or queued run, and are written into the agent's instructions at spawn. A `failed` check is never an empty list: every renderer says the check failed. On the Docker engine the resolver answers `not_supported`; there the earlier warning for people who do not own the agent is carried in `tools_unavailable`, and nothing else is added. `agnes agent show` and `agnes agent ask` print the snapshot as a warning.
 
 `PUT /api/v1/agents/{agent_id}` updates only supplied settings and accepts
 an interactive session or the caller's own full-surface personal access token

@@ -49684,6 +49684,21 @@
             ],
             "title": "Tools Limited"
           },
+          "tools_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "selected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Scope"
+          },
           "tools_unavailable": {
             "anyOf": [
               {
@@ -51691,6 +51706,19 @@
             "description": "When the schedule starts it next, a hint; null for a `manual` job, while jobs are switched off or while the app is stopped, failed or not deployed.",
             "title": "Next Run At"
           },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The params the job takes, as a JSON Schema object compiled from the `params` of its entry in `jobs.json`: each property is text, a number, yes or no, a choice (`enum`), a date (`format: date`), a list or an object, with its help as `description`; `required` lists the ones a run must pass. Null when the job takes none.",
+            "title": "Params"
+          },
           "schedule": {
             "description": "When it runs: `every Nm`, `every Nh`, `daily HH:MM`, `cron ...` or `manual`.",
             "title": "Schedule",
@@ -51774,6 +51802,12 @@
             "title": "Log Tail",
             "type": "string"
           },
+          "params": {
+            "additionalProperties": true,
+            "description": "The params the run was started with, as the job got them in `/data/params.json`; empty when it got none. Params are not secret.",
+            "title": "Params",
+            "type": "object"
+          },
           "started_at": {
             "format": "date-time",
             "title": "Started At",
@@ -51833,6 +51867,26 @@
         "title": "DataAppJobRunDetailOut",
         "type": "object"
       },
+      "DataAppJobRunIn": {
+        "description": "What a manual run of a job starts with.",
+        "properties": {
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Values for the params the job declares, by name. Each is checked against the job's `params`: a name the job does not declare, a missing required param or a wrong type is refused with `422`. Params are not secret; credentials belong in the app's secrets.",
+            "title": "Params"
+          }
+        },
+        "title": "DataAppJobRunIn",
+        "type": "object"
+      },
       "DataAppJobRunOut": {
         "description": "One run of an App job: a one-off container started from the app's deployed code.",
         "properties": {
@@ -51880,6 +51934,12 @@
             "description": "The name of the job in the app's `agnes-config/jobs.json`.",
             "title": "Job",
             "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "The params the run was started with, as the job got them in `/data/params.json`; empty when it got none. Params are not secret.",
+            "title": "Params",
+            "type": "object"
           },
           "started_at": {
             "format": "date-time",
@@ -90203,13 +90263,6 @@
             ],
             "title": "Google Url"
           },
-          "hidden_features": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Hidden Features",
-            "type": "array"
-          },
           "logo_svg": {
             "title": "Logo Svg",
             "type": "string"
@@ -90233,7 +90286,6 @@
         "required": [
           "operator",
           "logo_svg",
-          "hidden_features",
           "providers",
           "error",
           "next",
@@ -150904,7 +150956,7 @@
             "type": "string"
           },
           "display_name": {
-            "description": "Provider name, shown on the login page as \u201cSign in with <name>\u201d \u2014 the name only, e.g. Okta",
+            "description": "Provider name, shown on the login page as \u201cContinue with <name>\u201d \u2014 the name only, e.g. Okta",
             "title": "Display Name",
             "type": "string"
           },
@@ -173543,7 +173595,8 @@
               "trigger",
               "inputs",
               "service_app",
-              "service_job"
+              "service_job",
+              "job_params"
             ],
             "title": "Control",
             "type": "string"
@@ -251505,7 +251558,7 @@
         ]
       },
       "post": {
-        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account.",
+        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`params` are checked against the job's declared params: `422 data_app_job_params_invalid` with the problems\nwhen a name is unknown, a required param is missing or a value has the wrong type.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account.",
         "operationId": "start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post",
         "parameters": [
           {
@@ -251543,6 +251596,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DataAppJobRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {

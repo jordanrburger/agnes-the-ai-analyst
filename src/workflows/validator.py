@@ -163,6 +163,7 @@ class ValidationContext:
     policy: ExecutionPolicy | None = None
     resolve_workflow: Callable[[str, str], ResolvedWorkflow | None] | None = None
     resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
+    resolve_job_params: Callable[[str, str], tuple[bool, dict[str, Any] | None]] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
     instance_only: bool = False
@@ -955,6 +956,7 @@ class _Walk:
             self.require_time_limit(
                 "a workflow that runs app.run_job", "so the job is stopped when the run is out of time"
             )
+            self.check_job_params(input_value, path)
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)
             if self.rework_stack:
@@ -1321,6 +1323,28 @@ class _Walk:
                 f"{path}.approval",
                 f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
             )
+
+    def check_job_params(self, input_value: dict[str, Any], path: str) -> None:
+        from src.workflows import param_schema
+        from src.workflows.definition_view import resolve_value
+
+        resolve = self.ctx.resolve_job_params
+        if resolve is None or not self.ctx.instance_only:
+            return
+        app = resolve_value(self.definition, input_value.get("app"))
+        job = resolve_value(self.definition, input_value.get("job"))
+        if not isinstance(app, str) or not isinstance(job, str) or references_in(app) or references_in(job):
+            return
+        found, schema = resolve(app, job)
+        if not found:
+            return
+        for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
+            where = f"{path}.input.params" + (f".{name}" if name else "")
+            text = f"job {job!r} of app {app!r}: {message}"
+            if kind == param_schema.MISSING:
+                self.warn("job_param_missing", where, f"{text}; readiness refuses to activate until it is set")
+            else:
+                self.error("job_params_invalid", where, text)
 
     def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
         agent = input_value.get("agent")

@@ -11,8 +11,8 @@ from src.repositories.nav_pins_pg import NavPinLimitReached, NavPinsPgRepository
 from src.repositories.users_pg import UsersPgRepository
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0626_data_app_agent_access"
-_THIS = "0627_nav_pins"
+_PREV = "0627_data_app_agent_access"
+_THIS = "0628_nav_pins"
 
 
 def _cfg(db_url: str):

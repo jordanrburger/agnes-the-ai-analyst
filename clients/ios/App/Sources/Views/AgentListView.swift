@@ -92,29 +92,9 @@ struct AgentListView: View {
       .refreshable { await reload() }
       .task { await reload() }
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu {
-            Section(session.email) {
-              Text(session.displayHost)
-            }
-            Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
-          } label: {
-            Image(systemName: "person.crop.circle")
-              .accessibilityLabel(PhoneText.account)
-          }
-          .disabled(signingOut)
-        }
+        AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .confirmationDialog(PhoneText.signOutConfirm, isPresented: $confirmingSignOut, titleVisibility: .visible) {
-        Button(PhoneText.signOut, role: .destructive) {
-          signingOut = true
-          Task {
-            await app.signOut()
-            signingOut = false
-          }
-        }
-        Button(PhoneText.cancel, role: .cancel) {}
-      }
+      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .navigationDestination(for: AgentRoute.self) { route in
         if let api = app.api {
           ConversationScreen(route: route, api: api) { sessionID, seq in

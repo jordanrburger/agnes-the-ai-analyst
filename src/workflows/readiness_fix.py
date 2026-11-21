@@ -429,6 +429,10 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     ),
     "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
     "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
+    "job_params_invalid": _designer(
+        "set the params the job needs in the step's panel, or under input.params in the definition, and save a new "
+        "version"
+    ),
     "job_has_schedule": _admin(
         "set the job's schedule to manual in the app's agnes-config/jobs.json and deploy the app", None, False
     ),
