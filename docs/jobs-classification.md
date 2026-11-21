@@ -43,16 +43,31 @@ service problem (`app/services/service_problems.py::report_problems`, source `in
 - `corporate-memory-improve`, `corporate-memory-check`, `corporate-memory-recheck`, `memory-question-asks`;
 - `knowledge-repository-relabel-sweep`, `corpus-chunks-embed`, `graph-record-reconcile`.
 
-The worker reports when a job of one of these kinds ends `failed` (the handler raised on its last attempt, or
-`reap_exhausted` finalized it after lost leases) and when it ends `done`. `knowledge-digests` reports from
-`POST /api/admin/run-knowledge-digests`, which runs the pass inline.
+**When the worker reports.** A job of one of these kinds reports when it ends:
+- `failed`: the handler raised on its last attempt, during a shutdown drain too, or `reap_exhausted` finalized it
+  after lost leases;
+- `done`.
 
-- A failure opens the `failed` problem. A run that ends `done` with a non-empty `errors` list in its result
-  opens `run_errors` instead.
-- A run whose result has `status` `skipped` or `busy`, or `skipped: lock_held`, changes nothing.
-- Any other finished run reports an empty, complete list, which resolves the open item.
-- Each report is complete, so a source holds at most one open item, and `report_problems` dedupes it per admin.
-- On a DuckDB instance nothing is reported.
+`knowledge-digests` reports from `POST /api/admin/run-knowledge-digests`, which runs the pass inline.
+
+**What opens the problem.** Every outcome uses the one problem key `failing`, so a job that alternates between
+raising and returning errors keeps one item and only its title and body change. The key opens when:
+- the run raised;
+- its result reports execution failures, by `run_failures`:
+  - a non-empty `errors` list (packaging, digests);
+  - a digest in `stale` whose reason is not a `deferred:` budget or deadline deferral;
+  - a `graph-record-reconcile` kind report with status `error`, `partial` or `stopped_large_delete`;
+  - the counters `failed_conversations` (improve), `failed` (check) and `check_draft_errors` (recheck).
+
+**What does not.** Business outcomes such as a memory item failing or flaking its re-check, and `list_refused`
+or `skipped` graph kinds, are not failures.
+
+**What changes nothing.** A run whose result has `status` `skipped` or `busy`, or `skipped: lock_held`.
+
+**What closes it.** Any other finished run reports an empty, complete list, which resolves the open item.
+`report_problems` dedupes per admin and posts a new item to the alert webhook once.
+
+On a DuckDB instance nothing is reported.
 
 ## All scheduler rows
 

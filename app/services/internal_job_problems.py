@@ -3,33 +3,40 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 SOURCE_PREFIX = "internal-job"
-FAILED = "failed"
-RUN_ERRORS = "run_errors"
+PROBLEM_KEY = "failing"
 DETAIL_MAX = 300
 DOC_URL = "/documentation/admin-internal-job-alerts"
+MEMORY_URL = "/admin/improvement/health"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _NEUTRAL_STATUSES = frozenset({"skipped", "busy"})
+_FAILED_GRAPH_KINDS = frozenset({"error", "partial", "stopped_large_delete"})
+_DEFERRED_PREFIX = "deferred:"
 
 
 @dataclass(frozen=True)
 class WatchedJob:
     label: str
     url: str
+    counters: Mapping[str, str] = field(default_factory=dict)
 
 
 WATCHED: dict[str, WatchedJob] = {
     "knowledge-packaging": WatchedJob("Knowledge packaging", DOC_URL),
-    "knowledge-digests": WatchedJob("Knowledge digests", "/admin/knowledge-digests"),
-    "corporate-memory-improve": WatchedJob("Memory improvement", "/admin/improvement/health"),
-    "corporate-memory-check": WatchedJob("Memory checks", "/admin/improvement/health"),
-    "corporate-memory-recheck": WatchedJob("Memory rechecks", "/admin/improvement/health"),
-    "memory-question-asks": WatchedJob("Memory questions to people", "/admin/improvement/questions"),
+    "knowledge-digests": WatchedJob("Knowledge digests", DOC_URL),
+    "corporate-memory-improve": WatchedJob(
+        "Memory improvement", MEMORY_URL, {"failed_conversations": "conversations could not be processed"}
+    ),
+    "corporate-memory-check": WatchedJob("Memory checks", MEMORY_URL, {"failed": "proposal checks could not run"}),
+    "corporate-memory-recheck": WatchedJob(
+        "Memory rechecks", MEMORY_URL, {"check_draft_errors": "checks could not be drafted"}
+    ),
+    "memory-question-asks": WatchedJob("Memory questions to people", MEMORY_URL),
     "knowledge-repository-relabel-sweep": WatchedJob("Knowledge repository relabel sweep", DOC_URL),
     "corpus-chunks-embed": WatchedJob("Collection embedding backfill", DOC_URL),
     "graph-record-reconcile": WatchedJob("Knowledge graph record reconcile", DOC_URL),
@@ -45,33 +52,59 @@ def _detail(text: str) -> str:
     return folded[: DETAIL_MAX - 1] + "…" if len(folded) > DETAIL_MAX else folded
 
 
-def _run_errors(result: Mapping[str, Any]) -> list[Any]:
-    errors = result.get("errors")
-    return list(errors) if isinstance(errors, list) else []
+def _named(entry: Any, name_keys: tuple[str, ...], text_key: str) -> str:
+    if not isinstance(entry, Mapping):
+        return str(entry)
+    name = next((entry.get(k) for k in name_keys if entry.get(k)), None)
+    text = entry.get(text_key)
+    return f"{name}: {text}" if name else str(text)
 
 
-def _error_text(entry: Any) -> str:
-    if isinstance(entry, Mapping):
-        name = entry.get("corpus_id") or entry.get("slug")
-        error = entry.get("error")
-        return f"{name}: {error}" if name else str(error)
-    return str(entry)
+def _listed(result: Mapping[str, Any], key: str) -> list[Any]:
+    value = result.get(key)
+    return list(value) if isinstance(value, list) else []
 
 
-def outcome_problems(result: Any = None, error: str | None = None) -> list[Any] | None:
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def run_failures(kind: str, result: Mapping[str, Any]) -> list[str]:
+    failures = [_named(e, ("corpus_id", "slug"), "error") for e in _listed(result, "errors")]
+    if kind == "knowledge-digests":
+        failures += [
+            _named(s, ("slug",), "reason")
+            for s in _listed(result, "stale")
+            if not (isinstance(s, Mapping) and str(s.get("reason") or "").startswith(_DEFERRED_PREFIX))
+        ]
+    if kind == "graph-record-reconcile":
+        failures += [
+            f"{report.get('kind')}: {report.get('status')}"
+            for report in _listed(result, "kinds")
+            if isinstance(report, Mapping) and report.get("status") in _FAILED_GRAPH_KINDS
+        ]
+    watched = WATCHED.get(kind)
+    for counter, meaning in (watched.counters if watched else {}).items():
+        if n := _count(result.get(counter)):
+            failures.append(f"{n} {meaning}")
+    return failures
+
+
+def outcome_problems(kind: str, result: Any = None, error: str | None = None) -> list[Any] | None:
     from app.services.service_problems import Problem
 
     if error is not None:
-        return [Problem(FAILED, "The last run failed", _detail(error) or None)]
-    if isinstance(result, Mapping):
-        if result.get("status") in _NEUTRAL_STATUSES or result.get("skipped") == "lock_held":
-            return None
-        errors = _run_errors(result)
-        if errors:
-            count = len(errors)
-            title = f"The last run finished with {count} error{'s' if count != 1 else ''}"
-            return [Problem(RUN_ERRORS, title, _detail(_error_text(errors[0])) or None)]
-    return []
+        return [Problem(PROBLEM_KEY, "The last run failed", _detail(error) or None)]
+    if not isinstance(result, Mapping):
+        return []
+    if result.get("status") in _NEUTRAL_STATUSES or result.get("skipped") == "lock_held":
+        return None
+    failures = run_failures(kind, result)
+    if not failures:
+        return []
+    count = len(failures)
+    title = f"The last run finished with {count} error{'s' if count != 1 else ''}"
+    return [Problem(PROBLEM_KEY, title, _detail("; ".join(failures)) or None)]
 
 
 def _open_items(source: str) -> bool:
@@ -90,7 +123,7 @@ def report_outcome(kind: str, *, result: Any = None, error: str | None = None) -
 
         if not use_pg():
             return
-        problems = outcome_problems(result, error)
+        problems = outcome_problems(kind, result, error)
         if problems is None:
             return
         source = source_for(kind)

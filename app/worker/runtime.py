@@ -132,6 +132,7 @@ from typing import Any
 
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.services.internal_job_problems import report_job as report_internal_job
+from app.services.internal_job_problems import report_outcome as report_internal_outcome
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import otlp_inbox_drain, wakeup
@@ -1345,6 +1346,7 @@ async def _drain_in_flight(
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=None, error=str(exc))
+                        await to_thread_drain_on_cancel(report_internal_outcome, entry.kind_name, error=str(exc))
                 elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
                     pass
                 else:
@@ -1366,6 +1368,7 @@ async def _drain_in_flight(
                         await _maybe_continue_facts_extraction_in_flight(job_id, handler_result)
                     if mutated:
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=handler_result, error=None)
+                        await to_thread_drain_on_cancel(report_internal_outcome, entry.kind_name, result=handler_result)
             except asyncio.CancelledError:
                 raise
             except Exception:

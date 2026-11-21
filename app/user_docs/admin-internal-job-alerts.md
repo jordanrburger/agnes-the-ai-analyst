@@ -26,11 +26,25 @@ closes by itself on the job's next successful run.
   lost on the last attempt. A job that retries alerts only when its last
   attempt fails. The item shows the start of the error.
 - **The last run finished with errors.** The job ended, but reported errors
-  for part of its work, such as a collection it could not package or a digest
-  it could not regenerate. The item shows the first error.
+  for part of its work. The item lists them. These count:
+  - a collection that could not be packaged;
+  - a digest that could not be regenerated or came back empty;
+  - a record kind of the knowledge graph whose source could not be read, or
+    that stopped early;
+  - a conversation memory improvement could not process;
+  - a proposal check that could not run;
+  - a check that could not be drafted.
 
-A run that is skipped because another run of the same job is busy changes
-nothing: an open item stays open.
+These do not count:
+- A digest deferred to the next pass because the pass ran out of time or
+  budget.
+- A memory item that fails its check. That is a result about the item, not a
+  failure of the job.
+- A run skipped because another run of the same job is busy. It changes
+  nothing: an open item stays open.
+
+A job that fails in a different way on its next run keeps the same item, with
+the new details.
 
 ## How it behaves
 

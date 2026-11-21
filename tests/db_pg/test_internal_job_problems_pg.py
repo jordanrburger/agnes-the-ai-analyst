@@ -38,54 +38,82 @@ def _run(kind_name: str, monkeypatch, handler_result=None, raises: Exception | N
     asyncio.run(runtime._run_one(job, kind, "test", {}))
 
 
-def _problems(env) -> list[dict]:
+def _items(env) -> list[dict]:
     from app.services.service_problems import KIND
 
     items = env["client"].get("/api/notifications", headers=env["admin"]).json()["items"]
-    return sorted(
-        (i for i in items if i["kind"] == KIND and str(i.get("target_id", "")).startswith("internal-job:")),
-        key=lambda i: i["title"],
-    )
+    return [i for i in items if i["kind"] == KIND and str(i.get("target_id", "")).startswith("internal-job:")]
 
 
 def _open(env) -> list[str]:
-    return [i["title"] for i in _problems(env) if not i["resolved_at"]]
+    return sorted(i["target_id"] for i in _items(env) if not i["resolved_at"])
+
+
+PACKAGING = "internal-job:knowledge-packaging"
+GRAPH = "internal-job:graph-record-reconcile"
 
 
 def test_a_failing_job_opens_one_problem_and_the_next_success_closes_it(env, monkeypatch):
     broken = {"built": [], "skipped": ["col_a"], "errors": [{"corpus_id": "col_b", "error": "disk full"}]}
     _run("knowledge-packaging", monkeypatch, handler_result=broken)
+    _run("knowledge-packaging", monkeypatch, raises=RuntimeError("pass\x1b[0m blew up"))
     _run("knowledge-packaging", monkeypatch, handler_result=broken)
-    assert _open(env) == ["Knowledge packaging: The last run finished with 1 error"]
-    assert "col_b: disk full" in _problems(env)[0]["body"]
+    assert _open(env) == [PACKAGING]
+    assert len(_items(env)) == 1
+    assert "col_b: disk full" in _items(env)[0]["body"]
 
     _run("knowledge-packaging", monkeypatch, handler_result={"skipped": "lock_held"})
-    assert len(_open(env)) == 1
+    assert _open(env) == [PACKAGING]
 
-    _run("graph-record-reconcile", monkeypatch, raises=RuntimeError("reconcile\x1b[0m blew up"))
-    assert _open(env) == [
-        "Knowledge graph record reconcile: The last run failed",
-        "Knowledge packaging: The last run finished with 1 error",
-    ]
+    _run("graph-record-reconcile", monkeypatch, raises=RuntimeError("reconcile blew up"))
+    partial = {"status": "ran", "kinds": [{"kind": "table", "status": "error"}, {"kind": "metric", "status": "ok"}]}
+    _run("graph-record-reconcile", monkeypatch, handler_result=partial)
+    assert _open(env) == [GRAPH, PACKAGING]
 
     _run("knowledge-packaging", monkeypatch, handler_result={"built": [], "skipped": ["col_a"], "errors": []})
-    assert _open(env) == ["Knowledge graph record reconcile: The last run failed"]
+    assert _open(env) == [GRAPH]
 
-    _run("graph-record-reconcile", monkeypatch, handler_result={"status": "ran", "kinds": []})
+    clean = {
+        "status": "ran",
+        "kinds": [{"kind": "table", "status": "ok"}, {"kind": "organisation", "status": "skipped"}],
+    }
+    _run("graph-record-reconcile", monkeypatch, handler_result=clean)
+    assert _open(env) == []
+
+
+def test_a_business_outcome_is_not_a_failure_but_an_execution_counter_is(env):
+    from app.services.internal_job_problems import report_outcome
+
+    report_outcome("corporate-memory-recheck", result={"status": "ok", "failing": 2, "flaky": 1})
+    assert _open(env) == []
+    report_outcome("corporate-memory-check", result={"status": "ok", "failed": 1})
+    assert _open(env) == ["internal-job:corporate-memory-check"]
+    report_outcome("corporate-memory-check", result={"status": "skipped", "reason": "another check run is in progress"})
+    assert _open(env) == ["internal-job:corporate-memory-check"]
+    report_outcome("corporate-memory-check", result={"status": "ok", "failed": 0, "finished": 2})
     assert _open(env) == []
 
 
 def test_a_job_outside_the_list_raises_nothing(env, monkeypatch):
     _run("jobs-prune", monkeypatch, raises=RuntimeError("boom"))
-    assert _problems(env) == []
+    assert _items(env) == []
 
 
-def test_the_digest_pass_reports_its_errors_and_clears_them(env, monkeypatch):
+def test_the_digest_pass_reports_failed_digests_but_not_deferred_ones(env, monkeypatch):
     client, admin = env["client"], env["admin"]
-    failing = {"generated": [], "skipped": [], "stale": [], "errors": [{"slug": "weekly", "error": "llm timeout"}]}
-    monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: failing)
+    deferred = {
+        "generated": [],
+        "stale": [{"slug": "weekly", "reason": "deferred: pass deadline exceeded"}],
+        "errors": [],
+    }
+    monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: deferred)
     assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
-    assert _open(env) == ["Knowledge digests: The last run finished with 1 error"]
+    assert _open(env) == []
+
+    empty = {"generated": [], "stale": [{"slug": "weekly", "reason": "LLM returned empty digest"}], "errors": []}
+    monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: empty)
+    assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
+    assert _open(env) == ["internal-job:knowledge-digests"]
 
     monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: {"generated": ["weekly"], "errors": []})
     assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
