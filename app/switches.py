@@ -442,6 +442,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_views",
         purpose="rollout",
+        issue=7957,
         introduced="2026-11-21",
         config_keys=("features", "chat_views"),
         env_var="",
