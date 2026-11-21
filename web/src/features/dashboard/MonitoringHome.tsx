@@ -208,11 +208,33 @@ function emptyState(entry: Entry, observation?: Observation, recheck?: ReactNode
       message: 'Open it to see what went wrong.',
       action: recheck,
     }
+  const next = entry.set.next_due_at
+  if (entry.set.evaluation?.outdated)
+    return {
+      kind: 'unavailable',
+      quiet: true,
+      title: 'Out of date',
+      message: next ? (
+        <>
+          Its data or access changed after the last check. Next check{' '}
+          <Timestamp value={next} mode="relative" />.
+        </>
+      ) : (
+        `Its data or access changed after the last check. It shows again after the next check of “${entry.set.name}”.`
+      ),
+      action: recheck,
+    }
   return {
     kind: 'unavailable',
     quiet: true,
-    title: entry.set.evaluation?.outdated ? 'Last check is out of date' : 'Not checked yet',
-    message: `It shows here after the next check of “${entry.set.name}”.`,
+    title: 'Not checked yet',
+    message: next ? (
+      <>
+        Next check <Timestamp value={next} mode="relative" />.
+      </>
+    ) : (
+      `It shows here after the next check of “${entry.set.name}”.`
+    ),
   }
 }
 
@@ -1105,9 +1127,11 @@ export function MonitoringHome({
   const panelExplanationRaw =
     opened?.finding?.explanation ??
     assessment?.explanation ??
-    (wholeSet
-      ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
-      : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
+    (details?.outdated
+      ? `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
+      : wholeSet
+        ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
+        : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
   const panelExplanation =
     panelHeadline && panelExplanationRaw.replace(/\.$/, '') === panelHeadline.replace(/\.$/, '')
       ? null
@@ -1125,7 +1149,9 @@ export function MonitoringHome({
         ? { tone: 'ready', label: 'Normal' }
         : assessment
           ? { tone: 'unavailable', label: 'Couldn’t judge' }
-          : { tone: 'scheduled', label: 'Not checked yet' }
+          : details?.outdated
+            ? { tone: 'scheduled', label: 'Out of date' }
+            : { tone: 'scheduled', label: 'Not checked yet' }
   const numberStatus: MetricStatus | undefined =
     panelTone.tone === 'needs-you'
       ? { label: 'Needs attention', tone: 'bad' }
@@ -1444,7 +1470,11 @@ export function MonitoringHome({
                         disabledReason={checking ? 'A check is already running.' : undefined}
                         onClick={() => mutation.mutate({ kind: 'evaluate', id: opened.set.id })}
                       >
-                        {checking ? 'Checking…' : unchecked ? 'Check now' : 'Check again'}
+                        {checking
+                          ? 'Checking…'
+                          : unchecked && !details?.outdated
+                            ? 'Check now'
+                            : 'Check again'}
                       </Button>
                     )}
                     {onAsk && (
