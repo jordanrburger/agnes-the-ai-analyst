@@ -380,10 +380,136 @@
       var flat = flatten();
       var span = locate(flat.text, spec);
       if (!span || span.end <= span.start) { continue; }
-      if (wrap(flat, span.start, span.end, String(spec.tid))) { done.push(String(spec.tid)); }
+      if (wrap(flat, span.start, span.end, String(spec.tid))) {
+        done.push(String(spec.tid));
+        markTranslation(String(spec.tid));
+      }
     }
     if (activeTid) { markActive(activeTid); }
-    post({ type: "pub-anchored", tids: done });
+    anchoredTids = done;
+    lastReport = "";
+    reportAnchored();
+  }
+
+  var anchoredTids = [];
+  var lastReport = "";
+  var TWIN_ATTR = "data-pub-twin";
+  var MAX_TWIN = 4000;
+
+  function rendered(node) {
+    return !!node && !!node.getClientRects && node.getClientRects().length > 0;
+  }
+
+  function marksOf(tid) {
+    var all = document.querySelectorAll("mark[" + ATTR + "]");
+    var hits = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute(ATTR) === tid) { hits.push(all[i]); }
+    }
+    return hits;
+  }
+
+  function langHolder(node) {
+    for (var el = node.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+      if (el.getAttribute("lang")) { return el; }
+    }
+    return null;
+  }
+
+  function withLang(lang) {
+    var all = document.querySelectorAll("[lang]");
+    var hits = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i] !== document.documentElement && all[i].getAttribute("lang") === lang) { hits.push(all[i]); }
+    }
+    return hits;
+  }
+
+  function exclusive(a, b) {
+    return rendered(a) !== rendered(b);
+  }
+
+  function counterpart(holder) {
+    var lang = holder.getAttribute("lang");
+    var parent = holder.parentElement;
+    if (parent) {
+      for (var c = parent.firstElementChild; c; c = c.nextElementSibling) {
+        var other = c.getAttribute("lang");
+        if (c !== holder && other && other !== lang && exclusive(holder, c)) { return c; }
+      }
+    }
+    var own = withLang(lang);
+    var at = own.indexOf(holder);
+    if (at < 0) { return null; }
+    var seen = [];
+    var all = document.querySelectorAll("[lang]");
+    for (var i = 0; i < all.length; i++) {
+      var code = all[i].getAttribute("lang");
+      if (all[i] === document.documentElement || !code || code === lang || seen.indexOf(code) >= 0) { continue; }
+      seen.push(code);
+      var list = withLang(code);
+      if (list.length === own.length && !list[at].contains(holder) && !holder.contains(list[at]) &&
+          exclusive(holder, list[at])) {
+        return list[at];
+      }
+    }
+    return null;
+  }
+
+  function markTranslation(tid) {
+    var marks = marksOf(tid);
+    if (!marks.length) { return; }
+    var holder = langHolder(marks[0]);
+    if (!holder) { return; }
+    for (var i = 1; i < marks.length; i++) {
+      if (!holder.contains(marks[i])) { return; }
+    }
+    var twin = counterpart(holder);
+    if (!twin) { return; }
+    var flat = flatten();
+    var start = -1;
+    var end = -1;
+    for (var j = 0; j < flat.parts.length; j++) {
+      if (!twin.contains(flat.parts[j].node)) { continue; }
+      if (start < 0) { start = flat.parts[j].start; }
+      end = flat.parts[j].end;
+    }
+    if (start < 0 || end <= start || end - start > MAX_TWIN) { return; }
+    if (!wrap(flat, start, end, tid)) { return; }
+    var lang = holder.getAttribute("lang");
+    var made = marksOf(tid);
+    for (var k = 0; k < made.length; k++) {
+      if (twin.contains(made[k])) { made[k].setAttribute(TWIN_ATTR, lang); }
+    }
+  }
+
+  function translations() {
+    var out = {};
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var tid = anchoredTids[i];
+      var marks = marksOf(tid);
+      var lang = "";
+      var shown = false;
+      for (var j = 0; j < marks.length; j++) {
+        if (marks[j].hasAttribute(TWIN_ATTR)) { lang = marks[j].getAttribute(TWIN_ATTR); continue; }
+        if (rendered(marks[j])) { shown = true; }
+      }
+      if (lang && !shown) { out[tid] = lang; }
+    }
+    return out;
+  }
+
+  function reportAnchored() {
+    var twins = translations();
+    var key = anchoredTids.join(",") + "|" + JSON.stringify(twins);
+    if (key === lastReport) { return; }
+    lastReport = key;
+    post({ type: "pub-anchored", tids: anchoredTids.slice(), translated: twins });
+  }
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function () { reportAnchored(); })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "class"] });
   }
 
   function readQuote() {
@@ -871,7 +997,8 @@
       if (marks[i].getAttribute(ATTR) === tid) { hits.push(marks[i]); }
     }
     if (!hits.length) { return; }
-    bringIntoView(hits.map(function (mark) { return { item: mark, from: mark, target: mark }; }));
+    var shown = hits.filter(rendered);
+    bringIntoView((shown.length ? shown : hits).map(function (mark) { return { item: mark, from: mark, target: mark }; }));
     hits.forEach(function (mark) { mark.classList.add("pub-revealed"); });
     if (revealTimer !== null) { window.clearTimeout(revealTimer); }
     revealTimer = window.setTimeout(function () {

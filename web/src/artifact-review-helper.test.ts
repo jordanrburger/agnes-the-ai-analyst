@@ -328,3 +328,67 @@ describe('artifact review helper reveal', () => {
     expect(scroll).not.toHaveBeenCalled()
   })
 })
+
+describe('artifact review helper bilingual documents', () => {
+  const RECT = [{ top: 2000, bottom: 2020, left: 10, right: 200, width: 190, height: 20 }]
+  const BILINGUAL =
+    '<p id="p"><span lang="cs">Ověření: Riveron řekne ano.</span>' +
+    '<span lang="en">Proof: Riveron says yes.</span></p>'
+
+  function showOnly(lang: string) {
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      const holder = this.closest('[lang]')
+      const hidden = holder && holder !== document.documentElement && holder.getAttribute('lang') !== lang
+      return (hidden ? [] : RECT) as unknown as DOMRectList
+    })
+  }
+
+  function anchoredMessages() {
+    return vi
+      .mocked(window.postMessage)
+      .mock.calls.map(([m]) => m as { type: string; tids?: string[]; translated?: Record<string, string> })
+      .filter((m) => m.type === 'pub-anchored')
+  }
+
+  it('highlights the shown translation of a passage quoted in the hidden language and scrolls to it', () => {
+    showOnly('cs')
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
+    const czech = document.querySelector('[lang="cs"]')!
+    const twins = [...czech.querySelectorAll('mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Ověření: Riveron řekne ano.')
+    expect(anchoredMessages().at(-1)).toEqual({
+      type: 'pub-anchored',
+      tids: ['t1'],
+      translated: { t1: 'en' },
+    })
+
+    const scroll = vi.fn()
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scroll)
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'pub-reveal', tid: 't1' } }))
+    expect(scroll).toHaveBeenCalledTimes(1)
+    expect(czech.contains(scroll.mock.contexts[0] as Node)).toBe(true)
+    expect(twins[0]!.classList.contains('pub-revealed')).toBe(true)
+  })
+
+  it('keeps the translation marked so switching the language keeps the highlight', () => {
+    showOnly('en')
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(0)
+    expect(anchoredMessages().at(-1)!.translated).toEqual({})
+  })
+
+  it('leaves a foreign phrase shown beside its neighbour alone', () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
+    expect(anchoredMessages().at(-1)!.translated).toEqual({})
+  })
+
+  it('restores the document when the highlights are cleared', () => {
+    showOnly('cs')
+    const send = loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
+    send([])
+    expect(document.body.innerHTML).toBe(BILINGUAL)
+  })
+})

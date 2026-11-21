@@ -90,6 +90,7 @@ import {
   slideOf,
   SECTION_RE,
   spaceTrailFor,
+  translatedOf,
   userActivation,
   type NavigateRequest,
 } from './bridge'
@@ -383,6 +384,7 @@ export function useArtifactViewer(
   const pendingReveal = useRef<string | null>(null)
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
+  const [translated, setTranslated] = useState<Readonly<Record<string, string>>>({})
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
@@ -705,6 +707,7 @@ export function useArtifactViewer(
     [pageList.data],
   )
   const commentsCtx = {
+    translatedFrom: (t: { id: string }) => translated[t.id] ?? null,
     api,
     id: enabled ? id : '',
     imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
@@ -884,6 +887,7 @@ export function useArtifactViewer(
         })
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
         anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
+        setTranslated(translatedOf(msg.translated, anchored.current))
         const waiting = revealOnAnchor.current
         if (waiting && anchored.current.has(waiting)) {
           revealOnAnchor.current = null

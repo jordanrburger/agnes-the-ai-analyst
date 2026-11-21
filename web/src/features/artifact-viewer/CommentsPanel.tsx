@@ -28,12 +28,17 @@ import {
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
+import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
 
 type Thread = components['schemas']['ArtifactCommentThread']
+
+function translatedLabel(lang: string | null): string | null {
+  return lang ? `on the ${languageName(lang)} version` : null
+}
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 type Status = Exclude<Filter, 'all'>
@@ -187,6 +192,7 @@ export interface CommentsContext {
   foldUrl: string | null
   onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
+  translatedFrom?: (t: Thread) => string | null
   onOpenPage?: (pageId: string) => void
   onDeleted?: (t: Thread) => void
   extraActions?: (t: Thread) => ReactNode
@@ -624,6 +630,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         t.version_number ? `v${t.version_number}` : null,
         passage ? null : 'whole page',
         originallyLabel(t),
+        translatedLabel(ctx.translatedFrom?.(t) ?? null),
       ]
         .filter(Boolean)
         .join(' · ')}
