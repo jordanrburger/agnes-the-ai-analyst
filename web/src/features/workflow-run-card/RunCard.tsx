@@ -108,7 +108,11 @@ export function WorkflowRunCard({
 
   return (
     <ChatCard label={`Run ${current.title}`}>
-      <ChatCardHead title={current.title} sub={headline(current) || undefined} status={status} />
+      <ChatCardHead
+        title={current.title}
+        sub={headline(outOfDate ? { ...current, version: card.version } : current) || undefined}
+        status={status}
+      />
       {facts.map((fact) => (
         <p key={fact} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {fact}
