@@ -25,6 +25,8 @@ from src.initial_workspace import (
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
 
+from app.chat.views_rails import sync_workspace_views_rails
+
 logger = logging.getLogger(__name__)
 
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
@@ -661,6 +663,7 @@ class WorkdirManager:
             early_admission.mark_startup("workspace_init_begin")
             self.run_init(user_email, ws)
             early_admission.mark_startup("workspace_init_done")
+        sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()

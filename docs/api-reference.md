@@ -9296,7 +9296,7 @@ previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
 included) bumps `share_generation`, invalidating outstanding data tokens.
 Artifacts are never granted through `POST /api/admin/grants`
-(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use. Each entry's `name` is the name to show (an Okta or Entra group's directory name) and `key` the group's stored name; a share resolver given a name matches `key` first, then a `name` only one group has.
+(`422 use_artifact_sharing`), and neither is a `data_app` grant on a Service app (`422 use_service_app_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use. Each entry's `name` is the name to show (an Okta or Entra group's directory name) and `key` the group's stored name; a share resolver given a name matches `key` first, then a `name` only one group has.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
@@ -9339,6 +9339,21 @@ Artifacts are never granted through `POST /api/admin/grants`
   apply), else `null`. `visibility` is `workspace` for `everyone` whether or
   not groups are also granted; a public link never makes it `workspace`.
   `agnes artifact share <id>` and MCP `artifact_share_get` show it.
+
+  **`data_app` — Service apps.** A Service app (an app bound to a service
+  account) shows everyone who opens it what the account may see, so adding a
+  group (or `everyone`) to one is for an admin only: anyone else gets `403
+  {"error": "service_app_share_admin_only", "service_account", "message"}`,
+  and an admin gets `409 {"error": "service_app_share_needs_confirmation",
+  "service_account", "group_ids", "hint"}` until the PUT carries
+  `confirm_broad_share: true`. Removing groups is never refused. A confirmed
+  share is audited as `data_app.broad_share_confirmed` with
+  `service_account_id`. Binding an app that is already shared to a service
+  account (`PATCH /api/data-apps/{slug}` `data_identity:
+  service_account:<id>`) asks for the same confirmation. CLI `agnes app share
+  … --confirm-broad-share`, `agnes app set-identity … --confirm-broad-share`;
+  MCP `data_app_share(confirm_broad_share=true)`,
+  `data_app_set_data_identity(confirm_broad_share=true)`.
 
 ### `/api/admin/share-requests` — Agent-sharing approval queue (Track C6, PG-only)
 
@@ -10267,7 +10282,7 @@ Linked rows come from two places, and which one a row came from is the
    project from yet. These rows are refreshed (and retired) by the sync; the
    admin `description` override is the one field it will not clobber.
 
-- /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --scope trash`, MCP `data_apps_list(trashed=true)`.
+- /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --scope trash`, MCP `data_apps_list(trashed=true)`. A Service app (an app bound to a service account) is listed like any other app and carries `service_account` (`{id, name, active}`); every other app carries `null`. `agnes app list` shows it as `hosted (service app)`.
 - /api/data-apps/{slug}/alerts — `GET` where an app's alerts go, `PUT {events?, bell?, telegram?}` changes it. Owner or admin only (`403` for a collaborator or reader, `404` for a person who cannot see the app); `404 data_app_owner_alerts_disabled` while the `data_app_owner_alerts` switch is off; `409 alerts_not_supported` for a draft or a linked app; `501` on DuckDB. `telegram: true` is refused with `422 telegram_not_linked` when the owner has not linked Telegram. Returns `{slug, settings: {events, bell, telegram, telegram_status}, slack_channels, webhooks, webhook_limit}`; a webhook's signing secret is never returned. CLI `agnes app alerts`, MCP `data_app_alerts` and `data_app_alerts_set`.
 - /api/data-apps/{slug}/alerts/slack-channels — `POST {channel}` adds a Slack channel given as an ID or a link (`422 invalid_slack_channel` for a name); nothing is posted. Returns `{channel_id, created}`. CLI `agnes app alerts slack add`, MCP `data_app_alert_slack_channel_add`.
 - /api/data-apps/{slug}/alerts/slack-channels/{channel_id} — `DELETE` removes it (`404 slack_channel_not_found`). CLI `agnes app alerts slack remove`, MCP `data_app_alert_slack_channel_remove`.

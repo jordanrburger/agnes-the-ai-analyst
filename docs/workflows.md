@@ -188,12 +188,13 @@ returns one with its `definition` and its YAML. Both need what `/api/workflows/d
 `agnes workflow templates` and `agnes workflow template <id>`, MCP `workflow_templates` and
 `workflow_template_get`.
 
-`/workflows` has **New workflow**: a dialog whose first choice is "Describe it yourself" and whose other choices are
-the templates by department, with a search. A chosen template shows what it does, when it starts, its steps and
-the services it uses, and what is not available on this instance. **Start in chat** opens a new chat with a
-prepared first message ("Make me a workflow from the template … (template id …)", plus anything the person typed)
-in the composer; the person sends it. The designer skill reads the template with `workflow_template_get`, says
-which one it starts from and interviews for the rest, as for any new workflow.
+`/workflows` has **New workflow**: a dialog with one box, "What should happen, and when?", three example templates as
+chips and an **All N templates** step that lists the templates by department, with a search. A chosen template shows
+what it does, when it starts, its steps and the services it uses, and what is not available on this instance.
+**Start** opens a new chat with a prepared first message (the typed text, or "Make me a workflow from the template …
+(template id …)" plus anything the person typed) in the composer; the person sends it. The designer skill reads the
+template with `workflow_template_get`, says which one it starts from and interviews for the rest, as for any new
+workflow. **Write YAML instead** opens the by-hand editor.
 
 Adding a template: add the file, keep it valid with every workflow feature on, and keep the count within 10 to
 15. `tests/test_workflows_validator.py` validates every template with all features on and checks its department,

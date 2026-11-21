@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { splitViewContext } from './genui/viewContext'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
@@ -1321,7 +1322,8 @@ export const useChatSession = ({
         await carryUploads(uploads, extras, id)
         copy = (await live.current.workingCopy?.()) ?? null
       } catch (error: unknown) {
-        const typed = stripLines(text, extras.uploads)
+        const stripped = stripLines(text, extras.uploads)
+        const typed = splitViewContext(stripped)?.question ?? stripped
         dispatch({ type: 'discard', clientMsgId })
         dispatch({ type: 'undelivered', clientMsgIds: [clientMsgId] })
         dispatch({ type: 'discard', clientMsgId })

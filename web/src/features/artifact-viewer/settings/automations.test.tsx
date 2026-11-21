@@ -63,7 +63,7 @@ describe('Automations', () => {
     expect(await screen.findByText(/Artifact watcher → Agnes, hourly/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Add webhook' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Actions for Artifact watcher' }))
-    expect(await screen.findByRole('menuitem', { name: 'Stop following' })).toBeTruthy()
+    expect(await screen.findByRole('menuitem', { name: 'Stop watching' })).toBeTruthy()
   })
 })
 

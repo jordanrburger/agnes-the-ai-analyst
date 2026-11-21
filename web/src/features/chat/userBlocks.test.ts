@@ -17,6 +17,7 @@ describe('user message blocks', () => {
       run: null,
       about: null,
       askContext: null,
+      view: null,
       files: ['sales.csv'],
       quote: 'Q3 grew',
       question: 'Why?',

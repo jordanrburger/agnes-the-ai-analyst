@@ -46,7 +46,7 @@ export function authHeaderFrom(
 export const DEFAULT_INSTRUCTION =
   'When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me.'
 
-export const WATCHER_ROLE = 'Watches the artifacts I follow and tells me what changed.'
+export const WATCHER_ROLE = 'Keeps an eye on the artifacts I watch and tells me what changed.'
 
 export const SURFACE_LABELS: Record<Surface, string> = {
   agnes: 'Agnes',

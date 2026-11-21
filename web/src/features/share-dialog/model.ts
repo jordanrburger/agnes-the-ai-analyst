@@ -705,8 +705,16 @@ export function sharingSaveError(status: number, detail: unknown, agent: boolean
 
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
-  const { error, email } = detail as { error?: unknown; email?: unknown }
+  const { error, email, message } = detail as {
+    error?: unknown
+    email?: unknown
+    message?: unknown
+  }
   if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
+  if (error === 'service_app_share_admin_only')
+    return typeof message === 'string' && message
+      ? message
+      : 'Only an admin shares an app that runs as a service account. Ask an admin to share it.'
   if (error === 'group_not_shareable')
     return 'You can change access only for groups you are in. Ask an admin for the others.'
   if (error !== 'unknown_user') return null

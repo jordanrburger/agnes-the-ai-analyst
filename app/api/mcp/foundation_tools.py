@@ -14861,6 +14861,8 @@ def register_foundation_tools(
                   an admin sees), ``"mine"`` (you own or collaborate on),
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+                  An app that runs as a service account (a Service app)
+                  carries ``service_account``.
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
             trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -15311,7 +15313,13 @@ def register_foundation_tools(
                       nothing is shared. The 409 body's
                       ``rls_package_ids`` lists the declared packages that
                       carry row-level access policies; name them when you
-                      ask the user. Never set this without asking the
+                      ask the user. A Service app (``data_app_get``'s
+                      ``service_account`` is set) is shared with a group by
+                      an admin only (``403 service_app_share_admin_only``
+                      for anyone else) and needs this too
+                      (``409 service_app_share_needs_confirmation``): everyone
+                      in the group then sees what the account may see.
+                      Never set this without asking the
                       user first — same "ask before sharing" rule as any
                       other call to this tool.
 
@@ -15657,7 +15665,10 @@ def register_foundation_tools(
                                   otherwise (issue #2554). The 409 body's
                                   ``rls_package_ids`` lists the declared
                                   packages that carry access policies; name
-                                  them when you ask the user.
+                                  them when you ask the user. Also required
+                                  to bind an app that is already shared to a
+                                  service account
+                                  (``409 service_app_share_needs_confirmation``).
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.

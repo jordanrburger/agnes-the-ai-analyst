@@ -62,6 +62,7 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
+import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -83,6 +84,13 @@ export interface Suggest {
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
+  onFocus?: () => void
+}
+
+export interface ViewAsk {
+  send: (text: string) => void
+  focus: () => void
+  blockedReason?: string
 }
 
 const QUESTION_TOOL = /(^|__)AskUserQuestion$/
@@ -113,6 +121,7 @@ export const AssistantMessage = ({
   onBadAnswer,
   canFix = false,
   resultOnly = false,
+  viewAsk,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -139,9 +148,23 @@ export const AssistantMessage = ({
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
   resultOnly?: boolean
+  viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
+  const viewSend = viewAsk?.send
+  const viewFocus = viewAsk?.focus
+  const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
+  const viewHost = useMemo<ViewHost>(
+    () => ({
+      chatId: chatId ?? null,
+      messageId: message.id,
+      onAsk: viewSend,
+      onFocusComposer: viewFocus,
+      askBlockedReason: viewBlocked,
+    }),
+    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+  )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const all = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
@@ -342,29 +365,32 @@ export const AssistantMessage = ({
     }
     if (card && index === cardSegment) {
       return (
-        <AnswerCardBody
-          key={segment.key}
-          card={card}
-          text={linkArtifactIds(segment.text, claims)}
-          chooser={identity.name}
-          claims={claims}
-          citations={citations}
-          anchor={message.id}
-        />
+        <ViewHostProvider key={segment.key} host={viewHost}>
+          <AnswerCardBody
+            card={card}
+            text={linkArtifactIds(segment.text, claims)}
+            chooser={identity.name}
+            claims={claims}
+            citations={citations}
+            anchor={message.id}
+          />
+        </ViewHostProvider>
       )
     }
     return (
-      <div key={segment.key} data-answer-text>
-        <AnswerMarkdown
-          text={
-            linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-              .markdown
-          }
-          streaming={live && index === segments.length - 1}
-          rawSvg
-          components={ANSWER_COMPONENTS}
-        />
-      </div>
+      <ViewHostProvider key={segment.key} host={viewHost}>
+        <div data-answer-text>
+          <AnswerMarkdown
+            text={
+              linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
+                .markdown
+            }
+            streaming={live && index === segments.length - 1}
+            rawSvg
+            components={ANSWER_COMPONENTS}
+          />
+        </div>
+      </ViewHostProvider>
     )
   }
   if (!shows && apps.length === 0) return null

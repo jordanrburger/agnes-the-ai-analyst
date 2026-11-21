@@ -1,4 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { markViewContextSent, pendingViewContext } from './genui/viewState'
+import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -975,6 +977,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       seedRef.current = { text, turnId }
       submit(text)
@@ -1233,7 +1236,17 @@ export const ChatPage = ({
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text), reuse)
+      const view =
+        text.trimStart().startsWith('/') || splitViewContext(text)
+          ? null
+          : pendingViewContext(chatId)
+      if (view || splitViewContext(text)) markViewContextSent(chatId)
+      session.send(
+        withViewContext(text, view),
+        attachments.take(),
+        composerContext.take(text.trim() !== '', text),
+        reuse,
+      )
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
