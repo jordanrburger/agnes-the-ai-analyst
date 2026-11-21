@@ -165,6 +165,15 @@ const DOTS_LABEL = 'Groups: Platform guild, CS leads'
 export const WithGroupDots: Story = {
   args: {
     lensOn: true,
+    exportKey: {
+      title: 'Groups',
+      rows: DOTS.map((dot, index) => ({
+        label: dot.label,
+        main: dot.main,
+        mainDark: dot.mainDark,
+        detail: index === 0 ? '12 members' : '4 members',
+      })),
+    },
     tree: {
       ...TREE,
       nodes: new Map(

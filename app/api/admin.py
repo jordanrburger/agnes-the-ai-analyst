@@ -12409,6 +12409,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "chat_passthrough_read_only_autoallow": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
+            "hint": (
+                "Connected-service tools an admin marked read-only run without an approval card in chat and "
+                "unattended runs. OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "settings_follow_approval_level": {
             "kind": "bool",
             "default": _flag_default("features", "settings_follow_approval_level", False),
@@ -12844,6 +12852,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Draft memory checks for applied items that have none, one item per re-check tick within the "
                 "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
+            ),
+        },
+        "memory_check_measured_estimate": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_measured_estimate", False),
+            "hint": (
+                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
+                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
+                "budget recovery on. Takes effect on the next check run."
             ),
         },
         "admin_pause_covers_reads": {

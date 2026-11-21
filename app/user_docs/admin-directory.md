@@ -244,6 +244,7 @@ import_guard_not_accepted`, listing the guards still open); the plan stays for
 | `mass_removal` | The import removes more than 10 people and more than a fifth of the people the source holds. The source's `mass_removal_threshold` (a percent, 1 to 100) replaces the fifth. |
 | `older_snapshot` | `generated_at` is earlier than the one stored for the source. |
 | `invalid_email` | Some rows have no valid email address; they are left out. |
+| `unit_group_emptied` | With unit groups on, the import would leave a unit group with no members, or take more than a quarter of them (at least 2 people). A renamed unit looks exactly like this. The guard names each group, its members now and how many leave. |
 
 Accept a guard with `--accept CODE` (repeatable) or all of them with `--force`:
 
@@ -251,9 +252,11 @@ Accept a guard with `--accept CODE` (repeatable) or all of them with `--force`:
 agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
-Two **notices** never block: `agent_owner_removed` (a removed person owns
-agents; see Agents without an active owner) and `manager_unknown` (a manager
-named in the file is neither in the directory nor an account).
+Three **notices** never block: `agent_owner_removed` (a removed person owns
+agents; see Agents without an active owner), `manager_unknown` (a manager
+named in the file is neither in the directory nor an account) and, with unit
+groups on, `unit_group_access` (how many people join and leave each unit group
+because of this import).
 
 Only an admin plans and applies an import; an agent run is refused.
 Only an admin can apply it: an agent gets `403` with "Ask an admin to apply
@@ -460,6 +463,58 @@ marks the source **Stale** when its last import is older:
 
 `agnes admin directory sources` shows when each source's export was generated
 and when it was imported, so an admin can tell how old the directory is.
+
+## Unit groups
+
+A unit group is an access group made from a unit of the directory. Its members
+are the accounts of the people whose directory record gives the full path of
+that unit, or by default of any unit below it, so "everyone in Sales may read this" is one grant. The members
+follow the directory: the group changes on every import, sync, admin edit,
+departure and account pairing, with no one to maintain it by hand. Creating and
+re-pointing unit groups needs the `unit_groups` rollout switch, on top of the
+People section. A unit group created while the switch was on keeps following
+the directory after it is turned off, until you delete the group, so nobody
+keeps access through a stale membership.
+
+Create one from the CLI, and check it first with `--dry-run`, which shows how
+many accounts would join, a sample of names and how many people in that part of
+the tree have no account yet, and creates nothing:
+
+```bash
+agnes admin group create "Sales" --from-unit "Company/Sales" --dry-run
+agnes admin group create "Sales" --from-unit "Company/Sales"
+agnes admin group create "Sales Prague only" --from-unit "Company/Sales/Prague" --only-this-unit
+```
+
+The unit is a path from the top of the company, the same names `unit_path`
+carries in the import. Then grant the group access like any other group.
+
+- A person who has left (status `departed`) is not a member from the moment
+  they leave, even though they stay on the chart for the grace period. They are
+  members again if they come back.
+- A person without an account yet becomes a member when their account pairs
+  with them.
+- Members cannot be added or removed by hand; {{ brand }} answers
+  `unit_group_members_managed`. Change who sits in the unit instead.
+- Units have no stable id, so a renamed unit looks like everyone leaving it.
+  The `unit_group_emptied` guard stops such an import until you accept it.
+  Afterwards, or instead, point the group at the new name with
+  `agnes admin group repoint "Sales" --to-unit "Company/Revenue" [--dry-run]`;
+  the members are recomputed at once.
+- Admins see each join and leave, with the group and the source that caused it,
+  in the directory's changes (`agnes directory changes`, `group_joined` and
+  `group_left`).
+- Membership depends only on each person's own record. A record that names
+  only the unit (`unit: Sales` with no `unit_path`) is not a member of any unit
+  group, whatever other people's records say, until the directory gives its
+  full path. The preview and the group count these people as `bare_unit_only`,
+  so you can see who is missing.
+- A service account is never a member, even when it is paired with a person.
+- A unit group can't hold a right only a super admin grants: transcript
+  access, audit log access or memory domain curation. Who is in it is decided
+  by whoever edits the directory, so such a right would reach people no super
+  admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
+  for super admins too; grant it to a group whose members you choose.
 
 ## Sources of people
 

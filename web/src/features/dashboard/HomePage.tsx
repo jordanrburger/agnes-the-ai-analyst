@@ -3,7 +3,6 @@ import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
-import { BriefCard } from '../../patterns/BriefCard'
 import { CtaTile } from '../../patterns/ConnectTile'
 import { FactLine } from '../../patterns/FactLine'
 import { LandingArrange } from '../../patterns/LandingArrange'
@@ -31,8 +30,6 @@ import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayMod
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
-import { morningBrief } from './morningBrief'
-import { useBriefVisit } from './briefVisit'
 import type { ApiClient } from '../../api/client'
 import {
   agentResults,
@@ -229,62 +226,15 @@ export function TodayLine({
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
 
-function MorningBrief({
-  client,
-  home,
-  layout,
-  since,
-  onDismiss,
-}: {
-  client: Client
-  home: ReturnType<typeof useHomeSummary>
-  layout: HomeLayout
-  since: Date
-  onDismiss: () => void
-}) {
-  const live = useLivePins(client)
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const items = morningBrief({
-    since,
-    schedules: home.summary.schedules,
-    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
-    updates: updates.data,
-    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
-  })
-  if (items.length === 0) return <TodayLine client={client} home={home} layout={layout} />
-  return (
-    <BriefCard
-      title="Since you were last here"
-      meta={<Timestamp value={since} focusable={false} />}
-      items={items}
-      onDismiss={onDismiss}
-    />
-  )
-}
-
 export function DayLead({
   client,
   home,
   layout,
-  userId,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
   layout: HomeLayout
-  userId: string
 }) {
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const visit = useBriefVisit(userId, updates.isSuccess && Boolean(home.summary.schedules))
-  if (visit.open)
-    return (
-      <MorningBrief
-        client={client}
-        home={home}
-        layout={layout}
-        since={visit.since}
-        onDismiss={visit.dismiss}
-      />
-    )
   return <TodayLine client={client} home={home} layout={layout} />
 }
 
@@ -563,6 +513,8 @@ export function HomeBlocks({
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
         onTrack={onTrack}
         brand={brand}
+        byAttention
+        agents={summary.agents}
       />
     ) : null,
     needs,

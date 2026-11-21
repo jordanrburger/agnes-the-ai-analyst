@@ -18,6 +18,7 @@ import {
 } from '../../patterns/orgChartLayout'
 import { lensNoun, lensOn, toChartTree } from './orgChartNodes'
 import { expandNotice } from './expandNotice'
+import { groupsExportKey } from './GroupsKey'
 import type { GroupsLayer } from './useGroupsLayer'
 import { ReportingChartControls } from './ReportingChartControls'
 import { REVEAL_PAGE, personId, useReportingLines } from './useReportingLines'
@@ -403,6 +404,7 @@ export function ReportingTree({
         top={topMore}
         exportName="org-chart"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
+        exportKey={layer ? groupsExportKey(layer) : undefined}
         summary={line}
         selected={selected}
         lensOn={lensOn(lens) || Boolean(layer)}

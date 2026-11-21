@@ -314,6 +314,7 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchDrawn,
   type IndexSearchLocal,
   type IndexSearchServer,
   type QueryLike,

@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import type { IndexPageBase, IndexPageSingle } from '../../patterns'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
@@ -12,6 +12,8 @@ import {
   emptyMessage,
   emptyAdminAction,
 } from './PeopleIndex'
+import { DISPLAY_DEFAULTS, displayChanged } from './PeopleDisplay'
+import { FIND_LABEL } from './PeopleFind'
 import { peopleColumns } from './PeopleTable'
 import { PeopleToolbar } from './PeopleToolbar'
 import {
@@ -83,6 +85,7 @@ export function usePeopleListPage({
   layer: GroupsLayer
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
   const navigate = useNavigate()
+  const searchRef = useRef<HTMLInputElement | null>(null)
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
   const hl = effectiveHighlight(search, isAdmin)
@@ -208,6 +211,7 @@ export function usePeopleListPage({
         search={search}
         isAdmin={isAdmin}
         layer={layer}
+        searchRef={searchRef}
         onFindPerson={(picked) =>
           void navigate({
             href: personPanelHref({ ...search, q: undefined }, 'list', picked),
@@ -221,6 +225,14 @@ export function usePeopleListPage({
     notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
     aside,
     chrome: 'none',
+    search: {
+      label: FIND_LABEL,
+      value: search.q ?? '',
+      onChange: (q) => go({ ...search, q: q || undefined }),
+      onClear: () => go({ ...search, ...DISPLAY_DEFAULTS, q: undefined }),
+      server: true,
+      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, false) },
+    },
     query: {
       data: shown,
       isPending: scope.waiting === true || clientPending || (clientRows ? false : source.isPending),

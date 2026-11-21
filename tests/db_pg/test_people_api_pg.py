@@ -2035,7 +2035,9 @@ class TestPeopleGroups:
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         card = _card_groups(world, "analyst@test.com", world.petra)
         assert [(g["label"], g["origin"]) for g in card["groups"]] == [("Finance", "agnes"), ("Sales EMEA", "okta")]
-        assert all(set(g) == {"id", "label", "origin", "unlisted"} for g in card["groups"])
+        assert all(
+            set(g) == {"id", "label", "origin", "unlisted", "unit_path", "include_below"} for g in card["groups"]
+        )
         loner = _card_groups(world, "loner@test.com", world.analyst)
         assert loner["in_directory"] is False
         assert [g["label"] for g in loner["groups"]] == ["Finance"]
@@ -2148,6 +2150,22 @@ class TestPeopleGroups:
         guests = world.client.get(f"{self.GROUPS}/{world.ids.guests}", headers=world.analyst)
         assert guests.status_code == 200
         assert guests.json()["member_count"] == 0 and guests.json()["members"]["data"] == []
+
+    def test_a_group_of_more_than_a_page_comes_back_whole_in_one_call(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import user_group_members_repo, users_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        for n in range(150):
+            users_repo().create(id=f"crowd{n}", email=f"crowd{n:03d}@test.com", name=f"Crowd {n:03d}")
+            user_group_members_repo().add_member(f"crowd{n}", world.ids.finance, source="admin", added_by="test")
+        url = f"{self.GROUPS}/{world.ids.finance}"
+        body = world.client.get(url, params={"limit": 2000}, headers=world.analyst).json()
+        members = body["members"]
+        assert body["member_count"] == members["total"] == len(members["data"]) == 153
+        assert members["has_more"] is False
+        assert len({m["email"] for m in members["data"]}) == 153
+        assert len(world.client.get(url, headers=world.analyst).json()["members"]["data"]) == 100
+        assert world.client.get(url, params={"limit": 2001}, headers=world.analyst).status_code == 422
 
     def test_unlisted_excluded_and_unknown_groups_answer_the_same_404(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)

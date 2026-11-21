@@ -386,7 +386,7 @@ def _group_by_name(name: str) -> str:
 def group(
     group_ref: str = typer.Argument(..., metavar="GROUP", help="The group's id, its label or its Group Key"),
     query: str = typer.Argument("", help="Words to find in a member's name, email, title or unit"),
-    limit: int = typer.Option(100, "--limit", min=1, max=100, help="Members to show"),
+    limit: int = typer.Option(100, "--limit", min=1, max=2000, help="Members to show, up to 2,000"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:

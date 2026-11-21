@@ -584,7 +584,8 @@ tool that needs approval, so such a tool shows as **limited** until the agent's
 owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
-ones. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+ones, unless your admin marked the tool read-only and turned on read-only
+connected tools running without asking. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
 approved in advance counts for both, so a scheduled agent does not stop on a
 card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
