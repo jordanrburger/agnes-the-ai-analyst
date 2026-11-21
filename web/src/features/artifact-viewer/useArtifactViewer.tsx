@@ -428,6 +428,7 @@ export function useArtifactViewer(
   const askedPage = search.page
   useEffect(() => {
     anchored.current = new Set()
+    setTranslated({})
     if (!askedPage || askedPage === 'home') return
     pendingReveal.current = null
     setPicked(null)

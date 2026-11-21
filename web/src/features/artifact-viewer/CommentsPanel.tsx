@@ -35,14 +35,14 @@ import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImag
 import { CommentText } from '../artifact-detail/CommentText'
 
 type Thread = components['schemas']['ArtifactCommentThread']
-
-function translatedLabel(lang: string | null): string | null {
-  return lang ? `on the ${languageName(lang)} version` : null
-}
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 type Status = Exclude<Filter, 'all'>
 type Order = 'newest' | 'oldest'
+
+function translatedLabel(lang: string | null): string | null {
+  return lang ? `on the ${languageName(lang)} version` : null
+}
 
 export interface Passage {
   exact: string

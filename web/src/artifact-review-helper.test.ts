@@ -338,7 +338,8 @@ describe('artifact review helper bilingual documents', () => {
   function showOnly(lang: string) {
     vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
       const holder = this.closest('[lang]')
-      const hidden = holder && holder !== document.documentElement && holder.getAttribute('lang') !== lang
+      const hidden =
+        holder && holder !== document.documentElement && holder.getAttribute('lang') !== lang
       return (hidden ? [] : RECT) as unknown as DOMRectList
     })
   }
@@ -346,7 +347,9 @@ describe('artifact review helper bilingual documents', () => {
   function anchoredMessages() {
     return vi
       .mocked(window.postMessage)
-      .mock.calls.map(([m]) => m as { type: string; tids?: string[]; translated?: Record<string, string> })
+      .mock.calls.map(
+        ([m]) => m as { type: string; tids?: string[]; translated?: Record<string, string> },
+      )
       .filter((m) => m.type === 'pub-anchored')
   }
 
@@ -373,7 +376,9 @@ describe('artifact review helper bilingual documents', () => {
   it('keeps the translation marked so switching the language keeps the highlight', () => {
     showOnly('en')
     loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
-    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(
+      0,
+    )
     expect(anchoredMessages().at(-1)!.translated).toEqual({})
   })
 
@@ -383,6 +388,32 @@ describe('artifact review helper bilingual documents', () => {
     loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
     expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
     expect(anchoredMessages().at(-1)!.translated).toEqual({})
+  })
+
+  it('finds the translation once the document picks its language after the highlights', async () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Riveron says yes' }])
+    expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
+    showOnly('cs')
+    document.documentElement.classList.add('cs-chosen')
+    await Promise.resolve()
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(
+      0,
+    )
+    expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' })
+    document.documentElement.classList.remove('cs-chosen')
+  })
+
+  it('pairs each sentence with its own translation when a block holds several', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="cs">První.</p><p lang="en">First.</p>' +
+        '<p lang="cs">Druhý.</p><p lang="en">Second.</p></div>',
+      [{ tid: 't1', exact: 'Second.' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent)).toEqual(['Druhý.'])
   })
 
   it('restores the document when the highlights are cleared', () => {
