@@ -107,7 +107,8 @@ Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real
-`src/App.tsx` / `server/index.ts` — HMR picks up your edits from there. Do
+`src/App.tsx` / `server/index.ts`. From then on every push to the draft's
+branch restarts the draft by itself, so a code change needs no redeploy. Do
 not wait for "real" code before the first deploy; a cold first deploy racing
 `npm install` is exactly the failure mode this cadence avoids.
 
@@ -160,9 +161,11 @@ If the user asks for changes, keep iterating on the draft branch and re-open
 the live preview when ready. If they publish, follow
 `references/promote-flow.md`.
 
-Use `agnes_data_app_refresh(slug)` after a dependency change or a `mode=dev`
-redeploy (HMR does not pick those up); ordinary `src/**`/`server/**` edits
-don't need it. Call `agnes_data_app_close(slug)` before tearing down a draft
+A push to the draft's branch restarts the draft by itself within a few seconds,
+and the preview pane reloads when your turn ends, so never tell the person a
+code change needs a redeploy. Redeploy with `data_app_deploy(draft_slug,
+mode="dev")` only after a dependency change, then call
+`agnes_data_app_refresh(slug)`. Call `agnes_data_app_close(slug)` before tearing down a draft
 (`data_app_delete_draft`) so the pane never points at a deleted app.
 
 ## 3b. After Publish: who should see it
