@@ -22,6 +22,8 @@ struct ArtifactScreen: View {
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
   @State private var shown: LoadKey?
+  @State private var pageCheck: Task<Void, Never>?
+  @State private var checking = false
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -66,9 +68,13 @@ struct ArtifactScreen: View {
       }
     }
     .overlay(alignment: .top) {
-      if opener.resolving { ResolvingBadge() }
+      if opener.resolving || checking { ResolvingBadge() }
     }
-    .onDisappear { opener.cancel() }
+    .onDisappear {
+      opener.cancel()
+      pageCheck?.cancel()
+      checking = false
+    }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -100,10 +106,60 @@ struct ArtifactScreen: View {
   }
 
   private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
-    guard id == nil || pages.contains(where: { $0.id == id }) else {
+    pageCheck?.cancel()
+    checking = false
+    if id == nil, version == nil, homeIsIndex {
       UIApplication.shared.open(link)
       return
     }
+    let known = id == nil || pages.contains(where: { $0.id == id })
+    if known, version == nil {
+      switchTo(id, fragment: fragment, version: nil)
+      return
+    }
+    guard let artifactID = info?.id else {
+      UIApplication.shared.open(link)
+      return
+    }
+    let revision = app.loginRevision
+    checking = true
+    pageCheck = Task { @MainActor in
+      let outcome: Result<[ArtifactPageInfo]?, Error>
+      do {
+        var refreshed: [ArtifactPageInfo]?
+        if let id, !known {
+          let listed = try await api.artifactPages(id: artifactID)
+          guard listed.contains(where: { $0.id == id }) else { throw APIError.invalidResponse }
+          refreshed = listed
+        }
+        if let version {
+          if let id {
+            let versions = try await api.artifactPageVersions(id: artifactID, pageID: id)
+            guard versions.contains(version) else { throw APIError.invalidResponse }
+          } else {
+            try await api.requireArtifactVersion(id: artifactID, number: version)
+          }
+        }
+        outcome = .success(refreshed)
+      } catch {
+        outcome = .failure(error)
+      }
+      guard !Task.isCancelled, app.loginRevision == revision, app.session != nil else { return }
+      checking = false
+      pageCheck = nil
+      switch outcome {
+      case .success(let refreshed):
+        if let refreshed { pages = refreshed }
+        switchTo(id, fragment: fragment, version: version)
+      case .failure(APIError.unauthorized):
+        app.expire()
+      case .failure:
+        UIApplication.shared.open(link, options: [:], completionHandler: nil)
+      }
+    }
+  }
+
+  private func switchTo(_ id: String?, fragment: String?, version: Int?) {
     self.fragment = fragment
     pinnedVersion = version
     if pageID == id {
@@ -157,7 +213,7 @@ struct ArtifactScreen: View {
   private var currentReaderLink: URL? {
     let raw = pageID.flatMap { id in pages.first { $0.id == id }?.readerURL } ?? info?.readerURL
     guard let raw, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
-    return url
+    return ArtifactReading.pinned(url, version: pinnedVersion)
   }
 
   private func load() async -> Bool {

@@ -38,6 +38,15 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(ArtifactReading.embedURL(readerURL: "https://artifacts.example.com/p/s1", version: 0, pageID: nil, code: embed))
   }
 
+  func testTheSharedReaderLinkNamesThePinnedVersion() {
+    let home = URL(string: "https://artifacts.example.com/p/s1/")!
+    XCTAssertEqual(ArtifactReading.pinned(home, version: 4).absoluteString, "https://artifacts.example.com/p/s1/v/4")
+    let page = URL(string: "https://artifacts.example.com/p/s1/pages/pg_2")!
+    XCTAssertEqual(
+      ArtifactReading.pinned(page, version: 7).absoluteString, "https://artifacts.example.com/p/s1/pages/pg_2/v/7")
+    XCTAssertEqual(ArtifactReading.pinned(page, version: nil), page)
+  }
+
   func testOnlyTheReaderHostStaysInTheWebView() {
     let host = ArtifactReading.readerHost("https://Artifacts.example.com/p/s1")
     XCTAssertEqual(host, "artifacts.example.com")

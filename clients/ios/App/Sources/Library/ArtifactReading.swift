@@ -30,6 +30,16 @@ enum ArtifactReading {
     return URL(string: url.absoluteString + "#" + fragment) ?? url
   }
 
+  static func pinned(_ readerURL: URL, version: Int?) -> URL {
+    guard let version, version > 0,
+      var components = URLComponents(url: readerURL, resolvingAgainstBaseURL: false)
+    else { return readerURL }
+    var path = components.percentEncodedPath
+    while path.hasSuffix("/") { path.removeLast() }
+    components.percentEncodedPath = "\(path)/v/\(version)"
+    return components.url ?? readerURL
+  }
+
   static func readerHost(_ readerURL: String?) -> String? {
     guard let readerURL, let url = URL(string: readerURL), url.scheme?.lowercased() == "https" else { return nil }
     return url.host?.lowercased()
