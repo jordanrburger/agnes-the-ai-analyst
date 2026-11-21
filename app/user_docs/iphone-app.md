@@ -124,8 +124,8 @@ keeps trying.
 
 ## Signing out
 
-Choose **Sign out** at the bottom of the **More** tab, or open the account
-menu at the top right of the agents, artifacts or apps list and choose
+Choose **Sign out** in the **More** tab, or open the account menu (your
+profile icon) on the agents, artifacts or apps list and choose
 **Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
 If the server could not confirm the revocation, the app tells you; revoke the
