@@ -5222,6 +5222,15 @@ FIELDS: dict[str, _Field] = {
         "daily check budget, and are then re-checked like any other item.",
         "control": "toggle",
     },
+    "features.memory_check_measured_estimate": {
+        "label": "Pace memory check recovery by measured cost",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
+        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -5370,6 +5379,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.diagram_full_screen": {
+        "label": "Open diagrams full screen",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A diagram or chart in a chat answer or on a guide page opens on the whole screen, fitted to it, with "
+        "zoom in, zoom out and dragging to move it. Off, diagrams keep their own full-screen toggle.",
+        "control": "toggle",
+    },
     "features.person_initials_avatars": {
         "label": "Initials avatars for people",
         "area": "look",
@@ -5386,6 +5404,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
         "empty page. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_views": {
+        "label": "Interactive chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agnes may answer with an interactive view (key numbers, charts and tables you can filter, "
+        "checklists, a week planner, comparisons, run timelines) when that helps more than text. Short questions "
+        "still get short answers. Off by default.",
         "control": "toggle",
     },
     "features.answer_card": {
@@ -5435,6 +5463,17 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_passthrough_read_only_autoallow": {
+        "label": "Read-only connected tools run without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
+        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.settings_follow_approval_level": {
@@ -7441,6 +7480,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 50,
     },
+    "features.computer_site_link": {
+        "label": "Link to allow a blocked site",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "advanced",
+        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
+        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
+        "and the agent browser.",
+        "control": "toggle",
+    },
     "computers.backend": {
         "label": "Computer backend",
         "area": "server",
@@ -8692,6 +8741,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
             "features.computer_teach_enabled",
             "features.computer_screens_enabled",
             "features.computer_snapshots_enabled",
+            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},

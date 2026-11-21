@@ -3,8 +3,6 @@ import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
-  Bell,
-  BellRing,
   Bot,
   Building2,
   Calendar,
@@ -729,15 +727,15 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
-    <Tooltip tooltip={watching ? 'Following. Select to stop.' : 'Follow'} triggerAsChild>
+    <Tooltip tooltip={watching ? 'Watching. Select to stop.' : 'Watch'} triggerAsChild>
       <Toggle
         size="small"
         variant="ghost"
-        aria-label={`Follow ${title}`}
+        aria-label={`Watch ${title}`}
         pressed={watching}
         disabled={ctx.watchPendingId === row.id}
         onPressedChange={() => ctx.onWatch(row)}
-        icon={watching ? <BellRing aria-hidden size={16} /> : <Bell aria-hidden size={16} />}
+        icon={<Eye aria-hidden size={16} />}
         style={watching ? undefined : { color: T.textMuted }}
       />
     </Tooltip>

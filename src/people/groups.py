@@ -9,6 +9,7 @@ from src.repositories import directory_repo, user_group_members_repo, user_group
 from src.user_identity import normalize_email
 
 MEMBERS_PAGE = 100
+MEMBERS_MAX = 2000
 
 
 class PeopleGroupNotFound(LookupError):

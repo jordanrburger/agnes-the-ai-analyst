@@ -58,6 +58,7 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
         ("get", "/api/workflows/anything", None),
         ("post", "/api/workflows/anything/recipients-preview", {"step": "debtors"}),
         ("post", "/api/workflows/anything/versions", {"yaml": _yaml(), "base_version": 1}),
+        ("post", "/api/workflows/anything/edits/preview", {"ops": []}),
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), path
@@ -590,3 +591,108 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
     stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
     assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text
+
+
+_ROOT = {"owner": None, "part": "do"}
+_EDITS = [
+    {"op": "set", "step": "assess", "field": "title", "value": "Judge the comments"},
+    {"op": "insert", "slot": {"list": _ROOT, "after": "assess"}, "kind": "agent", "title": "Draft summary"},
+    {"op": "delete", "step": "ghost"},
+]
+
+
+def _contexts(monkeypatch) -> list[tuple]:
+    from src.workflows import service
+
+    seen: list[tuple] = []
+    real = service.build_context
+
+    def spy(*args, **kwargs):
+        seen.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service, "build_context", spy)
+    return seen
+
+
+@pytest.mark.pg_only
+def test_an_edit_preview_applies_operations_in_the_owners_context_and_saves_nothing(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{wf}/edits/preview"
+    seen = _contexts(monkeypatch)
+
+    r = c.post(path, json={"ops": _EDITS, "scope_for": ["draft_summary", "nobody"]}, headers=owner)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["base_version"], body["head_version"], body["valid"]) == (1, 1, False)
+    assert [(o["applied"], o["name"]) for o in body["ops"]] == [(True, None), (True, "draft_summary"), (False, None)]
+    assert body["ops"][2]["reason"] == "there is no step named ghost"
+    assert "do[2].draft_summary.agent" in {e["path"] for e in body["errors"]}
+    assert body["changes"] == {
+        "steps": [{"name": "assess", "change": "changed"}, {"name": "draft_summary", "change": "added"}],
+        "other": ["do"],
+    }
+    assert "title: Draft summary" in body["yaml"] and body["definition"]["do"][2]["draft_summary"]["agent"] == ""
+    assert [s["name"] for s in body["scope"]["draft_summary"]["steps"]] == ["read", "assess"]
+    assert body["scope"]["nobody"] is None
+    assert seen[-1][:2] == ("analyst1", wf) and seen[-1][2]["id"] == "analyst1"
+
+    valid = c.post(path, json={"ops": _EDITS[:1], "base_version": 1}, headers=owner).json()
+    assert valid["valid"] and valid["definition"]["do"][1]["assess"]["title"] == "Judge the comments"
+    assert valid["definition"]["dsl"] == 1 and "title: Judge the comments" in valid["yaml"]
+    assert [v["version_number"] for v in c.get(f"/api/workflows/{wf}", headers=owner).json()["versions"]] == [1]
+
+    assert c.post(path, json={"ops": []}, headers=other).status_code == 404
+    shared = c.patch(f"/api/artifacts/{wf}", json={"instance_audience": "everyone"}, headers=owner)
+    assert shared.status_code == 200, shared.text
+    denied = c.post(path, json={"ops": []}, headers=other)
+    assert (denied.status_code, denied.json()["detail"]["error"]) == (403, "insufficient_level")
+    with get_engine().begin() as conn:
+        artifacts_repo().upsert_user_grant_in(conn, wf, "other1", "manage", actor_id="analyst1")
+    editor = c.post(path, json={"ops": _EDITS[:1]}, headers=other)
+    assert editor.status_code == 200 and editor.json()["valid"], editor.text
+    assert seen[-1][:2] == ("analyst1", wf) and seen[-1][2]["id"] == "other1"
+    assert c.delete(f"/api/artifacts/{wf}", headers=owner).status_code == 204
+    trashed = c.post(path, json={"ops": []}, headers=owner)
+    assert (trashed.status_code, trashed.json()["detail"]["error"]) == (409, "invalid_state")
+
+
+@pytest.mark.pg_only
+def test_an_edit_preview_starts_from_a_version_or_a_text_and_bounds_its_input(state_backend, seeded_app_both, switch):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok).json()["artifact_id"]
+    path = f"/api/workflows/{wf}/edits/preview"
+    tighter = _yaml().replace("within 3 hours", "within 2 hours")
+    saved = c.post(f"/api/workflows/{wf}/versions", json={"yaml": tighter, "base_version": 1}, headers=tok)
+    assert saved.status_code == 201, saved.text
+
+    old = c.post(path, json={"ops": [], "base_version": 1}, headers=tok).json()
+    assert (old["base_version"], old["head_version"], old["changes"]["other"]) == (1, 2, [])
+    text = c.post(path, json={"ops": [], "yaml": _yaml()}, headers=tok).json()
+    assert (text["base_version"], text["changes"]["other"]) == (2, ["goal"])
+    missing = c.post(path, json={"ops": [], "base_version": 9}, headers=tok)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "version_not_found")
+
+    for body, status, code in (
+        ({"ops": [], "yaml": _yaml(), "definition": {"workflow": "x"}}, 400, "invalid_content"),
+        ({"ops": [], "yaml": "a: 1\na: 2"}, 400, "invalid_content"),
+        ({"ops": [], "yaml": "- a list"}, 400, "invalid_content"),
+        ({"ops": [], "definition": {"goal": "x" * 300_000}}, 400, "too_large"),
+        ({"ops": [{"op": "set", "field": "goal", "value": "x" * 300_000}]}, 400, "too_large"),
+        ({"ops": [{"op": "delete", "step": "read"}] * 501}, 422, None),
+        ({"ops": [], "scope_for": ["read"] * 6}, 422, None),
+        ({"ops": [], "scope_for": ["Read me"]}, 422, None),
+        ({"ops": [{"op": "delete", "step": "../x"}]}, 422, None),
+        ({"ops": [{"op": "rename", "step": "read"}]}, 422, None),
+    ):
+        r = c.post(path, json=body, headers=tok)
+        assert r.status_code == status, (body if len(str(body)) < 200 else status, r.text[:300])
+        if code:
+            assert r.json()["detail"]["error"] == code

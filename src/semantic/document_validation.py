@@ -78,6 +78,10 @@ def validate_document(text: str, accept_all_versions: bool = False) -> Validatio
     if accept_all_versions or ossie_0_3_enabled():
         return _validate_versioned(parsed, accept_all_versions)
 
+    declared = parsed.get("version")
+    if declared is not None and declared != SPEC_VERSION:
+        return ValidationResult(ok=False, errors=[_version_error(declared, False)])
+
     errors = _schema_errors(_VALIDATOR, parsed)
     if errors:
         return ValidationResult(ok=False, errors=errors)

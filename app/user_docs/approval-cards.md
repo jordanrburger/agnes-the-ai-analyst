@@ -15,6 +15,11 @@ one plain sentence that says what will happen, for example:
 - "List the files in the reports folder" (for a command, the agent's own description of it)
 - "Create the agent “Pipeline Watch”"
 
+A tool from a service your organization connected runs without a card when your admin has marked
+it read-only and turned on **Read-only connected tools run without asking**. That also holds when
+nobody is watching, such as a scheduled run. A call that would share with everyone or publicly
+still asks.
+
 Every tool gets a sentence, including tools from services your organization connected. A tool
 without its own wording is described by what it does and to what, for example "Run the job
 “Nightly load” in Keboola", with its other main details in a note below. For a command, the

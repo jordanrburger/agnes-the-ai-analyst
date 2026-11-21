@@ -772,6 +772,29 @@ class WorkflowRunsPgRepository:
                 .first()
             )
 
+    def find_latest_by_trigger_family(
+        self, activation_id: str, trigger_kind: str, trigger_key: str
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_runs WHERE activation_id = :a AND trigger_kind = :k "
+                        "AND parent_run_id IS NULL AND (trigger_key = :key OR left(trigger_key, :n) = :prefix) "
+                        "ORDER BY created_at DESC, id DESC LIMIT 1"
+                    ),
+                    {
+                        "a": activation_id,
+                        "k": trigger_kind,
+                        "key": trigger_key,
+                        "prefix": f"{trigger_key}:",
+                        "n": len(trigger_key) + 1,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+
     def find_child(self, parent_run_id: str, parent_invocation_key: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(

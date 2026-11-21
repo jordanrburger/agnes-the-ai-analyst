@@ -64,12 +64,16 @@ export function ComputerDetail({
   computers,
   backHref,
   fromHref,
+  addSite,
+  onAddSiteDone,
   onRemoved,
 }: {
   id: string
   computers: Computer[]
   backHref: string | undefined
   fromHref?: string
+  addSite?: string
+  onAddSiteDone?: () => void
   onRemoved: () => void
 }) {
   const client = useQueryClient()
@@ -307,7 +311,9 @@ export function ComputerDetail({
             title: 'Allowed sites',
             meta: 'The sites the browser may open. Empty means any site.',
             hidden: !computer.browser,
-            body: computer.browser ? <SitesSection computer={computer} /> : null,
+            body: computer.browser ? (
+              <SitesSection computer={computer} prefill={addSite} onPrefillDone={onAddSiteDone} />
+            ) : null,
           },
           {
             id: 'agents',

@@ -440,6 +440,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_views",
+        purpose="rollout",
+        issue=7957,
+        introduced="2026-11-21",
+        config_keys=("features", "chat_views"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Chat workspace prompts gain an "Interactive views" section that teaches the model to put work-with '
+            "answers (related numbers, records to filter, plans, comparisons, run history) in an agnes-view block, "
+            "which the web chat draws as an interactive view and Slack and Teams show as text. The chat always "
+            "renders a view it receives; off only keeps the model from being told to write them. Takes effect on "
+            "the next chat session."
+        ),
+    ),
+    Switch(
         name="answer_card",
         purpose="rollout",
         issue=6794,
@@ -573,6 +593,26 @@ SWITCHES: tuple[Switch, ...] = (
             "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
             "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
             "ask. Off: every share asks as before, people are named by email and there is no Undo."
+        ),
+    ),
+    Switch(
+        name="chat_passthrough_read_only_autoallow",
+        purpose="rollout",
+        issue=7171,
+        introduced="2026-11-20",
+        config_keys=("features", "chat_passthrough_read_only_autoallow"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A connected-service tool that an admin marked read-only by hand (Admin > MCP tools, mutating off) "
+            "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
+            "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
+            "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
+            "every tool keeps asking there. Off: every connected-service tool asks as before."
         ),
     ),
     Switch(
@@ -3213,9 +3253,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
-            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
-            "important messages. Needs the Chat app installed for the organization and the service account key "
-            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
+            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
     ),
@@ -6773,6 +6813,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_check_measured_estimate",
+        purpose="rollout",
+        issue=7943,
+        introduced="2026-11-20",
+        config_keys=("features", "memory_check_measured_estimate"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks pace budget recovery by what evaluations really cost. When a proposal that ran out "
+            "of the daily check budget is queued again, each evaluation is counted at the mean cost of the "
+            "proposal evaluations that finished in the last 7 days with at least one attempt, leaving out "
+            "those the budget stopped, capped at the budget; with no such evaluation it falls back to the "
+            "planned attempts times the typical attempt cost. More waiting proposals fit in a day's budget; "
+            "the budget itself still stops spending, and an evaluation that runs out halfway waits again. "
+            "Needs memory_check_recovery on. Off: as before. Postgres only. Read on every check run."
+        ),
+    ),
+    Switch(
         name="okta_groups_upfront",
         purpose="rollout",
         issue=7804,
@@ -6791,6 +6853,46 @@ SWITCHES: tuple[Switch, ...] = (
             "15 minutes per process, during the group sync of any signed-in person; it deletes nothing and leaves "
             "existing groups as they are. Off: a group appears only when the first of its members is synced. "
             "Read on every group listing."
+        ),
+    ),
+    Switch(
+        name="diagram_full_screen",
+        purpose="rollout",
+        issue=7801,
+        introduced="2026-11-19",
+        config_keys=("features", "diagram_full_screen"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A diagram or chart in a web chat answer offers Open full screen in its toolbar, in place of the "
+            "toolbar's own full-screen toggle, and a diagram on a guide or documentation page offers it in place of "
+            "Open full size: the diagram opens on the whole screen, fitted to it, with Zoom in, Zoom out and Fit to "
+            "view, dragging to move it and Ctrl or Cmd with the scroll wheel to zoom. Off: the toolbar's own "
+            "full-screen toggle and Open full size, as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="computer_site_link",
+        purpose="rollout",
+        issue=7801,
+        introduced="2026-11-19",
+        config_keys=("features", "computer_site_link"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a computer's browser refuses a site because it is not among the computer's allowed sites, the "
+            "agent is told so and given a link for the person: it opens the computer's page with the site filled "
+            "into Add an allowed site, and the person adds it with one click. Agents still cannot change the "
+            "list. Needs `computer_browser`. Off: the agent sees only the browser's error, and the computer's "
+            "page ignores the filled-in site. Read when a conversation starts and on every page load."
         ),
     ),
 )

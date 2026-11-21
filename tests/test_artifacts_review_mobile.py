@@ -290,6 +290,23 @@ def test_tapping_a_thread_on_mobile_closes_the_view_and_offers_the_way_back():
     assert result["active"] is True
 
 
+def test_a_repeated_anchor_report_keeps_the_threads_in_place():
+    result = _review(
+        """
+        stored = [{ id: 'tA', mine: false, body: 'q', kind: 'passage', selector: { exact: 'Alt' }, status: 'open',
+                    version_number: 3, replies: [] }];
+        await settle();
+        frameSays({ type: 'pub-anchored', tids: ['tA'] });
+        const before = nodes['rv-thread-tA'];
+        frameSays({ type: 'pub-anchored', tids: ['tA'], translated: { tA: 'en' } });
+        const same = nodes['rv-thread-tA'] === before;
+        frameSays({ type: 'pub-anchored', tids: [] });
+        console.log(JSON.stringify({ same, redrawn: nodes['rv-thread-tA'] !== before }));
+        """
+    )
+    assert result == {"same": True, "redrawn": True}
+
+
 def test_the_count_button_reflects_the_thread_count():
     result = _review(
         """

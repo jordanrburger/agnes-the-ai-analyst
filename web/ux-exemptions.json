@@ -110,10 +110,6 @@
       "kind": "reversible",
       "reason": "Removes a related-artifact link from Details; neither artifact changes and the link can be added again."
     },
-    "features/artifact-viewer/notify.tsx": {
-      "kind": "reversible",
-      "reason": "The bell turns notifications for one artifact on or off; picking the same choice again turns them back on."
-    },
     "features/artifact-viewer/settings/SpaceSettings.tsx": {
       "kind": "undo",
       "reason": "Remove takes a document out of the space and shows a toast with Undo that puts it back at its old place; the document itself is untouched."
@@ -1027,11 +1023,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/workflows/DesignerChat.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/workflows/DiagramTab.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1935,6 +1926,10 @@
     "features/agent-panel-compact/HandoffPickerDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
+    },
+    "features/chat/genui/ChatViewBlock.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits inside a table or list an answer drew in the chat; it belongs to that one answer in the transcript, not to a page, and ends when the person leaves the chat."
     }
   },
   "truncated-text-can-be-read": {

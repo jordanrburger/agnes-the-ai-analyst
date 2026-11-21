@@ -1781,6 +1781,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_template_get",
     "workflow_recipients_preview",
     "workflow_validate",
+    "workflow_edit_preview",
     "workflow_import_bpmn",
     "workflow_list",
     "workflow_show",
@@ -1790,6 +1791,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_approvals",
     "workflow_tasks",
     "workflow_run",
+    "workflow_run_offer",
     "workflow_test_run",
     "workflow_form",
     "workflow_form_submit",
@@ -2277,6 +2279,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_template_get",
         "workflow_recipients_preview",
         "workflow_validate",
+        "workflow_edit_preview",
         "workflow_import_bpmn",
         "workflow_list",
         "workflow_show",
@@ -2288,6 +2291,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_form",
         "workflow_form_submit",
         "workflow_form_runs",
+        "workflow_run_offer",
         "workflow_readiness",
         "workflow_activate",
         "workflow_deactivate",
@@ -2956,7 +2960,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(CHIEF_OF_STAFF_TOOLS)
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
-    if not agent_chat_setup_available():
+    chat_setup_on = agent_chat_setup_available()
+    if not chat_setup_on:
         hidden.update(
             (
                 "create_agent_from_conversation",
@@ -2966,11 +2971,16 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "agent_settings_get",
                 "agent_responsibilities_propose",
                 "capability_propose",
-                "agent_secret_offer",
                 "connections_list",
                 "connection_offer",
             )
         )
+    if chat_setup_on or feature_enabled_with_legacy(
+        "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
+    ):
+        hidden.discard("agent_secret_offer")
+    else:
+        hidden.add("agent_secret_offer")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -6042,10 +6052,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_secret_offer(kind: str, ref: str = "", agent_id: str = "") -> dict:
-        """Show the person a card in this chat that opens a secure form for one of the agent's secrets, so the secret never goes through the chat or through you. `kind`: `connection` (the agent's own token for a connection, `ref` = its source id from `connections_list`), `git` (a Git access token, `ref` = the host, default `github.com`), `agent_token` (a new token the person uses to call the agent from a desktop app or the API, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). Call it whenever the person wants to give the agent a token, password or key, or asks for a new one; never ask them to paste it in the chat. The card appears below your reply, never above it. In your reply say in one short sentence what the card does. Free and read-only.
+        """Show the person a card in this chat that opens a secure form for a secret, so the secret never goes through the chat or through you. `kind`: `connection` (the agent's own token for a connection, `ref` = its source id from `connections_list`), `git` (a Git access token, `ref` = the host, default `github.com`), `agent_token` (a new token the person uses to call the agent from a desktop app or the API, shown once), `trigger_secret` (a new secret for the trigger named `ref`, shown once) or `data_app_secret` (a secret a hosted app reads as an environment variable, `ref` = `<app slug>/<VARIABLE_NAME>`, for example `hr-sync/KBC_TOKEN`; the form stores it encrypted with the app, asks whose token it is and offers the redeploy the running app needs). Call it whenever the person wants to give the agent or an app a token, password or key, or asks for a new one; never ask them to paste it in the chat or to run a command for it. The card appears below your reply, never above it. In your reply say in one short sentence what the card does. Free and read-only.
 
-        Mirrors ``GET /api/v1/agent-settings-changes/secret-card``.
+        Mirrors ``GET /api/v1/agent-settings-changes/secret-card``; `data_app_secret` mirrors ``GET /api/data-apps/{slug}/secrets``.
         """
+        if kind.strip() == "data_app_secret":
+            return await _data_app_secret_card(ref.strip())
         params = {"kind": kind.strip(), "ref": ref.strip(), "agent_id": agent_id.strip()}
         status, data = await _wallet_call("GET", "/api/v1/agent-settings-changes/secret-card", params=params)
         if status == 200:
@@ -6053,6 +6065,36 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    async def _data_app_secret_card(ref: str) -> dict:
+        from src.data_apps.runtime_settings import check_var_name
+
+        slug, _sep, name = (part.strip() for part in ref.partition("/"))
+        if not slug or not name:
+            return {"status": "denied", "reason": "data_app_secret_ref_invalid", "detail": "ref is <app slug>/<NAME>"}
+        code = check_var_name(name, "secret")
+        if code:
+            return {"status": "denied", "reason": code}
+        status, listing = await _wallet_call("GET", f"/api/data-apps/{_path_segment(slug)}/secrets")
+        if status != 200:
+            detail = listing.get("detail")
+            reason = detail.split(":")[0] if isinstance(detail, str) else listing.get("error")
+            return {"status": "denied", "reason": reason or f"http_{status}"}
+        status, app = await _wallet_call("GET", f"/api/data-apps/{_path_segment(slug)}")
+        app = app if status == 200 else {}
+        held = {row.get("name") for row in listing.get("secrets") or [] if isinstance(row, dict)}
+        return {
+            "secret_card": {
+                "kind": "data_app_secret",
+                "app_slug": slug,
+                "app_name": app.get("name") or slug,
+                "ref": f"{slug}/{name}",
+                "name": name,
+                "label": name,
+                "stored": name in held,
+                "draft": bool(app.get("is_draft")),
+            }
+        }
 
     @tool(read_only=False, idempotent=True)
     async def agent_settings_undo(change_id: str) -> dict:
@@ -10701,7 +10743,7 @@ def register_foundation_tools(
         Args:
             group_id: The group's id, from ``directory_groups``.
             query: Words that must all appear in a member's name, email, title or unit path; empty for everyone.
-            limit: Members per page, 1 to 100.
+            limit: Members per page, 1 to 2000.
             cursor: ``members.next_cursor`` of the previous page; empty for the first.
 
         Mirrors ``GET /api/directory/groups/{group_id}`` and ``agnes directory group``; list the groups with ``directory_groups``. 404 ``people_group_not_found`` for an unknown group, one excluded from People, and one named in ``people.unlisted_groups`` when the person you work for is not an admin with admin rights active. ``people_disabled`` while the People section is off.
@@ -14859,6 +14901,8 @@ def register_foundation_tools(
                   an admin sees), ``"mine"`` (you own or collaborate on),
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+                  An app that runs as a service account (a Service app)
+                  carries ``service_account``.
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
             trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -15309,7 +15353,13 @@ def register_foundation_tools(
                       nothing is shared. The 409 body's
                       ``rls_package_ids`` lists the declared packages that
                       carry row-level access policies; name them when you
-                      ask the user. Never set this without asking the
+                      ask the user. A Service app (``data_app_get``'s
+                      ``service_account`` is set) is shared with a group by
+                      an admin only (``403 service_app_share_admin_only``
+                      for anyone else) and needs this too
+                      (``409 service_app_share_needs_confirmation``): everyone
+                      in the group then sees what the account may see.
+                      Never set this without asking the
                       user first — same "ask before sharing" rule as any
                       other call to this tool.
 
@@ -15655,7 +15705,10 @@ def register_foundation_tools(
                                   otherwise (issue #2554). The 409 body's
                                   ``rls_package_ids`` lists the declared
                                   packages that carry access policies; name
-                                  them when you ask the user.
+                                  them when you ask the user. Also required
+                                  to bind an app that is already shared to a
+                                  service account
+                                  (``409 service_app_share_needs_confirmation``).
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
@@ -19581,7 +19634,7 @@ def register_foundation_tools(
         url: str | None = None,
         agent: str | None = None,
         instruction: str | None = None,
-        deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
+        deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] = "agnes",
         digest_minutes: int = 15,
         header_name: str | None = None,
         header_value: str | None = None,
@@ -19610,9 +19663,9 @@ def register_foundation_tools(
                              tell me whether it affects my team." (max 4000).
             deliver_to:     agent channels: ``agnes`` (in-app notification;
                              the answer is in your session history),
-                             ``telegram`` or ``slack`` — only one you have
-                             linked (``artifact_watch_channel_list`` →
-                             ``surfaces``).
+                             ``telegram``, ``slack`` or ``google_chat`` —
+                             only one that reaches you
+                             (``artifact_watch_channel_list`` → ``surfaces``).
             digest_minutes: 0-1440; 0 delivers every change on its own.
             header_name, header_value: url channels only: one request header
                              (``Authorization`` or ``X-<Name>``) the receiver
@@ -19654,8 +19707,9 @@ def register_foundation_tools(
         Returns ``{"data": [{"id", "name", "target_kind", "agent_slug",
         "deliver_to", "digest_minutes", "active", "watch_count",
         "last_status", "last_error", ...}], "surfaces": {"agnes", "telegram",
-        "slack"}, "max_channels"}`` — ``surfaces`` says where an agent
-        channel can reach you right now. Mirrors
+        "slack", "google_chat"?}, "max_channels"}`` — ``surfaces`` says where
+        an agent channel can reach you right now (``google_chat`` only while
+        Google Chat is on for the instance). Mirrors
         ``GET /api/me/artifact-watch-channels`` and ``agnes artifact channel list``.
         """
         async with _self_call_client() as c:
@@ -19669,7 +19723,7 @@ def register_foundation_tools(
         name: str | None = None,
         url: str | None = None,
         instruction: str | None = None,
-        deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
+        deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] | None = None,
         digest_minutes: int | None = None,
         active: bool | None = None,
         header_name: str | None = None,
@@ -21498,6 +21552,58 @@ def register_foundation_tools(
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
 
+    @tool(read_only=True, title="Preview Edits To A Workflow")
+    async def workflow_edit_preview(
+        artifact_id: str,
+        ops: list[dict[str, Any]],
+        base_version: int | None = None,
+        definition: dict[str, Any] | None = None,
+        yaml: str | None = None,
+        scope_for: list[str] | None = None,
+        made_on_version: int | None = None,
+    ) -> dict:
+        """Apply edit operations to a workflow and check the result without saving it — Editors only.
+
+        Operations name steps by their names and run in order; one that cannot apply (its step or slot is
+        gone, a name is taken) is reported and skipped. ``set`` {step, field, value}: field is a dotted path
+        such as ``title``, ``input.channel``, ``budget.usd`` or ``switch.0.when``, step null for the
+        workflow itself, value null clears it. ``set_binding`` {name, value}, ``remove_binding`` {name},
+        ``insert`` {slot, kind, title, name}, ``move`` {step, slot}, ``delete`` {step}, ``add_case``
+        {step, when, at}, ``remove_case`` {step, index}, ``add_branch`` {step, branch, kind},
+        ``remove_branch`` {step, branch}. A slot is ``{"list": {"owner": <step or null>, "part": "do" |
+        "case:<N>" | "default"}, "after": <step or null>}``. A step is renamed by setting its ``title``;
+        its name never changes. In an ordinary chat you may then save the returned ``definition`` with
+        ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
+        operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
+        preview and do not save: the page applies the operations and the person saves.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            ops:          The operations, at most 500.
+            base_version: The version to start from and compare with; the newest when omitted.
+            definition:   Start from this definition instead of the version's.
+            yaml:         Start from this YAML text instead of the version's.
+            scope_for:    Up to 5 step names whose references in scope to return.
+            made_on_version: When replaying operations written against an older version on a newer one, that
+                          older version: a case edit whose decision's cases changed in between is skipped.
+
+        Returns ``{"base_version", "head_version", "definition", "valid", "errors", "warnings", "yaml",
+        "changes": {"steps": [{"name", "change"}], "other"}, "ops": [{"index", "applied", "reason",
+        "name"}], "scope": {<step>: {"bindings", "run", "steps", "loop", "rework"}}}``. Nothing is saved.
+        Mirrors ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        made_on = None if made_on_version is None else {"version": made_on_version, "count": len(ops)}
+        optional = {
+            "base_version": base_version,
+            "definition": definition,
+            "yaml": yaml,
+            "scope_for": scope_for,
+            "made_on": made_on,
+        }
+        payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
+
     @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
         """Convert a BPMN 2.0 file into a workflow draft plus a report of what every element became. Saves nothing.
@@ -21651,18 +21757,72 @@ def register_foundation_tools(
         )
 
     @tool(read_only=False, title="Run A Workflow")
-    async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:
-        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority.
+    async def workflow_run(
+        artifact_id: str, idempotency_key: str | None = None, expected_activation_id: str | None = None
+    ) -> dict:
+        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority. It needs the person's own credential, so in a chat call ``workflow_run_offer`` instead: the person starts the run with one click.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
             idempotency_key: Send the same key again to get the same run instead of starting another.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another one.
 
         Returns the run (``id``, ``state``, ``mode``). Mirrors ``POST /api/workflows/{id}/runs`` and ``agnes workflow run``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        payload: dict[str, Any] = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        if expected_activation_id is not None:
+            payload["expected_activation_id"] = expected_activation_id
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
+
+    @tool(read_only=True)
+    async def workflow_run_offer(artifact_id: str) -> dict:
+        """Show the person a Run card in this chat for one workflow, so they start the run themselves with one click.
+
+        Call it when the person asks you to run, start or test a workflow (find its id with ``workflow_list``
+        first). You never start the run: the card shows the workflow's title, its active version, what it does,
+        its form fields when it starts from a form and its budget cap, with **Run** and **Test run**; the person's
+        click starts it with their own rights. In your reply say in one short sentence what the card does and do
+        not repeat its contents. Afterwards, when the person asks how it went, find the run with ``workflow_runs``
+        (newest first) and read it with ``workflow_run_show``; that works for the owner and Editors. Someone who
+        only submits the form sees their receipt on the card and on the form page, not through you. Calling this
+        again shows a new card.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+
+        Returns ``{"status": "shown", "run_card": ...}``. ``{"status": "refused", "reason", "message"}`` when the
+        person may start neither a live nor a test run (not activated, paused, activated again needed, not
+        theirs, a deputy, an instance workflow and they are not an admin): tell them the ``message``.
+        ``{"status": "link", "link", "message"}`` where no card can show (Slack, Teams, Telegram, an outside MCP
+        client): give them the ``link`` to the workflow's page, where they start it. Free and read-only. Mirrors
+        ``GET /api/workflows/{id}/run-card``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        status, data = await _wallet_call("GET", f"/api/workflows/{_path_segment(artifact_id)}/run-card")
+        if status != 200:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            reason = detail.get("error") if isinstance(detail, dict) else data.get("error")
+            message = detail.get("message") if isinstance(detail, dict) else None
+            return {"status": "denied", "reason": reason or f"http_{status}", "message": message}
+        refusal = data.get("refusal")
+        if isinstance(refusal, dict):
+            return {"status": "refused", "reason": refusal.get("code"), "message": refusal.get("message")}
+        if data.get("delivery") == "link":
+            return {
+                "status": "link",
+                "link": data.get("link") or data.get("href"),
+                "title": data.get("title"),
+                "message": "No Run card can show here. Give the person this link to the workflow's page, where "
+                "they start the run themselves"
+                + ("." if data.get("link") else "; it is a path on this Agnes, which has no public address set."),
+            }
+        return {
+            "status": "shown",
+            "run_card": data,
+            "next_step": "The card shows under your reply. Say in one short sentence that the person starts the run "
+            "with Run or Test run on the card; do not repeat what the card shows.",
+        }
 
     @tool(read_only=False, title="Run A Workflow Test")
     async def workflow_test_run(
@@ -21686,8 +21846,8 @@ def register_foundation_tools(
                              then, and refused together with ``seed_run_id`` or ``replay_run_id``.
             replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
-            expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
-                             activation is another one.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another
+                             one. Not combined with ``from_step``, ``seed_run_id`` or ``version``.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
                              combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with

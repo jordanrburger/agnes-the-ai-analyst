@@ -700,6 +700,15 @@ def test_the_bound_lookup_never_answers_an_unbound_or_foreign_row(repo):
     assert repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True) is None
 
 
+def test_the_designer_lookup_answers_the_newest_on_pg_and_nothing_on_duckdb(repo):
+    made = repo.create_session(
+        user_email="editor@x.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id="wf-1"
+    )
+    found = repo.find_profile_sessions("editor@x.com", "workflow-designer", "wf-1")
+    assert [s.id for s in found] == ([] if _is_duckdb(repo) else [made.id])
+    assert repo.find_profile_sessions("someone.else@x.com", "workflow-designer", "wf-1") == []
+
+
 _INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
 
 

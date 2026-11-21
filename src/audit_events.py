@@ -3890,7 +3890,8 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.secret_set": AuditEvent(
         "data_app.secret_set",
         "mutation",
-        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+        "One secret of a hosted data app was set or rotated; params carry the name, whether a stored value was "
+        "replaced (`rotated`) and, when given, whose token it is (`token_kind`, `token_owner`), never the value.",
     ),
     "data_app.secret_unset": AuditEvent(
         "data_app.secret_unset",
@@ -5033,6 +5034,11 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.form.view",
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
+    ),
+    "workflow.run_card.view": AuditEvent(
+        "workflow.run_card.view",
+        "read",
+        "A chat agent showed a person a Run card for a workflow, or the card reloaded; nothing was started.",
     ),
     "workflow.run.finish": AuditEvent(
         "workflow.run.finish",

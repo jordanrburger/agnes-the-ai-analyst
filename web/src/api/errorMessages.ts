@@ -160,6 +160,8 @@ const MESSAGES: Record<string, Message> = {
   reserved_secret_name: reservedName,
   secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
   too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  token_owner_contains_secret:
+    'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
   secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
   secrets_unreadable:
     'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',
@@ -183,6 +185,10 @@ const MESSAGES: Record<string, Message> = {
   prod_on_draft: 'A draft cannot be promoted or rolled back this way. Deploy it again instead.',
   broad_share_needs_confirmation:
     'This app is shared broadly, so this change needs your confirmation. Retry and confirm when asked.',
+  service_app_share_needs_confirmation:
+    'This app runs as a service account, so everyone it is shared with sees what that account can see. Retry and confirm when asked.',
+  service_app_share_admin_only:
+    'Only an admin shares an app that runs as a service account. Ask an admin to share it.',
   recipient_missing_package_grant:
     'Some people you share with have no access to the data this app uses. Grant them access first, or retry and confirm when asked.',
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),

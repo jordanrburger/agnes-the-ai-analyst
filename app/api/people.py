@@ -180,12 +180,17 @@ def list_people_groups(
 def get_people_group(
     group_id: str = Path(min_length=1, max_length=200),
     q: str = Query("", max_length=200, description="Words to find in a member's name, email, title or unit path."),
-    limit: int = Query(people_groups.MEMBERS_PAGE, ge=1, le=people_groups.MEMBERS_PAGE),
+    limit: int = Query(
+        people_groups.MEMBERS_PAGE,
+        ge=1,
+        le=people_groups.MEMBERS_MAX,
+        description="Members per page: 100 when left out, up to 2,000 in one call.",
+    ),
     cursor: str | None = Query(default=None, description="`members.next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    """Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`: 100 members per page unless `limit` asks for up to 2,000, so one call can return a group of up to 2,000 people whole. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     offset = decode_offset(cursor)
     try:
         row, members, total = people_groups.group_page(
