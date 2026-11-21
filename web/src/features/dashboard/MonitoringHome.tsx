@@ -841,14 +841,14 @@ export function MonitoringHome({
   const surface: MonitoringSurface = {
     matches: () => true,
     tracks: (pin) => partial || forPin(pin).length > 0,
-    followedOnly: (pin) => !!followedIn(pin),
+    followedOnly: (pin) => !partial && !!followedIn(pin),
     attention: (pin) => needsAttention(forPin(pin)),
     confirmUnpin: (pin) =>
       setRemoving({
         pinId: pin.id,
         name: tileLabel(pin.query_name, pin.query_description),
         unsure: forPin(pin).length === 0,
-        followedIn: followedIn(pin),
+        followedIn: partial ? undefined : followedIn(pin),
       }),
     opener: (pin, status) => {
       const entries = forPin(pin)
