@@ -251,6 +251,14 @@ _Avoid_: Dataset mapping, source mapping, binding
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
 _Avoid_: Merged model, overlay
 
+**Definition-Only Metric**:
+A metric whose only expression is in a language Agnes cannot run, such as DAX. It is kept and shown as a readable definition, never run as a query, and the agent says it cannot be calculated instead of giving a number.
+_Avoid_: Unsupported metric, unparsed metric, text metric
+
+**Accepted Versions**:
+The Apache Ossie schema versions an instance reads. Version 0.2.0.dev0 is always accepted; 0.3.0.dev0 is accepted while the Ossie 0.3.0 setting is on.
+_Avoid_: Supported versions, spec versions
+
 ## Collections
 
 **Collection**:
@@ -358,6 +366,10 @@ _Avoid_: Resync, refresh, re-crawl, folder sync
 **Read Model**:
 The rule that decides who may read a Document that came from SharePoint. Under the **Collection** model, the default, it is the Collection's own access, as for any Document. Under the **Document** model each Document is judged on its own, by who may open it in SharePoint. An admin chooses one for the whole instance.
 _Avoid_: Permission model, access mode, ACL mode
+
+**Label Filter**:
+An admin setting that keeps SharePoint files carrying chosen Microsoft Purview sensitivity labels out of a Connection. The Crawl reads the sensitivity label of each new or changed file before downloading it. In enforce mode a file with an excluded label is never stored and a stored copy is removed, and a file whose label could not be read is not stored until it is read. In audit mode it records what it would skip and skips nothing. A sensitivity label here is Purview's classification of a file, not an Audience Tier and not a Sensitivity Rating.
+_Avoid_: Label exclusion, DLP filter, sensitivity filter
 
 **SharePoint Origin**:
 Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
@@ -610,6 +622,26 @@ _Avoid_: External user, visitor (an anonymous public-link reader), external memb
 An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
 _Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
 
+**Data identity**:
+The account whose data access a shared-data Artifact uses for every reader, usually a service account whose audience groups cover the readers. Set through the Artifact's data settings; an Artifact handover leaves it unchanged.
+_Avoid_: Data owner, run-as user, backing account (in user-facing text)
+
+**Recorded version storage**:
+The bytes of all stored Artifact and page versions as Agnes records them, the number Artifact usage and the admin Artifacts overview report. Not the whole object-store bucket: assets, data snapshots and previews are not counted.
+_Avoid_: Bucket size, storage used, disk usage
+
+**Publish surface**:
+Where a version was published from: the credential channel (Web session, MCP, CLI and API token, Scheduler) times the author (a person, an agent, or the personal artifact agent); a Web session splits further into web editor, chat file and web, other. A version no audit row maps to is Unknown, and the admin overview shows the share that maps as coverage.
+_Avoid_: Client, source, channel (alone)
+
+**Hidden artifact**:
+How an admin list shows an Artifact whose title the admin may not see: owner, kind, size and dates, no title. A title shows only where Artifact handover would show it (the admin can read the Artifact, or its owner is deactivated).
+_Avoid_: Private artifact (that is a sharing level), redacted artifact
+
+**Attention condition**:
+A named check on the admin Artifacts overview that counts Artifacts or jobs needing an admin (a stalled preview queue, public links without a password, failed previews and the like). One that cannot be computed reads "could not be checked", never 0; the same conditions show in Needs fixing on the admin overview.
+_Avoid_: Alert, warning, issue
+
 **Ownership offer**:
 An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
 _Avoid_: Transfer request, ownership request (that would be the other person asking), gift
@@ -663,7 +695,7 @@ A call an Artifact's live data makes to a read-only tool of a connected MCP sour
 _Avoid_: Connector query, tool query, MCP query, sync
 
 **Certified query input**:
-A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in, when the query is certified and in its daily check, and its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
+A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in: the owner when the query is certified and in its daily check, the caller in a Certified Query Run. Its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
 _Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
 
 **Fetch completeness**:
@@ -759,7 +791,7 @@ One optional request header (Authorization or an X- name) an owner attaches to a
 _Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a different thing)
 
 **Follow**:
-A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel. The app shows both under one bell labelled Follow: Every change, Comments only and Off set the person's Watch on that Artifact, and Daily digest is this Follow.
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
 _Avoid_: Subscribe, bookmark
 
 **App alert**:
@@ -767,7 +799,7 @@ A message to the owner of a hosted app, and only the owner, that a production de
 _Avoid_: App notification, deploy notification
 
 **Watch channel**:
-A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their What you follow page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
+A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
@@ -1235,7 +1267,7 @@ An account a program uses instead of a person, such as a nightly sync or a CI jo
 _Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service app**:
-An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data.
+An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
 _Avoid_: Bot app, system app, headless app, app account
 
 **Service Discovery**:
@@ -1593,12 +1625,8 @@ _Avoid_: Permission, entitlement, allow-list entry
 A curated plugin in a person's stack that the served marketplace does not deliver to them, because no Grant for any of their groups reaches it, or the plugin is disabled, removed or not synced. Shown as *Subscribed, not delivered* with the reason. Adding a plugin no Grant reaches is refused, so one is left from before that check or from a Grant that went away.
 _Avoid_: Orphan subscription, phantom install
 
-**Maintainer**:
-Keboola-side staff, a person or a service account, who read an instance's Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no per-person tables. A Maintainer is not an Operator: the Operator is whoever runs the host.
-_Avoid_: Support user, staff, ops user
-
 **Ops Tables**:
-The tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. No one reads them through chat or an agent.
+The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
 _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 
 **Membership Mode**:
@@ -1608,6 +1636,10 @@ _Avoid_: Sync mode
 **Owned group**:
 A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
+
+**Unit group**:
+A Group made from a unit of the directory: its members are the accounts of the people whose directory record gives the full path of that unit, and by default of every unit below it, and they follow the directory as it changes. A person who has left is not a member from that moment; a person without an account becomes one when their account pairs. Members are never added or removed by hand. Shown on Access as "Directory · <unit> and below".
+_Avoid_: Team, department group, synced group (that is a Group Source's group)
 
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
@@ -1662,7 +1694,7 @@ How one of a shared agent's connections signs in when someone other than its own
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 **Operator**:
-Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
+Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes.
 _Avoid_: Vendor, host admin, sysadmin
 
 **Access policy writer**:
@@ -1686,23 +1718,35 @@ _Avoid_: SSO binding, external identity, Binding (unqualified)
 How an admin shapes the instance itself, apart from who may reach what.
 
 **Directory**:
-What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". Each field of a person is decided on its own: an Admin Edit wins, then the first source in the Source Order that speaks for the field, then what sync fills in; a source never overwrites another source's data or an Admin Edit. A sync source (`sync:entra`, `sync:okta`, `sync:google`) reads a person's manager, title and unit from the identity provider the instance's Group Source already uses; it fills only what an admin edit or an import leaves empty.
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". Each field of a person is decided on its own: an Admin Edit wins, then the first source in the Source Order that has a value for the field (an empty value passes to the next source unless the source holds the field even when empty), then what sync fills in; while a Main Source is set, only it and the other sources an admin added list people, and Okta, Google and Microsoft only pair accounts and fill empty fields; a source never overwrites another source's data or an Admin Edit. A sync source (`sync:entra`, `sync:okta`, `sync:google`) reads a person's manager, title and unit from the identity provider the instance's Group Source already uses; it fills only what an admin edit or an import leaves empty.
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 
+**Main source**:
+The one import, job or SCIM source an admin chose as the system of record for people: with one set, only it and the other sources an admin added put people in the Directory and decide when they leave; Okta, Google and Microsoft only pair accounts and fill empty fields. An admin chooses it in Directory > Sources after a preview and a confirmation.
+_Avoid_: primary source, HR source
+
+**Only in Okta**:
+The Review list of people only an identity provider knows while a Main Source is set, shown with the provider's name (Only in Okta, Only in Google, Only in Microsoft). They are not listed in the Directory but kept; an admin can add them to the directory (the admin then holds them) or ignore them until the provider's data changes.
+_Avoid_: orphans, unmanaged users, unmatched (that is a record that pairs with nobody)
+
+**Fields held even when empty**:
+Per source, the fields (unit, manager, title, name) for which an empty value stops the search instead of passing to the next source. An Admin Edit still wins.
+_Avoid_: pinned fields, locked fields
+
 **Directory sync**:
-A scheduled sweep of the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace): it lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
+Reads people from the identity provider whose Group Source the instance already uses (Microsoft Entra, Okta or Google Workspace), in two ways: each group refresh also writes that person's profile, and a company-wide pass on a schedule lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. A missing read permission is reported per provider in plain words: what still works, the permission, where to grant it. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
 _Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
 
 **Departure**:
-A person the identity provider says has left (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure.
+A person who has left: the identity provider says so (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure. An import or SCIM source that stops listing a person also makes a Departure: the row is kept until the grace period ends, while a revert or removing the whole source deletes at once. While a Main Source is set, the highest source in the Source Order that holds the person and is not a provider decides, and a provider disabling an active person is only a notice in Review. Without a Main Source a person leaves when every source that knows them lets them go, so an import or SCIM source that still lists the person keeps them active, and a provider disabling the account is a notice in Review there too.
 _Avoid_: deletion, offboarding, deactivation (that is the account), termination
 
 **SCIM source**:
-A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It is the lowest explicit source in the Source order, never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.
+A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It has a place in the Source order like an import (and can be the Main Source), never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.
 _Avoid_: SCIM sync, provisioning app, HR source
 
 **Source order**:
-The ranking of the imported sources of the Directory: for each field of a person, the first source in the order that speaks for the field (has that column in its file) decides it, after an Admin Edit and before sync. A new source goes last; an admin reorders them.
+One list in Directory > Sources: the Main Source pinned on top, then imports, jobs and SCIM sources reordered with arrows, and at the bottom the identity providers (Okta, Google, Microsoft), ordered among themselves on the source row. For each field of a person, the first source in the order that has a value decides it, after an Admin Edit. A new source goes last of the explicit ones.
 _Avoid_: source priority, precedence list, merge order
 
 **Admin edit**:
@@ -1722,20 +1766,32 @@ Who reports to whom across the company, read from each person's manager in the D
 _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
 
 **Needs fixing**:
-The People view, for an admin with admin rights active, that marks directory problems an admin can fix: a person whose manager is not in the directory (not one left out on purpose by the People settings), who sits in a reporting loop, whose account is deactivated, whom directory sync stopped reporting, or who is alone at the top with no manager and nobody under them, and an agent whose accountable person is not in the directory. Each match says why on its card.
+The People Highlight, for an admin with admin rights active, that marks directory problems an admin can fix: a person whose manager is not in the directory (not one left out on purpose by the People settings), who sits in a reporting loop, whose account is deactivated, whom directory sync stopped reporting, or who is alone at the top with no manager and nobody under them, and an agent whose accountable person is not in the directory. Each match says why on its card.
 _Avoid_: needs attention (a Workflow readiness state), needs you (something waiting on a person), problems
 
+**Unlisted group**:
+A Group an admin keeps out of People with `people.unlisted_groups`: nobody sees it there, its members included; admins with admin rights active see it marked Unlisted. Its members stay listed.
+_Avoid_: hidden group, private group, secret group
+
+**Group page**:
+People's page of one Group: its name, where it comes from and its members as People rows. It grants nothing, and the Group is managed under Admin → Access.
+_Avoid_: team page, unit page
+
 **Unit panel**:
-The panel beside the People chart or List that opens when a unit is clicked in a person's or an agent's panel: the unit's lead (derived, never stored, as the person placed in the unit whose manager is outside it), its people and agents, the Responsibilities from their Job Descriptions, Operations, Coverage and what they own that the viewer may open. It describes the unit and grants nothing; **Filter by this unit** sets the Unit filter.
+The panel beside the People chart or List that opens when a unit is clicked in a person's or an agent's panel: the unit's lead (derived, never stored, as the person placed in the unit whose manager is outside it), its people and agents, the Responsibilities from their Job Descriptions, Agent questions, Coverage gaps and what they own that the viewer may open. It describes the unit and grants nothing; **Filter by this unit** sets **Who** to that unit.
 _Avoid_: unit page, unit home, team page, department view
 
-**Operations**:
-The People view that marks the people agents asked a question in the last 7 days, tinted by how many, with the count on the card; in the Unit panel, the questions to the unit's people and the median time to an answer.
-_Avoid_: workload, activity, load, queue
+**Agent questions**:
+The People Highlight that marks the people agents asked a question in the last 7 days, tinted by how many, with the count on the card; in the Unit panel, the questions to the unit's people and the median time to an answer.
+_Avoid_: Operations, workload, activity, load, queue
 
-**Coverage**:
-The People view that marks the gaps in who covers whom: an agent without a backup or whose owner is no longer active, a person whose Responsibilities have no backup, and a person who is the only one holding a topic. Each match says which gap on its card. It reports gaps and assigns nothing.
-_Avoid_: bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
+**Coverage gaps**:
+The People Highlight that marks the gaps in who covers whom: an agent without a backup or whose owner is no longer active, a person whose Responsibilities have no backup, and a person who is the only one holding a topic. Each match says which gap on its card. It reports gaps and assigns nothing.
+_Avoid_: Coverage, Cover gaps, bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
+
+**Highlight**:
+The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps or, for an admin with admin rights active, Needs fixing. One switch each and at most one on; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
+_Avoid_: view, lens, filter (for the Highlight itself)
 
 **People**:
 The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
@@ -1821,6 +1877,10 @@ _Avoid_: Metric spec, approval scope
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
 _Avoid_: Verified query, approved query, saved query
 
+**Certified Query Run**:
+Running a certified query on request, by a person or an agent, as that caller: their own table grants, tool grants and own sign-in to each source its inputs read. Only the parameters are chosen; the SQL is never changed. It works in any state, and the answer says whether the query is certified and whether its last daily check passed; every run reads its inputs again.
+_Avoid_: Execute, call, copy the SQL
+
 **Certified Query Check**:
 One re-run of a certified query's current certification as its owner, compared with the stored expected result; it ends ok, mismatch or error. A check older than 26 hours counts as overdue. An admin can request a single check on demand.
 _Avoid_: Verification run, health probe
@@ -1882,7 +1942,7 @@ The passthrough tools one agent has for one person right now, each shown as avai
 _Avoid_: tool list, tool access, permissions
 
 **Edge Identity**:
-The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and a read-only tool set, and never creates an account from it. It is not the Knowledge Graph's Edge.
+The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and that account's tools, narrowed by the instance's tool allowlist, and never creates an account from it. It is not the Knowledge Graph's Edge.
 _Avoid_: edge auth, proxy login, bot token
 
 **MCP Catalog**:
@@ -2412,8 +2472,8 @@ The HTTPS destination an operator configures for product events, such as a Keboo
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
 **Ops Export**:
-The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, as a separate opt-in (`ops_export.include_product_events`, off by default): while that is on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
-_Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It runs under the `ops_export` switch. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, with a setting of its own (`ops_export.include_product_events`, on by default, an explicit off is kept): while the Ops Export and Product Events are on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
+_Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events)
 
 **Storage Project ID**:
 The numeric id of the Keboola project that holds the Ops Export bucket (`ops_export.project_id`, `agnes admin ops-export setup --project-id`). It is required when the Storage token is a personal access token (`kbc_pat_...`), which is sent as a Bearer token together with this id, and unused for a bucket-scoped token. Fixed once the export is provisioned.

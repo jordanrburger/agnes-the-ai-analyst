@@ -86,7 +86,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws, /api/slack/\* and /api/teams/messages to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -165,7 +165,7 @@ The /wallet route family (overview, purchases, allowances, mandates, merchants, 
 
 *Component · React*
 
-React pages for sync, data packages, datasource credentials, semantic sources, MCP sources and tool grants, database state, agents, live chat sessions and tokens. Admin gating is server-side; the page only renders.
+React pages for sync, data packages, datasource credentials, semantic sources, MCP sources and tool grants, database state, agents, live chat sessions, tokens, and the artifacts overview (usage, exposure, live data, reading and preview services, with turning off one public link and retrying failed previews). Admin gating is server-side; the page only renders.
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Registry, database state and jobs [HTTPS]
@@ -178,6 +178,7 @@ React pages for sync, data packages, datasource credentials, semantic sources, M
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiAgentsApi` Agent profiles API — Agent inventory, token revocation and deletion [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic sources [HTTPS]
+  - → `apiArtifacts` Artifacts API — Artifacts overview, turning off a public link, retrying failed previews [HTTPS]
   - → `gravatar` Gravatar — Avatar images of the people listed in a share request, on the admin People and Adoption pages [HTTPS]
 
 ##### Admin pages for the store and marketplaces — `spaAdminStore`
@@ -248,7 +249,7 @@ The /workflows list and the /workflows/{id} page: the saved definition drawn in 
 
 *Component · React*
 
-The /people route family behind the people guard: the people index with search, views and the unit tree, /people/units, and a person's page with their facts, Job Description, agents and what else they own, where the caller edits their own Job Description and reports a correction. The admin queue links Correction Reports to /admin/directory.
+The /people route family behind the people guard: the people index with search, views and the unit tree, /people/units, /people/groups and /people/groups/$id (the Groups list and a group page), group chips and the Group view of the chart, and a person's page with their facts, Job Description, agents and what else they own, where the caller edits their own Job Description and reports a correction. The admin queue links Correction Reports to /admin/directory.
 
 - Uses:
   - → `apiPeople` People API — People search, the unit tree, Reporting Lines a branch at a time, the caller's Job Description and Correction Reports [HTTPS]
@@ -362,7 +363,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `apiDirectory` Directory API — The directory switch [in-process]
-  - ← `apiPeople` People API — The people switch, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
+  - ← `apiPeople` People API — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
@@ -473,7 +474,7 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
   - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
-  - → `apiDirectorySync` Directory sync — Runs the directory read on the same staleness check [in-process]
+  - → `apiDirectorySync` Directory sync — Hands each refreshed person's profile to the one-person write [in-process]
 - Used by:
   - ← `apiAuthProviders` Sign-in providers — Applies identity-provider groups on the sign-in callback [in-process]
   - ← `apiPatResolver` Caller resolution — Schedules a group resync when stale [in-process]
@@ -483,15 +484,15 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
 
 *Component · Python*
 
-Behind the people switch and the directory.sync.enabled setting: the directory-sweep worker job (enqueued by the scheduler every five minutes; each provider is swept when its interval is up, with a delta query in Entra, a last-updated search in Okta and a full read in Google) lists every person through the clients and credentials the Group Sources already hold, pairs them by the provider's own id, then email, then alias, and keeps each provider's report in directory_sync_rows, merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync. A person the provider reports as having left is marked at once and dropped from the read model after a grace period; a person that cannot be paired with one person waits in directory_unmatched for an admin. A refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Nothing is read on a request. Postgres-only.
+Behind the people switch and the directory.sync.enabled setting: reads people from the identity provider whose Group Source the instance already uses, in two ways. Each group refresh hands the refreshed person to a one-person profile write (Okta from what it already reads, Entra from the same call, Google with one users.get), and the directory-sweep worker job (enqueued by the scheduler every five minutes; each provider is swept when its interval is up, with a delta query in Entra, a last-updated search in Okta and a full read in Google) lists everyone through the clients and credentials the Group Sources hold, so Google works keyless. People are paired by the provider's own id, then email, then alias, and each provider's report is kept in directory_sync_rows, merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync. A person the provider reports as having left is marked at once and dropped from the read model after a grace period; a person that cannot be paired with one person waits in directory_unmatched for an admin. A refused permission is recorded once per provider as the missing scope on the source and reported in plain words: what still works, the permission, where to grant it. Admin status and run under /api/admin/directory/sync. A request never waits for a read. Postgres-only.
 
 - Uses:
-  - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
-  - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
-  - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
+  - → `entra` Microsoft Entra ID — Users delta and the user with its manager [Microsoft Graph]
+  - → `oidcIdp` OIDC identity provider — Okta users and mirrored group members [HTTPS]
+  - → `googleWorkspace` Google Workspace — Directory users.list and users.get [HTTPS]
   - → `appState` App state — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
 - Used by:
-  - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
+  - ← `apiGroupSync` Identity-provider group sync — Hands each refreshed person's profile to the one-person write [in-process]
 
 ##### Caller resolution — `apiPatResolver`
 
@@ -592,7 +593,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
 
 *Component · FastAPI*
 
-Where people sit in the company: /api/directory/person and /api/directory/unit for everyone signed in, and /api/admin/directory/sources, where an admin imports every person one source knows (Unit and the units above it, manager, title), replacing what that source imported before, and lists the sources. src/directory/resolve.py turns the rows into a person or a Unit and names each account's Unit for the Activity center. A row an admin applied from a Correction Report has source admin, and no import overwrites or deletes it. It describes the organization and never changes who may reach what. Behind the directory switch; Postgres-only.
+Where people sit in the company: /api/directory/person and /api/directory/unit for everyone signed in, and /api/admin/directory/sources, where an admin imports every person one source knows (Unit and the units above it, manager, title), replacing what that source imported before, and lists the sources. src/directory/resolve.py turns the rows into a person or a Unit and names each account's Unit for the Activity center. With a main source chosen by an admin (an import, job or SCIM source), that source and the other admin-added sources decide who is listed and when a person departs, and Okta, Google and Microsoft only pair accounts and fill empty fields; people only a provider knows are kept and shown in Review. A row an admin applied from a Correction Report has source admin, and no import overwrites or deletes it. It describes the organization and changes who may reach what only through unit groups: behind the unit_groups switch, an admin makes an access group from a unit, and src/directory/unit_groups.py recomputes its members in the transaction that changes a person, pairs an account or marks a departure. Behind the directory switch; Postgres-only.
 
 - Uses:
   - → `appState` App state — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
@@ -610,12 +611,12 @@ Where people sit in the company: /api/directory/person and /api/directory/unit f
 
 *Component · FastAPI*
 
-The People section (src/people), behind the people switch, which also opens the directory, with its Capabilities part: search over people by name (the account's, else the directory's), title, Unit path and Responsibility in the everyone, my_unit and leads views, the unit tree, the Reporting Lines tree served a branch at a time (a start, a depth and a focus person's chain, with each node's direct and total counts) and the caller's own Job Description under /api/directory; the person card the Directory API returns, enriched with the person's agents (another person sees only ready agents they can reach), each agent's Unit (its own, its parent agent's or its owner's), the owner, backup and manager to escalate to, its check-before and review settings in plain words, and what else the person owns (metrics, decision and curated domains the caller can reach); Correction Reports a person files (10 in 24 hours), which an admin applies as a directory row of source admin or declines; Help Records under /api/v1/help-records, which only an agent records, for the person driving the session and never its owner (20 an hour per person, 3 per session), which only the helped person confirms or declines and either of the two hides, a confirmed one counting on the owner's card for 90 days; and the admin list of agents whose owner was deactivated, with the backup and the former owner's manager as who could take each over. Members of the people.hidden_groups never appear. Agent-led Units: a unit led by an agent, keyed by its lead, whose members are the agents under it, drawn under the lead's own unit and counted in its parent's agents. Capabilities under /api/directory/capabilities and /api/v1/capability-evidence: declared by the holder, confirmed by receivers of work from evidence read from existing records (never a conversation's text), and ranked first in search and in who can help with. Validates and applies an agent's parent agent, Unit, backup and led unit for a Settings Change. It shows what the Directory and the agents already know and grants nothing. Postgres-only.
+The People section (src/people), behind the people switch, which also opens the directory, with its Capabilities part: search over people by name (the account's, else the directory's), title, Unit path and Responsibility in the everyone, my_unit and leads views, the unit tree, the Reporting Lines tree served a branch at a time (a start, a depth and a focus person's chain, with each node's direct and total counts) and the caller's own Job Description under /api/directory; the person card the Directory API returns, enriched with the person's agents (another person sees only ready agents they can reach), each agent's Unit (its own, its parent agent's or its owner's), the owner, backup and manager to escalate to, its check-before and review settings in plain words, and what else the person owns (metrics, decision and curated domains the caller can reach); Correction Reports a person files (10 in 24 hours), which an admin applies as a directory row of source admin or declines; Help Records under /api/v1/help-records, which only an agent records, for the person driving the session and never its owner (20 an hour per person, 3 per session), which only the helped person confirms or declines and either of the two hides, a confirmed one counting on the owner's card for 90 days; and the admin list of agents whose owner was deactivated, with the backup and the former owner's manager as who could take each over. Members of the people.hidden_groups never appear. Groups: a person's access groups on the person card and GET /api/directory/groups and /groups/{id} (members as People rows, 404 people_group_not_found alike for unknown, unlisted and excluded groups; Everyone, service-account groups and, in super admin mode, groups that guard internal data stay out), a group highlight on Reporting Lines, and people.unlisted_groups, which hides a group while its members stay listed. Agent-led Units: a unit led by an agent, keyed by its lead, whose members are the agents under it, drawn under the lead's own unit and counted in its parent's agents. Capabilities under /api/directory/capabilities and /api/v1/capability-evidence: declared by the holder, confirmed by receivers of work from evidence read from existing records (never a conversation's text), and ranked first in search and in who can help with. Validates and applies an agent's parent agent, Unit, backup and led unit for a Settings Change. It shows what the Directory and the agents already know and grants nothing. Postgres-only.
 
 - Uses:
   - → `apiDirectory` Directory API — Where people sit, their managers and Units, and whether a Unit path exists; an applied Correction Report becomes an admin row [in-process]
   - → `appState` App state — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
-  - → `apiConfig` Runtime configuration, switches and secrets — The people switch, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - → `apiGrants` Grant resolution — Which agents, metric tables and decision domains the caller can reach [in-process]
   - → `apiNotify` Notifications and operator mirrors — A help_record Needs-you item for the helped person and a directory_correction_decided update for the reporter, resolved once decided [in-process]
   - → `wkRuntime` Job runtime — A Correction Report and its decision queue admin-queue-notifications [job queue]
@@ -623,7 +624,7 @@ The People section (src/people), behind the people switch, which also opens the 
   - ← `apiDirectory` Directory API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
   - ← `apiAgentsApi` Agent profiles API — A Settings Change of an agent's parent agent, Unit, backup or led unit (leads_unit) is validated and applied there [in-process]
   - ← `apiWeb` Web pages — The people route guard and whether a /people/{id} page exists [in-process]
-  - ← `apiMcp` MCP server — directory_search, directory_units, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - ← `apiMcp` MCP server — directory_search, directory_units, directory_groups, directory_group, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes directory search, units, reporting-lines, job-description and correction; agnes help-records list, decide and record [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin directory corrections, decide and orphans [HTTPS]
   - ← `spaPeople` People pages — People search, the unit tree, Reporting Lines a branch at a time, the caller's Job Description and Correction Reports [HTTPS]
@@ -998,7 +999,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
   - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
-  - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions [Microsoft Graph]
+  - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions; live sensitivity-label probe of one file [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Uploaded collection files [File]
   - → `appState` App state — Corpora, chunks, the fact graph and ontology drafts [SQL]
@@ -1279,7 +1280,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
   - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
-  - → `apiPeople` People API — directory_search, directory_units, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - → `apiPeople` People API — directory_search, directory_units, directory_groups, directory_group, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
@@ -1368,7 +1369,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), the Reader, Commenter and Editor role model, and Sheets behind artifact_sheets (creation empty or from xlsx, and the one shared Sheet draft per Sheet with revision-checked, retry-safe writes, change polling for the browser editor, import, reset, rebase and retry-safe publication through the artifact service). Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, the instance-wide overview from bounded Postgres aggregates cached 60 s per section and window, turning off one public link through the artifact service with the owner notified, requeueing at most 500 failed previews of current versions, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), the Reader, Commenter and Editor role model, and Sheets behind artifact_sheets (creation empty or from xlsx, and the one shared Sheet draft per Sheet with revision-checked, retry-safe writes, change polling for the browser editor, import, reset, rebase and retry-safe publication through the artifact service). Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
@@ -1386,6 +1387,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
 - Used by:
+  - ← `apiWeb` Web pages — Artifact attention conditions for the admin dashboard Needs fixing signals [in-process]
   - ← `apiChatClient` Chat browser client — Artifact picker and comment folds [HTTPS]
   - ← `gwChatApi` Chat API — Saves a session file as an artifact [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Previews comment and publish payloads [in-process]
@@ -1393,6 +1395,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `cliPublish` Publishing commands — Artifacts, design systems and content systems [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Artifacts administration [HTTPS]
   - ← `spaWorkflows` Workflow pages — Searches people to name as deputy or new owner [HTTPS]
+  - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Artifacts overview, turning off a public link, retrying failed previews [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
   - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
@@ -2119,6 +2122,7 @@ One catch-all serves the SPA document (spa_document.html, or spa_document_bare.h
   - → `apiAccess` Access gates — Page gating [in-process]
   - → `apiLibraryModels` Library read models — Library, stack, sharing, package and agent read models [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — Admin dashboard signals [in-process]
+  - → `apiArtifacts` Artifacts API — Artifact attention conditions for the admin dashboard Needs fixing signals [in-process]
   - → `cliSharedContracts` CLI and server shared contracts — Client capability table [in-process]
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
@@ -2946,7 +2950,7 @@ The vendor-neutral ObjectStore protocol with one S3-compatible implementation, a
 
 *Component · Python, Microsoft Graph*
 
-The SharePoint document pipeline: per-drive Graph delta crawl with persisted delta links, shard planning, conversion and anonymization of each file in a memory-capped child process, ingest into corpus tables, change-notification subscriptions and completeness checks. Also mirrors item permissions into source-scoped groups and collection grants. A document that cannot be anonymized is never ingested raw, and under-sharing is surfaced, never granted silently.
+The SharePoint document pipeline: per-drive Graph delta crawl with persisted delta links, shard planning, conversion and anonymization of each file in a memory-capped child process, ingest into corpus tables, change-notification subscriptions and completeness checks. Also mirrors item permissions into source-scoped groups and collection grants. A document that cannot be anonymized is never ingested raw, and under-sharing is surfaced, never granted silently. When the sharepoint.label_filter setting is on, it reads the Purview sensitivity label of each new or changed file before the download, skips a file carrying an excluded label, removes a stored copy and records every reading (item and label ids only) for an admin overview.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Delta crawl, item download, permissions and change subscriptions [Microsoft Graph]
@@ -2956,7 +2960,7 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
   - → `apiCollectionsIngest` Collections ingestion — Ingests the converted document [in-process]
   - → `wkFacts` Fact extraction — Starts the facts pass after a crawl [in-process]
   - → `apiGrants` Grant resolution — One naming rule for mirrored Entra groups [in-process]
-  - → `appState` App state — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
+  - → `appState` App state — corpus_files, extraction_runs, connection state, mirrored groups and grants, sensitivity-label observations [SQL]
   - → `stateDisk` Instance data disk — Per-connection state files on the frozen DuckDB backend [File]
   - → `apiCollectionsApi` Collections and fact graph API — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - → `apiSharepointAccess` SharePoint read scope — Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]
@@ -3781,7 +3785,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
   - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
   - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
-  - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
+  - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants, sensitivity-label observations [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - ← `wkLlmClient` LLM extraction client — Reads the AI key and each named provider's key from system_secrets [SQL]
@@ -4020,7 +4024,7 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 *Component · Python*
 
-Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), the company decision log (agnes decision), the Directory and People (agnes directory: a person, a Unit, search, the unit tree, the caller's Job Description and Correction Reports) and Help Records (agnes help-records), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
+Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), the company decision log (agnes decision), the Directory and People (agnes directory: a person, a Unit, a group and the list of groups, search, the unit tree, the caller's Job Description and Correction Reports) and Help Records (agnes help-records), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]

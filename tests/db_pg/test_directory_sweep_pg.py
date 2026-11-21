@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from app.auth.jwt import create_access_token
 from scripts.dev.directory_mocks.state import Mock
 from scripts.dev.directory_mocks.transport import mock_client
+from src.directory.sync import PEOPLE_PERMISSIONS
 from tests._fake_graph import CLIENT_ID, TENANT_ID
 
 from ._parity_sweep_util import build_seeded_client
@@ -112,10 +113,8 @@ def world(tmp_path, monkeypatch, pg_engine):
     monkeypatch.delenv("GOOGLE_ADMIN_SDK_SUBJECT", raising=False)
     monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
     from app.auth import group_resync
-    from app.auth.directory_sync import google as directory_google
-    from app.auth.directory_sync import okta as directory_okta
     from app.auth.directory_sync import sweep
-    from app.auth.group_sources import entra, entra_config, google_config, okta, okta_config, okta_keys
+    from app.auth.group_sources import entra, entra_config, google_config, google_people, okta, okta_config, okta_keys
     from app.auth.group_sources.entra_client import GraphClient
     from app.auth.group_sources.google_client import GoogleDirectoryClient
     from app.auth.group_sources.okta_client import OktaClient
@@ -133,17 +132,21 @@ def world(tmp_path, monkeypatch, pg_engine):
     entra.set_client_factory(lambda t, c, s: GraphClient(t, c, s, http=http))
     okta.set_client_factory(lambda d, c, k: OktaClient(d, c, k, http=http))
     monkeypatch.setattr(
-        directory_google,
+        google_people,
         "_build_client",
-        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+        lambda subject, key, base_url, credentials=None: GoogleDirectoryClient(
+            subject, key, http=http, base_url=base_url, credentials=credentials
+        ),
     )
-    directory_okta.reset_clients()
+    okta.reset_clients()
+    google_people.reset_clients()
     sleeps: list[float] = []
     monkeypatch.setattr(sweep, "SLEEP", sleeps.append)
     yield World(client, token, mock, pg_engine, tmp_path, sleeps)
     entra.set_client_factory(None)
     okta.set_client_factory(None)
-    directory_okta.reset_clients()
+    okta.reset_clients()
+    google_people.reset_clients()
     group_resync._reset_for_tests()
 
 
@@ -315,12 +318,15 @@ def test_a_renamed_unit_and_a_new_manager_follow_the_provider(world):
 
 def test_a_missing_permission_is_named_in_the_providers_words(world):
     world.mock.scenario("bad_permission", vendor="entra")
-    failed = world.sweep("entra")
-    assert failed["failed"] == 1 and failed["read"] == 0
-    status = world.status("entra")
-    assert status["last_error"] == "permission_missing"
-    assert "Authorization_RequestDenied" in status["last_error_message"]
-    assert status["missing_scope"] == "User.Read.All"
+    world.sweep("entra")
+    people = world.status("entra")["people"]
+    assert people["state"] == "missing_permission"
+    assert people["missing_permission"] == "User.Read.All"
+    assert people["where_to_grant"] == PEOPLE_PERMISSIONS["entra"].where_to_grant
+    assert people["without_it"] == 'No titles, managers, units or status changes from Entra; no "Only in Entra" list'
+    assert "Groups and imports keep working." in people["summary"]
+    assert "Authorization_RequestDenied" in people["provider_message"]
+    assert world.status("entra")["groups"]["state"] == "ok"
 
 
 def test_a_sweep_fills_only_what_an_import_and_an_admin_edit_leave_empty(world):
@@ -426,6 +432,7 @@ def test_a_base_url_with_a_path_prefix_works_and_a_bad_one_is_refused_at_save_ti
         {"entra": {"base_url": "http://graph.example"}},
         {"entra": {"base_url": "https://user:pw@graph.example"}},
         {"okta": {"base_url": "https://okta.example/x?y=1"}},
+        {"okta": {"rank": 1}},
         {"ldap": {}},
         {"google": {"interval_minutes": 1}},
     ]
@@ -659,9 +666,7 @@ def test_a_photo_is_served_through_the_proxy_with_an_etag_and_okta_has_none(worl
 def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_host_is_refused(world, monkeypatch):
     import httpx
 
-    from app.auth.directory_sync import google as directory_google
-    from app.auth.directory_sync import okta as directory_okta
-    from app.auth.group_sources import entra, okta
+    from app.auth.group_sources import entra, google_people, okta
     from app.auth.group_sources.entra_client import GraphClient
     from app.auth.group_sources.google_client import GoogleDirectoryClient
     from app.auth.group_sources.okta_client import OktaClient
@@ -680,11 +685,14 @@ def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_h
     entra.set_client_factory(lambda t, c, s: GraphClient(t, c, s, http=http))
     okta.set_client_factory(lambda d, c, k: OktaClient(d, c, k, http=http))
     monkeypatch.setattr(
-        directory_google,
+        google_people,
         "_build_client",
-        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+        lambda subject, key, base_url, credentials=None: GoogleDirectoryClient(
+            subject, key, http=http, base_url=base_url, credentials=credentials
+        ),
     )
-    directory_okta.reset_clients()
+    okta.reset_clients()
+    google_people.reset_clients()
     base = "https://mocks.lumen-labs.example"
     _write_settings(
         world.tmp_path,

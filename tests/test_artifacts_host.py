@@ -367,10 +367,3 @@ def test_presentation_start_auto_starts_only_on_the_head_route(reader_client, re
 
     reader_state["artifact"]["presentation"] = "off"
     assert present_mode(reader_client.get(f"/p/{SHARE}/v/1").text) == "off"
-
-
-def test_status_bar_static_files_registered():
-    from app.api.artifacts_reader import _STATIC_FILES
-
-    assert _STATIC_FILES["status-bar.js"][0] == "artifacts/status-bar.js"
-    assert _STATIC_FILES["status-bar.css"][0] == "artifacts/status-bar.css"

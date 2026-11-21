@@ -747,6 +747,7 @@ flowchart LR
   e_spaAdminData -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminData -->|"Agent inventory, token revocation and deletion [HTTPS]"| e_apiAgentsApi
   e_spaAdminData -->|"Semantic sources [HTTPS]"| e_apiSemanticApi
+  e_spaAdminData -->|"Artifacts overview, turning off a public link, retrying failed previews [HTTPS]"| e_apiArtifacts
   e_spaAdminStore -->|"Store moderation, marketplaces and contributed skills [HTTPS]"| e_apiMarketplaceApi
   e_spaAdminStore -->|"Studio domains, authoring suggestions and digests [HTTPS]"| e_apiKnowledgeApi
   e_spaAdminStore -->|"Share requests and grants [HTTPS]"| e_apiIdentityApi
@@ -904,7 +905,7 @@ flowchart LR
   e_apiWalletApi -->|"Wallet signing key and RPC URL [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_gwChatManager -->|"Chat start-latency histograms [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
@@ -1004,10 +1005,10 @@ flowchart LR
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
-  e_apiGroupSync -->|"Runs the directory read on the same staleness check [in-process]"| e_apiDirectorySync
-  e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
-  e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
-  e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
+  e_apiGroupSync -->|"Hands each refreshed person's profile to the one-person write [in-process]"| e_apiDirectorySync
+  e_apiDirectorySync -->|"Users delta and the user with its manager [Microsoft Graph]"| e_entra
+  e_apiDirectorySync -->|"Okta users and mirrored group members [HTTPS]"| e_oidcIdp
+  e_apiDirectorySync -->|"Directory users.list and users.get [HTTPS]"| e_googleWorkspace
   e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
@@ -1103,7 +1104,7 @@ flowchart LR
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
   e_apiPeople -->|"job_descriptions, help_records, directory_corrections, agent_units…"| e_appState
-  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, people.unlisted_groups…"| e_apiConfig
   e_apiPeople -->|"Which agents, metric tables and decision domains the caller can reach…"| e_apiGrants
   e_apiPeople -->|"A help_record Needs-you item for the helped person and a…"| e_apiNotify
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime
@@ -1111,7 +1112,7 @@ flowchart LR
   e_apiOnboarding -->|"Groups the Activity center leaderboard by Unit when the directory is the…"| e_apiDirectory
   e_apiWeb -->|"The people route guard and whether a /people/{id} page exists [in-process]"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_cliKnowledge -->|"agnes directory person and unit [HTTPS]"| e_apiDirectory
   e_cliKnowledge -->|"agnes directory search, units, reporting-lines, job-description and…"| e_apiPeople
   e_cliAdminData -->|"agnes admin directory import and sources [HTTPS]"| e_apiDirectory
@@ -1537,7 +1538,7 @@ flowchart LR
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
-  e_apiCollectionsApi -->|"Site and drive listing; change subscriptions [Microsoft Graph]"| e_sharepoint
+  e_apiCollectionsApi -->|"Site and drive listing; change subscriptions; live sensitivity-label probe of…"| e_sharepoint
   e_apiCollectionsApi -->|"Purges and rebuilds derived tables when the process holds the worker role…"| e_analytics
   e_apiCollectionsApi -->|"Uploaded collection files [File]"| e_stateDisk
   e_apiCollectionsApi -->|"Corpora, chunks, the fact graph and ontology drafts [SQL]"| e_appState
@@ -1791,7 +1792,7 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
@@ -1838,6 +1839,7 @@ flowchart LR
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
+  e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
   e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
@@ -1997,6 +1999,7 @@ flowchart LR
   e_apiMarketplaceApi -->|"Renders content-system skills and lists available systems [in-process]"| e_apiContentSystems
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Artifact attention conditions for the admin dashboard Needs fixing signals…"| e_apiArtifacts
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
   e_apiWeb -->|"Link-preview tags and the anonymous-read rule for a readable link [in-process]"| e_apiArtifactsReader
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
@@ -2021,6 +2024,7 @@ flowchart LR
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
   e_spaWorkflows -->|"Workflows, their versions, readiness, activation, consents, deputies and…"| e_apiWorkflows
   e_spaWorkflows -->|"Searches people to name as deputy or new owner [HTTPS]"| e_apiArtifacts
+  e_spaAdminData -->|"Artifacts overview, turning off a public link, retrying failed previews [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
@@ -2029,7 +2033,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaAdminData,e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_fetchSqlRunner,e_sheetEngineWorker ephemeral
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
@@ -2616,6 +2620,7 @@ flowchart LR
   e_apiWeb -->|"Page gating [in-process]"| e_apiAccess
   e_apiWeb -->|"Library, stack, sharing, package and agent read models [in-process]"| e_apiLibraryModels
   e_apiWeb -->|"Admin dashboard signals [in-process]"| e_apiInstanceAdmin
+  e_apiWeb -->|"Artifact attention conditions for the admin dashboard Needs fixing signals…"| e_apiArtifacts
   e_apiWeb -->|"Client capability table [in-process]"| e_cliSharedContracts
   e_apiWeb -->|"Page data [SQL]"| e_appState
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi

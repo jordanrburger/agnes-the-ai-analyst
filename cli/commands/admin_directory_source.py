@@ -72,13 +72,39 @@ def show(
     _show(body)
 
 
+_HELD_FIELDS = ("unit", "manager_email", "title", "name")
+
+
+def _held_empty(value: str) -> list[str]:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if parts == ["none"]:
+        return []
+    if not parts or "none" in parts or len(set(parts)) != len(parts) or any(p not in _HELD_FIELDS for p in parts):
+        typer.echo(f"Error: --held-empty takes none or distinct names from {', '.join(_HELD_FIELDS)}.", err=True)
+        raise typer.Exit(1)
+    return parts
+
+
 @admin_directory_source_app.command("update")
 def update(
-    name: str = typer.Argument(..., help="Name of the source"),
-    rank: int = typer.Option(..., "--rank", min=1, help="Position in the source order"),
+    name: str = typer.Argument(..., help="Name of the source, e.g. hr, idp-scim or sync:okta"),
+    rank: int | None = typer.Option(None, "--rank", min=1, help="Position in the source order"),
+    held_empty: str | None = typer.Option(
+        None,
+        "--held-empty",
+        help="Fields the source holds when it sends them empty: unit, manager_email, title, name (comma-separated) or none",
+    ),
 ) -> None:
-    """Change the place of a SCIM source in the source order."""
-    resp = api_patch(_path(name), json={"rank": rank})
+    """Change a source's place in the order or the fields it holds empty."""
+    body: dict = {}
+    if rank is not None:
+        body["rank"] = rank
+    if held_empty is not None:
+        body["held_empty"] = _held_empty(held_empty)
+    if not body:
+        typer.echo("Error: nothing to change; pass --rank or --held-empty.", err=True)
+        raise typer.Exit(1)
+    resp = api_patch(_path(name), json=body)
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Updated {name}.")

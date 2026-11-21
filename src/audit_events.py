@@ -2259,6 +2259,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint_connection.label_probe": AuditEvent(
+        "sharepoint_connection.label_probe",
+        "read",
+        "An admin read the sensitivity labels of one SharePoint file live (nothing stored, nothing changed).",
+    ),
     "sharepoint.access_walk_requested": AuditEvent(
         "sharepoint.access_walk_requested",
         "mutation",
@@ -2818,6 +2823,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "certified_query.revoke": AuditEvent(
         "certified_query.revoke", "mutation", "The certifications of a certified query were revoked."
+    ),
+    "certified_query.run": AuditEvent(
+        "certified_query.run",
+        "read",
+        "A person or an agent ran a certified query as themselves and got its rows back.",
     ),
     "certified_query.owner_assign": AuditEvent(
         "certified_query.owner_assign", "mutation", "An admin assigned or replaced the owner of a certified query."
@@ -3521,6 +3531,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory_check.evaluation_requested",
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
+    ),
+    "sharepoint_connection.labels_read": AuditEvent(
+        "sharepoint_connection.labels_read",
+        "read",
+        "An admin read which SharePoint files of a connection carry which sensitivity labels (item ids and label "
+        "ids only, no names or paths).",
     ),
     "sharepoint.access_status_read": AuditEvent(
         "sharepoint.access_status_read",
@@ -4815,6 +4831,23 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin read the visits, votes and comments collected for an opt-in UI preview.",
     ),
     "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
+    "artifact.admin.overview": AuditEvent(
+        "artifact.admin.overview",
+        "read",
+        "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
+    ),
+    "artifact.public_link.admin_off": AuditEvent(
+        "artifact.public_link.admin_off",
+        "mutation",
+        "An admin turned off one artifact's public link; params carry the reason's length and a reference, "
+        "the owner was notified with the reason.",
+    ),
+    "artifact.preview.admin_retry": AuditEvent(
+        "artifact.preview.admin_retry",
+        "mutation",
+        "An admin queued failed artifact previews of current versions again (at most 500 per call); params "
+        "carry the counts and the reason's length and a reference.",
+    ),
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(
         "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
@@ -5491,6 +5524,54 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin changed an imported source's column map, stale limit or mass-removal limit.",
     ),
+    "directory.main_source_read": AuditEvent(
+        "directory.main_source_read",
+        "read",
+        "An admin read the directory's main source and the sources that can be it.",
+    ),
+    "directory.main_source_preview": AuditEvent(
+        "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
+    ),
+    "unit_group.created": AuditEvent(
+        "unit_group.created", "mutation", "An admin created an access group that follows a unit of the directory."
+    ),
+    "unit_group.repointed": AuditEvent(
+        "unit_group.repointed", "mutation", "An admin pointed a unit group at another unit of the directory."
+    ),
+    "unit_group.previewed": AuditEvent(
+        "unit_group.previewed", "read", "An admin previewed who a unit group for a unit of the directory would hold."
+    ),
+    "directory.main_source_set": AuditEvent(
+        "directory.main_source_set", "mutation", "An admin changed the directory's main source."
+    ),
+    "directory.source_held_empty": AuditEvent(
+        "directory.source_held_empty",
+        "mutation",
+        "An admin changed the fields a source holds even when it sends them empty.",
+    ),
+    "directory.review_include": AuditEvent(
+        "directory.review_include",
+        "mutation",
+        "An admin added a person only an identity provider lists, or took it back; or a source started listing such a person and released the admin's hold.",
+    ),
+    "directory.review_ignore": AuditEvent(
+        "directory.review_ignore",
+        "mutation",
+        "An admin ignored a person only an identity provider lists, or took it back.",
+    ),
+    "directory.review_left": AuditEvent(
+        "directory.review_left",
+        "mutation",
+        "An admin marked a person they keep in the directory as having left, or took it back.",
+    ),
+    "directory.only_in_provider_read": AuditEvent(
+        "directory.only_in_provider_read", "read", "An admin read the people only an identity provider lists."
+    ),
+    "directory.provider_notices_read": AuditEvent(
+        "directory.provider_notices_read",
+        "read",
+        "An admin read the people an identity provider reports as having left.",
+    ),
     "directory.differences_read": AuditEvent(
         "directory.differences_read", "read", "An admin read the admin edits that differ from the sources."
     ),
@@ -5507,6 +5588,18 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.sweep",
         "mutation",
         "A scheduled or manual directory sweep read one identity provider and updated the directory.",
+    ),
+    "directory.permission_missing": AuditEvent(
+        "directory.permission_missing",
+        "system",
+        "An identity provider refused the permission directory sync reads people with; recorded once until a good "
+        "read. `replaces` names an earlier missing permission it took the place of without proof that one was granted.",
+    ),
+    "directory.permission_granted": AuditEvent(
+        "directory.permission_granted",
+        "system",
+        "A read of people from an identity provider succeeded again after a missing permission, or a later "
+        "refusal proved the permission granted.",
     ),
     "directory.link": AuditEvent(
         "directory.link",
@@ -5556,6 +5649,12 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
+    ),
+    "directory.groups_read": AuditEvent(
+        "directory.groups_read", "read", "Someone listed the groups the People section shows."
+    ),
+    "directory.group_read": AuditEvent(
+        "directory.group_read", "read", "Someone read a group and its members in the People section."
     ),
     "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
     "directory.resolve_read": AuditEvent("directory.resolve_read", "read", "Someone asked who holds a role."),

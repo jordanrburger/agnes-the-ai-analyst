@@ -133,7 +133,7 @@ user sees there, and when to send them.
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
   document published at a stable link) the user can open, in tabs: *All I
-  can see*, *My work*, *Sent to me*, *Following*, *All on instance* (admins)
+  can see*, *My work*, *Sent to me*, *Watching*, *All on instance* (admins)
   and *Trash*, plus views the user saves from the current filters. A search
   box, a *Filter* menu (status, data, owner, agent, topic, tags, access,
   edited, comments) and *Display* (Grid, the default, or List; ordering,
@@ -141,7 +141,7 @@ user sees there, and when to send them.
   the list (versions, sharing, tags, settings); ticking several offers bulk
   actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
   title opens *What can artifacts do?*, six situations with a prompt to copy;
-  *What you follow* opens `/me/artifact-watches`. Its *Systems* tab
+  *My watches* opens `/me/artifact-watches`. Its *Systems* tab
   (`/artifacts?view=systems`; the old `view=design-systems` and
   `view=content-systems` links open it too) lists three collapsible groups.
   *Design systems* are the versioned token/component bundles every signed-in
@@ -201,10 +201,9 @@ user sees there, and when to send them.
   The finished run (and its link) is reopened from the inbox notice at
   `?run=<run id>`. A report opened at an older version gets a "report changed"
   notice with a link to the latest.
-- `/me/artifact-watches` — **What you follow**: the artifacts the user follows
-  and the delivery channels (their URL or their agent) change digests go to:
-  test, pause or remove a channel, add a new one, and stop following an
-  artifact.
+- `/me/artifact-watches` — the artifacts the user watches and the delivery
+  channels (their URL or their agent) change digests go to: test, pause or
+  remove a channel, add a new one, and stop watching an artifact.
 - `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
   (the default, and the last tab is remembered; a phone opens the list) is the
   reporting lines, who reports to whom across the company as a tree of cards,
@@ -220,6 +219,8 @@ user sees there, and when to send them.
 - `/people/{id}` — a person's page: their title, whom they report to, what
   they answer for, their team, the agents of theirs the user may run, and
   *Report a correction* when something is wrong. Opened from a row on People.
+- `/people/groups` — **Groups**, in the People menu: the access groups the user may see, each with its origin and how many people are in it; a click opens the group. Groups that are protected, belong to service accounts or are kept out of the listing by the People settings do not appear, and an admin with admin rights active sees an unlisted group marked Unlisted. Only on an instance with the People section on.
+- `/people/groups/{id}` — one group's page: its label, origin and description and the people in it, searchable by name, email, title or unit. Reached from a group chip on a person's panel, profile or card preview; the org chart's **Group** view lights up the same people.
 
 ## Data & semantics
 

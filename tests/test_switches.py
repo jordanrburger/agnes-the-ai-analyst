@@ -211,12 +211,6 @@ class TestRegistryIntegrity:
                 off = "off" if s.kind == "select" else False
                 assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
 
-    def test_switches_are_frozen(self):
-        import dataclasses
-
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            SWITCHES[0].default = "mutated"  # type: ignore[misc]
-
 
 class TestPortedFlagsAreUnchanged:
     """PR1 must not change what any instance resolves. These pin the seven

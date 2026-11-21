@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.directory.departure import purge_expired_removals
 from src.directory.derive import derive, lock_all
 from src.directory.hr_pairing import _merged, flag_row, pair_person, resolve_manager, write_source_row
 from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
@@ -16,11 +17,14 @@ from src.repositories.directory_scim_pg import ResourceGone, StaleResource, dele
 from src.repositories.directory_pg import (
     _RANKED_KINDS_SQL,
     _ranked_imports,
+    _rederive_everyone,
     _renumber_imports,
     _write_import_counts,
 )
 
-SOURCE_COLUMNS = "source, kind, rank, row_count, matched_count, unmatched_count, imported_at, last_event_at"
+SOURCE_COLUMNS = (
+    "source, kind, rank, main, held_empty, row_count, matched_count, unmatched_count, imported_at, last_event_at"
+)
 
 
 def _new_tally() -> dict[str, Any]:
@@ -46,7 +50,8 @@ class DirectoryHrPgRepository:
             found = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {SOURCE_COLUMNS} FROM org_sources WHERE source = :s AND kind IN ({_RANKED_KINDS_SQL})"
+                        f"SELECT {SOURCE_COLUMNS} FROM org_sources "
+                        f"WHERE source = :s AND kind IN ({_RANKED_KINDS_SQL}) AND removed_at IS NULL"
                     ),
                     {"s": source},
                 )
@@ -59,7 +64,10 @@ class DirectoryHrPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT {SOURCE_COLUMNS} FROM org_sources WHERE kind = ANY(:k) ORDER BY rank, source"),
+                    sa.text(
+                        f"SELECT {SOURCE_COLUMNS} FROM org_sources "
+                        "WHERE kind = ANY(:k) AND removed_at IS NULL ORDER BY rank, source"
+                    ),
                     {"k": list(kinds)},
                 )
                 .mappings()
@@ -70,12 +78,24 @@ class DirectoryHrPgRepository:
     def name_taken(self, source: str) -> bool:
         with self._engine.connect() as conn:
             return (
-                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :s"), {"s": source}).first() is not None
+                conn.execute(
+                    sa.text("SELECT 1 FROM org_sources WHERE source = :s AND removed_at IS NULL"), {"s": source}
+                ).first()
+                is not None
             )
 
     def ensure_source(self, source: str) -> bool:
         with self._engine.begin() as conn:
             lock_all(conn)
+            revived = conn.execute(
+                sa.text(
+                    """UPDATE org_sources SET removed_at = NULL, kind = :k, rank = NULL, version = 1, columns = NULL,
+                         stale_after_hours = NULL, mass_removal_threshold = NULL, held_empty = '{}'::text[],
+                         main = false
+                       WHERE source = :s AND removed_at IS NOT NULL"""
+                ),
+                {"s": source, "k": SCIM_KIND},
+            )
             created = conn.execute(
                 sa.text(
                     """INSERT INTO org_sources
@@ -86,6 +106,7 @@ class DirectoryHrPgRepository:
                 ),
                 {"s": source, "k": SCIM_KIND},
             ).rowcount
+            created = created or revived
             if created:
                 ordered = _ranked_imports(conn)
                 ordered.remove(source)
@@ -102,7 +123,7 @@ class DirectoryHrPgRepository:
         ambiguous: set[str],
         tally: dict[str, Any],
     ) -> None:
-        touched: set[str] = set()
+        touched = purge_expired_removals(conn, source)
         for row in chunk:
             tally["read"] += 1
             tally["seen"].add(row.key)
@@ -190,40 +211,62 @@ class DirectoryHrPgRepository:
             if person_id is None:
                 return
             conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
+            touched = purge_expired_removals(conn, source) | {person_id}
             conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
+                sa.text(
+                    "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) "
+                    "WHERE source = :s AND person_id = :p"
+                ),
                 {"s": source, "p": person_id},
             )
             conn.execute(
                 sa.text("DELETE FROM directory_identities WHERE kind = 'scim' AND source = :s AND value = :v"),
                 {"s": source, "v": scim_id},
             )
-            recompute_departure(conn, {person_id})
-            derive(conn, {person_id}, locked=True)
+            recompute_departure(conn, touched)
+            derive(conn, touched, locked=True)
             _write_import_counts(conn, source)
 
     def remove_source(self, source: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             lock_all(conn)
             found = conn.execute(
-                sa.text("SELECT kind FROM org_sources WHERE source = :s AND kind = ANY(:k)"),
+                sa.text(
+                    "SELECT kind, main FROM org_sources WHERE source = :s AND kind = ANY(:k) AND removed_at IS NULL"
+                ),
                 {"s": source, "k": [SCIM_KIND]},
             ).first()
             if found is None:
                 return None
             removed = conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s RETURNING person_id, email"), {"s": source}
+                sa.text(
+                    "UPDATE directory_source_rows SET removed_at = now() WHERE source = :s AND removed_at IS NULL "
+                    "RETURNING person_id, email"
+                ),
+                {"s": source},
             ).all()
             people = {r[0] for r in removed}
-            recompute_departure(conn, people)
-            derive(conn, people, locked=True)
+            conn.execute(sa.text("DELETE FROM directory_scim_resources WHERE source = :s"), {"s": source})
             conn.execute(
                 sa.text("DELETE FROM directory_identities WHERE source = :s AND kind = ANY(:k)"),
                 {"s": source, "k": sorted(VENDOR_IDENTITY_KINDS)},
             )
-            conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
+            conn.execute(
+                sa.text("UPDATE org_sources SET removed_at = now(), main = false, rank = NULL WHERE source = :s"),
+                {"s": source},
+            )
             _renumber_imports(conn, _ranked_imports(conn))
-        return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed)}
+            if found[1]:
+                _rederive_everyone(conn, log_changes=False)
+            else:
+                recompute_departure(conn, people)
+                derive(conn, people, locked=True)
+        return {
+            "source": source,
+            "kind": found[0],
+            "removed_emails": sorted(r[1] for r in removed),
+            "was_main": bool(found[1]),
+        }
 
     def unmatched_count(self, source: str) -> int:
         with self._engine.connect() as conn:

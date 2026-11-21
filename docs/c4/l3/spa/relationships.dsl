@@ -19,6 +19,7 @@ spaAdminData -> apiUsage "Live tail of a chat session" "WebSocket"
 spaAdminData -> spaPatterns "Page patterns" "in-process"
 spaAdminData -> apiAgentsApi "Agent inventory, token revocation and deletion" "HTTPS"
 spaAdminData -> apiSemanticApi "Semantic sources" "HTTPS"
+spaAdminData -> apiArtifacts "Artifacts overview, turning off a public link, retrying failed previews" "HTTPS"
 
 spaAdminStore -> apiMarketplaceApi "Store moderation, marketplaces and contributed skills" "HTTPS"
 spaAdminStore -> apiKnowledgeApi "Studio domains, authoring suggestions and digests" "HTTPS"

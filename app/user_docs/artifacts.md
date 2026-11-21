@@ -613,8 +613,9 @@ reference index; it does not claim to include links written inside Pages.
 ### Spaces in the Artifacts list
 
 Spaces appear first in the default [Artifacts](/artifacts) list. A
-space's cover shows a small stack of the first artifacts in it, and its row
-says how many of its artifacts you can open. An artifact's row names the
+space's cover shows a small stack of the first artifacts in it, each with its
+own cover when it has one you may see, and its row says how many of its
+artifacts you can open. An artifact's row names the
 spaces it sits in.
 
 Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
@@ -866,7 +867,8 @@ what the link shows. The cover comes from one of four places, in this order:
 4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
-Every cover is shown at 1200 by 630 pixels. Upload PNG, JPEG, WebP or GIF
+Every cover is shown at 1200 by 630 pixels; a screenshot Agnes took is 1200 by
+900 (4:3), the shape of a card. Upload PNG, JPEG, WebP or GIF
 files of about 2 MB at most. Setting or clearing a cover does not publish a new
 version. Library tiles show the same image.
 
@@ -890,7 +892,8 @@ uploaded cover hands over to the extracted or generated one.
 
 Cards in the Artifacts grid and on a space's home show a small copy of the
 cover, made when the cover changes. A blurred preview shows first and the
-picture follows. Reloading the page reuses the pictures your browser already
+picture follows. The grid fetches pictures only for the cards on your screen
+and the next row, and the rest as you scroll. Reloading the page reuses the pictures your browser already
 has, so the grid fills in faster. An artifact without an uploaded or extracted
 cover keeps its page sheet. Older artifacts get their small copies in the
 background over the next minutes after an update.
@@ -899,7 +902,7 @@ Only a public link without a password shows a preview. A link that needs
 sign-in or a password shows none. The readable link shows the same preview for
 such a public artifact; for every other artifact, and for a public link that
 has ended or an instance that does not allow outside access, it shows a plain
-{{ brand }} card that says "Sign in to view", without the title, the summary
+{{ brand }} card that says "Open in {{ brand }}", without the title, the summary
 or the owner. A preview that Facebook, Slack, LinkedIn or
 another service has already copied cannot be retracted by {{ brand }}; those
 services refresh it on their own schedule, so choose the cover before you make
@@ -1019,7 +1022,11 @@ comment, whatever its status. Your status and order choices are remembered in
 your browser for every artifact you review.
 
 Click a passage comment in the side panel to scroll the document to the
-quoted passage; its highlight flashes briefly so you can spot it.
+quoted passage; its highlight flashes briefly so you can spot it. In a
+document that carries two languages and shows one at a time, a comment made
+on the hidden language highlights the same passage in the language you are
+reading. In the artifact viewer the comment's card also says which version it
+was made on, for example *on the English version*.
 
 When the list has comments from at least two people, the **Filter and
 sort comments** menu has a *People* field; click into it and the list of
@@ -1771,7 +1778,7 @@ Actions need an agent the reader may run. Read what a version declares with
 
 Tabs above the list are views of your artifacts: **All**, **Mine**
 (what you own), **Shared with me** (what was sent to you or one of your groups),
-**Following**, **Recent** (what you opened lately), and for admins **All on
+**Watching**, **Recent** (what you opened lately), and for admins **All on
 instance** (while super admin mode is on, only a super admin can open it). Each
 starts from its own, empty set of filters. **Shared with me** leaves out what
 everyone on {{ brand }} can open; those are in **All**. Search sits in the page
@@ -1922,7 +1929,7 @@ Form). Pointing at one shows a short animation of the result and the prompt;
 copies it. Where Apps are off it's called **What can artifacts do?** and lists
 the pages only. When All or Mine is empty, the same choices show
 in full, with **New page**.
-**What you follow**, in the **⋯** menu next to **New**, opens your [What you follow page](/me/artifact-watches), where
+**My watches**, in the **⋯** menu next to **New**, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
@@ -1948,27 +1955,27 @@ page can show verified numbers, not that they are verified right now: that is
 judged each time the page is opened. Pick **Kind: Report** in the filter to
 see only reports (pages still include them); a page that only uses its own SQL is not one.
 
-The bell at the end of a row follows the artifact, your own included: you hear
+The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
-you choose on your [What you follow page](/me/artifact-watches). The first time you
-follow something without a channel, a dialog asks where changes should go: one
+you choose on your [watches page](/me/artifact-watches). The first time you
+watch something without a channel, a dialog asks where changes should go: one
 of your channels, or a new one (your agent, or a URL of yours). Your first
-channel becomes your default, so the next follow is one click; following through
+channel becomes your default, so the next watch is one click; watching through
 another channel leaves the default as it is, and **Make default** on your
-What you follow page changes it. On everything you
-follow the bell rings; select it again to stop.
+watches page changes it. On everything you
+watch the eye sits on a filled background; select it again to stop.
 
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
-`X-…` header). The What you follow page shows the header's name, never its value. You
-set it in the dialog or on that page by filling **Auth header name** and
+`X-…` header). The watches page shows the header's name, never its value. You
+set it in the dialog or on the watches page by filling **Auth header name** and
 **Auth header value** when you choose a URL; leave both empty for no header. To
 replace or remove it later, use the command line (`agnes artifact channel add`
 and `agnes artifact channel update`, with `--header-stdin` so the value stays
 out of your shell history) or ask your agent.
 
 When your admin has turned on channel editing, **Edit** in a channel's ⋯ menu
-on the What you follow page changes its name, how often it sends, its auth header and, for a
+on the watches page changes its name, how often it sends, its auth header and, for a
 URL channel, the receiver URL; for an agent channel, what the agent does and
 where its answer goes. Every artifact that uses the channel follows the change,
 so a new URL needs no re-watching, and the signing secret stays the same. The
@@ -1987,7 +1994,7 @@ be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
 
-To reuse a channel you already set up on your What you follow page, your agent or a URL,
+To reuse a channel you already set up on your watches page, your agent or a URL,
 select **Use a saved watch channel** in the same section instead of pasting the URL
 again. The dialog starts on a channel this artifact doesn't use yet; channels
 already on it are marked and can't be picked twice.
@@ -2073,8 +2080,7 @@ on the Artifacts page opens it in {{ brand }} on the whole screen, with live
 data and forms working as on its own link. A slim bar on top has Back, the
 title, its status, the version picker (pick an older version to read it in
 place), **Ask {{ brand }}**, **Present** (full screen, Escape to leave),
-**Share**, a bell to **Follow** it (Every change, Comments only or Off, a daily
-digest, and **Notification settings**), a **⋯** menu with the links to copy, **Settings…**,
+**Share**, a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
 **Rename…**, the link and password actions and the trash, and the panel
 button at the far right. Where the web editor is on, an Editor also sees a
 pencil: it opens the editor, or editing with {{ brand }} when the page has
@@ -2090,8 +2096,12 @@ for a new comment sits at the top. While the tab is open, selecting text in
 the artifact puts it straight into that box; if you have already started
 writing, your comment stays on its passage and **Move it there** moves it to
 the new selection. The filter button narrows comments by status and by the
-people taking part, the display button orders them newest or oldest first,
-and **Reply** works on resolved and dismissed comments too. **Settings…** opens one
+people taking part, and the display button orders them. The default is
+document order: comments on the whole page first, then passage comments in the
+order their highlights appear, then comments whose passage isn't on the version
+you're reading. Newest first and oldest first are the other choices. Clicking a
+highlight in the artifact scrolls the panel to its comment, and **Reply** works
+on resolved and dismissed comments too. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
@@ -2302,10 +2312,10 @@ copies any of the four. In the command line the Knowledge map is
   [Your artifact agent](/me/personal-agent), where you can also report a
   change it should have told you about. A digest posted in the conversation is
   checked for access when it is posted and stays there afterwards.
-- **Follow** an artifact someone shared with you — the bell on its row at
-  [Artifacts](/artifacts) or in the viewer's bar — to be told about new
-  versions and comments. Manage what you follow and where the updates go at
-  [What you follow](/me/artifact-watches).
+- **Watch** an artifact someone shared with you — the *Watch* toggle on its
+  row at [Artifacts](/artifacts) — to be told about new versions and
+  comments. Manage what you watch and where the updates go at
+  [Artifact watches](/me/artifact-watches).
 - Every document has a **document menu**, opened from the round menu
   button (three lines) on the document. At the top it tells you the version, whether it is a
   draft or final, until when it is valid, whether reads are recorded and how
@@ -2324,6 +2334,11 @@ copies any of the four. In the command line the Knowledge map is
 - **Present** shows an artifact as slides — choose *Present as slides* in the
   document menu. A deck that runs its own slide controls opens as its
   author built it, and *Present as slides* still works.
+- **On a phone**, a deck of fixed-size slides shows each slide whole, scaled
+  to fit. Held upright, the deck becomes a scrollable stack of full-width
+  slides, with a short hint to turn the phone; the arrows and the slide list
+  scroll to a slide, and the counter follows as you scroll. Turned sideways,
+  it shows one slide at a time.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

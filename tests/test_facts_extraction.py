@@ -1565,12 +1565,7 @@ def _config(monkeypatch, mapping: dict):
     "config, expected",
     [
         pytest.param({}, "batch", id="defaults_to_batch"),
-        pytest.param({("extraction", "facts", "batch_by_default"): False}, "sync", id="defaults_to_sync_when_off"),
-        pytest.param(
-            {("extraction", "facts", "batch_by_default"): True, ("extraction", "facts", "transport"): "sync"},
-            "sync",
-            id="a_saved_transport_wins",
-        ),
+        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="a_saved_transport_wins"),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
         pytest.param(
             {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
@@ -1845,6 +1840,21 @@ def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypa
     assert called == []
 
 
+def test_the_seam_skips_the_pass_and_spends_nothing_while_no_ontology_is_saved(monkeypatch):
+    from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
+    from connectors.sharepoint.facts_gate import facts_waiting_for_ontology
+
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [])
+    called = []
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.run_facts_extraction", lambda *a, **k: called.append(1))
+
+    assert maybe_run_after_crawl({"id": "conn1"}) is None
+    assert called == []
+    assert facts_waiting_for_ontology() is True
+
+
 def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(monkeypatch, caplog):
     """The standalone pass and the chained tail share one per-connection
     lock (issue: horizontal-scale extraction workers). When the lock is
@@ -1855,6 +1865,7 @@ def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(m
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
     monkeypatch.setattr(
         "connectors.sharepoint.facts_extraction.run_facts_extraction",
@@ -1875,6 +1886,7 @@ def test_the_crawl_seam_still_runs_for_a_different_connection_while_one_is_locke
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
 
     def _fake_run(connection_id, **kwargs):

@@ -1,3 +1,5 @@
+import { withPlainViews } from './genui/plain'
+
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/
 const FENCE = /^\s*(```|~~~)/
@@ -18,7 +20,7 @@ const inline = (line: string) =>
 
 export const plainAnswerText = (markdown: string): string => {
   let fenced = false
-  return markdown
+  return withPlainViews(markdown)
     .split('\n')
     .flatMap((line) => {
       if (FENCE.test(line)) {

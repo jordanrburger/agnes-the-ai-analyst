@@ -212,6 +212,12 @@ def _artifacts_available() -> bool:
     return artifacts_enabled() and use_pg()
 
 
+def _ossie_0_3_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_ossie_0_3"))
+
+
 def _sharepoint_available() -> bool:
     from app.switches import switch_value
 
@@ -1551,6 +1557,16 @@ def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _people_group_exists(group_id: str, user: dict[str, Any]) -> bool:
+    from src.people import groups as people_groups
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return people_groups.group_rules(people_groups.viewer_of(user)).shown(group_id)
+    except RequiresPostgresBackend:
+        return False
+
+
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
@@ -1657,6 +1673,7 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
     "directory_person": EntityLookup(exists=_directory_person_exists, not_found="directory_person_not_found"),
+    "people_group": EntityLookup(exists=_people_group_exists, not_found="people_group_not_found"),
 }
 
 
@@ -2214,6 +2231,7 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
+        "semantic_ossie_0_3": _ossie_0_3_available(),
         "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
@@ -2238,6 +2256,7 @@ def build_bootstrap(
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
+        "unit_groups": bool(switch_value("unit_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }

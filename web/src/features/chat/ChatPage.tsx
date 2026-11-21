@@ -1,4 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { markViewContextSent, pendingViewContext } from './genui/viewState'
+import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -105,7 +107,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { agentStartMessage, chatErrorCopy } from './errorCopy'
+import { chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -113,7 +115,7 @@ import { peekHomeAsk } from '../../patterns/askHandoff'
 import { userBlocks } from './userBlocks'
 import { failedTurnNotice } from './failedTurn'
 import { handoffQuestion, seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus, type PickerAgent, type SessionFile } from './api'
+import { chatApi, errorStatus, type PickerAgent, type SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
@@ -128,6 +130,7 @@ import { emptyTranscript, type ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { AgentFirstPrompts } from './AgentFirstPrompts'
+import { RecentChats } from './RecentChats'
 import { starterAction, type Starter } from './starters'
 import { designerStarters } from './designerStarters'
 import { DesignerLanding } from './DesignerLanding'
@@ -190,8 +193,6 @@ export interface ChatPageProps {
   api: ApiClient
   chatId: string | null
   brand: string
-  branded: boolean
-  brandMark: string | null
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
@@ -311,8 +312,6 @@ export const ChatPage = ({
   api,
   chatId,
   brand,
-  branded,
-  brandMark,
   landingPreview,
   viewer,
   embeddedAgent,
@@ -962,6 +961,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       seedRef.current = { text, turnId }
       submit(text)
@@ -986,6 +986,15 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const inFlight = session.state.turnInFlight
+  useEffect(() => {
+    if (!inFlight) return
+    const later = window.setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+      800,
+    )
+    return () => window.clearTimeout(later)
+  }, [inFlight, queryClient])
   const lifecycle = useMemo(() => landingApi(api), [api])
   useRailSync({
     chatId,
@@ -1211,7 +1220,17 @@ export const ChatPage = ({
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text), reuse)
+      const view =
+        text.trimStart().startsWith('/') || splitViewContext(text)
+          ? null
+          : pendingViewContext(chatId)
+      if (view || splitViewContext(text)) markViewContextSent(chatId)
+      session.send(
+        withViewContext(text, view),
+        attachments.take(),
+        composerContext.take(text.trim() !== '', text),
+        reuse,
+      )
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
@@ -1380,22 +1399,6 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(threadKind === 'main' && agentId
-          ? [
-              {
-                label: 'Open as a separate chat',
-                onSelect: () => {
-                  client.create(agentId).then(
-                    (created) => onCreated(created.id),
-                    (error: unknown) => {
-                      const raw = error instanceof Error ? error.message : ''
-                      toast.error(agentStartMessage(brand, errorCode(error), raw))
-                    },
-                  )
-                },
-              },
-            ]
-          : []),
         ...(personal && !panelInParent
           ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
           : []),
@@ -1485,6 +1488,7 @@ export const ChatPage = ({
       maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
       canConnect={canConnect}
+      wide={showLanding && mode === 'generic'}
       dragActive={drop.isDragActive}
       idlePlaceholder={
         topicClosed
@@ -1496,8 +1500,11 @@ export const ChatPage = ({
                 ? 'Ask about this artifact…'
                 : discuss.dataAppSubject
                   ? 'Ask about this app…'
-                  : landing.view.placeholder
-              : null
+                  : (landing.view.placeholder ??
+                    `Ask ${landingAgent && !landingAgent.is_default && landingAgent.name ? landingAgent.name : agent.label} anything…`)
+              : firstPromptsAgent
+                ? `Ask ${agent.label} anything…`
+                : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
@@ -1885,16 +1892,10 @@ export const ChatPage = ({
               <ChatLanding
                 view={landing.view}
                 bare={discussing}
-                brand={brand}
-                branded={branded}
-                brandMark={brandMark}
+                described={isTopic}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
-                  chatId ? (
-                    <RecordTitle className="chat-landing__agent tw:m-0 tw:text-2xl tw:font-semibold">
-                      {agent.label}
-                    </RecordTitle>
-                  ) : (
+                  !chatId && !agentConversations ? (
                     <AgentPicker
                       agents={agents.data ?? []}
                       sessions={sessions.data ?? []}
@@ -1903,13 +1904,19 @@ export const ChatPage = ({
                       refused={agentPick.refused}
                       onPick={(choice) => pickAgent(choice.id, choice.key)}
                     />
-                  )
+                  ) : landingAgent && !landingAgent.is_default ? (
+                    <RecordTitle className="chat-landing__agent tw:m-0 tw:text-xl tw:font-semibold tw:text-foreground">
+                      {agent.label}
+                    </RecordTitle>
+                  ) : null
                 }
+                recent={chatId ? null : <RecentChats rows={sessions.data ?? []} />}
                 composer={composer}
                 starters={
                   subjectStarters ??
                   (discussing ? null : (
                     <StarterList
+                      cards
                       row={landing.view.starters}
                       loading={landing.view.loading}
                       failure={
@@ -1929,7 +1936,8 @@ export const ChatPage = ({
             <AgentFirstPrompts
               agentId={firstPromptsAgent.id}
               isDefault={firstPromptsAgent.is_default === true}
-              intro={firstPromptsAgent.greeting?.trim() || firstPromptsAgent.role?.trim() || null}
+              title={firstPromptsAgent.greeting?.trim() || agent.label}
+              sub={firstPromptsAgent.role?.trim() || null}
               row={landing.view.starters}
               loading={landing.view.loading}
               failure={landing.view.failed ? "Couldn't load the suggested questions." : null}

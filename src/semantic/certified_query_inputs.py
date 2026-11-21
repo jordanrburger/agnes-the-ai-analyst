@@ -20,6 +20,7 @@ INPUT_TYPE_MISMATCH = "input_type_mismatch"
 INPUT_FAILED = "input_failed"
 RUN_CERTIFY = "certify"
 RUN_CHECK = "check"
+RUN_REQUESTED = "run"
 VIA_PREFIX = "certified_query:"
 SUBJECT = "a certified query"
 KIND_CODES = {
@@ -156,11 +157,26 @@ def admit(fetches: Iterable[Fetch], specs: list[ParamSpec], user: dict[str, Any]
         _admit(fetch, specs, user)
 
 
-def _refused(code: str, fetch: Fetch, message: str) -> CertifiedQueryError:
-    return CertifiedQueryError(code, f"input {fetch.name}: {message}", input=fetch.name)
+def _refused(code: str, fetch: Fetch, message: str, **extra: Any) -> CertifiedQueryError:
+    return CertifiedQueryError(code, f"input {fetch.name}: {message}", input=fetch.name, **extra)
 
 
-def _admit(fetch: Fetch, specs: list[ParamSpec], user: dict[str, Any]) -> None:
+def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> None:
+    from app.api.mcp_policy import sign_in_plan
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    reader = authority.driver_user_id if authority.driven_by_non_owner else authority.user_id
+    try:
+        signed_in, _ = sign_in_plan(source, authority)
+    except AgentCredentialUnavailable:
+        raise _refused(INPUT_UNAVAILABLE, fetch, f"could not check how {fetch.source} signs in for you") from None
+    if not reader or signed_in != reader:
+        raise _refused(
+            INPUT_FORBIDDEN, fetch, f"{fetch.source} would sign in with another person's login; an input uses your own"
+        )
+
+
+def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     from app.api.mcp_policy import caller_authority
     from app.services.passthrough_call import (
         FORBIDDEN,
@@ -195,11 +211,19 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: dict[str, Any]) -> None:
     context = PassthroughContext(authority=caller_authority(user), reader_credential_only=True)
     outcome = check_passthrough(str(tool_id), first_page_arguments(checked), context)
     if outcome.kind == OK:
+        _require_own_login(fetch, source, context.authority)
         return
     if outcome.kind == FORBIDDEN:
         raise _refused(INPUT_FORBIDDEN, fetch, outcome.message or f"you may not call {ref}")
     if outcome.kind == NEEDS_CONNECTION:
-        raise _refused("input_needs_connection", fetch, outcome.message or f"connect your account to {fetch.source}")
+        from src.artifacts.fetch_live import connect_url
+
+        raise _refused(
+            INPUT_NEEDS_CONNECTION,
+            fetch,
+            outcome.message or f"connect your account to {fetch.source}",
+            connect_url=connect_url(source["id"]),
+        )
     raise _refused("input_unavailable", fetch, outcome.message or f"{ref} is not available")
 
 
@@ -207,6 +231,7 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: dict[str, Any]) -> None:
 class FetchedInputs:
     relations: dict[str, InputRelation]
     detail: dict[str, dict[str, int]]
+    fetched_at: datetime
 
 
 def via(query_id: str) -> str:
@@ -245,9 +270,12 @@ class InputSkippingCatalog:
         return getattr(self._catalog, name)
 
 
-def _run_admission(
-    declared: dict[str, Fetch], specs: list[ParamSpec], owner: dict[str, Any]
-) -> Callable[[dict[str, Any]], None]:
+def admit_run(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], caller: Any) -> None:
+    for spec in normalize_inputs(query.get("inputs")):
+        _admit(replace(spec, arguments=bound_arguments(spec.arguments, values)), specs, caller)
+
+
+def _run_admission(declared: dict[str, Fetch], specs: list[ParamSpec], owner: Any) -> Callable[[dict[str, Any]], None]:
     from app.services.passthrough_call import FORBIDDEN, UNAVAILABLE
     from src.artifacts.mcp_fetch import AdmissionRefused
 
@@ -287,7 +315,7 @@ def _failure(result: Any) -> CertifiedQueryError | None:
 
 
 def fetch(
-    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: dict[str, Any], run_kind: str
+    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
@@ -312,6 +340,7 @@ def fetch(
                 context_factory=reader_context,
             )
         )
+    fetched_at = datetime.now(UTC)
     relations: dict[str, InputRelation] = {}
     detail: dict[str, dict[str, int]] = {}
     for spec in declared:
@@ -321,4 +350,4 @@ def fetch(
             raise failure
         relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
         detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
-    return FetchedInputs(relations, detail)
+    return FetchedInputs(relations, detail, fetched_at)

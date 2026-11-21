@@ -268,10 +268,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7726,
         introduced="2026-11-18",
+        default_on_since="2026-11-20",
         config_keys=("features", "sharepoint_scope_load"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -439,6 +440,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_views",
+        purpose="rollout",
+        issue=7957,
+        introduced="2026-11-21",
+        config_keys=("features", "chat_views"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Chat workspace prompts gain an "Interactive views" section that teaches the model to put work-with '
+            "answers (related numbers, records to filter, plans, comparisons, run history) in an agnes-view block, "
+            "which the web chat draws as an interactive view and Slack and Teams show as text. The chat always "
+            "renders a view it receives; off only keeps the model from being told to write them. Takes effect on "
+            "the next chat session."
+        ),
+    ),
+    Switch(
         name="answer_card",
         purpose="rollout",
         issue=6794,
@@ -575,6 +596,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_passthrough_read_only_autoallow",
+        purpose="rollout",
+        issue=7171,
+        introduced="2026-11-20",
+        config_keys=("features", "chat_passthrough_read_only_autoallow"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A connected-service tool that an admin marked read-only by hand (Admin > MCP tools, mutating off) "
+            "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
+            "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
+            "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
+            "every tool keeps asking there. Off: every connected-service tool asks as before."
+        ),
+    ),
+    Switch(
         name="settings_follow_approval_level",
         purpose="rollout",
         issue=7614,
@@ -704,30 +745,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
             "(for example Cloudflare Access): a request carrying an assertion for the configured "
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools (every tool the account may use, "
-            "narrowed by the allowlist, with mcp_edge_full_tools on); every call is audited. Off: the "
+            "edge client, which gets every tool the account may use, narrowed only by "
+            "mcp_edge_identity.tool_allowlist; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
-        ),
-    ),
-    Switch(
-        name="mcp_edge_full_tools",
-        purpose="rollout",
-        issue=7572,
-        introduced="2026-11-16",
-        default_on_since="2026-11-16",
-        config_keys=("features", "mcp_edge_full_tools"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent that reaches MCP through the edge identity (mcp_edge_identity) gets the same tools as "
-            "any other MCP connection of that account: tools that change things, and admin tools when the "
-            "account is an admin. mcp_edge_identity.tool_allowlist is then the only narrowing: a set list "
-            "serves exactly the listed tools, an empty one every tool the account may use. Off: only "
-            "allowlisted read-only tools are served and admin tools stay closed."
         ),
     ),
     Switch(
@@ -1439,31 +1459,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Postgres-backed instance; on DuckDB the switch does nothing. On by default; "
             "an instance that saved it off stays off. Off: a deploy pauses running answers "
             "as before. Takes effect for conversations started after the save."
-        ),
-    ),
-    Switch(
-        name="maintainer_ops",
-        purpose="config",
-        config_keys=("features", "maintainer_ops"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="restart",
-        category="product",
-        editable=True,
-        description=(
-            "Operating numbers for the people who run the instance, readable without Admin: tables named agnes_ops_* "
-            "(LLM spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, people "
-            "counts, analysed-conversation outcomes, the memory loop) in a seeded agnes-ops data package, granted to a "
-            "seeded Maintainer group that starts with no members. Mostly totals per day, plus lists of the most "
-            "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
-            "body or query-text column. On an instance with one active person a day's numbers "
-            "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
-            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
-            "reads the same views server-side under its own switch; the tables are unregistered only after "
-            "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
-            "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
-            "a previous run seeded stay and grant nothing while it is off."
         ),
     ),
     Switch(
@@ -2412,6 +2407,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_ossie_0_3",
+        purpose="rollout",
+        issue=7079,
+        introduced="2026-11-10",
+        config_keys=("semantic_layer", "ossie_0_3_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic models in the current Apache Ossie schema (0.3.0.dev0): a document whose version is "
+            "0.3.0.dev0 is validated and stored, and 0.2.0.dev0 documents keep being read exactly as before. "
+            "An expression in a dialect other than ANSI_SQL (DAX, for example) is kept as a readable "
+            "definition and never run locally; the portable `sql` expression runs only when it passes the SQL "
+            "gate. Includes importing a Power BI model (model.bim or a TMDL project) as a semantic source. Off: only 0.2.0.dev0 is accepted and "
+            "the Power BI import refuses to run, with today's error messages."
+        ),
+    ),
+    Switch(
         name="semantic_dataset_links",
         purpose="rollout",
         issue=7285,
@@ -3093,7 +3109,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Certifying calls each input as the query owner and the daily check as the reference owner, with "
             "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
             "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Running a query fetches each input as the person or agent who runs it, with their own sign-in. "
             "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "running one answers `404 feature_disabled`, "
             "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),
@@ -3256,9 +3274,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Voice calls to agents: users call an agent from its card on /agents or by "
             "dialling the agent's phone number, and a speech-to-speech model answers with "
             "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
-            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
-            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
-            "off by default."
+            "for phone calls) in the voice secrets. Postgres-only. Experimental - off by default."
         ),
     ),
     Switch(
@@ -3428,48 +3444,6 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
-        ),
-    ),
-    Switch(
-        name="chat_vertex_background_default",
-        purpose="rollout",
-        introduced="2026-11-18",
-        issue=2146,
-        default_on_since="2026-11-18",
-        config_keys=("chat", "vertex_background_default"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Chat on Vertex AI uses the latest Haiku for the command line's background work, such as "
-            "reading a web page it fetched, when chat.vertex_background_model is blank. The command "
-            "line's own default is an older Sonnet, which answers 404 in a project that has "
-            "not enabled it. A model saved in chat.vertex_background_model still wins. Off: a blank "
-            "setting keeps the command line's default."
-        ),
-    ),
-    Switch(
-        name="extraction_facts_batch_default",
-        purpose="rollout",
-        introduced="2026-11-16",
-        issue=7540,
-        default_on_since="2026-11-16",
-        config_keys=("extraction", "facts", "batch_by_default"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction uses the Anthropic Batches API when extraction.facts.transport is not set, "
-            "at half the price per document and with latency of up to 24 hours per batch, and a pass "
-            "that resolves to batch runs as one pass instead of being split into partitions. A "
-            "transport saved on the instance or on a connection still wins, and an instance whose "
-            "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
         ),
     ),
     Switch(
@@ -3738,6 +3712,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_label_filter_mode",
+        purpose="config",
+        config_keys=("sharepoint", "label_filter", "mode"),
+        env_var="",
+        kind="select",
+        options=("off", "audit", "enforce"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keeps SharePoint files carrying chosen Microsoft Purview sensitivity labels out of "
+            "Agnes. off reads no labels. audit reads the label of each new or changed file and "
+            "records what would be skipped, but skips nothing. enforce skips a file with a listed "
+            "label before download, removes a stored copy and holds back a file whose label could "
+            "not be read until it is read. The label ids, connections and limits live under "
+            "sharepoint.label_filter. Needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="acl_max_stale_hours",
         purpose="config",
         config_keys=("acl_sync", "max_stale_hours"),
@@ -3910,6 +3904,28 @@ SWITCHES: tuple[Switch, ...] = (
             "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
             "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
             "without them the owner writes those lines. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="unit_groups",
+        purpose="rollout",
+        issue=7910,
+        introduced="2026-11-20",
+        config_keys=("features", "unit_groups"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Unit groups: an admin creates an access group from a unit of the directory "
+            "(`POST /api/admin/unit-groups`, `agnes admin group create --from-unit`), and its members are the "
+            "accounts of the people in that unit, and by default every unit below it, kept in step with the "
+            "directory on every import, sync, edit, departure and pairing. Needs the `people` switch too. "
+            "Off: the unit-group routes answer `409 unit_groups_disabled`, so nobody creates or re-points one; "
+            "a unit group created while it was on keeps following the directory, and the import guard still "
+            "protects it, until an admin deletes the group. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -4670,45 +4686,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="product_events_unfinished_turns",
-        purpose="rollout",
-        issue=5764,
-        introduced="2026-10-27",
-        config_keys=("features", "product_events_unfinished_turns"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Product events record a chat answer that never finished: a chat turn asked more than 30 minutes "
-            "ago whose question was recorded but whose answer was not gets chat.answer_ended with outcome "
-            "not_answered (or error), and one whose answer was saved but never recorded gets completed. Needs "
-            "the product_events switch. Off: only an answer that reaches its end is recorded, as before."
-        ),
-    ),
-    Switch(
-        name="product_events_access_denials",
-        purpose="rollout",
-        issue=7153,
-        introduced="2026-11-11",
-        config_keys=("features", "product_events_access_denials"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Product events record why a person was refused a table: each refusal on a query, catalog, snapshot or "
-            "data download gets data.access_denied with the reason (not in any package, package not granted to "
-            "the person, a package they can add, an internal table, an unregistered name), the next step and the "
-            "table id when the table is registered. Names a person typed that match no table are never recorded. "
-            "Needs the product_events switch. Off: refusals are answered as before and nothing is recorded."
-        ),
-    ),
-    Switch(
         name="disk_guard",
         purpose="rollout",
         issue=7200,
@@ -4738,14 +4715,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "Ops export: once a day Agnes computes the operating aggregates "
             "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
             "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
             "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
             "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
             "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
-            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
-            "of `maintainer_ops`."
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
@@ -4753,20 +4729,21 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6948,
         introduced="2026-11-09",
+        default_on_since="2026-11-20",
         config_keys=("ops_export", "include_product_events"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Product events through the ops export: while this and `product_events` are on and "
+            "Product events through the ops export: while the ops export and `product_events` are on and "
             "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
             "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
             "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
-            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
-            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
+            "On by default; an explicit off keeps the product events out of the ops export. Postgres only; on the "
+            "DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
@@ -6833,6 +6810,28 @@ SWITCHES: tuple[Switch, ...] = (
             "audience is skipped until it can; an item whose drafting returned no check is not tried again until "
             "it is revised. Drafting counts toward check_daily_budget_usd. Off: as before, an item without a "
             "check is never re-checked. Postgres only. Read on every re-check tick."
+        ),
+    ),
+    Switch(
+        name="memory_check_measured_estimate",
+        purpose="rollout",
+        issue=7943,
+        introduced="2026-11-20",
+        config_keys=("features", "memory_check_measured_estimate"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks pace budget recovery by what evaluations really cost. When a proposal that ran out "
+            "of the daily check budget is queued again, each evaluation is counted at the mean cost of the "
+            "proposal evaluations that finished in the last 7 days with at least one attempt, leaving out "
+            "those the budget stopped, capped at the budget; with no such evaluation it falls back to the "
+            "planned attempts times the typical attempt cost. More waiting proposals fit in a day's budget; "
+            "the budget itself still stops spending, and an evaluation that runs out halfway waits again. "
+            "Needs memory_check_recovery on. Off: as before. Postgres only. Read on every check run."
         ),
     ),
     Switch(

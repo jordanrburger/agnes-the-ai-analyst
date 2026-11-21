@@ -2736,7 +2736,8 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 ## Cover images and link previews
 
-Every artifact has one **cover image**, always 1200x630. Resolution on every
+Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
+the rendered screenshot. Resolution on every
 read, in order:
 
 1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
@@ -2851,7 +2852,7 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
 - **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
   Postgres-only; primary key `artifact_id, width`, rows cascade with the
   artifact) holds one WebP per width in `render.previews.sizes` (default
-  `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
+  `[720, 480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
   with its sha256, the head version number, the cover source, the sha256 of the
   cover it was made from and a 16 px blurred
   WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
@@ -2895,11 +2896,20 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   bytes. Only a copy whose source, source digest and head version still match
   the artifact is counted, hashed into the ETag or sent. No session
   answers `401` with `no-store`; `404` while artifacts or the switch are off;
-  `400` for a width not configured or more than 50 ids. The web app asks for one
-  bundle per page of up to 50 cards at one width (card width times the screen
-  density: 480 for the grid on a dense screen, 240 for small lists), shows the
+  `400` for a width not configured or more than 50 ids. The web app cuts each
+  list page's cards that have a copy into fixed chunks of 8 in list order, one
+  bundle per chunk and width (card width times the screen density: 480 for the
+  grid on a dense screen, 240 for small lists and a Space card's member
+  sheets), so the same cards always ask for the same URL. The Artifacts grid
+  asks for a chunk only once one of its cards has been on screen or within one
+  row (320 px) below it, so the first view loads only what it shows; a list
+  without `IntersectionObserver` asks for every chunk. It shows the
   placeholder at once and the WebP when it arrives, and revalidates when a
-  hash in the list changes and on window focus. A reload revalidates each
+  hash in the list changes and on window focus. A Space card that has a
+  card copy (`thumb`) takes its own cover from these bundles and no longer
+  downloads it from the cover route; a Space without one still uses the cover
+  route. Its member sheets' pictures (`space_preview_items[].thumb`, set under
+  the same rules as a row's `thumb`) come only from the bundles. A reload revalidates each
   bundle with `304` and downloads no image bytes; a hard reload or an emptied
   browser cache downloads them again.
 - **Cover route.** `GET /api/artifacts/{id}/cover?w=<width>` serves the stored
@@ -2941,7 +2951,7 @@ about 40 bits, so they carry nothing from the title.
   The tags name the artifact (title, summary, cover, `og:url` = the readable
   link) only when `preview_tags` in `app/api/artifacts_reader.py` would show
   them on the reader host (`_anonymous_may_read`); otherwise a generic card,
-  "<instance> · Artifact · Sign in to view", whose image is
+  "<instance> · Artifact · Open in <instance>", whose image is
   `GET /artifacts/link-card.png`, drawn by `covers.render_card` without a
   title, summary or owner. Every response is `no-store`, `no-referrer`,
   `noindex` and carries a CSP of `default-src 'none'`; every value is
@@ -6374,7 +6384,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -8422,6 +8432,9 @@ agnes artifact sheet rebase <id>                           # after publish refus
 agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers: drop unpublished edits
 
 agnes admin artifacts usage [--json]
+agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--page N] [--query TEXT] [--json]
+agnes admin artifacts public-link-off <id> --reason "…"
+agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
 agnes admin artifacts owned-by <user> [--json]

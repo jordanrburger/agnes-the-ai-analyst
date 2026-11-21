@@ -267,6 +267,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   Counts only, no names. Hidden until the app opens switch is on; answers 404 while
   it is off.
 - `/admin/adoption` — adoption overview per user.
+- `/admin/artifacts` — the Artifacts tab of the Activity center: how artifacts are
+  used, exposed, read and rendered (tabs Attention, Usage, Exposure, Live data,
+  Reading, Services over a 7, 30 or 90 day window). Owners, sizes and counts, never
+  content. The admin can turn off one artifact's public link and retry failed
+  previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
   chat and analyst corpora. Off by default (`session_analysis.enabled`).

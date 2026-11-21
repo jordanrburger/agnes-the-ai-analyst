@@ -87,7 +87,7 @@ describe('WebhooksSection', () => {
       return json({ id: 'w-new', channel_id: 'ch-url', target_kind: 'url' }, 201)
     })
     await user.click(await screen.findByRole('button', { name: 'Use a saved watch channel' }))
-    const submit = await screen.findByRole('button', { name: 'Follow this artifact' })
+    const submit = await screen.findByRole('button', { name: 'Watch this artifact' })
     await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled', 'true'))
     await user.click(submit)
     await toastShown('Changes to this artifact now go to your URL', 'success')

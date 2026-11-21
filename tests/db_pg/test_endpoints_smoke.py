@@ -303,7 +303,7 @@ class TestArtifactThumbsSmoke:
         assert made.status_code == 201, made.text
         artifact_id = made.json()["id"]
         row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
-        assert row["thumb"]["widths"] == [480, 240]
+        assert row["thumb"]["widths"] == [720, 480, 240]
         assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
         bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
         assert bundle.status_code == 200, bundle.text
@@ -794,6 +794,8 @@ class TestPeopleAndCapabilitiesSmoke:
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
             "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "groups": c.get("/api/directory/groups", headers=analyst),
+            "group": c.get("/api/directory/groups/nope", headers=analyst),
             "route": c.get("/api/directory/route", params={"topic": "analyst"}, headers=analyst),
             "resolve": c.get("/api/directory/resolve", params={"address": "manager:analyst@test.com"}, headers=analyst),
             "changes": c.get("/api/directory/changes", headers=analyst),
@@ -807,8 +809,14 @@ class TestPeopleAndCapabilitiesSmoke:
             "differences": c.get("/api/admin/directory/differences", headers=admin),
             "unmatched": c.get("/api/admin/directory/unmatched", headers=admin),
             "departed": c.get("/api/admin/directory/departed", headers=admin),
+            "main_source": c.get("/api/admin/directory/main-source", headers=admin),
+            "main_preview": c.post("/api/admin/directory/main-source/preview", json={"source": None}, headers=admin),
+            "only": c.get("/api/admin/directory/only-in-provider", headers=admin),
+            "notices": c.get("/api/admin/directory/provider-notices", headers=admin),
             "alias": c.post(
-                "/api/admin/directory/people/analyst@test.com/aliases", json={"email": "ana.old@test.com"}, headers=admin
+                "/api/admin/directory/people/analyst@test.com/aliases",
+                json={"email": "ana.old@test.com"},
+                headers=admin,
             ),
             "unalias": c.delete("/api/admin/directory/people/analyst@test.com/aliases/ana.old@test.com", headers=admin),
             "link": c.post("/api/admin/directory/people/analyst@test.com/link", json={}, headers=admin),
@@ -832,6 +840,7 @@ class TestPeopleAndCapabilitiesSmoke:
             "people",
             "units",
             "lines",
+            "groups",
             "route",
             "changes",
             "job",
@@ -843,9 +852,15 @@ class TestPeopleAndCapabilitiesSmoke:
             "differences",
             "unmatched",
             "departed",
+            "main_source",
+            "main_preview",
+            "only",
+            "notices",
         ):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
+        assert reads["group"].status_code == 404
+        assert reads["group"].json()["detail"]["error"] == "people_group_not_found"
         assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
         assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
         assert reads["photo"].status_code == 404
@@ -853,7 +868,10 @@ class TestPeopleAndCapabilitiesSmoke:
         assert reads["edit"].json()["record"]["title"] == "Lead"
         assert reads["release"].status_code == 200, reads["release"].text
         assert reads["release"].json()["edits"] == []
-        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (404, "directory_source_not_found")
+        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (
+            404,
+            "directory_source_not_found",
+        )
         assert (reads["plan"].status_code, reads["history"].status_code) == (201, 200)
         plan_id = reads["plan"].json()["plan_id"]
         imports = f"/api/admin/directory/sources/hr/imports/{plan_id}"
@@ -1660,6 +1678,33 @@ class TestArtifactsHandoverSmoke:
         assert c.get(f"{self._BASE}/owned-by/analyst1", headers=h).status_code == 403
         body = {"from_user_id": "analyst1", "new_owner_user_id": "admin1"}
         assert c.post(f"{self._BASE}/reassign", json=body, headers=h).status_code == 403
+
+
+class TestArtifactsOverviewSmoke:
+    _BASE = "/api/admin/artifacts"
+
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_overview_and_interventions_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        pg = seeded_app_both["backend"] != "duckdb"
+        overview = c.get(f"{self._BASE}/overview", params={"section": "services"}, headers=h)
+        retried = c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "smoke"}, headers=h)
+        if pg:
+            assert (overview.status_code, retried.status_code) == (200, 200)
+            assert overview.json()["section"] == "services"
+            assert set(retried.json()) == {"requeued", "remaining", "cap"}
+        else:
+            assert {overview.status_code, retried.status_code} == {501}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/overview", headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "x"}, headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/missing/public-link/off", json={"reason": "x"}, headers=h).status_code == 403
 
 
 class TestArtifactAccessRequestsSmoke:

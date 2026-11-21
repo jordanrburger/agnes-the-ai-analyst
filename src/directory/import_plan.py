@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -16,7 +16,9 @@ EMPTY = "empty"
 MASS_REMOVAL = "mass_removal"
 OLDER_SNAPSHOT = "older_snapshot"
 INVALID_EMAIL = "invalid_email"
-GUARD_CODES = (EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL)
+UNIT_GROUP_EMPTIED = "unit_group_emptied"
+UNIT_GROUP_ACCESS = "unit_group_access"
+GUARD_CODES = (EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL, UNIT_GROUP_EMPTIED)
 AGENT_OWNER_REMOVED = "agent_owner_removed"
 MANAGER_UNKNOWN = "manager_unknown"
 DEFAULT_REMOVAL_PERCENT = 20
@@ -165,6 +167,8 @@ def build_plan(
     known_emails: Collection[str] = (),
     skip_guards: Collection[str] = (),
     rows_received: int | None = None,
+    unit_groups: Collection[dict[str, Any]] = (),
+    unit_accounts: Mapping[str, str] | None = None,
 ) -> Plan:
     current = {email: stored_row(row) for email, row in state.rows.items()}
     incoming_by_email = {row["email"]: row for row in incoming}
@@ -249,6 +253,10 @@ def build_plan(
         invalid=invalid_emails or [],
         skip=skip_guards,
     )
+    effects = unit_group_effects(
+        changes, unit_groups, elsewhere, unit_accounts, {row["email"]: _explicit_unit_path(row) for row in rows}
+    )
+    guards.extend(_unit_group_guards(effects, skip_guards))
     notices = _notices(
         rows=rows,
         removals=removals,
@@ -257,6 +265,7 @@ def build_plan(
         known_emails=known_emails,
         duplicates=duplicates or [],
     )
+    notices.extend(_unit_group_notices(effects))
     return Plan(
         mode=mode,
         rows=rows,
@@ -389,6 +398,112 @@ def _notices(
             }
         )
     return found
+
+
+def _explicit_unit_path(row: dict[str, Any]) -> list[str] | None:
+    path = row.get("unit_path")
+    if isinstance(path, str):
+        path = json.loads(path)
+    return [str(part) for part in path] if isinstance(path, list) and path else None
+
+
+def _unit_matches(path: list[str] | None, group: dict[str, Any]) -> bool:
+    if not path:
+        return False
+    target = list(group["unit_path"])
+    return path[: len(target)] == target if group["include_below"] else path == target
+
+
+def unit_group_effects(
+    changes: list[dict[str, Any]],
+    groups: Collection[dict[str, Any]],
+    elsewhere: Collection[str] = (),
+    accounts: Mapping[str, str] | None = None,
+    paths: Mapping[str, list[str] | None] | None = None,
+) -> list[dict[str, Any]]:
+    paired = accounts or {}
+    explicit = paths or {}
+    found: list[dict[str, Any]] = []
+    unit_changes = []
+    for change in changes:
+        unit = (change.get("fields") or {}).get("unit")
+        if unit is None and change["kind"] != "removed":
+            continue
+        gone = change["kind"] == "removed" and change["email"] not in elsewhere
+        if change["kind"] == "removed" and not gone:
+            continue
+        unit_changes.append((change["email"], None if gone else explicit.get(change["email"])))
+    for group in groups:
+        members: dict[str, str] = dict(group["emails"])
+        current = set(members.values())
+        leaving: set[str] = set()
+        joining: set[str] = set()
+        for email, after in unit_changes:
+            account = members.get(email) or paired.get(email)
+            if not account:
+                continue
+            now = _unit_matches(after, group)
+            if account in current and not now:
+                leaving.add(account)
+            elif now and account not in current:
+                joining.add(account)
+        if leaving or joining:
+            found.append(
+                {
+                    "group_id": group["group_id"],
+                    "name": group["name"],
+                    "members": len(current),
+                    "leaving": len(leaving),
+                    "joining": len(joining),
+                }
+            )
+    return sorted(found, key=lambda g: (g["name"], g["group_id"]))
+
+
+def _unit_group_guards(effects: list[dict[str, Any]], skip: Collection[str]) -> list[dict[str, Any]]:
+    if UNIT_GROUP_EMPTIED in skip:
+        return []
+    hit = [
+        g
+        for g in effects
+        if g["members"] and (g["leaving"] >= g["members"] or (g["leaving"] >= 2 and g["leaving"] * 4 > g["members"]))
+    ]
+    if not hit:
+        return []
+    return [
+        {
+            "code": UNIT_GROUP_EMPTIED,
+            "accept": UNIT_GROUP_EMPTIED,
+            "message": (
+                f"Importing this would empty, or take more than a quarter of the members from, {len(hit)} unit "
+                f"{'group' if len(hit) == 1 else 'groups'}. A renamed unit looks like this. "
+                "Check the groups in the plan, re-point a group to the new unit name, or import anyway by "
+                "accepting unit_group_emptied."
+            ),
+            "detail": {
+                "groups": [
+                    {"group_id": g["group_id"], "name": g["name"], "members": g["members"], "leaving": g["leaving"]}
+                    for g in hit[:MAX_LISTED]
+                ],
+                "count": len(hit),
+            },
+        }
+    ]
+
+
+def _unit_group_notices(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not effects:
+        return []
+    return [
+        {
+            "code": UNIT_GROUP_ACCESS,
+            "message": (
+                f"This changes who is in {len(effects)} unit {'group' if len(effects) == 1 else 'groups'}, "
+                "and so what those members can reach."
+            ),
+            "detail": {"count": len(effects), "groups": effects[:MAX_LISTED]},
+        }
+    ]
 
 
 def unaccepted(guards: list[dict[str, Any]], accept: Collection[str]) -> list[dict[str, Any]]:

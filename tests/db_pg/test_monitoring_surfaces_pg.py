@@ -82,6 +82,65 @@ def test_personal_set_management_selection_and_stale_revision(world):
     assert client.get(f"{BASE}/sets/{row['id']}", headers=owner).status_code == 404
 
 
+def test_brief_reads_a_stored_result_written_by_a_newer_build(world):
+    from datetime import UTC, datetime
+
+    from src.monitoring.authority import provision_default_evaluator, resolve_authority
+    from src.repositories import metric_repo, monitoring_repo
+
+    provision_default_evaluator("admin1")
+    metric_repo().create(
+        id="margin",
+        name="margin",
+        display_name="Margin",
+        category="Finance",
+        sql="SELECT 38.4 AS value",
+        grain="current",
+    )
+    repo = monitoring_repo()
+    row = repo.save_set("admin1", {"name": "Rolled back", "scope": "personal"})
+    indicator = repo.save_indicator(row["id"], {"name": "Margin", "source": {"kind": "metric", "metric_id": "margin"}})
+    repo.select("admin1", set_id=row["id"])
+    row = repo.get_set(row["id"])
+    _principal, proof, _agent = resolve_authority(row)
+    assessment = {
+        "indicator_id": indicator["id"],
+        "status": "attention",
+        "headline": "Margin fell",
+        "explanation": "Costs rose.",
+        "evidence": ["metric:margin"],
+        "field_from_newer_build": "Ask finance",
+    }
+    run = repo.begin_evaluation(row["id"], row["config_revision"], idempotency_key="newer-build")
+    repo.claim_evaluation(run["id"], "newer-build")
+    repo.update_evaluation_context(run["id"], "newer-build", proof)
+    assert repo.publish_evaluation(
+        run["id"],
+        "newer-build",
+        row["config_revision"],
+        proof,
+        {
+            "summary": "Margin fell",
+            "observations": [],
+            "assessments": [assessment],
+            "evidence": [],
+            "evaluated_at": datetime.now(UTC).isoformat(),
+            "agent_id": "monitor",
+        },
+        [{**assessment, "status": "open"}],
+    )
+    client = world["client"]
+    owner = _auth(world["admin_token"])
+    brief = client.get(f"{BASE}/brief", headers=owner)
+    assert brief.status_code == 200, brief.text
+    [shown] = [item for item in brief.json()["data"] if item["id"] == row["id"]]
+    read = shown["evaluation"]["result"]["assessments"][0]
+    assert read["headline"] == "Margin fell"
+    assert "field_from_newer_build" not in read
+    single = client.get(f"{BASE}/evaluations/{run['id']}", headers=owner)
+    assert single.status_code == 200, single.text
+
+
 def test_scoped_agent_cannot_read_owner_monitoring_outside_its_source_scope(world):
     from app.auth.session_principal import AgentPrincipal
     from app.services import monitoring

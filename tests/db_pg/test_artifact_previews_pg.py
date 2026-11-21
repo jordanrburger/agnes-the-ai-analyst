@@ -368,3 +368,52 @@ def test_a_failing_read_after_the_publish_never_fails_it(monkeypatch):
 
     assert previews.enqueue_after_publish("a1") is None
     assert queue.rows == []
+
+
+@pytest.mark.pg_only
+def test_a_space_card_shows_member_pictures_only_where_the_reader_may_see_them(
+    state_backend, seeded_app_both, tmp_path
+):
+    _skip_unless_pg(state_backend)
+    import yaml
+
+    from app import instance_config
+
+    features = {"artifact_knowledge_spaces": True, "artifact_space_reader": True, "artifact_static_previews": True}
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.safe_dump({"features": features}))
+    instance_config._instance_config = None
+    try:
+        _space_member_pictures(seeded_app_both)
+    finally:
+        instance_config._instance_config = None
+
+
+def _space_member_pictures(seeded_app_both) -> None:
+    c = seeded_app_both["client"]
+    admin, analyst = _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
+    everyone = {"visibility": "instance", "instance_audience": "everyone"}
+    shown = _create(seeded_app_both)
+    stale = _create(seeded_app_both)
+    assert _render_next() == "rendered"
+    assert _render_next() == "rendered"
+    _bump_data_generation(stale["id"])
+    for member in (shown, stale):
+        assert c.patch(f"/api/artifacts/{member['id']}", json=everyone, headers=analyst).status_code == 200
+    locked = c.post("/api/artifacts", json={"markdown": "# Salaries", "title": "Salaries"}, headers=admin).json()
+    space = c.post("/api/artifacts", json={"markdown": "# Handbook", "title": "Handbook"}, headers=admin).json()
+    assert c.patch(f"/api/artifacts/{space['id']}", json=everyone, headers=admin).status_code == 200
+    assert c.put(f"/api/artifacts/{space['id']}/space", json={"enabled": True}, headers=admin).status_code == 204
+    for member in (shown, locked, stale):
+        put = c.put(f"/api/artifacts/{space['id']}/space-members/{member['id']}", json={}, headers=admin)
+        assert put.status_code == 204, put.text
+
+    listed = c.get("/api/artifacts", headers=analyst)
+    assert listed.status_code == 200, listed.text
+    rows = {row["id"]: row for row in listed.json()["data"]}
+    items = {item["id"]: item for item in rows[space["id"]]["space_preview_items"]}
+    assert set(items) == {shown["id"], stale["id"]}
+    assert rows[space["id"]]["space_locked_count"] == 1
+    assert rows[shown["id"]]["thumb"] is not None
+    assert items[shown["id"]]["thumb"] == rows[shown["id"]]["thumb"]
+    assert items[stale["id"]]["thumb"] is None
+    assert rows[stale["id"]]["thumb"] is None

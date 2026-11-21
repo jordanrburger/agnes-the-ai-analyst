@@ -14,7 +14,7 @@ from src.artifacts import covers
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SIZES = (480, 240)
+DEFAULT_SIZES = (720, 480, 240)
 MIN_WIDTH = 64
 MAX_WIDTH = 1200
 MAX_SIZES = 4
@@ -217,17 +217,20 @@ def _current(summary: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     )
 
 
-def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None = None) -> None:
+def thumb_fields(
+    user: Any,
+    rows: list[dict],
+    levels: Mapping[str, Any] | None = None,
+    *,
+    summaries: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> None:
     if not rows:
         return
     if not enabled():
         return
     configured = set(sizes())
-    try:
-        summaries = _repo().summaries(row["id"] for row in rows)
-    except Exception:
-        log.exception("artifacts: could not read thumbnail hashes for a list")
-        summaries = {}
+    if summaries is None:
+        summaries = summaries_for(row["id"] for row in rows)
     for row in rows:
         stored = [item for item in summaries.get(row["id"], []) if item["width"] in configured and _current(item, row)]
         level = levels.get(row["id"]) if levels is not None else _UNKNOWN
@@ -239,6 +242,14 @@ def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None =
             "sha": {str(item["width"]): item["sha256"] for item in stored},
             "placeholder": stored[0]["placeholder"],
         }
+
+
+def summaries_for(ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+    try:
+        return _repo().summaries(ids)
+    except Exception:
+        log.exception("artifacts: could not read thumbnail hashes for a list")
+        return {}
 
 
 def bundle_ids(raw: str) -> list[str]:

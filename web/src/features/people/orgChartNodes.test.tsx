@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeLines, type LinesNode } from './model'
-import { chartCounts, chartNote, chartSub, toChartTree } from './orgChartNodes'
+import { chartCounts, chartNote, chartSub, lensNoun, lensOn, toChartTree } from './orgChartNodes'
 
 function line(id: string, parent: string | null, count: number, extra: Partial<LinesNode> = {}) {
   return {
@@ -238,5 +238,13 @@ describe('the Operations and Coverage lenses', () => {
     expect(chart.nodes.get('person:solo')?.noteTone).toBe('warning')
     expect(chart.nodes.get('agent:bare')?.note).toBeTruthy()
     expect(chart.nodes.get('person:solo')?.heat).toBeUndefined()
+  })
+})
+
+describe('the Group lens', () => {
+  it('is on only once a group is picked and counts members', () => {
+    expect(lensOn({ group: 'access_group' })).toBe(false)
+    expect(lensOn({ group: 'access_group', accessGroups: ['g1'] })).toBe(true)
+    expect(lensNoun({ group: 'access_group', accessGroups: ['g1'] })).toEqual(['member', 'members'])
   })
 })

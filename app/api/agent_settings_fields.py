@@ -735,7 +735,6 @@ SETTINGS: dict[str, Setting] = {
         read=_artifact_read,
         plan=_artifact_plan,
         apply=_artifact_apply,
-        available=_voice_enabled,
         show=_artifact_show,
     ),
     "channels_allowed": Setting(
