@@ -5,6 +5,8 @@ import { serviceAppsOf, type ServiceApp } from './instanceJob'
 import type { RunQuery } from './runsFilter'
 import type {
   AppJob,
+  EditPreview,
+  EditPreviewRequest,
   EventWebhook,
   EventWebhookSecret,
   FormReceipt,
@@ -44,6 +46,7 @@ import type {
   WorkflowTemplateDetail,
   WorkflowTemplateList,
   RecipientsPreview,
+  WorkflowDsl,
 } from './types'
 
 export interface WorkflowList {
@@ -145,11 +148,25 @@ export function workflowsApi(api: ApiClient) {
       ),
     appJobs: async (slug: string): Promise<AppJob[]> =>
       (await unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } }))).data,
-    saveVersion: (id: string, yaml: string, base: number): Promise<WorkflowSaved> =>
+    saveVersion: (
+      id: string,
+      yaml: string,
+      base: number,
+      note?: string | null,
+    ): Promise<WorkflowSaved> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/versions', {
           params: { path: { artifact_id: id } },
-          body: { yaml, base_version: base, instance: false },
+          body: { yaml, base_version: base, instance: false, ...(note ? { note } : {}) },
+        }),
+      ),
+    dsl: (instance = false): Promise<WorkflowDsl> =>
+      unwrap(api.GET('/api/workflows/dsl', { params: { query: instance ? { instance } : {} } })),
+    previewEdits: (id: string, body: EditPreviewRequest): Promise<EditPreview> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/edits/preview', {
+          params: { path: { artifact_id: id } },
+          body,
         }),
       ),
     restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>

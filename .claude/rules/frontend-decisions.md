@@ -207,7 +207,10 @@ prompt, template and YAML editor alike.
 
 **Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
 parameter, or the `#hash` for a page whose tabs are reading modes), so a link
-or a reload opens the same tab and Back returns to the previous one. On a
+or a reload opens the same tab and Back returns to the previous one. A tab
+opens when it is picked (a click, Enter or Space), never when focus lands on
+it, so arrowing through the tabs adds no history and focus given back to a tab
+the leave warning refused does not ask again. On a
 `FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
 from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
 edits survive a tab switch and the leave warning still sees them. Tabs between
@@ -272,8 +275,8 @@ linked; one pattern keeps every in-page tab strip alike.
 
 ### D37: How does a panel sit beside the main content?
 
-**Answer:** `SidePanel` with `docked`, in the pane or aside the page gives it (`SplitView` pane, the `IndexPage` details aside). One header row holds the section `tabs` (a `ToggleGroup`) on the left, a `bar` of actions (buttons, icons, a ⋯ menu, an open-full-page link) and Close; with `lead` or without `tabs` a title block (`lead`, `title`, `subtitle`) sits under it, otherwise `title` is the region's accessible name. The header stays fixed and the body scrolls on its own with `scrollbar-gutter: stable` (`bodyRef` and `onBodyScroll` expose it to a feed). A tab may carry a small attention dot (`flag`, its accessible name). On a phone the same props open the overlay sheet, the tabs as the first row of its body, so a feature renders one `SidePanel` and never two. There is no other docked panel: `placement` does not exist.
-**Why:** A list's details panel and the agent panel each built a docked panel beside a differently built sheet for narrower screens.
+**Answer:** `SidePanel` with `docked`, in the pane or aside the page gives it (`SplitView` pane, the `IndexPage` details aside). One header row holds the section `tabs` (a `ToggleGroup`) on the left, a `bar` of actions (buttons, icons, a ⋯ menu, an open-full-page link) and Close; with `lead` or without `tabs` a title block (`lead`, `title`, `subtitle`) sits under it, otherwise `title` is the region's accessible name. The header stays fixed and the body scrolls on its own with `scrollbar-gutter: stable` (`bodyRef` and `onBodyScroll` expose it to a feed). A tab may carry a small attention dot (`flag`, its accessible name). On a phone the same props open the overlay sheet, the tabs as the first row of its body, so a feature renders one `SidePanel` and never two. There is no other docked panel: `placement` does not exist. A panel that edits the pane it sits on, such as the workflow diagram editor's step panel, is not docked. It is `modeless` inside a `PaneHost` and slides over the pane without a scrim. The pane keeps its full width and stays usable, so a click on another item switches the panel. The panel never asks about unsaved changes, since the edits live in the pane's working copy.
+**Why:** A list's details panel and the agent panel each built a docked panel beside a differently built sheet for narrower screens. A docked step panel narrowed the workflow diagram until its cards were unreadable (product owner, 2026-11-20).
 **Source:** `web/src/patterns/SidePanel.tsx`, `Patterns/SidePanel` `Docked` stories; agent panel review (2026-10-15)
 
 ### D38: Where do an agent's schedules and runs live, and how does someone read a run?

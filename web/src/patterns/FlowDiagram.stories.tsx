@@ -1,6 +1,18 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { fn } from 'storybook/test'
 import { FlowDiagram } from './FlowDiagram'
-import { EDGES, LANED_NODES, LANES, NODES, RUN, SPLIT_EDGES, SPLIT_NODES } from './fixtures/flow'
+import {
+  EDGES,
+  EDIT_EDGES,
+  EDIT_NODES,
+  EDIT_PROBLEMS,
+  LANED_NODES,
+  LANES,
+  NODES,
+  RUN,
+  SPLIT_EDGES,
+  SPLIT_NODES,
+} from './fixtures/flow'
 
 const meta = {
   title: 'Patterns/FlowDiagram',
@@ -38,6 +50,50 @@ export const LanesAcrossBrackets: Story = {
 export const LanesNarrow: Story = {
   args: { nodes: LANED_NODES, lanes: LANES },
   decorators: Narrow.decorators,
+}
+
+const STEPS = new Set(['read', 'decide', 'ask', 'fan', 'left', 'right', 'notify'])
+const picked = fn()
+
+export const Editable: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    selectedId: 'fan',
+    onOpen: fn(),
+    problems: EDIT_PROBLEMS,
+    insertMenu: () => [
+      { label: 'Agent', onSelect: picked },
+      { label: 'Person step', onSelect: picked },
+      { label: 'Action', onSelect: picked },
+      { label: 'Decision', onSelect: picked },
+    ],
+    cardMenu: (id) =>
+      STEPS.has(id)
+        ? [
+            {
+              label: 'Move up',
+              disabled: id === 'read',
+              disabledReason: 'It is already the first step',
+              onSelect: picked,
+            },
+            { label: 'Move down', onSelect: picked },
+            { label: 'Move to…', onSelect: picked },
+            { label: 'Delete', danger: true, onSelect: picked },
+          ]
+        : [],
+  },
+}
+
+export const Highlighted: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    onOpen: fn(),
+    highlighted: new Set(['ask', 'notify']),
+  },
 }
 
 export const SpaceNavigation: Story = {

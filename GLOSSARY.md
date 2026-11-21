@@ -2290,6 +2290,10 @@ _Avoid_: Blueprint, preset, recipe, workflow example (the designer's worked exam
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
 _Avoid_: Revision, draft, release
 
+**Workflow Binding**:
+A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows.
+_Avoid_: Variable, parameter, placeholder, input
+
 **Workflow Activation**:
 The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
 _Avoid_: Publish, deploy, enable

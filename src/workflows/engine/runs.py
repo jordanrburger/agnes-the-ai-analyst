@@ -8,6 +8,7 @@ from typing import Any
 from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import form as form_rules
+from src.workflows import jira_events
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
@@ -534,7 +535,8 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "finished_at",
         "definition_version",
     )
-    return {k: run.get(k) for k in keys}
+    started_from = "jira" if jira_events.started_by_jira(run.get("trigger_kind"), run.get("trigger_key")) else None
+    return {k: run.get(k) for k in keys} | {"started_from": started_from}
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:

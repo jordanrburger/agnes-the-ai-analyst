@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.artifacts import _actor, _service, _translate
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
-from src.artifacts.errors import ArtifactError
+from src.artifacts.errors import ArtifactError, InvalidState
 from src.audit_helpers import log_safe
+from src.workflows import edits as workflow_edits
 from src.workflows import exposure
 from src.workflows import service as workflows
+from src.workflows.dsl import NAME_PATTERN, EditorControl, EditorIcon
 from src.workflows.validator import ValidationResult
 
 
@@ -254,7 +256,7 @@ class WorkflowShow(BaseModel):
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     undo_target: int | None = Field(
-        default=None, description="The version the head's \"Back to version\" goes to; null when there is none."
+        default=None, description='The version the head\'s "Back to version" goes to; null when there is none.'
     )
     version: WorkflowVersionOut | None = None
     instance: bool = Field(default=False, description="An instance workflow: owned by Agnes, operated by admins.")
@@ -271,10 +273,108 @@ class WorkflowShow(BaseModel):
     )
 
 
+class WorkflowEditorLimits(BaseModel):
+    min_length: int | None = None
+    max_length: int | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    exclusive_minimum: bool | None = None
+    integer: bool | None = None
+    min_items: int | None = None
+    max_items: int | None = None
+    pattern: str | None = None
+
+
+class WorkflowEditorOption(BaseModel):
+    value: str
+    label: str
+    group: str | None = Field(
+        default=None, description="The heading the option is listed under, for an action its group."
+    )
+    unavailable: str | None = Field(
+        default=None, description="Why the option cannot be picked here; it is shown but disabled."
+    )
+
+
+class WorkflowEditorField(BaseModel):
+    key: str = Field(
+        description="A dotted path in the step body or the workflow, `*` for each item of a list or map; "
+        "the field a `set` edit names."
+    )
+    label: str
+    help: str
+    control: EditorControl
+    required: bool
+    limits: WorkflowEditorLimits | None = None
+    binding_kinds: list[str] | None = None
+    options: list[WorkflowEditorOption] | None = None
+
+
+class WorkflowEditorStructure(BaseModel):
+    key: str
+    label: str
+    operations: list[str] = Field(description="The edit operations that change this part on the diagram.")
+    limits: WorkflowEditorLimits | None = None
+
+
+class WorkflowEditorKey(BaseModel):
+    key: str
+    label: str
+
+
+class WorkflowEditorPart(BaseModel):
+    fields: list[WorkflowEditorField] = Field(description="What the side panel edits, in panel order.")
+    structure: list[WorkflowEditorStructure]
+    yaml_only: list[WorkflowEditorKey] = Field(description="Shown read-only; changed in YAML or by the designer.")
+
+
+class WorkflowEditorKind(WorkflowEditorPart):
+    label: str
+
+
+class WorkflowEditorInsertable(BaseModel):
+    kind: str
+    label: str
+    category: str = Field(description="The heading the kind is listed under in the add-a-step menu.")
+    icon: EditorIcon
+    description: str = Field(description="One line on what a step of this kind does.")
+
+
+class WorkflowEditorUnavailableAction(BaseModel):
+    name: str = Field(description="The action contract's name.")
+    label: str
+    service: str
+    service_icon: EditorIcon
+    description: str
+    reason: str = Field(description="Why the action cannot be added here, and what makes it available.")
+
+
+class WorkflowEditorActionGroup(BaseModel):
+    label: str
+    icon: EditorIcon
+    description: str = Field(description="One line on what the group's actions do.")
+    actions: list[str] = Field(description="The action contracts in the group, in menu order.")
+
+
+class WorkflowEditorCatalogue(BaseModel):
+    workflow: WorkflowEditorPart
+    kinds: dict[str, WorkflowEditorKind]
+    insertable: list[WorkflowEditorInsertable]
+    action_groups: list[WorkflowEditorActionGroup] = Field(
+        default_factory=list,
+        description="The add-a-step menu's action groups, in order; every action it lists is in exactly one.",
+    )
+    unavailable_actions: list[WorkflowEditorUnavailableAction] = Field(
+        default_factory=list,
+        description="Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
+    )
+
+
 class DslOut(BaseModel):
     dsl_version: int
     json_schema: dict[str, Any]
     contracts: list[dict[str, Any]]
+    editor: WorkflowEditorCatalogue
 
 
 def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
@@ -323,7 +423,9 @@ def _invalid(result: ValidationResult) -> HTTPException:
 
 
 def _bad_input(exc: workflows.BadInput) -> HTTPException:
-    return HTTPException(status_code=400, detail={"error": "invalid_content", "message": str(exc)})
+    return HTTPException(
+        status_code=400, detail={"error": getattr(exc, "code", "invalid_content"), "message": str(exc)}
+    )
 
 
 def _not_a_workflow() -> HTTPException:
@@ -335,9 +437,9 @@ def get_dsl(
     instance: bool = Query(default=False, description="Read it for an instance workflow (admins only)."),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """The workflow language: its JSON Schema and the action contracts a call step may use."""
+    """The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue."""
     _require_authoring(user, instance=instance)
-    return workflows.dsl_description()
+    return workflows.dsl_description(instance=instance)
 
 
 class WorkflowTemplateOut(BaseModel):
@@ -521,7 +623,9 @@ def show_workflow(
         from src.workflows.operators import instance_operations_for
 
         out.update(
-            instance=True, job_grant=_shown_job_grant(job_grant(pub["id"])), instance_operations=instance_operations_for(user)
+            instance=True,
+            job_grant=_shown_job_grant(job_grant(pub["id"])),
+            instance_operations=instance_operations_for(user),
         )
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
@@ -558,6 +662,229 @@ def add_version(body: VersionCreate, ctx: Any = Depends(_require_manage), svc: A
         params={"version": saved["version_number"], "digest": saved["digest"]},
     )
     return saved
+
+
+_Name = Annotated[str, Field(pattern=NAME_PATTERN)]
+_StepKind = Literal["agent", "call", "human", "workflow", "by", "switch", "fork", "for", "rework", "do"]
+
+
+class WorkflowEditList(BaseModel):
+    owner: str | None = Field(
+        default=None, pattern=NAME_PATTERN, description="The step that holds the list; null for the workflow's steps."
+    )
+    part: str = Field(
+        default="do",
+        pattern=workflow_edits.LIST_PART_PATTERN,
+        description="do: the owner's own steps (a do group, a for loop or a rework block; the workflow's steps when "
+        "owner is null); case:<N>: the steps of case N of a decision; default: the decision's default steps.",
+    )
+
+
+class WorkflowEditSlot(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    list_: WorkflowEditList = Field(alias="list")
+    after: str | None = Field(
+        default=None, pattern=NAME_PATTERN, description="The step it goes after; null puts it first in the list."
+    )
+
+
+class WorkflowEditSet(BaseModel):
+    op: Literal["set"]
+    step: str | None = Field(default=None, pattern=NAME_PATTERN, description="The step; null for the workflow itself.")
+    field: str = Field(
+        pattern=workflow_edits.FIELD_PATTERN,
+        description="A dotted path in the step or the workflow, such as title, input.channel or budget.usd.",
+    )
+    value: Any = Field(default=None, description="The new value; null clears the field.")
+
+
+class WorkflowEditSetBinding(BaseModel):
+    op: Literal["set_binding"]
+    name: _Name
+    value: dict[str, Any] = Field(
+        description="The binding as the language writes it, such as {person: name@example.com} or "
+        "{agent: slug, owner: $bindings.lead}."
+    )
+
+
+class WorkflowEditRemoveBinding(BaseModel):
+    op: Literal["remove_binding"]
+    name: _Name
+
+
+class WorkflowEditInsert(BaseModel):
+    op: Literal["insert"]
+    slot: WorkflowEditSlot
+    kind: _StepKind
+    title: str | None = Field(default=None, max_length=200, description="The new step's title.")
+    name: str | None = Field(
+        default=None,
+        pattern=NAME_PATTERN,
+        description="The new step's name; made from the title, or from the kind, when omitted.",
+    )
+
+
+class WorkflowEditMove(BaseModel):
+    op: Literal["move"]
+    step: _Name
+    slot: WorkflowEditSlot
+
+
+class WorkflowEditDelete(BaseModel):
+    op: Literal["delete"]
+    step: _Name
+
+
+class WorkflowEditAddCase(BaseModel):
+    op: Literal["add_case"]
+    step: _Name
+    when: str | bool | None = Field(default=None, description="The case's condition; empty when omitted.")
+    at: int | None = Field(default=None, ge=0, description="Its position; just before the default when omitted.")
+
+
+class WorkflowEditRemoveCase(BaseModel):
+    op: Literal["remove_case"]
+    step: _Name
+    index: int = Field(ge=0)
+
+
+class WorkflowEditAddBranch(BaseModel):
+    op: Literal["add_branch"]
+    step: _Name
+    branch: _Name
+    kind: _StepKind | None = Field(default=None, description="The branch's kind; a group of steps (do) when omitted.")
+
+
+class WorkflowEditRemoveBranch(BaseModel):
+    op: Literal["remove_branch"]
+    step: _Name
+    branch: _Name
+
+
+WorkflowEditOp = Annotated[
+    WorkflowEditSet
+    | WorkflowEditSetBinding
+    | WorkflowEditRemoveBinding
+    | WorkflowEditInsert
+    | WorkflowEditMove
+    | WorkflowEditDelete
+    | WorkflowEditAddCase
+    | WorkflowEditRemoveCase
+    | WorkflowEditAddBranch
+    | WorkflowEditRemoveBranch,
+    Field(discriminator="op"),
+]
+
+
+class WorkflowEditMadeOn(BaseModel):
+    version: int = Field(ge=1)
+    count: int = Field(ge=0, le=workflow_edits.MAX_OPS)
+
+
+class WorkflowEditPreviewIn(BaseModel):
+    base_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The version the operations start from and the changes compare with; the newest when omitted.",
+    )
+    definition: dict[str, Any] | None = Field(
+        default=None, description="Start from this definition instead of the version's. Send this, yaml or neither."
+    )
+    yaml: str | None = Field(
+        default=None, max_length=262144, description="Start from this YAML text instead of the version's."
+    )
+    ops: list[WorkflowEditOp] = Field(
+        default_factory=list,
+        max_length=workflow_edits.MAX_OPS,
+        description="The operations, applied in order; one that cannot apply is reported and skipped.",
+    )
+    scope_for: list[_Name] = Field(
+        default_factory=list,
+        max_length=workflow_edits.MAX_SCOPE_NAMES,
+        description="The steps whose references in scope to return.",
+    )
+    made_on: WorkflowEditMadeOn | None = Field(
+        default=None,
+        description="The version the first `count` operations were made on, when the base moved since; an operation "
+        "on a decision's case is skipped when that decision's cases differ between the two versions.",
+    )
+
+
+class WorkflowEditOpResult(BaseModel):
+    index: int
+    applied: bool
+    reason: str | None = Field(default=None, description="Why the operation did not apply.")
+    name: str | None = Field(default=None, description="The name an insert gave the new step.")
+
+
+class WorkflowEditStepChange(BaseModel):
+    name: str
+    change: Literal["added", "removed", "changed"]
+
+
+class WorkflowEditChanges(BaseModel):
+    steps: list[WorkflowEditStepChange]
+    other: list[str] = Field(description="The workflow's own keys that changed; do when its steps were reordered.")
+
+
+class WorkflowEditScopeBinding(BaseModel):
+    name: str
+    kind: str
+
+
+class WorkflowEditScopeEntry(BaseModel):
+    name: str
+    fields: list[str] = Field(description="The output fields it is known to have.")
+
+
+class WorkflowEditScope(BaseModel):
+    bindings: list[WorkflowEditScopeBinding]
+    run: list[WorkflowEditScopeEntry]
+    steps: list[WorkflowEditScopeEntry] = Field(description="The steps that run before this one, in order.")
+    loop: list[WorkflowEditScopeEntry] = Field(description="The loop variables of the loops around this step.")
+    rework: bool = Field(description="True inside a rework block.")
+
+
+class WorkflowEditPreviewOut(BaseModel):
+    base_version: int
+    head_version: int
+    definition: dict[str, Any] = Field(description="The result, normalized when it is valid, as edited when not.")
+    valid: bool
+    errors: list[IssueOut]
+    warnings: list[IssueOut]
+    yaml: str
+    changes: WorkflowEditChanges = Field(description="The step changes against base_version.")
+    ops: list[WorkflowEditOpResult]
+    scope: dict[str, WorkflowEditScope | None] = Field(
+        description="For each step in scope_for, what its references may name; null when there is no such step."
+    )
+
+
+@router.post("/{artifact_id}/edits/preview", response_model=WorkflowEditPreviewOut)
+def preview_workflow_edits(body: WorkflowEditPreviewIn, ctx: Any = Depends(_require_manage)) -> dict:
+    """Apply edit operations to a workflow and check the result without saving it. Editors only."""
+    user, pub, level = ctx
+    _require_instance_admin_for(user, pub["id"])
+    if pub.get("status") == "trashed":
+        raise _translate(InvalidState("this artifact is in the bin", hint="restore it first"))
+    try:
+        start = workflows.parse_edit_start(body.definition, body.yaml)
+        return workflows.preview_edits(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            base_version=body.base_version,
+            start=start,
+            ops=[op.model_dump(by_alias=True) for op in body.ops],
+            scope_for=body.scope_for,
+            made_on=body.made_on.model_dump() if body.made_on else None,
+        )
+    except workflows.BadInput as exc:
+        raise _bad_input(exc) from exc
+    except workflows.NotAWorkflow as exc:
+        raise _not_a_workflow() from exc
+    except workflows.VersionNotFound as exc:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
 
 
 @router.post("/{artifact_id}/versions/{version}/restore", status_code=201, response_model=WorkflowRestored)

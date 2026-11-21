@@ -54,6 +54,7 @@ import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import { useWorkflowBridge } from './useWorkflowBridge'
+import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
 import { useCollabMenu } from './collab/useCollabMenu'
@@ -203,6 +204,10 @@ export interface ChatPageProps {
   backgroundRuns?: boolean
   link: DiscussSearch
   workflow?: string
+  proposeEdits?: boolean
+  readOnlyReason?: string
+  sessionTitle?: string
+  onCannotContinue?: () => void
   readerOrigin: string
   publicLinks: boolean
   journeyMetrics: boolean
@@ -322,6 +327,10 @@ export const ChatPage = ({
   backgroundRuns = false,
   link,
   workflow,
+  proposeEdits = false,
+  readOnlyReason,
+  sessionTitle,
+  onCannotContinue,
   readerOrigin,
   publicLinks,
   journeyMetrics,
@@ -375,7 +384,7 @@ export const ChatPage = ({
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
   const appPreview = useAppPreview(client, chatId, sidePane)
-  const workflowBridge = useWorkflowBridge(workflow)
+  const workflowBridge = useWorkflowBridge(workflow, proposeEdits)
   const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
@@ -482,6 +491,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -510,7 +520,7 @@ export const ChatPage = ({
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
-      workflowBridge(frame)
+      workflowBridge.onFrame(frame)
       participants.onFrame(frame)
       if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
@@ -526,6 +536,7 @@ export const ChatPage = ({
         })
       }
     },
+    workingCopy: workflowBridge.workingCopy,
   })
 
   const preparing = session.preparationPending || session.line?.origin === 'startup'
@@ -617,6 +628,7 @@ export const ChatPage = ({
     session.state.title ??
     topic.data?.title ??
     row?.title ??
+    sessionTitle ??
     (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
   const title = knownTitle ?? 'Untitled chat'
   const headerTitle = knownTitle ?? (titlePending ? '' : title)
@@ -797,7 +809,11 @@ export const ChatPage = ({
       {pageLine}
     </>
   ) : null
-  const readOnly = session.state.readOnly || topicClosed || earlier
+  const readOnly = session.state.readOnly || topicClosed || earlier || readOnlyReason !== undefined
+  const stuck = chatId !== null && readOnlyReason === undefined && cannotContinue(session.state)
+  useEffect(() => {
+    if (stuck) onCannotContinue?.()
+  }, [stuck, onCannotContinue])
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
   const picked = usePickedConnections(agentChatSetup, chatId, session.state)
   useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
@@ -1864,6 +1880,7 @@ export const ChatPage = ({
                 This topic is done
               </ChatNotice>
             )}
+            {readOnlyReason && <ChatNotice tone="info">{readOnlyReason}</ChatNotice>}
           </div>
         )}
         {contentLoading && !handingOff ? (
@@ -1875,6 +1892,7 @@ export const ChatPage = ({
         ) : mode === 'designer' ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <DesignerLanding
+              proposes={proposeEdits}
               composer={composer}
               starters={
                 <StarterList
@@ -1980,6 +1998,7 @@ export const ChatPage = ({
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}
             canFixAnswer={!readOnly && !paused && !busy}
+            resultOnly={proposeEdits}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}

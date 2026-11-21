@@ -109,6 +109,9 @@ class RunOut(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     created: bool | None = None
+    started_from: Literal["jira"] | None = Field(
+        default=None, description="For a run a webhook started: jira when a new Jira issue started it."
+    )
 
 
 class RunCostOut(BaseModel):

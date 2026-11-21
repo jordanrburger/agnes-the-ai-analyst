@@ -72,6 +72,7 @@ export interface TranscriptProps {
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
+  resultOnly?: boolean
   waitingLabel?: string | null
 }
 
@@ -147,6 +148,7 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  resultOnly = false,
   waitingLabel = null,
 }: TranscriptProps) => {
   const tail = state.items[state.items.length - 1]
@@ -351,6 +353,7 @@ export const Transcript = ({
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          resultOnly={resultOnly}
         />
       </div>
     )

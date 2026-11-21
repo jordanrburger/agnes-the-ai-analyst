@@ -1852,7 +1852,99 @@ def _file_scenario(message: str) -> list[dict] | None:
     return _assign_part_ids(events)
 
 
+_EDITOR_LEAD = "From the workflow's diagram editor"
+_FENCE_OPEN = "\n<<<UNTRUSTED_ARTIFACT_CONTENT "
+_FENCE_CLOSE = "\n<<<END_UNTRUSTED_ARTIFACT_CONTENT "
+_RENAME_FIRST = re.compile(r"rename the first step to ([^\n]{1,80})", re.IGNORECASE)
+_PREVIEW_TOOL = "mcp__agnes-foundation__workflow_edit_preview"
+
+
+def _working_copy(message: str) -> tuple[dict, str] | None:
+    lead = message.find(_EDITOR_LEAD)
+    opened = message.find(_FENCE_OPEN, lead) if lead >= 0 else -1
+    nonce_end = message.find(">>>", opened + len(_FENCE_OPEN)) if opened >= 0 else -1
+    if nonce_end < 0:
+        return None
+    close_line = f"{_FENCE_CLOSE}{message[opened + len(_FENCE_OPEN) : nonce_end]}>>>"
+    closed = message.find(close_line, nonce_end)
+    if closed < 0:
+        return None
+    try:
+        copy = json.loads(message[nonce_end + 4 : closed])
+    except ValueError:
+        return None
+    if not isinstance(copy, dict) or not isinstance(copy.get("yaml"), str):
+        return None
+    return copy, message[closed + len(close_line) :]
+
+
+def _first_step(definition: str) -> str | None:
+    import yaml
+
+    try:
+        parsed = yaml.safe_load(definition)
+    except yaml.YAMLError:
+        return None
+    steps = parsed.get("do") if isinstance(parsed, dict) else None
+    first = steps[0] if isinstance(steps, list) and steps else None
+    return next(iter(first), None) if isinstance(first, dict) and first else None
+
+
+def _diagram_editor_scenario(message: str) -> list[dict] | None:
+    found = _working_copy(message or "")
+    if found is None:
+        return None
+    copy, question = found
+    rename = _RENAME_FIRST.search(question)
+    if rename is None:
+        return _assign_part_ids(
+            [
+                _text(
+                    "This is the working copy from the diagram editor; ask me to change it and I will propose the "
+                    "change for you to save.\n\n"
+                ),
+                {"type": "finish"},
+            ]
+        )
+    title = rename.group(1).strip().rstrip(".")
+    step = _first_step(copy["yaml"])
+    if step is None:
+        return _assign_part_ids([_text("The working copy has no step to rename.\n\n"), {"type": "finish"}])
+    ops = [{"op": "set", "step": step, "field": "title", "value": title}]
+    args = {
+        "artifact_id": copy.get("artifact_id"),
+        "base_version": copy.get("base_version"),
+        "yaml": copy["yaml"],
+        "ops": ops,
+    }
+    result = {
+        "base_version": copy.get("base_version"),
+        "head_version": copy.get("base_version"),
+        "valid": True,
+        "errors": [],
+        "warnings": [],
+        "changes": {"steps": [{"name": step, "change": "changed"}], "other": []},
+        "ops": [{"index": 0, "applied": True, "reason": None, "name": None}],
+        "scope": {},
+    }
+    return _assign_part_ids(
+        [
+            _text("I'll propose the rename on your working copy. "),
+            _tool_call("call_preview", _PREVIEW_TOOL, args),
+            _tool_output("call_preview", _mcp_envelope(result)),
+            _text(
+                f"I proposed renaming the first step to “{title}”. Check it in the diagram and save when it looks "
+                "right.\n\n"
+            ),
+            {"type": "finish"},
+        ]
+    )
+
+
 def _pick_scenario(message: str) -> list[dict]:
+    editor_turn = _diagram_editor_scenario(message)
+    if editor_turn is not None:
+        return editor_turn
     file_turn = _file_scenario(message)
     if file_turn is not None:
         return file_turn

@@ -1781,6 +1781,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_template_get",
     "workflow_recipients_preview",
     "workflow_validate",
+    "workflow_edit_preview",
     "workflow_import_bpmn",
     "workflow_list",
     "workflow_show",
@@ -2278,6 +2279,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_template_get",
         "workflow_recipients_preview",
         "workflow_validate",
+        "workflow_edit_preview",
         "workflow_import_bpmn",
         "workflow_list",
         "workflow_show",
@@ -21510,6 +21512,58 @@ def register_foundation_tools(
         """
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
+
+    @tool(read_only=True, title="Preview Edits To A Workflow")
+    async def workflow_edit_preview(
+        artifact_id: str,
+        ops: list[dict[str, Any]],
+        base_version: int | None = None,
+        definition: dict[str, Any] | None = None,
+        yaml: str | None = None,
+        scope_for: list[str] | None = None,
+        made_on_version: int | None = None,
+    ) -> dict:
+        """Apply edit operations to a workflow and check the result without saving it — Editors only.
+
+        Operations name steps by their names and run in order; one that cannot apply (its step or slot is
+        gone, a name is taken) is reported and skipped. ``set`` {step, field, value}: field is a dotted path
+        such as ``title``, ``input.channel``, ``budget.usd`` or ``switch.0.when``, step null for the
+        workflow itself, value null clears it. ``set_binding`` {name, value}, ``remove_binding`` {name},
+        ``insert`` {slot, kind, title, name}, ``move`` {step, slot}, ``delete`` {step}, ``add_case``
+        {step, when, at}, ``remove_case`` {step, index}, ``add_branch`` {step, branch, kind},
+        ``remove_branch`` {step, branch}. A slot is ``{"list": {"owner": <step or null>, "part": "do" |
+        "case:<N>" | "default"}, "after": <step or null>}``. A step is renamed by setting its ``title``;
+        its name never changes. In an ordinary chat you may then save the returned ``definition`` with
+        ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
+        operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
+        preview and do not save: the page applies the operations and the person saves.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            ops:          The operations, at most 500.
+            base_version: The version to start from and compare with; the newest when omitted.
+            definition:   Start from this definition instead of the version's.
+            yaml:         Start from this YAML text instead of the version's.
+            scope_for:    Up to 5 step names whose references in scope to return.
+            made_on_version: When replaying operations written against an older version on a newer one, that
+                          older version: a case edit whose decision's cases changed in between is skipped.
+
+        Returns ``{"base_version", "head_version", "definition", "valid", "errors", "warnings", "yaml",
+        "changes": {"steps": [{"name", "change"}], "other"}, "ops": [{"index", "applied", "reason",
+        "name"}], "scope": {<step>: {"bindings", "run", "steps", "loop", "rework"}}}``. Nothing is saved.
+        Mirrors ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        made_on = None if made_on_version is None else {"version": made_on_version, "count": len(ops)}
+        optional = {
+            "base_version": base_version,
+            "definition": definition,
+            "yaml": yaml,
+            "scope_for": scope_for,
+            "made_on": made_on,
+        }
+        payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
 
     @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:

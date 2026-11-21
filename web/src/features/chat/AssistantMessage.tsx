@@ -60,7 +60,7 @@ import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
-import { messageText, segmentsOf } from './segments'
+import { messageText, resultSegments, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
@@ -124,6 +124,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  resultOnly = false,
   viewAsk,
 }: {
   message: ChatMessage
@@ -151,6 +152,7 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  resultOnly?: boolean
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
@@ -169,16 +171,17 @@ export const AssistantMessage = ({
     [chatId, message.id, viewSend, viewFocus, viewBlocked],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts).filter(
+  const all = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
+  const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
-    const all = segmentsOf(message.parts)
+    const parsed = segmentsOf(message.parts)
     return live
-      ? settledExtras(all)
+      ? settledExtras(parsed)
       : answerExtras(
-          all.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
+          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
           messageText(message.parts),
         )
   }, [next, live, message.id, message.parts])
