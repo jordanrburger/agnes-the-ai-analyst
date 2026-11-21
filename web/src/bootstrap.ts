@@ -285,6 +285,7 @@ export const BootstrapSchema = z.object({
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
+      unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
     })

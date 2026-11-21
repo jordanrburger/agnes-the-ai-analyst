@@ -11,6 +11,7 @@ from src.user_identity import normalize_email
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
+ADMIN_KINDS = ("group_joined", "group_left")
 STORED = "1"
 ORPHAN = "0"
 
@@ -71,6 +72,7 @@ def changes(
         sorted(hidden),
         before_at=after[0] if after else None,
         before_id=before_id,
+        skip_kinds=[] if admin else list(ADMIN_KINDS),
     )
     found: list[tuple[datetime, str, dict[str, Any]]] = [
         (

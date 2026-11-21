@@ -1718,7 +1718,16 @@ _DIRECTORY_SOURCE_SECRETS_REASON = (
     "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
     "source token`"
 )
+_UNIT_GROUPS_REASON = (
+    "Admin access-group management, CLI-reachable via `agnes admin group create --from-unit` and `agnes admin group "
+    "repoint`, and not an MCP tool, like every other `/api/admin/groups` route: who is in a group is an admin "
+    "decision made in the web or the CLI, and an agent run reads groups through `directory_groups`"
+)
+
 _EXEMPT: dict[str, str] = {
+    "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
+    "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
+    "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
@@ -4567,6 +4576,19 @@ _EXEMPT: dict[str, str] = {
         "document-permission status of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
         "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
         "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": (
+        "sensitivity-label read overview of a SharePoint connection — CLI-reachable (agnes admin sharepoint labels "
+        "summary), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it reports which files carry which classification labels"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": (
+        "drill-down over sensitivity-label reads of a SharePoint connection — CLI-reachable (agnes admin sharepoint "
+        "labels items), never MCP-exposed under the same operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": (
+        "live sensitivity-label read of one SharePoint file — CLI-reachable (agnes admin sharepoint labels probe), "
+        "never MCP-exposed under the same operator security-posture diagnostics exemption; it stores nothing"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
         "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "

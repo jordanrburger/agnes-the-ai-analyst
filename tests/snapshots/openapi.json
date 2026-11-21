@@ -49245,6 +49245,51 @@
         "title": "CreateTriggerRequest",
         "type": "object"
       },
+      "CreateUnitGroupRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "include_below": {
+            "default": true,
+            "description": "`true`: the unit and every unit below it; `false`: that unit only.",
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "description": "The unit as a path from the top of the company down.",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unit_path",
+          "name"
+        ],
+        "title": "CreateUnitGroupRequest",
+        "type": "object"
+      },
       "CreateUserRequest": {
         "properties": {
           "confirm_outside_domain": {
@@ -59035,7 +59080,9 @@
               "moved",
               "manager",
               "title",
-              "agent_orphaned"
+              "agent_orphaned",
+              "group_joined",
+              "group_left"
             ],
             "title": "Kind",
             "type": "string"
@@ -75615,6 +75662,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "is_google_managed": {
             "default": false,
             "title": "Is Google Managed",
@@ -75676,6 +75735,21 @@
             "default": false,
             "title": "Super Admin Only",
             "type": "boolean"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           }
         },
         "required": [
@@ -85890,6 +85964,581 @@
           "topics"
         ],
         "title": "KnowledgeTopicsOut",
+        "type": "object"
+      },
+      "LabelChanges": {
+        "properties": {
+          "ctag_moved": {
+            "title": "Ctag Moved",
+            "type": "integer"
+          },
+          "ctag_unchanged": {
+            "title": "Ctag Unchanged",
+            "type": "integer"
+          },
+          "sample": {
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "title": "Sample",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "ctag_moved",
+          "ctag_unchanged",
+          "sample"
+        ],
+        "title": "LabelChanges",
+        "type": "object"
+      },
+      "LabelDecision": {
+        "enum": [
+          "keep",
+          "skip_label",
+          "skip_unreadable",
+          "skip_unread",
+          "audit_only"
+        ],
+        "title": "LabelDecision",
+        "type": "string"
+      },
+      "LabelExtensionRow": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ext": {
+            "title": "Ext",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ext",
+          "outcome",
+          "count"
+        ],
+        "title": "LabelExtensionRow",
+        "type": "object"
+      },
+      "LabelFilterState": {
+        "properties": {
+          "applies_to_connection": {
+            "title": "Applies To Connection",
+            "type": "boolean"
+          },
+          "connection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connection Ids",
+            "type": "array"
+          },
+          "excluded_label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Label Ids",
+            "type": "array"
+          },
+          "max_reads_per_run": {
+            "title": "Max Reads Per Run",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "on_unreadable": {
+            "title": "On Unreadable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "excluded_label_ids",
+          "connection_ids",
+          "max_reads_per_run",
+          "on_unreadable",
+          "applies_to_connection"
+        ],
+        "title": "LabelFilterState",
+        "type": "object"
+      },
+      "LabelItem": {
+        "properties": {
+          "ctag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctag"
+          },
+          "ctag_moved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctag Moved"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "etag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etag"
+          },
+          "ext": {
+            "title": "Ext",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "label_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Changed At"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "prev_ctag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Ctag"
+          },
+          "prev_label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Label Ids"
+          },
+          "purged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
+          "reads": {
+            "title": "Reads",
+            "type": "integer"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "item_id",
+          "drive_id",
+          "scope_id",
+          "ext",
+          "outcome",
+          "label_ids",
+          "decision",
+          "purged_at",
+          "reads",
+          "http_status",
+          "error_code",
+          "latency_ms",
+          "size_bytes",
+          "ctag",
+          "etag",
+          "prev_label_ids",
+          "prev_ctag",
+          "label_changed_at",
+          "ctag_moved",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "LabelItem",
+        "type": "object"
+      },
+      "LabelItems": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "title": "LabelItems",
+        "type": "object"
+      },
+      "LabelOutcome": {
+        "enum": [
+          "labelled",
+          "no_label",
+          "unreadable_encrypted",
+          "unsupported_type",
+          "forbidden",
+          "not_found",
+          "throttled",
+          "error"
+        ],
+        "title": "LabelOutcome",
+        "type": "string"
+      },
+      "LabelProbe": {
+        "properties": {
+          "decision_if_enforced": {
+            "title": "Decision If Enforced",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "excluded_label_match": {
+            "title": "Excluded Label Match",
+            "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "http_status",
+          "error_code",
+          "label_ids",
+          "latency_ms",
+          "excluded_label_match",
+          "decision_if_enforced"
+        ],
+        "title": "LabelProbe",
+        "type": "object"
+      },
+      "LabelProbeRequest": {
+        "properties": {
+          "drive_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "item_id"
+        ],
+        "title": "LabelProbeRequest",
+        "type": "object"
+      },
+      "LabelScopeRow": {
+        "properties": {
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "labelled": {
+            "title": "Labelled",
+            "type": "integer"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "would_skip": {
+            "title": "Would Skip",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_id",
+          "items",
+          "labelled",
+          "skipped",
+          "would_skip"
+        ],
+        "title": "LabelScopeRow",
+        "type": "object"
+      },
+      "LabelSummary": {
+        "properties": {
+          "by_decision": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Decision",
+            "type": "object"
+          },
+          "by_extension": {
+            "items": {
+              "$ref": "#/components/schemas/LabelExtensionRow"
+            },
+            "title": "By Extension",
+            "type": "array"
+          },
+          "by_label": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Label",
+            "type": "object"
+          },
+          "by_outcome": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Outcome",
+            "type": "object"
+          },
+          "by_scope": {
+            "items": {
+              "$ref": "#/components/schemas/LabelScopeRow"
+            },
+            "title": "By Scope",
+            "type": "array"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "label_changes": {
+            "$ref": "#/components/schemas/LabelChanges"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LabelFilterState"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LabelTotals"
+          }
+        },
+        "required": [
+          "connection_id",
+          "settings",
+          "totals",
+          "by_outcome",
+          "by_decision",
+          "by_label",
+          "by_scope",
+          "by_extension",
+          "label_changes"
+        ],
+        "title": "LabelSummary",
+        "type": "object"
+      },
+      "LabelTotals": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "purged": {
+            "title": "Purged",
+            "type": "integer"
+          },
+          "reads": {
+            "title": "Reads",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "would_skip": {
+            "title": "Would Skip",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "reads",
+          "skipped",
+          "would_skip",
+          "purged",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "LabelTotals",
         "type": "object"
       },
       "LabellingReport": {
@@ -112347,6 +112996,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -112365,16 +113026,32 @@
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -112602,6 +113279,18 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -112617,16 +113306,32 @@
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -113367,21 +114072,49 @@
             "title": "Id",
             "type": "string"
           },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, whether units below that unit count; otherwise null.",
+            "title": "Include Below"
+          },
           "label": {
             "title": "Label",
             "type": "string"
           },
           "origin": {
-            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola`, `directory` (a unit group that follows a unit of the directory) or `agnes`.",
             "enum": [
               "google",
               "okta",
               "microsoft",
               "keboola",
-              "agnes"
+              "agnes",
+              "directory"
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a unit group, the unit it follows as a path from the top; otherwise null.",
+            "title": "Unit Path"
           },
           "unlisted": {
             "default": false,
@@ -160891,6 +161624,361 @@
         "title": "UnitCoverageGap",
         "type": "object"
       },
+      "UnitGroupCreated": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "joined": {
+            "description": "Accounts that are members right after the create.",
+            "title": "Joined",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count",
+          "joined"
+        ],
+        "title": "UnitGroupCreated",
+        "type": "object"
+      },
+      "UnitGroupOut": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count"
+        ],
+        "title": "UnitGroupOut",
+        "type": "object"
+      },
+      "UnitGroupPreview": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "People in that part of the tree who have not left.",
+            "title": "People",
+            "type": "integer"
+          },
+          "sample": {
+            "description": "At most 20 names of the accounts that would join.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample",
+            "type": "array"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          },
+          "would_join": {
+            "description": "Accounts that would be members now.",
+            "title": "Would Join",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unit_path",
+          "include_below",
+          "people",
+          "would_join",
+          "without_account",
+          "sample"
+        ],
+        "title": "UnitGroupPreview",
+        "type": "object"
+      },
+      "UnitGroupPreviewRequest": {
+        "properties": {
+          "include_below": {
+            "default": true,
+            "description": "`true`: the unit and every unit below it; `false`: that unit only.",
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "unit_path": {
+            "description": "The unit as a path from the top of the company down.",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unit_path"
+        ],
+        "title": "UnitGroupPreviewRequest",
+        "type": "object"
+      },
+      "UnitGroupRepointed": {
+        "properties": {
+          "bare_unit_only": {
+            "default": 0,
+            "description": "People in the directory whose record names only this unit (the last level of the path) without the path above it; they are not members until the directory gives the full path.",
+            "title": "Bare Unit Only",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_below": {
+            "title": "Include Below",
+            "type": "boolean"
+          },
+          "joined": {
+            "default": 0,
+            "title": "Joined",
+            "type": "integer"
+          },
+          "left": {
+            "default": 0,
+            "title": "Left",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitGroupPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People in that part of the tree with no account yet; they join when their account pairs.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit_path",
+          "include_below",
+          "member_count"
+        ],
+        "title": "UnitGroupRepointed",
+        "type": "object"
+      },
       "UnitLead": {
         "properties": {
           "candidates": {
@@ -163698,6 +164786,47 @@
           }
         },
         "title": "UpdateTriggerRequest",
+        "type": "object"
+      },
+      "UpdateUnitGroupRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "description": "Answer the preview of the new unit and write nothing.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "include_below": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Below"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "title": "UpdateUnitGroupRequest",
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -174340,7 +175469,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0+2026.11.42022304986"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -213003,6 +214132,340 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": {
+      "get": {
+        "description": "Drill-down over the recorded label reads, most recently read first: item id, library, extension, outcome,\nlabel ids and decision. File names and paths are never stored. `next_cursor` names the next page.",
+        "operationId": "label_items_api_admin_sharepoint_connections__connection_id__labels_items_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LabelOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "decision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LabelDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Decision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ext",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ext"
+            }
+          },
+          {
+            "in": "query",
+            "name": "changed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Changed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Items",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": {
+      "post": {
+        "description": "Read the sensitivity labels of one file now, with this connection's credentials. Nothing is stored and\nnothing is skipped or removed.",
+        "operationId": "label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelProbe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Probe",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": {
+      "get": {
+        "description": "Counts of what the sensitivity-label reads found on this connection, by outcome, label, library and\nextension, plus the files whose label changed and whether their cTag moved with it.",
+        "operationId": "label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Label Summary",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": {
       "delete": {
         "description": "Forget one site previously added by URL (see :func:`add_manual_site`).\nPurely local bookkeeping \u2014 unlike a confirmed scope, a manual site owns\nno collection and no grants, so there is nothing else to reconcile.",
@@ -220574,6 +222037,338 @@
         "summary": "Get Ui Preview Feedback Summary",
         "tags": [
           "ui-previews"
+        ]
+      }
+    },
+    "/api/admin/unit-groups": {
+      "get": {
+        "description": "List the unit groups: access groups whose members follow a unit of the directory, each with its `unit_path`, `include_below` and `member_count`. While the unit groups switch is off it answers `409 unit_groups_disabled`; while the People section is off, `409 people_disabled`.",
+        "operationId": "list_unit_groups_api_admin_unit_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnitGroupOut"
+                  },
+                  "title": "Response List Unit Groups Api Admin Unit Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unit Groups",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Create an access group from a unit of the directory. Its members are the accounts of the people whose own directory record gives a unit path in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only); a record that names only the unit, without the path above it, does not join. They are kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`.",
+        "operationId": "create_unit_group_api_admin_unit_groups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUnitGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Unit Group",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/unit-groups/preview": {
+      "post": {
+        "description": "Show who a unit group for this unit would hold, and write nothing: how many accounts would join now, a sample of at most 20 names, how many people in that part of the tree have no account yet (they join when their account pairs with the directory person), and `bare_unit_only`: how many people's records name only this unit without the path above it, so they do not join until the directory gives the full path. Only a person whose own directory record gives the unit's full path is in that part of the tree. `include_below` `true` (the default) takes the unit and every unit below it, `false` that unit only. `422 unit_group_unit_unknown` when nobody in the directory sits there.",
+        "operationId": "preview_unit_group_api_admin_unit_groups_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitGroupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Unit Group",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/unit-groups/{group_id}": {
+      "get": {
+        "description": "One unit group with its unit, whether units below count, and the number of accounts in it. `404 unit_group_not_found` for a group that does not follow a unit.",
+        "operationId": "get_unit_group_api_admin_unit_groups__group_id__get",
+        "parameters": [
+          {
+            "description": "The group id.",
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "description": "The group id.",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Unit Group",
+        "tags": [
+          "access"
+        ]
+      },
+      "patch": {
+        "description": "Point a unit group at another unit, or change whether units below count, for example after the directory renamed the unit. Members are recomputed at once: people in the new part of the tree join, the others leave, and each change is recorded in `GET /api/directory/changes` (admins only). With `dry_run` it answers the `preview` of the new unit and writes nothing. Name and description change through `PATCH /api/admin/groups/{group_id}`. With super admin mode on, only a super admin re-points a group that holds rights only a super admin grants (`403 super_admin_required`), as for adding or removing its members. A unit group never holds those rights; one that does anyway is not re-pointed (`409 unit_group_protected_right`). `422 unit_group_unit_unknown`, `404 unit_group_not_found`. Audited as `unit_group.repointed`.",
+        "operationId": "repoint_unit_group_api_admin_unit_groups__group_id__patch",
+        "parameters": [
+          {
+            "description": "The group id.",
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "description": "The group id.",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUnitGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGroupRepointed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repoint Unit Group",
+        "tags": [
+          "access"
         ]
       }
     },
@@ -229190,7 +230985,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.\n\n1200x630 (1200x900 for the screenshot), or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {
@@ -251331,7 +253126,7 @@
     },
     "/api/directory/changes": {
       "get": {
-        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. It answers `limit` entries at a time with `has_more` and `next_cursor`; pass `next_cursor` back as `cursor` with the same `since` to read the older ones (entries stamped at the same moment page independently). An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent), and `group_joined` and `group_left` rows: an account entered or left a unit group because of a directory change (`after` or `before` names the group, `source` the directory source that caused it). Members of `people.hidden_groups` are left out, and a hidden member named as a manager (`before`, `after` of a `manager` entry, `manager_email` of a `joined` one) is null. Names follow the account first, then the directory. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_changes_api_directory_changes_get",
         "parameters": [
           {
@@ -251677,7 +253472,7 @@
     },
     "/api/directory/groups/{group_id}": {
       "get": {
-        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`: 100 members per page unless `limit` asks for up to 2,000, so one call can return a group of up to 2,000 people whole. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_people_group_api_directory_groups__group_id__get",
         "parameters": [
           {
@@ -251705,12 +253500,14 @@
             }
           },
           {
+            "description": "Members per page: 100 when left out, up to 2,000 in one call.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 100,
-              "maximum": 100,
+              "description": "Members per page: 100 when left out, up to 2,000 in one call.",
+              "maximum": 2000,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -252521,7 +254318,7 @@
     },
     "/api/directory/reporting-lines": {
       "get": {
-        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group (`access_group` is its id; members of `people.hidden_groups` and deactivated accounts are left out) and answers `422 reporting_lines_access_group_required` without the id, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group, or of up to 8 groups together when repeated (`access_group` is the id; members of `people.hidden_groups` and deactivated accounts are left out; a person in several groups counts once) and answers `422 reporting_lines_access_group_required` without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_reporting_lines_api_directory_reporting_lines_get",
         "parameters": [
           {
@@ -252630,16 +254427,17 @@
             }
           },
           {
-            "description": "With `highlight=access_group`, the id of the group to light up; find it with `GET /api/directory/groups`.",
+            "description": "With `highlight=access_group`, the id of the group to light up; repeat it for up to 8 groups, which light up together. Find ids with `GET /api/directory/groups`.",
             "in": "query",
             "name": "access_group",
             "required": false,
             "schema": {
-              "default": "",
-              "description": "With `highlight=access_group`, the id of the group to light up; find it with `GET /api/directory/groups`.",
-              "maxLength": 200,
+              "description": "With `highlight=access_group`, the id of the group to light up; repeat it for up to 8 groups, which light up together. Find ids with `GET /api/directory/groups`.",
+              "items": {
+                "type": "string"
+              },
               "title": "Access Group",
-              "type": "string"
+              "type": "array"
             }
           },
           {
@@ -252858,7 +254656,7 @@
     },
     "/api/directory/sources/{source}": {
       "put": {
-        "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants, access policies and group membership never change. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants and access policies never change; unit groups follow the directory. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_from_job_api_directory_sources__source__put",
         "parameters": [
           {

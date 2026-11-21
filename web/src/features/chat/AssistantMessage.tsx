@@ -218,7 +218,7 @@ export const AssistantMessage = ({
               ? documentLinks(extra.documents)
               : extra.kind === 'table'
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
-                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
+                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
           )
         })
         .filter(Boolean)
@@ -327,6 +327,7 @@ export const AssistantMessage = ({
                 key={extra.key}
                 value={extra.value}
                 column={extra.column}
+                labels={extra.labels}
                 title={tileTitle(withoutCurrency(extra.column), question)}
                 source={extra.source}
                 pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}

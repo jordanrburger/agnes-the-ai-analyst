@@ -565,6 +565,59 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours after which stored permissions are no longer trusted.",
     },
+    "sharepoint.label_filter.mode": {
+        "label": "Skip SharePoint files by sensitivity label",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Off reads nothing. Audit reads labels and records what would be skipped without skipping anything, "
+        "so you can check the result first. Enforce skips a file carrying a listed label before it is "
+        "downloaded, removes a copy Agnes already stored and holds back a file whose label could not be read "
+        "until it is read.",
+        "control": "radio",
+        "option_labels": {
+            "off": ["Off", "Labels are not read"],
+            "audit": ["Audit", "Read and record only, nothing is skipped"],
+            "enforce": ["Enforce", "Skip labelled files and remove stored copies"],
+        },
+    },
+    "sharepoint.label_filter.excluded_label_ids": {
+        "label": "Sensitivity labels that keep a file out",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Purview sensitivity label ids (GUIDs). A file carrying any of them is left out. Empty excludes nothing.",
+        "control": "chips",
+    },
+    "sharepoint.label_filter.connection_ids": {
+        "label": "Connections the label filter covers",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "SharePoint connection ids. Empty covers every connection; list one to pilot there first.",
+        "control": "chips",
+    },
+    "sharepoint.label_filter.max_reads_per_run": {
+        "label": "Most label reads per crawl run",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Each label read is one Microsoft Graph call. Bounds an audit pilot only: enforce mode takes no cap. "
+        "0 is unlimited; a split crawl counts per shard.",
+        "control": "number",
+    },
+    "sharepoint.label_filter.on_unreadable": {
+        "label": "Files whose label cannot be read",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Encrypted files can hide their label. Keep crawls them as before; skip leaves them out.",
+        "control": "radio",
+        "option_labels": {
+            "keep": ["Keep", "Crawl the file as before"],
+            "skip": ["Skip", "Leave the file out"],
+        },
+    },
     "access_policies.enabled": {
         "label": "Limit which rows people see",
         "area": "access",
@@ -4540,6 +4593,16 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
+    "features.unit_groups": {
+        "label": "Unit groups",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins create an access group from a unit of the directory: its members are the people in "
+        "that unit, and by default in every unit below it, and they follow the directory as it changes. Off, nobody "
+        "creates or re-points one; groups that already exist keep following the directory until deleted.",
+        "control": "toggle",
+    },
     "directory.sync.enabled": {
         "label": "Directory sync",
         "area": "privacy",
@@ -5159,6 +5222,15 @@ FIELDS: dict[str, _Field] = {
         "daily check budget, and are then re-checked like any other item.",
         "control": "toggle",
     },
+    "features.memory_check_measured_estimate": {
+        "label": "Pace memory check recovery by measured cost",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
+        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -5372,6 +5444,17 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_passthrough_read_only_autoallow": {
+        "label": "Read-only connected tools run without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
+        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.settings_follow_approval_level": {
@@ -8665,7 +8748,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
         {"key": "features.people", "values": [True]},
     ),
-    (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
+    (("directory.sync.", "directory.sources", "features.unit_groups"), {"key": "features.people", "values": [True]}),
 ]
 
 

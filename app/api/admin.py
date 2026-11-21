@@ -4047,11 +4047,29 @@ def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
 
 
+def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
+    if not isinstance(patch.get("label_filter"), dict):
+        return
+    from app.secrets import _state_dir
+    from connectors.sharepoint.purview_labels import validate_label_filter_patch
+    from src.repositories import use_pg
+
+    sharepoint = _effective_config_after(_state_dir() / "instance.yaml", {"sharepoint": patch}).get("sharepoint")
+    effective = (sharepoint if isinstance(sharepoint, dict) else {}).get("label_filter")
+    effective = effective if isinstance(effective, dict) else {}
+    messages = validate_label_filter_patch(effective)
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})
+    if effective.get("mode", "off") != "off" and not use_pg():
+        raise RequiresPostgresBackend("sharepoint label filter")
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
     if not isinstance(patch, dict):
         return
     _validate_sharepoint_access(patch)
+    _validate_sharepoint_label_filter(patch)
     if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
@@ -6607,6 +6625,56 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "label_filter": {
+            "kind": "object",
+            "hint": (
+                "Keep files carrying a listed Microsoft Purview sensitivity label out of Agnes. The crawl reads the "
+                "label of each new or changed file before it downloads it. Read on every file."
+            ),
+            "fields": {
+                "mode": {
+                    "kind": "select",
+                    "options": ["off", "audit", "enforce"],
+                    "default": _switch_default_path(("sharepoint", "label_filter", "mode"), "off"),
+                    "hint": (
+                        "off reads nothing. audit reads labels and records what would be skipped but keeps every "
+                        "file. enforce skips a file with a listed label before download, removes a stored copy and holds "
+                        "back a file whose label could not be read until it is read. "
+                        "Needs the Postgres app-state backend."
+                    ),
+                },
+                "excluded_label_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "Label ids (GUIDs) that keep a file out of Agnes. Empty excludes nothing.",
+                },
+                "connection_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "SharePoint connection ids the filter applies to. Empty means every connection.",
+                },
+                "max_reads_per_run": {
+                    "kind": "int",
+                    "default": 0,
+                    "hint": (
+                        "Most label reads one crawl process makes per run in audit mode; 0 is unlimited. Each shard "
+                        "of a split crawl counts on its own. Enforce mode refuses a cap and ignores one set by hand, "
+                        "because a file left unread would be stored."
+                    ),
+                },
+                "on_unreadable": {
+                    "kind": "select",
+                    "options": ["keep", "skip"],
+                    "default": "keep",
+                    "hint": (
+                        "What to do with a file whose label cannot be read because of its encryption. keep crawls "
+                        "it as before; skip leaves it out."
+                    ),
+                },
+            },
+        },
     },
     "access_policies": {
         "enabled": {
@@ -7496,7 +7564,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sizes": {
                     "kind": "array",
                     "item_kind": "int",
-                    "default": [480, 240],
+                    "default": [720, 480, 240],
                     "hint": (
                         "Widths in pixels of the small WebP copies of each artifact's cover that cards load, at "
                         "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "
@@ -12333,6 +12401,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "chat_passthrough_read_only_autoallow": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
+            "hint": (
+                "Connected-service tools an admin marked read-only run without an approval card in chat and "
+                "unattended runs. OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "settings_follow_approval_level": {
             "kind": "bool",
             "default": _flag_default("features", "settings_follow_approval_level", False),
@@ -12768,6 +12844,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Draft memory checks for applied items that have none, one item per re-check tick within the "
                 "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
+            ),
+        },
+        "memory_check_measured_estimate": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_measured_estimate", False),
+            "hint": (
+                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
+                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
+                "budget recovery on. Takes effect on the next check run."
             ),
         },
         "admin_pause_covers_reads": {

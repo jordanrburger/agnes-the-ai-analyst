@@ -32,7 +32,7 @@ _PROXY_MEM = "128m"
 _EXEC_SLACK_SECONDS = 10
 _RECONCILE_EVERY_SECONDS = 60
 _MAX_OUTPUT_BYTES = 48 * 1024 * 1024
-_VIEWPORT = {"label": "desktop", "width": 1280, "height": 800}
+_VIEWPORT = {"label": "desktop", "width": 1024, "height": 768}
 _EXIT_TIMEOUT = 137
 
 _shot_lock = threading.Lock()

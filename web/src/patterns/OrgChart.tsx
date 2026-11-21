@@ -25,6 +25,7 @@ import {
   TOO_LARGE_FOR_PNG,
   cropLayout,
   exportChoiceProblem,
+  exportExtent,
   exportSelection,
   exportSize,
   initialsOf,
@@ -32,6 +33,7 @@ import {
   type ExportCard,
   type ExportChoice,
   type ExportFrame,
+  type ExportKey,
   type ExportPalette,
 } from './orgChartExport'
 import {
@@ -55,6 +57,7 @@ import {
   type OrgChartLayout,
   type OrgChartNode,
   type OrgChartTree,
+  type OrgChartDot,
 } from './orgChartLayout'
 import {
   anchoredView,
@@ -75,7 +78,13 @@ import {
 import { useChartGestures } from './useChartGestures'
 import './OrgChart.css'
 
-export type { OrgChartGroup, OrgChartKind, OrgChartNode, OrgChartTree } from './orgChartLayout'
+export type {
+  OrgChartDot,
+  OrgChartGroup,
+  OrgChartKind,
+  OrgChartNode,
+  OrgChartTree,
+} from './orgChartLayout'
 
 export interface OrgChartTop {
   moreLabel: string
@@ -83,6 +92,18 @@ export interface OrgChartTop {
   busy: boolean
   error?: string
   onMore: () => void
+}
+
+export interface OrgChartKeyRow {
+  label: string
+  main: string
+  mainDark: string
+  detail?: string
+}
+
+export interface OrgChartKey {
+  title: string
+  rows: readonly OrgChartKeyRow[]
 }
 
 export interface OrgChartProps {
@@ -106,6 +127,7 @@ export interface OrgChartProps {
   summary?: ReactNode
   selected?: string
   exportAgentsLabel?: string
+  exportKey?: OrgChartKey
   lensOn?: boolean
   fit?: boolean
 }
@@ -139,12 +161,58 @@ function unitVars(unit: string): CSSProperties {
   return { '--oc-main': color.main, '--oc-main-dark': color.mainDark } as CSSProperties
 }
 
+function dotVars(dot: OrgChartDot): CSSProperties {
+  return { '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties
+}
+
 const boxStyle = (box: ChartBox): CSSProperties => ({
   left: box.x,
   top: box.y,
   width: box.w,
   height: box.h,
 })
+
+function dotCells(dots: readonly OrgChartDot[]): readonly (OrgChartDot | undefined)[] {
+  if (!dots.some((dot) => dot.slot !== undefined)) return dots
+  return Array.from({ length: Math.max(...dots.map((dot) => dot.slot ?? 0)) + 1 }, (_, slot) =>
+    dots.find((dot) => dot.slot === slot),
+  )
+}
+
+export function OrgChartDots({
+  dots,
+  more,
+  label,
+}: {
+  dots: readonly OrgChartDot[]
+  more?: number
+  label?: string
+}) {
+  const cells = dotCells(dots)
+  return (
+    <span className="org-chart__dots">
+      {cells.map((dot, index) =>
+        dot ? (
+          <span
+            key={dot.id}
+            className="org-chart__dot"
+            aria-hidden
+            title={dot.label}
+            style={dotVars(dot)}
+          />
+        ) : (
+          <span key={`empty-${index}`} className="org-chart__dot" data-empty="" aria-hidden />
+        ),
+      )}
+      {more !== undefined && more > 0 && (
+        <span className="org-chart__dots-more" aria-hidden={label ? true : undefined}>
+          {`+${formatNumber(more)}`}
+        </span>
+      )}
+      {label && <span className="tw:sr-only">{label}</span>}
+    </span>
+  )
+}
 
 function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity }) {
   const shared = {
@@ -157,6 +225,12 @@ function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity 
       <span className="org-chart__title">
         <span className="org-chart__name">{node.title}</span>
         {node.badges}
+        {node.dots && node.dots.length > 0 && (
+          <>
+            {' '}
+            <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
+          </>
+        )}
       </span>
     ),
     sub: node.subtitle,
@@ -802,7 +876,7 @@ export function OrgChart(props: OrgChartProps) {
       problem: exportChoiceProblem(picked, {
         lensOn,
         selected: props.selected,
-        size: exportSize(mine?.drawn ?? layout),
+        size: exportSize(exportExtent(mine?.drawn ?? layout, props.exportKey)),
         picked: mine?.cards ?? 0,
       }),
     }
@@ -841,7 +915,19 @@ export function OrgChart(props: OrgChartProps) {
           muted: node.muted && at.id !== props.selected,
           unit: colour && node.unit ? unitInk(node.unit, dark) : undefined,
           photo: node.photoUrl ? photos.get(node.photoUrl) : undefined,
+          dots: node.dots?.length
+            ? dotCells(node.dots).map((dot) => (dot ? (dark ? dot.mainDark : dot.main) : null))
+            : undefined,
+          dotsMore: node.dotsMore,
         })
+      }
+      const key: ExportKey | undefined = props.exportKey && {
+        title: props.exportKey.title,
+        rows: props.exportKey.rows.map((row) => ({
+          label: row.label,
+          colour: dark ? row.mainDark : row.main,
+          detail: row.detail,
+        })),
       }
       const frames = new Map<string, ExportFrame>()
       for (const frame of drawn.frames) {
@@ -874,11 +960,12 @@ export function OrgChart(props: OrgChartProps) {
         ink: props.path,
         title: props.label,
         transparent: picked.format === 'png' && picked.transparent,
+        key,
       })
       const name = props.exportName ?? 'org-chart'
       if (format === 'svg') download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`)
       else {
-        const size = exportSize(drawn)
+        const size = exportSize(exportExtent(drawn, key))
         if (!size.readable) throw new Error(TOO_LARGE_FOR_PNG)
         download(await svgToPng(svg, size), `${name}.png`)
       }
@@ -1232,4 +1319,8 @@ export function OrgChartControls({
       {display}
     </div>
   )
+}
+
+export function OrgChartReserve({ children }: { children: ReactNode }) {
+  return <div className="org-chart__reserve">{children}</div>
 }

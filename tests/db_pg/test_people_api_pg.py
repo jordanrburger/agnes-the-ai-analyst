@@ -2035,7 +2035,9 @@ class TestPeopleGroups:
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         card = _card_groups(world, "analyst@test.com", world.petra)
         assert [(g["label"], g["origin"]) for g in card["groups"]] == [("Finance", "agnes"), ("Sales EMEA", "okta")]
-        assert all(set(g) == {"id", "label", "origin", "unlisted"} for g in card["groups"])
+        assert all(
+            set(g) == {"id", "label", "origin", "unlisted", "unit_path", "include_below"} for g in card["groups"]
+        )
         loner = _card_groups(world, "loner@test.com", world.analyst)
         assert loner["in_directory"] is False
         assert [g["label"] for g in loner["groups"]] == ["Finance"]
@@ -2149,6 +2151,22 @@ class TestPeopleGroups:
         assert guests.status_code == 200
         assert guests.json()["member_count"] == 0 and guests.json()["members"]["data"] == []
 
+    def test_a_group_of_more_than_a_page_comes_back_whole_in_one_call(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import user_group_members_repo, users_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        for n in range(150):
+            users_repo().create(id=f"crowd{n}", email=f"crowd{n:03d}@test.com", name=f"Crowd {n:03d}")
+            user_group_members_repo().add_member(f"crowd{n}", world.ids.finance, source="admin", added_by="test")
+        url = f"{self.GROUPS}/{world.ids.finance}"
+        body = world.client.get(url, params={"limit": 2000}, headers=world.analyst).json()
+        members = body["members"]
+        assert body["member_count"] == members["total"] == len(members["data"]) == 153
+        assert members["has_more"] is False
+        assert len({m["email"] for m in members["data"]}) == 153
+        assert len(world.client.get(url, headers=world.analyst).json()["members"]["data"]) == 100
+        assert world.client.get(url, params={"limit": 2001}, headers=world.analyst).status_code == 422
+
     def test_unlisted_excluded_and_unknown_groups_answer_the_same_404(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         ids = world.ids
@@ -2228,6 +2246,26 @@ class TestPeopleGroups:
         assert narrowed["highlight_total"] == 1
         revealed = self._lens(world, world.analyst, world.ids.finance, depth=0, reveal="true").json()
         assert revealed["highlight_revealed"] == 2
+
+    def test_the_group_lens_unites_several_groups_and_refuses_one_that_is_not_shown(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        solo = user_groups_repo().create(name="Solo", description="Solo", created_by="test")["id"]
+        user_group_members_repo().add_member("admin1", solo, source="admin", added_by="test")
+        total = lambda gids: world.client.get(  # noqa: E731
+            self.LINES,
+            params={"highlight": "access_group", "access_group": gids, "depth": 1},
+            headers=world.analyst,
+        )
+        assert total([world.ids.okta]).json()["highlight_total"] == 1
+        assert total([solo]).json()["highlight_total"] == 1
+        assert total([world.ids.okta, solo]).json()["highlight_total"] == 2
+        assert total([world.ids.finance, world.ids.okta]).json()["highlight_total"] == 2
+        assert total([world.ids.okta, world.ids.secret]).status_code == 404
+        assert total([f"g{i}" for i in range(9)]).json()["detail"]["error"] == "reporting_lines_access_group_too_many"
 
     def test_the_group_lens_refuses_unlisted_unknown_and_missing_groups(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)

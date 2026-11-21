@@ -7071,6 +7071,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["label_items_api_admin_sharepoint_connections__connection_id__labels_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/labels/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": {
         parameters: {
             query?: never;
@@ -8397,6 +8445,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_unit_groups_api_admin_unit_groups_get"];
+        put?: never;
+        post: operations["create_unit_group_api_admin_unit_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_unit_group_api_admin_unit_groups_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_unit_group_api_admin_unit_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["repoint_unit_group_api_admin_unit_groups__group_id__patch"];
         trace?: never;
     };
     "/api/admin/upgrade-freeze": {
@@ -34579,6 +34675,12 @@ export interface components {
             secret?: string | null;
             verifier: string;
         };
+        CreateUnitGroupRequest: {
+            description?: string | null;
+            include_below: boolean;
+            name: string;
+            unit_path: string[];
+        };
         CreateUserRequest: {
             confirm_outside_domain: boolean;
             email: string;
@@ -35949,7 +36051,7 @@ export interface components {
             at: string;
             before?: unknown | null;
             email: string;
-            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned" | "group_joined" | "group_left";
             name?: string | null;
             source?: string | null;
         };
@@ -38352,6 +38454,7 @@ export interface components {
             display_name: string;
             grant_count: number;
             id: string;
+            include_below?: boolean | null;
             is_google_managed: boolean;
             is_system: boolean;
             mapped_email?: string | null;
@@ -38361,6 +38464,7 @@ export interface components {
             owner?: string | null;
             owner_id?: string | null;
             super_admin_only: boolean;
+            unit_path?: string[] | null;
         };
         GuardRailAnswerBody: {
             decision: "allow" | "refuse";
@@ -39956,6 +40060,101 @@ export interface components {
         };
         KnowledgeTopicsOut: {
             topics: components["schemas"]["KnowledgeTopicOut"][];
+        };
+        LabelChanges: {
+            ctag_moved: number;
+            ctag_unchanged: number;
+            sample: components["schemas"]["LabelItem"][];
+            total: number;
+        };
+        LabelDecision: "keep" | "skip_label" | "skip_unreadable" | "skip_unread" | "audit_only";
+        LabelExtensionRow: {
+            count: number;
+            ext: string;
+            outcome: string;
+        };
+        LabelFilterState: {
+            applies_to_connection: boolean;
+            connection_ids: string[];
+            excluded_label_ids: string[];
+            max_reads_per_run: number;
+            mode: string;
+            on_unreadable: string;
+        };
+        LabelItem: {
+            ctag: string | null;
+            ctag_moved: boolean | null;
+            decision: string;
+            drive_id: string;
+            error_code: string;
+            etag: string | null;
+            ext: string;
+            first_seen_at: string;
+            http_status: number | null;
+            item_id: string;
+            label_changed_at: string | null;
+            label_ids: string[];
+            last_seen_at: string;
+            latency_ms: number | null;
+            outcome: string;
+            prev_ctag: string | null;
+            prev_label_ids: string[] | null;
+            purged_at: string | null;
+            reads: number;
+            scope_id: string;
+            size_bytes: number | null;
+        };
+        LabelItems: {
+            data: components["schemas"]["LabelItem"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        LabelOutcome: "labelled" | "no_label" | "unreadable_encrypted" | "unsupported_type" | "forbidden" | "not_found" | "throttled" | "error";
+        LabelProbe: {
+            decision_if_enforced: string;
+            error_code: string;
+            excluded_label_match: boolean;
+            http_status: number | null;
+            label_ids: string[];
+            latency_ms: number;
+            outcome: string;
+        };
+        LabelProbeRequest: {
+            drive_id: string;
+            item_id: string;
+        };
+        LabelScopeRow: {
+            items: number;
+            labelled: number;
+            scope_id: string;
+            skipped: number;
+            would_skip: number;
+        };
+        LabelSummary: {
+            by_decision: {
+                [key: string]: number;
+            };
+            by_extension: components["schemas"]["LabelExtensionRow"][];
+            by_label: {
+                [key: string]: number;
+            };
+            by_outcome: {
+                [key: string]: number;
+            };
+            by_scope: components["schemas"]["LabelScopeRow"][];
+            connection_id: string;
+            label_changes: components["schemas"]["LabelChanges"];
+            settings: components["schemas"]["LabelFilterState"];
+            totals: components["schemas"]["LabelTotals"];
+        };
+        LabelTotals: {
+            first_seen_at: string | null;
+            items: number;
+            last_seen_at: string | null;
+            purged: number;
+            reads: number;
+            skipped: number;
+            would_skip: number;
         };
         LabellingReport: {
             estimated_usd?: number | null;
@@ -43955,11 +44154,13 @@ export interface components {
         PeopleGroupDetail: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             members: components["schemas"]["PeopleGroupMembers"];
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleGroupList: {
@@ -43990,10 +44191,12 @@ export interface components {
         PeopleGroupRow: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleSearchResponse: {
@@ -44088,8 +44291,10 @@ export interface components {
         };
         PersonGroupOut: {
             id: string;
+            include_below?: boolean | null;
             label: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PersonOut: {
@@ -51297,6 +51502,60 @@ export interface components {
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
         };
+        UnitGroupCreated: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupOut: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupPreview: {
+            bare_unit_only: number;
+            include_below: boolean;
+            people: number;
+            sample: string[];
+            unit_path: string[];
+            without_account: number;
+            would_join: number;
+        };
+        UnitGroupPreviewRequest: {
+            include_below: boolean;
+            unit_path: string[];
+        };
+        UnitGroupRepointed: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            dry_run: boolean;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            left: number;
+            member_count: number;
+            name: string;
+            preview?: components["schemas"]["UnitGroupPreview"] | null;
+            unit_path: string[];
+            without_account: number;
+        };
         UnitLead: {
             candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
@@ -51625,6 +51884,11 @@ export interface components {
             payload_filter?: unknown[] | null;
             prompt_template?: string | null;
             rate_limit_per_hour?: number | null;
+        };
+        UpdateUnitGroupRequest: {
+            dry_run: boolean;
+            include_below?: boolean | null;
+            unit_path?: string[] | null;
         };
         UpdateUserRequest: {
             active?: boolean | null;
@@ -77075,6 +77339,148 @@ export interface operations {
             };
         };
     };
+    label_items_api_admin_sharepoint_connections__connection_id__labels_items_get: {
+        parameters: {
+            query?: {
+                outcome?: components["schemas"]["LabelOutcome"] | null;
+                decision?: components["schemas"]["LabelDecision"] | null;
+                label_id?: string | null;
+                scope_id?: string | null;
+                ext?: string | null;
+                changed?: boolean | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelItems"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    label_probe_api_admin_sharepoint_connections__connection_id__labels_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelProbeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelProbe"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    label_summary_api_admin_sharepoint_connections__connection_id__labels_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_manual_site_api_admin_sharepoint_connections__connection_id__manual_sites_post: {
         parameters: {
             query?: never;
@@ -81540,6 +81946,227 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiPreviewSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unit_groups_api_admin_unit_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_unit_group_api_admin_unit_groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupCreated"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_unit_group_api_admin_unit_groups_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnitGroupPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupPreview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_unit_group_api_admin_unit_groups__group_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    repoint_unit_group_api_admin_unit_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupRepointed"];
                 };
             };
             401: {
@@ -100919,7 +101546,7 @@ export interface operations {
                 roots_offset?: number;
                 highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
                 unit?: string;
-                access_group?: string;
+                access_group?: string[];
                 reveal?: boolean;
                 reveal_offset?: number;
             };

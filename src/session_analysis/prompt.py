@@ -325,15 +325,33 @@ def facet_schema(*, knowledge_signals: bool, personal_signals: bool = False) -> 
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 
+DELIVERED_RESULT_NOTE = (
+    "- this conversation is an agent task run: the platform recorded that the run delivered its result to "
+    "the task, and the last assistant message in the transcript is that delivered result"
+)
+
+
+def messages_for_model(record: ConversationRecord) -> tuple[Message, ...]:
+    if not record.delivered_result:
+        return record.messages
+    return (*record.messages, Message(role="assistant", content=record.delivered_result))
+
+
 def transcript_for_extraction(
     record: ConversationRecord, *, knowledge_signals: bool, personal_signals: bool = False
 ) -> tuple[str, bool]:
+    messages = messages_for_model(record)
     if knowledge_signals and personal_signals:
-        whole = render_marked_transcript(record.messages)
-        transcript = render_user_first_transcript(record.messages)
+        whole = render_marked_transcript(messages)
+        transcript = render_user_first_transcript(messages)
         clipped = clip_transcript(transcript, MAX_PERSONAL_TRANSCRIPT_CHARS)
         return clipped, clipped != whole
-    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
+    if knowledge_signals:
+        transcript = render_marked_transcript(messages)
+    elif record.delivered_result:
+        transcript = render_transcript(messages)
+    else:
+        transcript = record.transcript or ""
     truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
     if truncated:
         transcript = clip_transcript(transcript)
@@ -384,8 +402,10 @@ def build_prompt(
             f"(status={record.last_run_status or 'unknown'}, "
             f"types={', '.join(record.error_types) or 'unspecified'})"
         )
-    if deterministic.last_message_role == "tool":
+    if deterministic.last_message_role == "tool" and not record.delivered_result:
         lines.append("- the conversation ended on a tool result with no assistant reply after it")
+    if record.delivered_result:
+        lines.append(DELIVERED_RESULT_NOTE)
     if truncated:
         lines.append(abridgement_note(knowledge_signals=knowledge_signals, personal_signals=personal_signals))
 
