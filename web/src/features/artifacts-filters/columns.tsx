@@ -365,6 +365,7 @@ function TitleLine({
   lead,
   wrap = false,
   showFlags = true,
+  showKindFlags = false,
   status,
 }: {
   row: ArtifactRowData
@@ -373,9 +374,14 @@ function TitleLine({
   lead?: ReactNode
   wrap?: boolean
   showFlags?: boolean
+  showKindFlags?: boolean
   status?: ReactNode
 }) {
-  const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : serviceAppFlag(row)
+  const flags = showFlags
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : showKindFlags
+      ? serviceAppFlag(row)
+      : []
   const opens = opensInNewTab(row, ctx)
   const link = opens
     ? {
@@ -545,6 +551,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         row={row}
         ctx={ctx}
         showFlags={seen(ctx, 'marks')}
+        showKindFlags
         status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
       />
       <ChipLine
