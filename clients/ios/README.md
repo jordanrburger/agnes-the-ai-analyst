@@ -90,8 +90,8 @@ The transport-independent chat code is shared with the macOS app through the
 `AgentMarkdownParser` blocks with its own small SwiftUI renderer.
 
 `AppModel` is the one place where a session starts (`signIn`) and ends
-(`signOut`, `expire`), a login revision guards every async result against a
-changed login, and navigation is a value path of `AgentRoute` (agent slug and
+(`signOut`, `expire`), a login revision lets a finished sign-out tell itself
+apart from a newer sign-in, and navigation is a value path of `AgentRoute` (agent slug and
 name).
 
 The app has no push notifications: it requests no `aps-environment`
