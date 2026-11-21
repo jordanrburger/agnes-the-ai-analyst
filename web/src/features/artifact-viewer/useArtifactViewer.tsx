@@ -804,6 +804,7 @@ export function useArtifactViewer(
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
   const { setPassage, setOffer, focus, showAll, setPlaces } = comments
+  useEffect(() => setPlaces(null), [askedPage, setPlaces])
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
   const panelNow = useRef(panel)

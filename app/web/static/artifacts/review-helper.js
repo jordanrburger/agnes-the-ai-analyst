@@ -26,7 +26,7 @@
  *
  * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
- * actually matched this rendering, in the order they appear on the page), `pub-scroll` (offset, so the parent can
+ * actually matched this rendering), `pub-scroll` (offset, so the parent can
  * tell whether swapping in a new version would yank the reader).
  * Messages in: `pub-anchors` (the quotes to highlight).
  */

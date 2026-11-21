@@ -6,6 +6,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -309,6 +310,7 @@ export function useComments(ctx: CommentsContext) {
     setSelection,
     order,
     setOrder,
+    places,
     setPlaces,
     defaultOrder,
     showOpen,
@@ -333,12 +335,15 @@ export function useComments(ctx: CommentsContext) {
 
 export const threadDomId = (id: string) => `comment-thread-${id}`
 
-function inView(node: HTMLElement): boolean {
+function bringIntoView(node: HTMLElement) {
   let box: HTMLElement | null = node.parentElement
   while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
   const edges = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
   const card = node.getBoundingClientRect()
-  return card.top >= edges.top && card.bottom <= edges.bottom
+  if (card.top >= edges.top && card.bottom <= edges.bottom) return
+  const tall = card.height > edges.bottom - edges.top
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  node.scrollIntoView({ block: tall ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
 export type CommentsState = ReturnType<typeof useComments>
@@ -352,7 +357,9 @@ export function CommentsBody({
   state: CommentsState
   composer?: ReactNode
 }) {
-  const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll } = state
+  const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
+    state
+  const unsorted = useRef<string | null>(null)
   useEffect(() => {
     if (!reveal) return
     if (!visible.some((t) => t.id === reveal)) {
@@ -362,10 +369,16 @@ export function CommentsBody({
     const node = document.getElementById(threadDomId(reveal))
     if (!node) return
     setReveal(null)
-    if (inView(node)) return
-    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    node.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
-  }, [reveal, visible, threads, showAll, setReveal])
+    unsorted.current = places ? null : reveal
+    bringIntoView(node)
+  }, [reveal, visible, threads, showAll, setReveal, places])
+  useEffect(() => {
+    const id = unsorted.current
+    if (!places || !id) return
+    unsorted.current = null
+    const node = document.getElementById(threadDomId(id))
+    if (node) bringIntoView(node)
+  }, [places])
   const data = query.data
   const scopeOwn = data?.scope === 'own'
   const facets = useMemo(() => facetsFor(threads), [threads])
