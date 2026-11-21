@@ -167,6 +167,14 @@ def _agent_profile_resolver(owner_user_id: str | None):
     return resolve
 
 
+def _job_params_resolver(app_slug: str, job_name: str) -> tuple[bool, dict[str, Any] | None]:
+    from src.repositories import data_app_jobs_repo, data_apps_repo
+
+    app = data_apps_repo().get_by_slug(app_slug)
+    job = data_app_jobs_repo().get_job(app["id"], job_name) if app else None
+    return (job is not None, job.get("params") if job else None)
+
+
 def build_context(
     owner_user_id: str | None,
     artifact_id: str | None,
@@ -180,6 +188,7 @@ def build_context(
         policy=get_execution_policy(),
         resolve_workflow=_resolver(actor),
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
+        resolve_job_params=_job_params_resolver,
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
         instance_only=exposure.is_instance_owner(owner_user_id) if instance is None else instance,

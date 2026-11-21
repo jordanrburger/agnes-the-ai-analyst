@@ -35044,6 +35044,9 @@ export interface components {
             last_run?: components["schemas"]["DataAppJobRunOut"] | null;
             name: string;
             next_run_at?: string | null;
+            params?: {
+                [key: string]: unknown;
+            } | null;
             schedule: string;
             schedule_words: string;
             timeout_s: number;
@@ -35056,6 +35059,9 @@ export interface components {
             id: string;
             job: string;
             log_tail: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -35063,12 +35069,20 @@ export interface components {
             triggered_by: string;
             triggered_by_email?: string | null;
         };
+        DataAppJobRunIn: {
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
         DataAppJobRunOut: {
             deployment_id?: string | null;
             exit_code?: number | null;
             finished_at?: string | null;
             id: string;
             job: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -53161,7 +53175,7 @@ export interface components {
         };
         WorkflowEditorField: {
             binding_kinds?: string[] | null;
-            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job";
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job" | "job_params";
             help: string;
             key: string;
             label: string;
@@ -98648,7 +98662,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DataAppJobRunIn"] | null;
+            };
+        };
         responses: {
             202: {
                 headers: {

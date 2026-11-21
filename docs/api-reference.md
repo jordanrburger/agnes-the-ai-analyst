@@ -10429,14 +10429,18 @@ on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|roll
 
 **Jobs (Postgres-backed instances only, rollout switch `data_app_jobs`).** The
 jobs of an app are what the `agnes-config/jobs.json` of its deployed version
-declares (`[{"name", "command", "schedule", "timeout_s"}]`, at most 20; a deploy
+declares (`[{"name", "command", "schedule", "timeout_s", "params"}]`, at most 20; a deploy
 answers how it applied the file under `jobs`: `status` `applied`, `skipped` or
 `error` with the refused check, the jobs, which were `added`, `changed`,
 `removed` and `unchanged`, and `enabled`). `GET /{slug}/jobs` answers
-`{data: [{name, command, schedule, schedule_words, timeout_s, deployment_id,
-defined_at, next_run_at, last_run}], has_more, next_cursor, enabled}`.
+`{data: [{name, command, schedule, schedule_words, timeout_s, params, deployment_id,
+defined_at, next_run_at, last_run}], has_more, next_cursor, enabled}`; `params` is the
+job's declared params as a JSON Schema object (null when it takes none).
 `POST /{slug}/jobs/{name}/runs` starts one run now and answers `202` with the run
-(`status: running`); `409 data_app_job_running` while a run of the job runs,
+(`status: running`, `params` as the job got them). The optional body `{"params": {...}}`
+gives values for the declared params; `422 data_app_job_params_invalid` with `problems`
+when a name is not declared, a required param is missing or a value has the wrong type.
+`409 data_app_job_running` while a run of the job runs,
 `409 data_app_jobs_disabled` (with `setting_href`) while the switch is off,
 `409 data_app_not_deployed` before the first deploy, `409
 data_app_not_running` while the app is stopped or failed, `409
@@ -10446,7 +10450,7 @@ data_app_job_not_found`, and `502 runner_unavailable` or `502 runner_error: …`
 when the apps-runner cannot start it (the run is then recorded `failed`). Audited
 as `data_app.job_run` (params `job`, `run_id`, `triggered_by`, `deployment_id`,
 `sha` (the deployed commit), `data_identity`, `service_account_id` for an app
-bound to a service account, and `outcome`); the scheduler's starts write the same action with
+bound to a service account, `param_names` (never the values), and `outcome`); the scheduler's starts write the same action with
 `triggered_by: schedule` and no user. `GET /{slug}/jobs/{name}/runs?limit=&cursor=`
 (default 20, max 50, newest first, the last 50 runs of a job are kept) answers
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,

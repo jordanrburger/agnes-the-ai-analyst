@@ -11,6 +11,7 @@ _TYPE_TOKENS: dict[str, dict[str, Any]] = {
     "number": {"type": "number"},
     "bool": {"type": "boolean"},
     "boolean": {"type": "boolean"},
+    "date": {"type": "string", "format": "date"},
     "any": {},
 }
 
@@ -26,7 +27,7 @@ def compile_shorthand(spec: Any, depth: int = 0) -> dict[str, Any]:
         token = spec.strip()
         if token in _TYPE_TOKENS:
             return dict(_TYPE_TOKENS[token])
-        raise ShorthandError(f"{spec!r} is not a type; use string, int, number, bool, any, a list or an object")
+        raise ShorthandError(f"{spec!r} is not a type; use string, int, number, bool, date, any, a list or an object")
     if isinstance(spec, list):
         if not spec:
             raise ShorthandError("a list type needs one element type, or two or more enum values")

@@ -203,6 +203,7 @@ export function useAppJobChoices(
         name: job.name,
         words: job.schedule_words ?? undefined,
         ownSchedule: onOwnSchedule(job),
+        params: job.params ?? undefined,
       })),
       loading: apps.isPending || (known && jobs.isPending),
       grant: (picked: string, job: string): ReactNode => {

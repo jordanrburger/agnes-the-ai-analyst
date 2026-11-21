@@ -358,6 +358,7 @@ EditorControl = Literal[
     "inputs",
     "service_app",
     "service_job",
+    "job_params",
 ]
 EDITOR_CONTROLS: tuple[str, ...] = get_args(EditorControl)
 
