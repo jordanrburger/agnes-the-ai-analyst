@@ -418,7 +418,9 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
 function named(item: DayItem, monitoring: ReturnType<typeof useMonitoringHome>): DayItem {
   if (item.kind !== 'inbox' || item.item.target_type !== 'monitoring_finding') return item
   const found = item.item.target_id ? monitoring?.describeFinding(item.item.target_id) : undefined
-  return found ? { ...item, title: `${found.name} needs attention`, context: found.headline } : item
+  return found
+    ? { ...item, title: found.name, context: `Needs attention · ${found.headline}` }
+    : item
 }
 
 export function NeedsYouCard({

@@ -1168,7 +1168,10 @@ export function MonitoringHome({
         : undefined
   const checking = ['queued', 'running'].includes(opened?.set.latest_evaluation?.status ?? '')
   const unchecked = !!opened && !assessment && !opened.finding && !(wholeSet && setResult)
-  const behindData = !!checkedAt && !!(details?.data_stale || details?.outdated)
+  const behindData =
+    !!checkedAt &&
+    observation?.status !== 'unavailable' &&
+    !!(details?.data_stale || details?.outdated)
   const recheckInline =
     !!opened && opened.set.capabilities.evaluate && (unchecked || (behindData && !resolvedFinding))
   const setRows = wholeSet
