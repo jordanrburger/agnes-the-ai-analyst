@@ -608,6 +608,79 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text
 
 
+@pytest.mark.pg_only
+def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    import asyncio
+    import json
+    import uuid
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from app.api import mcp_http
+    from app.api.mcp import foundation_tools
+    from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
+
+    c = seeded_app_both["client"]
+    switch["engine"] = True
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def _call(self, method, url, json=None, params=None, headers=None, **_):
+            answer = c.request(method, urlsplit(url).path, json=json, params=params, headers=headers)
+            body = answer.json() if answer.content else None
+            return httpx.Response(answer.status_code, json=body, request=httpx.Request(method, url))
+
+        async def get(self, url, **kw):
+            return await self._call("GET", url, **kw)
+
+        async def post(self, url, **kw):
+            return await self._call("POST", url, **kw)
+
+        async def put(self, url, **kw):
+            return await self._call("PUT", url, **kw)
+
+        async def delete(self, url, **kw):
+            return await self._call("DELETE", url, **kw)
+
+    def call(name, arguments):
+        result = asyncio.run(mcp_http.mcp.call_tool(name, arguments))
+        return json.loads(result.content[0].text)
+
+    account_id = str(uuid.uuid4())
+    users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
+    app_id = data_apps_repo().create(slug="data-sync", name="data-sync", owner_user_id="admin1")
+    data_apps_repo().set_data_identity("data-sync", f"service_account:{account_id}")
+    job = {"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}
+    data_app_jobs_repo().replace_jobs(app_id, [job], deployment_id=None, sha="abc")
+
+    monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
+    reset = mcp_http._current_token.set(seeded_app_both["admin_token"])
+    try:
+        assert "app.run_job" in {item["name"] for item in call("workflow_dsl", {"instance": True})["contracts"]}
+        assert call("workflow_validate", {"yaml": _INSTANCE_YAML, "instance": True})["valid"] is True
+        wf = call("workflow_create", {"yaml": _INSTANCE_YAML, "instance": True})["artifact_id"]
+        granted = call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+        assert (granted["job_name"], granted["service_account_id"]) == ("sync", account_id)
+        assert call("workflow_revoke_job", {"artifact_id": wf}) == {"ok": True}
+        assert c.get(f"/api/workflows/{wf}", headers=_auth(seeded_app_both["admin_token"])).json()["job_grant"] is None
+    finally:
+        mcp_http._current_token.reset(reset)
+    reset = mcp_http._current_token.set(seeded_app_both["analyst_token"])
+    try:
+        with pytest.raises(Exception, match="403|404"):
+            call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+    finally:
+        mcp_http._current_token.reset(reset)
+
+
 def _stack_pat(user_id: str) -> str:
     import hashlib
     import uuid
