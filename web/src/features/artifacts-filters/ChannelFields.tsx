@@ -6,17 +6,20 @@ import {
   AUTH_HEADER_HELP,
   DEFAULT_INSTRUCTION,
   DIGEST_ITEMS,
+  SURFACE_LABELS,
   SURFACE_NOT_CONFIGURED,
   SURFACE_NOT_LINKED,
+  SURFACE_NOT_REACHABLE,
   SURFACE_READY,
+  pushSurfaces,
   surfaceState,
   type ChannelKind,
+  type PushSurface,
   type Surface,
 } from './watchChannelApi'
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
 const NOTE = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
-const SURFACES: ('telegram' | 'slack')[] = ['telegram', 'slack']
 
 export function ChannelFields({ draft }: { draft: ChannelDraft }) {
   const ids = {
@@ -182,7 +185,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
               >
                 Agnes
               </RadioGroup.Item>
-              {SURFACES.map((s) => {
+              {pushSurfaces(draft.surfaces, draft.deliverTo).map((s) => {
                 const state = surfaceState(draft.surfaces, s)
                 return (
                   <RadioGroup.Item
@@ -191,7 +194,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
                     disabled={state !== 'ready'}
                     description={<SurfaceNote surface={s} state={state} />}
                   >
-                    {s === 'telegram' ? 'Telegram' : 'Slack'}
+                    {SURFACE_LABELS[s]}
                   </RadioGroup.Item>
                 )
               })}
@@ -293,11 +296,12 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
   )
 }
 
-function SurfaceNote({ surface, state }: { surface: 'telegram' | 'slack'; state: string }) {
+function SurfaceNote({ surface, state }: { surface: PushSurface; state: string }) {
   if (state === 'ready') return <>{SURFACE_READY[surface]}</>
   if (state === 'not_linked') {
     const hint = SURFACE_NOT_LINKED[surface]
     return hint.href ? <AppLink href={hint.href}>{hint.text}</AppLink> : <>{hint.text}</>
   }
+  if (state === 'not_reachable') return <>{SURFACE_NOT_REACHABLE}</>
   return <>{SURFACE_NOT_CONFIGURED[surface]}</>
 }

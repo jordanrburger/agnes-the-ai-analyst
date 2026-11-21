@@ -3253,9 +3253,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
-            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
-            "important messages. Needs the Chat app installed for the organization and the service account key "
-            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
+            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
     ),

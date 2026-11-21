@@ -72,7 +72,7 @@ _ROLE_MEANING = {
     "Editor": "Editor (can also publish versions, change settings and moderate comments)",
 }
 _OUTCOME = {"accepted": "Accepted", "rejected": "Rejected", "deferred": "Deferred"}
-_DELIVER_TO = {"agnes": "Agnes notifications", "telegram": "Telegram", "slack": "Slack"}
+_DELIVER_TO = {"agnes": "Agnes notifications", "telegram": "Telegram", "slack": "Slack", "google_chat": "Google Chat"}
 
 
 # ── small value helpers ─────────────────────────────────────────────────────

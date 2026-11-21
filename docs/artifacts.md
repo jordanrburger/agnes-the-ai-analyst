@@ -3352,13 +3352,16 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     two sentences what changed and whether it affects me."). Its short note
     reaches you where *Where your agent's answer goes* says (`deliver_to`):
     `agnes` — the bell icon (top right) and the agent's conversation history
-    (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
-    until Agnes can push to you there they are disabled with the next step —
+    (`/chats`), `telegram`, `slack` or `google_chat`. Telegram and Slack are
+    always listed, Google Chat while the `google_chat_notifications` switch is
+    on; until Agnes can push to you there they are disabled with the next step —
     *Connect Telegram in your profile* (`/settings/notifications`), *Connect
-    Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
-    the bot itself is missing (`surface_status` on `GET
+    Slack: run /agnes link in Slack*, *Turn on Google Chat messages in
+    Settings*, "can't reach you in Google Chat", or "isn't set up on this
+    instance" when the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
-    `not_configured`). Needs agent profiles turned on (`409
+    `not_reachable` / `not_configured`). A Google Chat answer that cannot be
+    sent is recorded as a failure naming Google Chat, like Telegram and Slack. Needs agent profiles turned on (`409
     agent_profiles_disabled` otherwise). No agent yet? The form offers
     *Create a watcher agent*: it opens the agent builder on a fresh agent in a
     new tab (`/agents?new=1` — the builder has no prefill, so the form shows
@@ -3418,7 +3421,10 @@ artifact, that you can still read it and that it is not in the trash; an
 artifact that fails is left out and recorded on its watch (`last_status:
 skipped`). If nothing readable is left the delivery is skipped. A skip is not
 a failure. Five failed deliveries in a row (`agent_api.webhook_max_failures`,
-the shared knob) pause the channel; resuming it clears the streak.
+the shared knob) pause the channel; resuming it clears the streak. A URL
+delivery counts only a 2xx answer and never follows a redirect; the channel's
+`last_error` names the receiver's status (`the receiver answered HTTP 302;
+redirects are not followed`).
 
 **URL body.**
 

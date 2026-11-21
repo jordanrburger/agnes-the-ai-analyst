@@ -10,8 +10,8 @@ Two job kinds (registered in ``app/worker/kinds.py``):
   run of the user's agent for an agent channel.
 - ``artifact-watch-relay`` — when that agent run finishes, hands its answer
   to where the channel says: an in-app notification (the answer itself is in
-  the user's session history either way), or the user's linked Telegram or
-  Slack, through the senders those bots already use.
+  the user's session history either way), or the user's linked Telegram,
+  Slack or Google Chat, through the senders those already use.
 
 An agent run is dispatched exactly like a scheduled one
 (``app/api/agent_schedules.py``): an ``agent_response`` job whose
@@ -357,7 +357,7 @@ def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
 
 
 def _post(channel: dict, body: dict) -> None:
-    from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve
+    from app.chat.webhook_delivery import _post_status_to_pinned_ip, validate_and_resolve
 
     try:
         headers = auth_header.headers_for_send(auth_header.PURPOSE_CHANNEL, channel)
@@ -368,11 +368,11 @@ def _post(channel: dict, body: dict) -> None:
     except ValueError as exc:
         raise w.WatchDeliveryError(f"url refused at send time: {exc}") from None
     try:
-        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
+        status = _post_status_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
     except Exception as exc:  # noqa: BLE001 — a transport error is a failed delivery
         raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
-    if not ok:
-        raise w.WatchDeliveryError("the receiver did not answer 2xx", retry=True)
+    if not 200 <= status < 300:
+        raise w.WatchDeliveryError(w.receiver_status_error(status), retry=True)
 
 
 def deliver_expiry(payload: dict) -> None:
@@ -466,6 +466,16 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     else:
         asyncio.run(post_channel_message(channel, text, unfurl_links=False, unfurl_media=False))
     return True
+
+
+def send_google_chat(user_id: str, text: str, request_id: str) -> str:
+    from src.google_chat.sender import NOT_LINKED, SENT, send_dm
+
+    result = send_dm(user_id, text, request_id=request_id)
+    if result.status == SENT:
+        return RELAY_DELIVERED
+    logger.warning("artifact-watch: google_chat send to %s not delivered (%s)", user_id, result.reason)
+    return RELAY_PERMANENT if result.status == NOT_LINKED else RELAY_RETRY
 
 
 def notify_in_app(user_id: str, payload: dict) -> bool:
@@ -562,14 +572,18 @@ def relay_agent_result_outcome(payload: dict) -> str:
         )
         return RELAY_DELIVERED if stored else RELAY_RETRY
     try:
-        sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
+        if deliver_to == "google_chat":
+            outcome = send_google_chat(user_id, text, f"agnes-watch-{payload.get('job_id') or channel['id']}")
+        else:
+            sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
+            outcome = RELAY_DELIVERED if sent else RELAY_RETRY
     except Exception:
         logger.warning("artifact-watch: relay to %s failed for channel %s", deliver_to, channel["id"], exc_info=True)
-        sent = False
-    if not sent:
-        _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
-        return RELAY_RETRY
-    return RELAY_DELIVERED
+        outcome = RELAY_RETRY
+    if outcome != RELAY_DELIVERED:
+        name = w.SURFACE_NAMES.get(deliver_to, deliver_to)
+        _fail(channel["id"], f"could not deliver your agent's answer to {name}")
+    return outcome
 
 
 def _preferred_url(svc: Any, pub: dict) -> str | None:

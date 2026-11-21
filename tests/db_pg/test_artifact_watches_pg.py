@@ -319,13 +319,13 @@ def test_an_unsubscribed_kind_or_a_disabled_channel_queues_nothing(env, pg_engin
 # ---------------------------------------------------------------------------
 
 
-def _capture_posts(monkeypatch, ok=True):
+def _capture_posts(monkeypatch, status=200):
     import app.chat.webhook_delivery as wd
 
     posts = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
     monkeypatch.setattr(
-        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or ok
+        wd, "_post_status_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or status
     )
     return posts
 
@@ -368,10 +368,10 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
     def _capture(url, key, ip, body, extra_headers=None):
         raw = json.dumps(body).encode()
         sent.append((raw, wd.sign(key, raw)))
-        return True
+        return 200
 
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", _capture)
+    monkeypatch.setattr(wd, "_post_status_to_pinned_ip", _capture)
     pub = _artifact(env)
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
@@ -397,7 +397,9 @@ def test_a_url_digest_carries_the_auth_header_and_is_held_back_when_it_cannot_be
     seen = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
     monkeypatch.setattr(
-        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or True
+        wd,
+        "_post_status_to_pinned_ip",
+        lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or 200,
     )
     pub = _artifact(env)
     ch = w.create_channel(
@@ -479,7 +481,7 @@ def test_a_failing_url_retries_with_its_changes_and_disables_after_five(env, mon
     from app.artifacts.watch_delivery import deliver_digest
     from src.repositories import artifact_watches_repo
 
-    _capture_posts(monkeypatch, ok=False)
+    _capture_posts(monkeypatch, status=500)
     pub = _artifact(env)
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
@@ -490,6 +492,7 @@ def test_a_failing_url_retries_with_its_changes_and_disables_after_five(env, mon
             deliver_digest({"channel_id": ch["id"]})
         row = repo.get_channel(ch["id"])
         assert row["failure_count"] == attempt and row["pending_count"] == 1
+    assert row["last_error"] == "the receiver answered HTTP 500"
     assert repo.get_channel(ch["id"])["active"] is False
 
 
@@ -536,11 +539,13 @@ def test_a_retried_digest_resends_the_same_event_id(env, monkeypatch):
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest
 
-    answers = iter([False, True, True])
+    answers = iter([500, 200, 200])
     posts: list[dict] = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
     monkeypatch.setattr(
-        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers)
+        wd,
+        "_post_status_to_pinned_ip",
+        lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers),
     )
     a, b = _artifact(env), _artifact(env, title="Expenses")
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
@@ -581,10 +586,10 @@ def test_a_concurrent_delivery_never_resends_a_batch_in_flight(env, monkeypatch)
                 deliver_digest({"channel_id": body["channel_id"]})
             except Exception as exc:  # noqa: BLE001 - the assertion is on its type below
                 nested.append(exc)
-        return True
+        return 200
 
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", _post)
+    monkeypatch.setattr(wd, "_post_status_to_pinned_ip", _post)
     pub = _artifact(env)
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
@@ -1230,3 +1235,102 @@ def test_watched_artifacts_are_flagged_and_filterable_in_the_list(env):
         READER, group_ids=_group_ids(READER), view="shared", watching=True, include_everyone=True
     )
     assert [r["id"] for r in only] == [a["id"]] and total == 1
+
+
+def _google_chat(monkeypatch, state):
+    monkeypatch.setattr("src.google_chat.sender.status_for", lambda uid: state)
+
+
+def test_google_chat_is_offered_only_when_it_is_on_and_reaches_the_user(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import ArtifactError
+
+    _agent(pg_engine)
+    _google_chat(monkeypatch, None)
+    assert "google_chat" not in w.surface_status(READER)
+    with pytest.raises(ArtifactError) as off:
+        w.create_channel(
+            READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
+        )
+    assert off.value.code == "surface_unavailable" and "Google Chat" in off.value.message
+
+    for state, shown in (
+        ("not_configured", "not_configured"),
+        ("opted_out", "not_linked"),
+        ("not_reachable", "not_reachable"),
+    ):
+        _google_chat(monkeypatch, state)
+        assert w.surface_status(READER)["google_chat"] == shown
+        with pytest.raises(ArtifactError) as refused:
+            w.create_channel(
+                READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
+            )
+        assert refused.value.code == "surface_unavailable" and "Google Chat" in refused.value.message
+
+    _google_chat(monkeypatch, "ready")
+    assert w.list_channels(READER)["surface_status"]["google_chat"] == "ready"
+    made = w.create_channel(
+        READER, name="gc", target_kind="agent", agent="policy-bot", instruction="x", deliver_to="google_chat"
+    )
+    assert made["deliver_to"] == "google_chat"
+
+
+def test_relay_to_google_chat_sent_unreachable_and_failed(env, monkeypatch, pg_engine):
+    import app.artifacts.watch_delivery as d
+    import src.artifacts.watches as w
+    from src.google_chat import sender
+    from src.repositories import artifact_watches_repo
+
+    _google_chat(monkeypatch, "ready")
+    _agent(pg_engine)
+    ch = w.create_channel(
+        READER, name="gc", target_kind="agent", agent="policy-bot", instruction="Assess.", deliver_to="google_chat"
+    )
+    job = _finished_run(pg_engine, ch["id"])
+    payload = {"channel_id": ch["id"], "job_id": job["id"], "status": "completed"}
+    calls = []
+
+    def _send(result):
+        def fake(uid, text, *, request_id=None, rebind=False):
+            calls.append((uid, text, request_id))
+            return result
+
+        return fake
+
+    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.SENT, sender.SENT)))
+    assert d.relay_agent_result_outcome(payload) == d.RELAY_DELIVERED
+    uid, text, request_id = calls[0]
+    assert uid == READER and text.startswith("Artifact watch — gc") and "business class" in text
+    assert request_id and job["id"] in request_id
+    assert artifact_watches_repo().get_channel(ch["id"])["failure_count"] == 0
+
+    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.NOT_LINKED, "opted_out")))
+    assert d.relay_agent_result_outcome(payload) == d.RELAY_PERMANENT
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["failure_count"] == 1 and "Google Chat" in row["last_error"]
+
+    monkeypatch.setattr(sender, "send_dm", _send(sender.Result(sender.FAILED, "unavailable")))
+    assert d.relay_agent_result_outcome(payload) == d.RELAY_RETRY
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["failure_count"] == 2 and "Google Chat" in row["last_error"]
+
+
+def test_a_redirecting_receiver_is_a_failure_that_names_its_status(env, monkeypatch):
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_status_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: 302)
+    pub = _artifact(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    with pytest.raises(RuntimeError):
+        deliver_digest({"channel_id": ch["id"]})
+
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert row["last_error"] == "the receiver answered HTTP 302; redirects are not followed"
+    assert row["failure_count"] == 1 and row["pending_count"] == 1

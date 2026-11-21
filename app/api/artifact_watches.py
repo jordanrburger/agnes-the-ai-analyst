@@ -64,7 +64,7 @@ class WatchChannelCreate(BaseModel):
         max_length=w.MAX_INSTRUCTION_CHARS,
         description="agent channels: what the agent does with each digest of changes.",
     )
-    deliver_to: Literal["agnes", "telegram", "slack"] = Field(
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] = Field(
         default="agnes", description="agent channels: where the agent's answer reaches you."
     )
     digest_minutes: int = Field(
@@ -93,7 +93,7 @@ class WatchChannelUpdate(BaseModel):
         "in the same request (409 auth_header_reentry_required).",
     )
     instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
-    deliver_to: Literal["agnes", "telegram", "slack"] | None = None
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
     is_default: bool | None = Field(default=None, description="true = make this your default channel.")

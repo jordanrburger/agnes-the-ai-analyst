@@ -169838,7 +169838,8 @@
             "enum": [
               "agnes",
               "telegram",
-              "slack"
+              "slack",
+              "google_chat"
             ],
             "title": "Deliver To",
             "type": "string"
@@ -170017,7 +170018,8 @@
                 "enum": [
                   "agnes",
                   "telegram",
-                  "slack"
+                  "slack",
+                  "google_chat"
                 ],
                 "type": "string"
               },
@@ -170188,6 +170190,18 @@
             "title": "Agnes",
             "type": "string"
           },
+          "google_chat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ready, not_linked, not_reachable or not_configured; present only while Google Chat is on for the instance.",
+            "title": "Google Chat"
+          },
           "slack": {
             "title": "Slack",
             "type": "string"
@@ -170210,6 +170224,18 @@
           "agnes": {
             "title": "Agnes",
             "type": "boolean"
+          },
+          "google_chat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only while Google Chat is on for the instance.",
+            "title": "Google Chat"
           },
           "slack": {
             "title": "Slack",
