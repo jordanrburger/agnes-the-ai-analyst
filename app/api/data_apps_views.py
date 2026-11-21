@@ -307,15 +307,18 @@ async def read_data_app_view(
 
 
 def _settle_woken_app(slug: str, user: Any) -> tuple[str, bool]:
-    from app.api.data_apps import release_op_lease, settle_readiness, try_acquire_op_lease
+    from app.api.data_apps import _finish_pending_deployment, release_op_lease, settle_readiness, try_acquire_op_lease
 
     acquired, holder = try_acquire_op_lease(slug)
     if not acquired:
         return "deploying", False
     try:
-        return settle_readiness(_get_row_or_404(slug, user=user))
+        state, ready = settle_readiness(_get_row_or_404(slug, user=user))
     finally:
         release_op_lease(slug, holder)
+    if ready:
+        _finish_pending_deployment(_get_row_or_404(slug, user=user))
+    return state, ready
 
 
 @router.post(

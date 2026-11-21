@@ -879,6 +879,8 @@ class TestAgentAccessRoutes:
 
         monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
         monkeypatch.setattr("app.api.data_apps.settle_readiness", settle)
+        finished: list[str] = []
+        monkeypatch.setattr("app.api.data_apps._finish_pending_deployment", lambda row: finished.append(row["slug"]))
         monkeypatch.setattr(
             views_service,
             "_action_client",
@@ -892,6 +894,7 @@ class TestAgentAccessRoutes:
             headers=h,
         )
         assert r.status_code == 200 and r.json()["body"] == {"ok": 1}
+        assert finished == ["demo"]
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
         _switch(monkeypatch, True)
