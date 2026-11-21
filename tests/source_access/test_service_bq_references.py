@@ -76,14 +76,19 @@ def _referenced(refs, *, statement_type="SELECT", targets=None, object_type=None
     )
 
 
-def _statement(sql, refs, *, statement_type="SELECT", object_type=None):
+def _reports_itself(ref):
+    return DryRun(bytes=0, referenced=(ref,), statement_type="SELECT")
+
+
+def _statement(sql, refs, *, statement_type="SELECT", object_type=None, probe=_reports_itself, user=None):
     return classify_statement(
         sql,
         lambda: DryRun(bytes=0, referenced=refs, statement_type=statement_type),
-        user=None,
+        user=user,
         job_project=PROJECT,
         targets=_targets(),
         object_type=object_type or _types(),
+        probe=probe,
     )
 
 
@@ -213,6 +218,98 @@ def test_an_unverifiable_dry_run_fails_closed(refs, statement_type, hint):
     assert exc.value.hint == hint
 
 
+SALARIES_REF = (PROJECT, "hr", "salaries")
+RAW_BASE_REF = (PROJECT, "raw", "base")
+
+
+def _probe(unreported=(), reports=None):
+    probed: list = []
+
+    def _run(ref):
+        probed.append(ref)
+        if ref in unreported:
+            return DryRun(bytes=0, referenced=(), statement_type="SELECT")
+        return DryRun(bytes=0, referenced=reports if reports is not None else (RAW_BASE_REF,), statement_type="SELECT")
+
+    _run.probed = probed
+    return _run
+
+
+@pytest.mark.parametrize(
+    "sql, refs, unreported, tables",
+    [
+        ("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), (SVC_REF,), ["svc"]),
+        (
+            "WITH a AS (SELECT * FROM ops.svc_src) SELECT * FROM a CROSS JOIN hr.salaries",
+            (SALARIES_REF,),
+            (SVC_REF,),
+            ["svc"],
+        ),
+        ("SELECT * FROM ops.svc_src CROSS JOIN `ops.tvf`(1)", (SALARIES_REF,), (SVC_REF,), ["svc"]),
+        ("SELECT * FROM raw.v CROSS JOIN hr.salaries", (SALARIES_REF,), ((PROJECT, "raw", "v"),), None),
+    ],
+    ids=["registered-view-joined", "inside-a-cte", "next-to-a-table-function", "unregistered-view-joined"],
+)
+def test_a_view_bigquery_reports_no_tables_for_is_refused_when_the_statement_reads_more(sql, refs, unreported, tables):
+    probe = _probe(unreported)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement(sql, refs, probe=probe)
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert exc.value.hint == UNREPORTED_HINT
+    assert exc.value.extra.get("tables") == tables
+    assert ("a" not in {ref[2] for ref in probe.probed}) and SALARIES_REF not in probe.probed
+
+
+def test_an_unreported_view_is_named_only_to_a_caller_who_can_see_it(monkeypatch):
+    monkeypatch.setattr("src.source_access.refusals.tables_visible_to", lambda user, names: False)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), probe=_probe((SVC_REF,)))
+
+    assert exc.value.hint == UNREPORTED_HINT
+    assert "tables" not in exc.value.extra
+
+
+@pytest.mark.parametrize(
+    "sql, refs, probed",
+    [
+        ("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SVC_REF, SALARIES_REF), []),
+        ("SELECT * FROM `raw.events_*` CROSS JOIN hr.salaries", ((PROJECT, "raw", "events_2024"), SALARIES_REF), []),
+        ("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (RAW_BASE_REF, SALARIES_REF), [SVC_REF]),
+        ("WITH a AS (SELECT 1) SELECT * FROM a CROSS JOIN hr.salaries", (SALARIES_REF,), []),
+    ],
+    ids=["plain-tables", "wildcard", "view-with-reported-bases", "cte"],
+)
+def test_a_statement_whose_every_named_object_reports_its_tables_runs(sql, refs, probed):
+    probe = _probe()
+
+    assert _statement(sql, refs, probe=probe).passthrough == ()
+    assert probe.probed == probed
+
+
+def test_a_view_whose_own_table_list_is_incomplete_fails_closed():
+    def _incomplete(ref):
+        return DryRun(bytes=0, referenced=None, statement_type="SELECT")
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), probe=_incomplete)
+
+    assert exc.value.hint == UNVERIFIED_HINT
+
+
+def test_an_incomplete_statement_list_is_refused_before_any_view_is_checked():
+    def _no_probe(ref):
+        raise AssertionError("a view was checked after the statement was already refused")
+
+    refs = tuple((PROJECT, "ops", f"t{i}") for i in range(50))
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", refs, probe=_no_probe)
+
+    assert exc.value.hint == UNVERIFIED_HINT
+
+
 def test_layer_one_refuses_before_the_dry_run():
     def _no_dry_run():
         raise AssertionError("dry run ran for a statement layer one refuses")
@@ -225,6 +322,7 @@ def test_layer_one_refuses_before_the_dry_run():
             job_project=PROJECT,
             targets=_targets(),
             object_type=_types(),
+            probe=_reports_itself,
         )
 
 
@@ -527,6 +625,59 @@ def test_query_service_path_fails_closed_when_bigquery_reports_no_tables(mixed, 
 
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    _no_service_bigquery(mixed)
+
+
+SVC_VIEW_PROBE = "SELECT 1 FROM `test-data-prj.ops.svc_src`"
+
+
+def _unreported_svc(sql):
+    return [] if sql == SVC_VIEW_PROBE else [(PROJECT, "hr", "salaries")]
+
+
+def _via_query(mixed, sql):
+    r = mixed.client.post("/api/query", json={"sql": sql}, headers=_auth(mixed.token))
+    assert r.status_code == 403, r.text
+    return r.json()["detail"]
+
+
+def _via_estimate(mixed, sql):
+    r = mixed.client.post("/api/query", json={"sql": sql, "dry_run": True}, headers=_auth(mixed.token))
+    assert r.status_code == 403, r.text
+    return r.json()["detail"]
+
+
+def _via_registration(mixed, sql):
+    from src.remote_query import RemoteQueryEngine
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        RemoteQueryEngine(mixed.analytics, bq_access=mixed.service).register_bq("o", sql)
+    return exc.value.to_detail()
+
+
+def _via_materialize(mixed, sql, tmp_path):
+    from connectors.bigquery.extractor import materialize_query
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        materialize_query(table_id="mat_t", sql=sql, bq=mixed.service, output_dir=str(tmp_path))
+    return exc.value.to_detail()
+
+
+@pytest.mark.parametrize("path", ["query", "estimate", "registration", "materialize"])
+def test_every_service_path_refuses_an_unreported_view_joined_to_a_reported_table(mixed, monkeypatch, tmp_path, path):
+    seen = fake_service_dry_run(monkeypatch, referenced=_unreported_svc)
+    run = {
+        "query": lambda: _via_query(mixed, "SELECT * FROM svc CROSS JOIN hr.salaries"),
+        "estimate": lambda: _via_estimate(mixed, "SELECT * FROM svc CROSS JOIN hr.salaries"),
+        "registration": lambda: _via_registration(mixed, "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries"),
+        "materialize": lambda: _via_materialize(mixed, "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", tmp_path),
+    }[path]
+
+    detail = run()
+
+    assert detail["reason"] == "passthrough_path_unsupported"
+    assert detail["hint"] == UNREPORTED_HINT
+    assert SVC_VIEW_PROBE in seen
     _no_service_bigquery(mixed)
 
 
@@ -1317,6 +1468,7 @@ def test_dataset_metadata_tables_are_refused_like_information_schema(sql):
             job_project=PROJECT,
             targets=_targets(),
             object_type=_types(),
+            probe=_reports_itself,
             refuse_information_schema=True,
         )
     assert exc.value.reason == "passthrough_path_unsupported"
@@ -1331,6 +1483,7 @@ def test_dataset_metadata_tables_reported_by_the_dry_run_are_refused_when_strict
             job_project=PROJECT,
             targets=_targets(),
             object_type=_types(),
+            probe=_reports_itself,
             refuse_information_schema=True,
         )
 
