@@ -2,6 +2,13 @@ import type { ReactNode } from 'react'
 import type { FormField, FormValue, FormValues, SelectOption } from '../../../patterns/FormPage'
 import { pluralize } from '../../../patterns/pluralize'
 import { describeCondition } from '../conditions'
+import {
+  paramFields,
+  paramHelp,
+  paramText,
+  paramValue,
+  type ParamField,
+} from '../../job-params/jobParams'
 import { describeApproval } from '../plain'
 import {
   answerFields,
@@ -43,7 +50,7 @@ export interface Control {
 
 export interface AppJobChoices {
   apps: readonly { slug: string; name: string; account: string }[]
-  jobs: readonly { name: string; words?: string; ownSchedule: boolean }[]
+  jobs: readonly { name: string; words?: string; ownSchedule: boolean; params?: unknown }[]
   loading: boolean
   grant: (app: string, job: string) => ReactNode
 }
@@ -59,6 +66,7 @@ export interface ControlContext {
 }
 
 const OWN_SCHEDULE = 'Runs on its own schedule; set it to manual first'
+const PARAM_UNSET = '-'
 
 function appJobControl(
   key: string,
@@ -221,6 +229,105 @@ export function plainValue(key: string, value: unknown, definition: Definition):
   }
   if (value === null || value === undefined) return '—'
   return clip(JSON.stringify(value), 160)
+}
+
+function paramFormField(
+  field: ParamField,
+  name: string,
+  problems: readonly string[],
+  ctx: ControlContext,
+): FormField {
+  const help = paramHelp(field)
+  if (field.kind === 'yesno' || field.kind === 'choice') {
+    const listed =
+      field.kind === 'yesno'
+        ? [
+            { value: 'true', label: 'Yes' },
+            { value: 'false', label: 'No' },
+          ]
+        : field.options.map((word) => ({ value: word, label: word }))
+    return {
+      kind: 'select',
+      name,
+      label: field.label,
+      help,
+      required: field.required,
+      options: field.required ? listed : [{ value: PARAM_UNSET, label: 'Not set' }, ...listed],
+      problems,
+    }
+  }
+  if (field.kind === 'list' || field.kind === 'json')
+    return {
+      kind: 'multiline',
+      name,
+      label: field.label,
+      help,
+      required: field.required,
+      minRows: 3,
+      problems,
+    }
+  return refTextField({
+    name,
+    label: field.label,
+    help,
+    required: field.required,
+    long: false,
+    groups: refGroups(ctx),
+    waiting: refWaiting(ctx),
+    problems,
+  })
+}
+
+function jobParamsControl(
+  key: string,
+  base: { label: string; help: string; required: boolean },
+  source: Obj,
+  ctx: ControlContext,
+): Control {
+  const current = valueAt(source, key)
+  const job = textOf(valueAt(source, 'input.job'))
+  const fields = paramFields(ctx.appJobs?.jobs.find((entry) => entry.name === job)?.params)
+  if (fields.length === 0 || (current !== undefined && current !== null && !isObj(current))) {
+    if (current === undefined || current === null) return { key, fields: [], read: () => ({}) }
+    const why = !job
+      ? 'Pick the job first.'
+      : fields.length === 0
+        ? 'The job declares no params, or they are still loading; change them in YAML.'
+        : 'The params come from one reference; change them in YAML.'
+    return readonly(key, base.label, plainValue(key, current, ctx.definition), why)
+  }
+  const names = new Map(fields.map((field) => [field.name, fieldName(`${key}.${field.name}`)]))
+  const nameOf = (field: ParamField) => names.get(field.name) ?? fieldName(`${key}.${field.name}`)
+  return {
+    key,
+    fields: fields.map((field) =>
+      paramFormField(field, nameOf(field), ctx.problems(`${key}.${field.name}`), ctx),
+    ),
+    read: (from) => {
+      const value = valueAt(from, key)
+      const held = isObj(value) ? value : {}
+      return Object.fromEntries(
+        fields.map((field) => {
+          const text = paramText(field, held[field.name])
+          const optionalSelect =
+            !field.required && (field.kind === 'yesno' || field.kind === 'choice')
+          return [nameOf(field), text === '' && optionalSelect ? PARAM_UNSET : text]
+        }),
+      )
+    },
+    write: (values, from) => {
+      const before = valueAt(from, key)
+      const out: Obj = isObj(before)
+        ? Object.fromEntries(Object.entries(before).filter(([name]) => !names.has(name)))
+        : {}
+      for (const field of fields) {
+        const text = textOf(values[nameOf(field)])
+        const value = text === PARAM_UNSET ? undefined : paramValue(field, text)
+        if (value !== undefined) out[field.name] = value
+      }
+      return Object.keys(out).length > 0 ? out : null
+    },
+  }
 }
 
 function readonly(key: string, label: string, value: string, help?: string): Control {
@@ -584,6 +691,8 @@ function inputControl(
       return appJobControl(key, base, 'app', source, ctx)
     case 'service_job':
       return appJobControl(key, base, 'job', source, ctx)
+    case 'job_params':
+      return jobParamsControl(key, base, source, ctx)
     case 'binding':
       return input.type === 'string_list'
         ? bindingListControl(key, base, input.binding_kinds ?? [], current, ctx)
@@ -935,6 +1044,8 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
           ctx,
         ),
       ]
+    case 'job_params':
+      return [jobParamsControl(field.key, field, source, ctx)]
     case 'trigger':
       return [triggerControl(field, ctx)]
     case 'inputs':

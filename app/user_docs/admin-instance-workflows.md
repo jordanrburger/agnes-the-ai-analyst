@@ -83,6 +83,14 @@ not the one the definition starts, the page says so at the top.
            job: sync
    ```
 
+   When the job declares [params](/documentation/data-apps#params), the step
+   passes them under `params`, for example `params: {mode: delta, dry_run: true}`.
+   {{ brand }} refuses to save a step whose params the job does not declare, or
+   whose required param is missing or of the wrong type, and checks them again
+   in readiness and right before each start, so a deploy that renamed a param
+   pauses the workflow instead of starting the job without it. In the diagram
+   editor the step's panel shows one field per param of the job you pick.
+
 3. Create it, grant its job and activate it:
 
    ```bash

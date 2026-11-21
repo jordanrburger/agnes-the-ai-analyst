@@ -1184,6 +1184,18 @@ waits on a container: the minute tick is the poll, so no worker slot is held for
 a job's lifetime and a restarted worker loses nothing. The run row is written
 before the container exists, under a partial unique index that admits one
 `running` run per job (`409 data_app_job_running`).
+A job may declare `params` (Alembic `0626_data_app_job_params`): `parse_job` compiles
+them with `src/workflows/param_schema.py`, the one parameter schema (the workflow
+shorthand, `compile_shorthand`, compiled to a JSON Schema subset: text, numbers,
+yes/no, choice, `date`, list, object, required, help as `description`), and stores the
+result in `data_app_jobs.params`; a job with its own schedule may not require one
+(`job_params_required_on_schedule`). A start checks the values against it
+(`check_values`: an undeclared name, a missing required param or a wrong type is
+refused) and keeps them in `data_app_job_runs.params`; the audit row names them
+(`param_names`) without the values. The runner writes them as `params.json` next to
+`config.json`, so the job reads `/data/params.json` (`AGNES_JOB_PARAMS_FILE`), and
+`build_job_spec` adds `AGNES_JOB_PARAM_<NAME>` per value given. Params are not secret;
+credentials stay in `config.json`.
 A run's container (`POST /apps/{slug}/jobs/{run_id}/up` on the apps-runner, with
 `status`, `logs`, `stop` and `rm`) is `agnes-dataapp-<slug>_job-<run_id>`,
 labelled with the app, the job and the run, so `GET /apps` reports it as
@@ -1191,7 +1203,7 @@ labelled with the app, the job and the run, so `GET /apps` reports it as
 internal app network (created internal, refused when it exists and is not), every
 capability dropped, no new privileges, a bounded pids limit, memory under the same
 host memory admission as the web container, no ports, no restart policy, no
-health check, an init process, `config.json` mounted read-only at `/data` from
+health check, an init process, `config.json` and `params.json` mounted read-only at `/data` from
 `apps/.jobs/<run_id>`, and the app's cache volume. Its entrypoint
 (`src/data_apps/spec.py::build_job_spec`) is `timeout --kill-after=30 <timeout_s>`
 around the runtime image's own steps (`export_secrets`, `hooks/bootstrap-app.sh`,

@@ -1007,9 +1007,25 @@ Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalat
 
 Built for instance workflows (TEAG-1344 W12; workflows PRD requests T3 and T4), behind `agent_workflows_engine` and
 `data_app_jobs`. Contract `app.run_job`: write, retry `once`, `owner_service`, asynchronous. Input: `app` (the app slug)
-and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run_id`, `status` (`succeeded`, `failed`,
+and `job` (a job name from the app's `agnes-config/jobs.json`), and optionally `params` (values for the params the job
+declares, an object whose values may be references). Output: `job_run_id`, `status` (`succeeded`, `failed`,
 `timed_out`, `lost`), `exit_code`, `summary`, `started_at`, `finished_at`. A workflow with this step needs
 `budget.minutes` (`time_limit_required`).
+
+- **Params** (TEAG-2430, idea E of workflows v2; design `docs/superpowers/specs/2026-11-21-app-job-params-design.md`).
+  The job's `params` in `jobs.json` use the one parameter schema of `src/workflows/param_schema.py`: the shorthand of
+  form fields and `output_schema` (`compile_shorthand`, which gained a `date` token) plus a long form
+  `{"type": ..., "help": ...}`, compiled to a JSON Schema subset and stored on the job. The step's params are checked
+  three times, all as errors (Zdeněk Šrotýř, 21 Nov 2026): at save, where the validator looks the job up
+  (`ValidationContext.resolve_job_params`) and checks the literal values (`job_params_invalid` on
+  `do[...].input.params.<name>`; a reference is checked at run time only); in readiness, which re-validates the saved
+  definition, and in `job_grants.start_refusal` (`job_params_invalid`); and right before the start, against the job's
+  current schema, where a mismatch fails the step with `job_params_invalid`, a lasting code that pauses an instance
+  workflow. The checked values are part of the plan's payload, so a definition without `params` plans the same
+  payload as before. `params` is an optional contract input, which changed the contract's fingerprint; the contract
+  lists its previous fingerprint in `earlier_fingerprints` and `ActionContract.pin_matches` accepts it in the drift
+  checks (readiness, the authority gate, the walk), because a version saved before cannot contain `params`. Labels and
+  help stay in `public()`. The editor's step panel draws one field per param of the picked job (control `job_params`).
 
 - **Before the start.** The job grant and the service account's current rights are checked on every plan and again
   right before the start (`check_job_start`): `not_instance_workflow`, `job_not_granted`, `service_account_changed`,

@@ -2599,6 +2599,88 @@ def _wait_for_run(slug: str, job: str, run: dict) -> dict:
     return run
 
 
+_PARAM_KINDS = {"string": "text", "integer": "whole number", "number": "number", "boolean": "yes/no"}
+
+
+def _param_kind(field: dict) -> str:
+    if "enum" in field:
+        return "|".join(str(word) for word in field["enum"])
+    if field.get("format") == "date":
+        return "date"
+    if field.get("type") == "array":
+        return f"list of {_param_kind(field.get('items') or {})}"
+    if field.get("type") == "object":
+        return "object"
+    return _PARAM_KINDS.get(str(field.get("type")), "any")
+
+
+def _params_words(schema: dict | None) -> str:
+    required = set((schema or {}).get("required") or [])
+    return ", ".join(
+        f"{name}{'' if name in required else '?'} ({_param_kind(field)})"
+        for name, field in ((schema or {}).get("properties") or {}).items()
+    )
+
+
+def _param_value(field: dict | None, raw: str) -> object:
+    kind = (field or {}).get("type")
+    if kind == "boolean":
+        word = raw.strip().lower()
+        return True if word in ("true", "yes") else False if word in ("false", "no") else raw
+    try:
+        if kind == "integer":
+            return int(raw)
+        if kind == "number":
+            return float(raw) if any(c in raw for c in ".eE") else int(raw)
+        if kind in ("array", "object"):
+            return json_lib.loads(raw)
+    except ValueError:
+        return raw
+    return raw
+
+
+def _read_params(text: str) -> dict:
+    if text == "-":
+        raw = sys.stdin.read()
+    elif text.startswith("@"):
+        try:
+            raw = read_user_text(text[1:])
+        except OSError as exc:
+            typer.echo(f"Error: cannot read {text[1:]}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    else:
+        raw = text
+    try:
+        value = json_lib.loads(raw)
+    except ValueError as exc:
+        typer.echo(f"Error: --params is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not isinstance(value, dict):
+        typer.echo("Error: --params must be a JSON object of param name to value.", err=True)
+        raise typer.Exit(2)
+    return value
+
+
+def _job_params_schema(slug: str, job: str) -> dict | None:
+    resp = api_get(f"/api/data-apps/{slug}/jobs")
+    if resp.status_code != 200:
+        _jobs_fail(resp, slug)
+    return next((entry.get("params") for entry in resp.json().get("data") or [] if entry.get("name") == job), None)
+
+
+def _run_params(slug: str, job: str, pairs: list[str], params_text: str | None) -> dict:
+    values = _read_params(params_text) if params_text else {}
+    if pairs:
+        fields = (_job_params_schema(slug, job) or {}).get("properties") or {}
+        for pair in pairs:
+            name, sep, value = pair.partition("=")
+            if not sep or not name.strip():
+                typer.echo(f"Error: --param takes NAME=VALUE, got {pair!r}.", err=True)
+                raise typer.Exit(2)
+            values[name.strip()] = _param_value(fields.get(name.strip()), value)
+    return values
+
+
 @jobs_app.command("list")
 def jobs_list(
     slug: str = typer.Argument(..., help="App slug"),
@@ -2629,6 +2711,8 @@ def jobs_list(
             f"{job['name']}: {job.get('schedule_words') or job.get('schedule')}, timeout {job.get('timeout_s')} s"
         )
         typer.echo(f"  command:  {job.get('command')}")
+        if job.get("params"):
+            typer.echo(f"  params:   {_params_words(job['params'])}")
         last = job.get("last_run")
         if last:
             typer.echo(
@@ -2645,6 +2729,15 @@ def jobs_list(
 def jobs_run(
     slug: str = typer.Argument(..., help="App slug"),
     job: str = typer.Argument(..., help="Job name from `agnes app jobs list`"),
+    param: list[str] | None = typer.Option(
+        None,
+        "--param",
+        help="NAME=VALUE for a param the job declares; repeat for each. Typed as the job declares it: yes/no as "
+        "true or false, a list or an object as JSON.",
+    ),
+    params_text: str | None = typer.Option(
+        None, "--params", help="All params as one JSON object, @FILE or - for stdin; --param values win."
+    ),
     wait: bool = typer.Option(False, "--wait", help="Wait for the run to finish; exit non-zero unless it succeeded"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -2653,8 +2746,13 @@ def jobs_run(
     The owner, Collaborators and admins. The run starts in its own container from the app's deployed code and runs
     as the app's data identity. With --wait the command waits until the run finishes, which the server notices
     within about a minute of the container exiting, and exits non-zero unless the run succeeded.
+
+    A job that declares params in its jobs.json takes them with --param or --params; `agnes app jobs list` shows
+    them. The job reads them from /data/params.json and from AGNES_JOB_PARAM_<NAME> variables. Params are not
+    secret: the run keeps them and shows them in its history.
     """
-    resp = api_post(f"/api/data-apps/{slug}/jobs/{job}/runs", json={})
+    values = _run_params(slug, job, param or [], params_text)
+    resp = api_post(f"/api/data-apps/{slug}/jobs/{job}/runs", json={"params": values} if values else {})
     if resp.status_code != 202:
         _jobs_fail(resp, slug)
     run = resp.json()
@@ -2664,6 +2762,8 @@ def jobs_run(
         typer.echo(json_lib.dumps(run, indent=2, default=str))
     else:
         typer.echo(f"Run {run.get('id')}: {run.get('status')}")
+        if run.get("params"):
+            typer.echo(f"  params: {json_lib.dumps(run['params'], ensure_ascii=False, sort_keys=True)}")
         if run.get("summary"):
             typer.echo(f"  {run['summary']}")
         if not wait:

@@ -46,11 +46,12 @@ class _Runner:
             for rid, job in self.jobs.items()
         ]
 
-    def job_up(self, slug, run_id, spec, config_json):
+    def job_up(self, slug, run_id, spec, config_json, params_json="{}"):
         self.jobs[run_id] = {
             "slug": slug,
             "spec": spec,
             "config": config_json,
+            "params": json.loads(params_json),
             "container": "running",
             "exit_code": None,
         }
@@ -558,7 +559,7 @@ class _Crash(BaseException):
     pass
 
 
-def _instance_job(env, monkeypatch, job_scopes=None):
+def _instance_job(env, monkeypatch, job_scopes=None, jobs=None, definition=_RUN_JOB):
     from src.workflows.actions import install_action_executors
     from tests.artifacts.fakes import FakeObjectStore
 
@@ -569,7 +570,7 @@ def _instance_job(env, monkeypatch, job_scopes=None):
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     client, admin = env["client"], env["admin"]
     env["flags"].update(agent_workflows=False, agent_workflows_engine=True)
-    _deploy(env, [{**JOBS[0], "schedule": "manual"}, *JOBS[1:]])
+    _deploy(env, jobs or [{**JOBS[0], "schedule": "manual"}, *JOBS[1:]])
     account = client.post(
         "/api/admin/service-accounts",
         json={"name": "Sync HR", "slug": "sync-hr", "job_scopes": job_scopes or []},
@@ -580,7 +581,7 @@ def _instance_job(env, monkeypatch, job_scopes=None):
         "/api/data-apps/sync", json={"data_identity": f"service_account:{account.json()['id']}"}, headers=admin
     )
     assert bound.status_code == 200, bound.text
-    created = client.post("/api/workflows", json={"yaml": _RUN_JOB, "instance": True}, headers=admin)
+    created = client.post("/api/workflows", json={"yaml": definition, "instance": True}, headers=admin)
     assert created.status_code == 201, created.text
     wf = created.json()["artifact_id"]
     granted = client.put(f"/api/workflows/{wf}/job-grant", json={"app": "sync", "job": "sync"}, headers=admin)
@@ -588,6 +589,56 @@ def _instance_job(env, monkeypatch, job_scopes=None):
     activated = client.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
     assert activated.status_code == 200, activated.text
     return wf
+
+
+_PARAMS = {"dry_run?": {"type": "bool", "help": "Report the changes, write nothing."}, "mode": ["full", "delta"]}
+
+
+def test_a_job_gets_its_declared_params_from_a_run_by_hand_and_from_a_workflow(env, monkeypatch):
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    refused = _deploy(env, [{**JOBS[0], "params": {"mode": ["full", "delta"]}}])["jobs"]
+    assert refused["error"] == "job_params_required_on_schedule"
+    with_params = _RUN_JOB.replace("        job: sync\n", "        job: sync\n        params:\n          mode: delta\n")
+    wf = _instance_job(
+        env, monkeypatch, jobs=[{**JOBS[0], "schedule": "manual", "params": _PARAMS}], definition=with_params
+    )
+    client, admin, owner, runner = env["client"], env["admin"], env["owner"], env["runner"]
+    listed = client.get("/api/data-apps/sync/jobs", headers=owner).json()["data"][0]["params"]
+    assert (listed["required"], listed["properties"]["dry_run"]) == (
+        ["mode"],
+        {"type": "boolean", "description": "Report the changes, write nothing."},
+    )
+
+    wrong = with_params.replace("mode: delta", "mode: weekly")
+    saved = client.post("/api/workflows", json={"yaml": wrong, "instance": True}, headers=admin)
+    assert saved.status_code == 422, saved.text
+    assert "job_params_invalid" in saved.text and "weekly" in saved.text
+
+    for body in ({}, {"params": {"mode": "full", "extra": 1}}, {"params": {"mode": "full", "dry_run": "yes"}}):
+        bad = client.post("/api/data-apps/sync/jobs/sync/runs", json=body, headers=owner)
+        assert (bad.status_code, bad.json()["detail"]["error"]) == (422, "data_app_job_params_invalid")
+    started = client.post(
+        "/api/data-apps/sync/jobs/sync/runs", json={"params": {"mode": "full", "dry_run": True}}, headers=owner
+    )
+    assert started.status_code == 202, started.text
+    run = started.json()
+    container = runner.jobs[run["id"]]
+    assert run["params"] == container["params"] == {"mode": "full", "dry_run": True}
+    assert {k: v for k, v in container["spec"]["env"].items() if k.startswith("AGNES_JOB_PARAM")} == {
+        "AGNES_JOB_PARAM_DRY_RUN": "true",
+        "AGNES_JOB_PARAM_MODE": "full",
+        "AGNES_JOB_PARAMS_FILE": "/data/params.json",
+    }
+    assert [p["param_names"] for _, p in _audit("data_app.job_run") if "param_names" in p] == [["dry_run", "mode"]]
+    runner.exit(run["id"], 0, "dry run: 2 changes\n")
+    _sweep()
+
+    root = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin).json()["id"]
+    assert not Coordinator(fence=_fence()).tick(root).done
+    [job] = [r for r in runner.jobs.values() if r["spec"]["env"].get("AGNES_JOB_RUN_ID") != run["id"]]
+    assert (job["params"], job["spec"]["env"]["AGNES_JOB_PARAM_MODE"]) == ({"mode": "delta"}, "delta")
 
 
 def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash(env, monkeypatch):
@@ -611,8 +662,8 @@ def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash
 
     real_up = runner.job_up
 
-    def up_then_crash(slug, run_id, spec, config_json):
-        real_up(slug, run_id, spec, config_json)
+    def up_then_crash(slug, run_id, spec, config_json, params_json="{}"):
+        real_up(slug, run_id, spec, config_json, params_json)
         raise _Crash()
 
     monkeypatch.setattr(runner, "job_up", up_then_crash)
