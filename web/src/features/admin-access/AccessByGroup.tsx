@@ -12,6 +12,7 @@ import {
   StateView,
   type DetailSection,
 } from '../../patterns'
+import { viewHref } from '../../patterns/listState'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { GROUP_UNITS_KEY, MEMBERS_KEY, OVERVIEW_KEY, accessApi, type UnitChoice } from './api'
@@ -151,10 +152,11 @@ export function useAccessByGroup({
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
-  const backSearch = new URLSearchParams()
-  if (activeView === 'service-managed') backSearch.set('view', activeView)
-  if (term) backSearch.set('q', term)
-  const backHref = backSearch.size > 0 ? `/admin/access?${backSearch}` : '/admin/access'
+  const backHref = viewHref(
+    '/admin/access',
+    { q: term || undefined },
+    activeView === 'service-managed' ? activeView : undefined,
+  )
 
   const list = (
     <>
@@ -208,8 +210,8 @@ export function useAccessByGroup({
             <WhoBuildsApps
               overview={overview.data}
               client={client}
-              term={term}
-              withMember={memberMatches}
+              groups={visibleGroups}
+              searching={Boolean(memberTerm)}
               refresh={refresh}
               onClose={() => onSearch({ capability: undefined })}
             />
