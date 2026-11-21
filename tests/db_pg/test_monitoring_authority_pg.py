@@ -784,20 +784,25 @@ def test_a_check_refreshes_a_shared_report_whose_snapshot_went_stale(state_backe
     provision_default_evaluator("admin1")
     repo = monitoring_repo()
     row = repo.save_set("admin1", {"name": "Shared report numbers", "scope": "personal"})
+    repo.save_indicator(
+        row["id"], {"name": "Gone", "source": {"kind": "artifact", "artifact_id": aid, "query_name": "gone"}}
+    )
     indicator = repo.save_indicator(
         row["id"], {"name": "Revenue", "source": {"kind": "artifact", "artifact_id": aid, "query_name": "revenue"}}
     )
     row = repo.get_set(row["id"])
     principal, proof, _agent = resolve_authority(row)
-    before = build_inputs(row, principal, proof)["observations"][0]
-    assert before["indicator_id"] == indicator["id"] and before["status"] == "stale"
+    before = next(
+        o for o in build_inputs(row, principal, proof)["observations"] if o["indicator_id"] == indicator["id"]
+    )
+    assert before["status"] == "stale"
     generations = live_data_service().data_repo.latest_generation
 
     stale_generation = generations(aid)
     refresh_shared_sources(row, principal)
 
     principal, proof, _agent = resolve_authority(row)
-    after = build_inputs(row, principal, proof)["observations"][0]
+    after = next(o for o in build_inputs(row, principal, proof)["observations"] if o["indicator_id"] == indicator["id"])
     assert after["status"] == "ready" and after["value"] == 100.25 and after["unit"] == "EUR"
     fresh_generation = generations(aid)
     assert fresh_generation > stale_generation

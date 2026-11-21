@@ -545,7 +545,10 @@ def dependencies_current(row: dict, principal: Any, deps: list[dict]) -> bool:
 def _refresh_due(live: Any, artifact: dict, sources: list[dict]) -> bool:
     now = datetime.now(UTC)
     for source in sources:
-        snapshot = live.snapshot(artifact, source["query_name"]) or {}
+        try:
+            snapshot = live.snapshot(artifact, source["query_name"]) or {}
+        except ArtifactError:
+            continue
         stamp = _period_instant(snapshot.get("refreshed_at")) if snapshot.get("refreshed_at") else None
         limit = int(source.get("stale_after_s") or 172800) / 2
         if stamp is None or (now - stamp).total_seconds() > limit:
@@ -558,6 +561,7 @@ def _refresh_with_lease(live: Any, artifact: dict, owner_user_id: str) -> None:
     from app.coordination.factory import coordination
     from app.coordination.leases import default_holder_id
     from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+    from src.audit_helpers import log_safe
 
     lease = f"artifacts-refresh:{artifact['id']}"
     holder = default_holder_id()
@@ -569,7 +573,15 @@ def _refresh_with_lease(live: Any, artifact: dict, owner_user_id: str) -> None:
     except CoordinationUnavailable:
         pass
     try:
-        live.refresh_shared(artifact, actor_user_id=owner_user_id, by_principal=True)
+        result = live.refresh_shared(artifact, actor_user_id=owner_user_id, by_principal=True)
+        log_safe(
+            user_id=owner_user_id,
+            action="artifact.data.refresh",
+            resource=f"artifact:{artifact['id']}",
+            params={"generation": result.get("generation"), "refreshed": result.get("refreshed"), "by": "monitoring"},
+            result="success",
+            client_kind="scheduler",
+        )
     finally:
         if held is not None:
             try:
@@ -581,12 +593,20 @@ def _refresh_with_lease(live: Any, artifact: dict, owner_user_id: str) -> None:
 def refresh_shared_sources(row: dict, principal: Any) -> None:
     from src.repositories import monitoring_repo
 
-    live = _live()
     by_artifact: dict[str, list[dict]] = {}
     for indicator in monitoring_repo().list_indicators(row["id"]):
         source = indicator["source"]
         if source.get("kind") == "artifact" and source.get("artifact_id") and source.get("query_name"):
             by_artifact.setdefault(source["artifact_id"], []).append(source)
+    if not by_artifact:
+        return
+    try:
+        live = _live()
+    except Exception:
+        logger.warning(
+            "monitoring: report data is unavailable, so no report is refreshed before a check", exc_info=True
+        )
+        return
     for artifact_id, sources in by_artifact.items():
         try:
             artifact = _artifact(artifact_id, principal)
