@@ -2,9 +2,11 @@ import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -38,7 +40,7 @@ type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 type Status = Exclude<Filter, 'all'>
-type Order = 'newest' | 'oldest'
+type Order = 'document' | 'newest' | 'oldest'
 
 function translatedLabel(lang: string | null): string | null {
   return lang ? `on the ${languageName(lang)} version` : null
@@ -56,10 +58,11 @@ const STATUS_WORDS: Record<Status, string> = {
   addressed: 'Resolved',
   dismissed: 'Dismissed',
 }
-const ORDERS = [
+const TIME_ORDERS = [
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
-] as const
+]
+const ALL_ORDERS = [{ value: 'document', label: 'In document order' }, ...TIME_ORDERS]
 const OPEN_ONLY: FacetSelection = { status: ['open'] }
 
 function threadStatus(t: Thread): Status {
@@ -217,7 +220,10 @@ type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' | 'del
 
 export function useComments(ctx: CommentsContext) {
   const [selection, setSelection] = useState<FacetSelection>(OPEN_ONLY)
-  const [order, setOrder] = useState<Order>('newest')
+  const [places, setPlaces] = useState<string[] | null>(null)
+  const [chosenOrder, setOrder] = useState<Order>('document')
+  const defaultOrder: Order = places ? 'document' : 'newest'
+  const order: Order = chosenOrder === 'document' && !places ? 'newest' : chosenOrder
   const [draft, setDraft] = useState('')
   const [title, setTitle] = useState('')
   const [offer, setOffer] = useState<Passage | null>(null)
@@ -240,15 +246,22 @@ export function useComments(ctx: CommentsContext) {
         (people.length === 0 || participants(t).some((n) => people.includes(n))),
     )
     const at = (t: Thread) => (t.created_at ? Date.parse(String(t.created_at)) || 0 : 0)
-    return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
-  }, [threads, selection, order])
+    if (order !== 'document' || !places)
+      return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
+    const spot = new Map(places.map((id, i) => [id, i]))
+    const group = (t: Thread) => (t.kind === 'document' ? 0 : spot.has(t.id) ? 1 : 2)
+    return [...rows].sort(
+      (a, b) =>
+        group(a) - group(b) || (spot.get(a.id) ?? 0) - (spot.get(b.id) ?? 0) || at(b) - at(a),
+    )
+  }, [threads, selection, order, places])
   const statusPick = selection.status?.length === 1 ? (selection.status[0] as Status) : null
   const filter: Filter = statusPick ?? 'all'
   const showOpen = () =>
     setSelection((now) =>
       now.status?.length && !now.status.includes('open') ? { ...now, status: ['open'] } : now,
     )
-  const showAll = () => setSelection({})
+  const showAll = useCallback(() => setSelection({}), [])
   const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
   const status = useMutation({
     mutationFn: (v: { thread: Thread; body: Record<string, unknown>; done: string }) =>
@@ -276,6 +289,11 @@ export function useComments(ctx: CommentsContext) {
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
+  const [reveal, setReveal] = useState<string | null>(null)
+  const focus = useCallback((id: string) => {
+    setActive(id)
+    setReveal(id)
+  }, [])
   const [passage, setPassage] = useState<Passage | null>(null)
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
@@ -298,6 +316,9 @@ export function useComments(ctx: CommentsContext) {
     setSelection,
     order,
     setOrder,
+    places,
+    setPlaces,
+    defaultOrder,
     showOpen,
     showAll,
     threads,
@@ -312,7 +333,23 @@ export function useComments(ctx: CommentsContext) {
     client,
     active,
     setActive,
+    focus,
+    reveal,
+    setReveal,
   }
+}
+
+export const threadDomId = (id: string) => `comment-thread-${id}`
+
+function bringIntoView(node: HTMLElement) {
+  let box: HTMLElement | null = node.parentElement
+  while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+  const edges = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  const card = node.getBoundingClientRect()
+  if (card.top >= edges.top && card.bottom <= edges.bottom) return
+  const tall = card.height > edges.bottom - edges.top
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  node.scrollIntoView({ block: tall ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
 export type CommentsState = ReturnType<typeof useComments>
@@ -326,7 +363,28 @@ export function CommentsBody({
   state: CommentsState
   composer?: ReactNode
 }) {
-  const { query, filter, remove, threads, visible, selection } = state
+  const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
+    state
+  const unsorted = useRef<string | null>(null)
+  useEffect(() => {
+    if (!reveal) return
+    if (!visible.some((t) => t.id === reveal)) {
+      if (threads.some((t) => t.id === reveal)) showAll()
+      return
+    }
+    const node = document.getElementById(threadDomId(reveal))
+    if (!node) return
+    setReveal(null)
+    unsorted.current = places ? null : reveal
+    bringIntoView(node)
+  }, [reveal, visible, threads, showAll, setReveal, places])
+  useEffect(() => {
+    const id = unsorted.current
+    if (!places || !id) return
+    unsorted.current = null
+    const node = document.getElementById(threadDomId(id))
+    if (node) bringIntoView(node)
+  }, [places])
   const data = query.data
   const scopeOwn = data?.scope === 'own'
   const facets = useMemo(() => facetsFor(threads), [threads])
@@ -347,12 +405,13 @@ export function CommentsBody({
           }}
           display={{
             ordering: {
-              items: ORDERS,
+              items: state.defaultOrder === 'document' ? ALL_ORDERS : TIME_ORDERS,
               value: state.order,
-              onChange: (next) => state.setOrder(next === 'oldest' ? 'oldest' : 'newest'),
+              onChange: (next) =>
+                state.setOrder(next === 'oldest' || next === 'newest' ? next : 'document'),
             },
-            changed: state.order !== 'newest',
-            onReset: () => state.setOrder('newest'),
+            changed: state.order !== state.defaultOrder,
+            onReset: () => state.setOrder(state.defaultOrder),
           }}
         />
       )}
@@ -623,6 +682,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
   const mayReply = state.query.data?.may_comment !== false
   return (
     <CommentThread
+      id={threadDomId(t.id)}
       author={{ name: t.author_name || 'A reader' }}
       when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
       meta={[

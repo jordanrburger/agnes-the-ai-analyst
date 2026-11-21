@@ -367,6 +367,19 @@
     return made > 0;
   }
 
+  function pageOrder(tids) {
+    var wanted = {};
+    for (var i = 0; i < tids.length; i++) { wanted[tids[i]] = true; }
+    var out = [];
+    var marks = document.querySelectorAll("[" + ATTR + "]");
+    for (var j = 0; j < marks.length; j++) {
+      if (marks[j].hasAttribute(TWIN_ATTR)) { continue; }
+      var tid = marks[j].getAttribute(ATTR);
+      if (wanted[tid]) { out.push(tid); wanted[tid] = false; }
+    }
+    return out;
+  }
+
   /* Highlight every quote we can still find. A quote that no longer matches
      this rendering is skipped silently; the parent learns which ones anchored
      from the pub-anchored reply and labels the rest "detached" rather than
@@ -386,7 +399,7 @@
       }
     }
     if (activeTid) { markActive(activeTid); }
-    anchoredTids = done;
+    anchoredTids = pageOrder(done);
     lastReport = "";
     reportAnchored();
   }
