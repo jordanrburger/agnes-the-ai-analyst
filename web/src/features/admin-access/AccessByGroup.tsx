@@ -6,6 +6,7 @@ import {
   AppLink,
   ConfirmAction,
   DetailPage,
+  matchesAllTerms,
   Note,
   PrimaryActionButton,
   StateView,
@@ -42,9 +43,12 @@ import { groupHref, groupName } from './model'
 import { pluralize } from '../../patterns/pluralize'
 import { isUnitGroup } from './unitGroups'
 
+type GroupView = 'groups' | 'service-managed'
+
 export interface AccessByGroupProps {
   api: ApiClient
   open: string | undefined
+  view: 'service-managed' | undefined
   term: string
   dialog: 'new' | 'edit' | 'grant' | undefined
   buildApps: boolean
@@ -53,6 +57,7 @@ export interface AccessByGroupProps {
   onSearch: (
     next: {
       open?: string
+      view?: 'service-managed'
       q?: string
       dialog?: 'new' | 'edit' | 'grant'
       capability?: string
@@ -68,6 +73,7 @@ function errorText(error: unknown) {
 export function useAccessByGroup({
   api,
   open,
+  view,
   term,
   dialog,
   buildApps,
@@ -108,9 +114,35 @@ export function useAccessByGroup({
     [overview.data, groupUnits.data],
   )
   const ordered = orderedGroups(groups ?? [])
+  const openedGroup = ordered.find((group) => group.id === open)
+  const activeView: GroupView = openedGroup
+    ? openedGroup.service_managed
+      ? 'service-managed'
+      : 'groups'
+    : (view ?? 'groups')
+  const managedCount = ordered.filter((group) => group.service_managed).length
+  const viewGroups = ordered.filter(
+    (group) => Boolean(group.service_managed) === (activeView === 'service-managed'),
+  )
+  const memberMatches = new Set([
+    ...(withMember.data?.ids ?? []),
+    ...(withMember.data?.people
+      ? ordered.filter((group) => group.is_everyone).map((group) => group.id)
+      : []),
+  ])
+  const visibleGroups = memberTerm
+    ? viewGroups.filter(
+        (group) =>
+          memberMatches.has(group.id) ||
+          matchesAllTerms(
+            `${groupName(group)} ${group.name} ${group.description ?? ''}`,
+            memberTerm,
+          ),
+      )
+    : viewGroups
   const selected: AccessGroup | undefined =
-    ordered.find((g) => g.id === open) ?? (!narrow && !open ? ordered[0] : undefined)
-  const badLink = Boolean(open) && overview.isSuccess && !ordered.some((g) => g.id === open)
+    openedGroup ?? (!narrow && !open ? visibleGroups[0] : undefined)
+  const badLink = Boolean(open) && overview.isSuccess && !openedGroup
   const selectedId = selected?.id
   useEffect(() => {
     setDeleting(false)
@@ -119,17 +151,43 @@ export function useAccessByGroup({
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
-  const memberMatches = new Set([
-    ...(withMember.data?.ids ?? []),
-    ...(withMember.data?.people ? ordered.filter((g) => g.is_everyone).map((g) => g.id) : []),
-  ])
+  const backSearch = new URLSearchParams()
+  if (activeView === 'service-managed') backSearch.set('view', activeView)
+  if (term) backSearch.set('q', term)
+  const backHref = backSearch.size > 0 ? `/admin/access?${backSearch}` : '/admin/access'
 
   const list = (
     <>
       <GroupList
-        groups={groups}
+        groups={visibleGroups}
+        groupCount={ordered.length}
+        tabs={
+          ordered.length > 0 && (managedCount > 0 || activeView === 'service-managed')
+            ? {
+                label: 'Group views',
+                items: [
+                  { value: 'groups', label: 'Groups', count: ordered.length - managedCount },
+                  { value: 'service-managed', label: 'Service-managed', count: managedCount },
+                ],
+                value: activeView,
+                onChange: (value, via) =>
+                  onSearch(
+                    {
+                      view: value === 'service-managed' ? value : undefined,
+                      open: undefined,
+                      dialog: undefined,
+                    },
+                    via === 'pointer',
+                  ),
+              }
+            : undefined
+        }
+        emptyMessage={
+          activeView === 'service-managed'
+            ? 'Groups owned by service accounts appear here.'
+            : 'No groups in this view yet. Use New group to create one.'
+        }
         accountTotal={accountTotal}
-        withMember={memberMatches}
         grants={(group) => (overview.data ? grantCount(overview.data, group) : 0)}
         waiting={(id) =>
           waiting.forGroup({
@@ -194,7 +252,7 @@ export function useAccessByGroup({
           eyebrow: 'Group',
           title: groupName(group),
           subtitle: group.description || undefined,
-          back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
+          back: narrow ? { href: backHref, label: 'Access' } : undefined,
           badges: originLabel(group) ? <OriginBadge group={group} full /> : undefined,
           facts: [
             { label: 'Members', value: membersText(group, accountTotal) },
