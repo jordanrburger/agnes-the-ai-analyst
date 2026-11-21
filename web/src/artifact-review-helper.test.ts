@@ -498,6 +498,26 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('Beta dva.')
   })
 
+  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', () => {
+    showOnly('cs')
+    const opened: string[] = []
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs">Beta dva.</p></div>',
+      [
+        { tid: 'on-cs', exact: 'Alfa jedna.' },
+        { tid: 'cross', exact: 'one.Alfa jedna.Beta' },
+      ],
+    )
+    vi.mocked(window.postMessage).mockImplementation((message: unknown) => {
+      const m = message as { type: string; tid?: string }
+      if (m.type === 'pub-open' && m.tid) opened.push(m.tid)
+    })
+    const inner = document.querySelector('mark[data-pub-tid="on-cs"] mark[data-pub-tid="cross"]')!
+    inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(opened).toEqual(['on-cs'])
+  })
+
   it('highlights the translation of every paragraph a comment spans', () => {
     showOnly('cs')
     loadWithAnchors(
