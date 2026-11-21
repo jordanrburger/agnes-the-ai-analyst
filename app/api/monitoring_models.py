@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.monitoring.schemas import IndicatorAssessment
 
@@ -79,10 +79,14 @@ class MonitoringEvidenceOut(BaseModel):
     refreshed_at: str | None = None
 
 
+class MonitoringAssessmentOut(IndicatorAssessment):
+    model_config = ConfigDict(extra="ignore")
+
+
 class MonitoringResultOut(BaseModel):
     summary: str
     observations: list[MonitoringObservationOut]
-    assessments: list[IndicatorAssessment]
+    assessments: list[MonitoringAssessmentOut]
     evidence: list[MonitoringEvidenceOut]
     evaluated_at: datetime
     agent_id: str

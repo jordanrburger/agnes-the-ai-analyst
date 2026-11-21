@@ -37,6 +37,13 @@ everyone else). On the detail page you open the app and, as its owner, deploy,
 stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
+An app that runs as a service account (see *Running an app as a service
+account* below) is still a hosted app, and it carries a second mark, **Service
+app**, with the name of the account it runs as. It is listed with your other
+apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
+see one, lists only those apps, and **Filter → Type → Not a service app** hides
+them. `agnes app list` shows such an app as `hosted (service app)`.
+
 ## Who can build one
 
 Anyone can **use** an app that has been shared with them. **Building**
@@ -124,6 +131,12 @@ deactivates the account, the app cannot read data until the account is
 active again and the app is redeployed, or until an admin moves it off the
 account. The app reads its own tables only when the account has a data
 package that holds them.
+
+Because everyone who opens a service app sees what its account may see, only
+an admin shares one with a group or with everyone, and {{ brand }} asks the
+admin to confirm first and records the confirmation in the audit log. Its
+owner and collaborators can still make it private or remove a group. An admin
+who binds an app that is already shared is asked to confirm in the same way.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 

@@ -94,8 +94,8 @@ beforeEach(() => {
         member_count: 3214,
         members: {
           data: [MEMBER('cy@example.com', 'Cy Group')],
-          has_more: false,
-          next_cursor: null,
+          has_more: true,
+          next_cursor: 'next',
           total: 3214,
         },
       })
@@ -360,6 +360,8 @@ describe('the List highlighted', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Display · Whole company · Groups/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Choose groups' }))
     expect(await screen.findByText(/first 1 of 3,214 members/)).toBeTruthy()
+    const asked = requested.filter((url) => url.pathname === '/api/directory/groups/g3')
+    expect(asked.map((url) => url.searchParams.get('limit'))).toEqual(['2000'])
   })
 
   it('shows the no-unit state for Groups on My unit when the reader has no unit', async () => {
@@ -368,6 +370,30 @@ describe('the List highlighted', () => {
     expect(await screen.findByText('No unit to show')).toBeTruthy()
     expect(screen.queryByText('Ana Group')).toBeNull()
     expect(screen.getByRole('button', { name: 'Show the whole company' })).toBeTruthy()
+  })
+})
+
+describe('the search on the List', () => {
+  it('takes focus on / unless another field is being typed in', async () => {
+    mount('/people?view=list')
+    const box = await screen.findByRole('combobox', { name: 'Find a person, unit or group' })
+    expect(box.getAttribute('aria-keyshortcuts')).toBe('/')
+    const other = document.createElement('input')
+    document.body.append(other)
+    other.focus()
+    await userEvent.keyboard('/')
+    expect(other).toHaveFocus()
+    other.remove()
+    await userEvent.keyboard('/')
+    expect(box).toHaveFocus()
+  })
+
+  it('offers Clear search and filters when nobody matches, and clears both', async () => {
+    mount('/people?view=list&q=zzz&hl=leads')
+    expect(await screen.findByText('Nobody matches.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Find a person, unit or group' })).toHaveValue('')
   })
 })
 

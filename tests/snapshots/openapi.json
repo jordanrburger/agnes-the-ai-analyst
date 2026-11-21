@@ -80789,75 +80789,6 @@
         "title": "InboxStatus",
         "type": "object"
       },
-      "IndicatorAssessment": {
-        "additionalProperties": false,
-        "properties": {
-          "evidence": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 50,
-            "title": "Evidence",
-            "type": "array"
-          },
-          "explanation": {
-            "maxLength": 6000,
-            "minLength": 1,
-            "title": "Explanation",
-            "type": "string"
-          },
-          "headline": {
-            "maxLength": 240,
-            "minLength": 1,
-            "title": "Headline",
-            "type": "string"
-          },
-          "indicator_id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Indicator Id",
-            "type": "string"
-          },
-          "material_change": {
-            "default": false,
-            "title": "Material Change",
-            "type": "boolean"
-          },
-          "material_change_reason": {
-            "default": "",
-            "maxLength": 2000,
-            "title": "Material Change Reason",
-            "type": "string"
-          },
-          "severity": {
-            "default": "warning",
-            "enum": [
-              "info",
-              "warning",
-              "critical"
-            ],
-            "title": "Severity",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "attention",
-              "okay",
-              "unknown"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "indicator_id",
-          "status",
-          "headline",
-          "explanation"
-        ],
-        "title": "IndicatorAssessment",
-        "type": "object"
-      },
       "IndicatorInput": {
         "additionalProperties": false,
         "properties": {
@@ -102869,6 +102800,74 @@
         "title": "ModerationVerificationRequestsResponse",
         "type": "object"
       },
+      "MonitoringAssessmentOut": {
+        "properties": {
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "explanation": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Explanation",
+            "type": "string"
+          },
+          "headline": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Headline",
+            "type": "string"
+          },
+          "indicator_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Indicator Id",
+            "type": "string"
+          },
+          "material_change": {
+            "default": false,
+            "title": "Material Change",
+            "type": "boolean"
+          },
+          "material_change_reason": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Material Change Reason",
+            "type": "string"
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "attention",
+              "okay",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "indicator_id",
+          "status",
+          "headline",
+          "explanation"
+        ],
+        "title": "MonitoringAssessmentOut",
+        "type": "object"
+      },
       "MonitoringBriefOut": {
         "properties": {
           "attention_count": {
@@ -103609,7 +103608,7 @@
           },
           "assessments": {
             "items": {
-              "$ref": "#/components/schemas/IndicatorAssessment"
+              "$ref": "#/components/schemas/MonitoringAssessmentOut"
             },
             "title": "Assessments",
             "type": "array"
@@ -143135,7 +143134,7 @@
         "properties": {
           "confirm_broad_share": {
             "default": false,
-            "description": "Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Ignored for every other resource type.",
+            "description": "Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Also required when an admin adds a group to a Service app (an app bound to a service account): everyone in it then sees what the account may see; anyone else is refused with 403 service_app_share_admin_only. Ignored for every other resource type.",
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
@@ -176089,7 +176088,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -247582,7 +247581,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is\nalready shared with a group to a service account answers 409\n``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because\neveryone it is shared with then sees what the account may see.\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -254680,7 +254679,7 @@
     },
     "/api/directory/groups/{group_id}": {
       "get": {
-        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`: 100 members per page unless `limit` asks for up to 2,000, so one call can return a group of up to 2,000 people whole. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_people_group_api_directory_groups__group_id__get",
         "parameters": [
           {
@@ -254708,12 +254707,14 @@
             }
           },
           {
+            "description": "Members per page: 100 when left out, up to 2,000 in one call.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 100,
-              "maximum": 100,
+              "description": "Members per page: 100 when left out, up to 2,000 in one call.",
+              "maximum": 2000,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -281389,7 +281390,7 @@
         ]
       },
       "put": {
-        "description": "Set which groups a Library item is shared with (idempotent).\n\n``group_ids: []`` makes the item private again. Grants to groups outside\nthe caller's shareable set are preserved \u2014 see ``set_shares``.\n\nTrack C6: for an approval-gated type (``agent``) shared by a non-admin\nactor, a newly-requested group is queued instead of granted \u2014 this is\nNOT an error, so the status is ``202`` (queued) rather than ``200``,\nand ``pending_group_ids`` names what's awaiting an admin decision.\n\nFor ``data_app``, a BROAD share (any group, or ``everyone``) on an app\nwith declared data packages still in ``owner`` data identity needs\n``confirm_broad_share: true`` first \u2014 see ``_guard_data_app_broad_share``.",
+        "description": "Set which groups a Library item is shared with (idempotent).\n\n``group_ids: []`` makes the item private again. Grants to groups outside\nthe caller's shareable set are preserved \u2014 see ``set_shares``.\n\nTrack C6: for an approval-gated type (``agent``) shared by a non-admin\nactor, a newly-requested group is queued instead of granted \u2014 this is\nNOT an error, so the status is ``202`` (queued) rather than ``200``,\nand ``pending_group_ids`` names what's awaiting an admin decision.\n\nFor ``data_app``, a BROAD share (any group, or ``everyone``) on an app\nwith declared data packages still in ``owner`` data identity needs\n``confirm_broad_share: true`` first \u2014 see ``_guard_data_app_broad_share``.\nAdding a group to a Service app is for an admin only, and needs the same\nconfirmation \u2014 see ``_guard_service_app_share``.",
         "operationId": "put_share_state_api_sharing__resource_type___resource_id__put",
         "parameters": [
           {

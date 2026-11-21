@@ -39398,16 +39398,6 @@ export interface components {
             pending_bytes: number;
             pending_rows: number;
         };
-        IndicatorAssessment: {
-            evidence?: string[];
-            explanation: string;
-            headline: string;
-            indicator_id: string;
-            material_change: boolean;
-            material_change_reason: string;
-            severity: "info" | "warning" | "critical";
-            status: "attention" | "okay" | "unknown";
-        };
         IndicatorInput: {
             name: string;
             position: number;
@@ -42719,6 +42709,16 @@ export interface components {
             limit: number;
             total: number;
         };
+        MonitoringAssessmentOut: {
+            evidence?: string[];
+            explanation: string;
+            headline: string;
+            indicator_id: string;
+            material_change: boolean;
+            material_change_reason: string;
+            severity: "info" | "warning" | "critical";
+            status: "attention" | "okay" | "unknown";
+        };
         MonitoringBriefOut: {
             attention_count: number;
             data: components["schemas"]["MonitoringSetOut"][];
@@ -42833,7 +42833,7 @@ export interface components {
         };
         MonitoringResultOut: {
             agent_id: string;
-            assessments: components["schemas"]["IndicatorAssessment"][];
+            assessments: components["schemas"]["MonitoringAssessmentOut"][];
             evaluated_at: string;
             evidence: components["schemas"]["MonitoringEvidenceOut"][];
             observations: components["schemas"]["MonitoringObservationOut"][];

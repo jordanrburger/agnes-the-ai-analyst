@@ -117,9 +117,7 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
-      lead={
-        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
-      }
+      lead={<DayLead client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer
@@ -137,6 +135,7 @@ function DashboardRoute() {
         api={api}
         enabled={!!bootstrap.home?.monitored_indicators}
         onAsk={onTrack}
+        brand={brand}
         query={{
           numbers: search.monitoring_numbers,
           finding: search.monitoring_finding,

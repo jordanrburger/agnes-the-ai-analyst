@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EXPORT_MAX_SIDE,
   escapeXml,
+  exportExtent,
   exportSize,
   fitText,
   initialsOf,
@@ -9,6 +10,7 @@ import {
   cropLayout,
   exportChoiceProblem,
   exportSelection,
+  type ExportCard,
   type ExportChoice,
   type ExportPalette,
 } from './orgChartExport'
@@ -79,6 +81,66 @@ describe('export', () => {
     expect(svg).toContain('Name &lt;a&gt;')
     expect(svg).toContain('Lines &amp; people')
     expect(svg.match(/stroke="#06f" stroke-width="2.5"/g)).toHaveLength(1)
+  })
+
+  it('draws the dots of a card in their slots and a key under the chart only when given', () => {
+    const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
+    const source = {
+      layout,
+      density: 'detailed' as const,
+      palette,
+      frames: new Map(),
+      more: new Map(),
+      ink: new Set<string>(),
+      title: 'Chart',
+    }
+    const plain = new Map<string, ExportCard>(
+      ['a', 'b', 'c'].map((id) => [id, { title: id, initials: id }]),
+    )
+    const read = (markup: string) => ({
+      text: markup.replace(/<[^>]+>/g, ''),
+      fills: new Set(Array.from(markup.matchAll(/fill="([^"]+)"/g), (match) => match[1])),
+      height: Number(/<svg[^>]* height="(\d+(?:\.\d+)?)"/.exec(markup)?.[1]),
+    })
+    const bare = read(layoutToSvg({ ...source, cards: plain }))
+    expect(bare.text).not.toContain('Groups')
+    expect(bare.fills.has('#f00')).toBe(false)
+    expect(bare.height).toBe(layout.height)
+    const cards = new Map([
+      ...plain,
+      ['a', { title: 'a', initials: 'a', dots: ['#f00', null, '#0f0'] }],
+    ])
+    const svg = layoutToSvg({
+      ...source,
+      cards,
+      key: {
+        title: 'Groups',
+        rows: [
+          { label: 'Platform guild', colour: '#f00', detail: '12 members' },
+          { label: 'CS leads', colour: '#0f0' },
+        ],
+      },
+    })
+    const keyed = read(svg)
+    expect(keyed.text).toContain('Platform guild · 12 members')
+    expect(keyed.text).toContain('CS leads')
+    expect(keyed.fills.has('#f00') && keyed.fills.has('#0f0')).toBe(true)
+    expect(keyed.height).toBe(exportExtent(layout, { rows: [0, 1] }).height)
+    expect(keyed.height).toBeGreaterThan(layout.height)
+    const narrow = read(
+      layoutToSvg({
+        ...source,
+        layout: { ...layout, width: 272 },
+        cards,
+        key: {
+          title: 'Groups',
+          rows: [
+            { label: 'Platform guild', colour: '#f00', detail: 'first 2,000 of 3,214 members' },
+          ],
+        },
+      }),
+    )
+    expect(narrow.text).toContain('Platform guild')
   })
 
   it('escapes, shortens and takes initials', () => {
