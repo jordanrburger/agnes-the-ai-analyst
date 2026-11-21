@@ -4,6 +4,7 @@ import {
   failureFix,
   fixPrompt,
   humanFailure,
+  repeatedNames,
   reviewHref,
   tileBlocked,
   tileLabel,
@@ -422,5 +423,14 @@ describe('the shape a number takes on Home', () => {
   it('gives a single value no chart', () => {
     expect(shape(result({ columns: ['value'], rows: [[42]] }))).toBeUndefined()
     expect(shapeOf({ series: undefined, target: null, good: null, unit: null })).toBeUndefined()
+  })
+})
+
+describe('repeatedNames', () => {
+  it('finds names that more than one card uses, ignoring case and spaces', () => {
+    expect(
+      repeatedNames(['Monthly recurring revenue', 'Churn rate', ' monthly recurring revenue ']),
+    ).toEqual(new Set(['monthly recurring revenue']))
+    expect(repeatedNames(['Churn rate', 'New trials'])).toEqual(new Set())
   })
 })

@@ -569,3 +569,12 @@ export function tileStatus(state: MetricTileState, attention: boolean): MetricSt
     ? { label: 'Close to target', tone: 'warn', detail }
     : { label: 'Off target', tone: 'bad', detail }
 }
+
+export const nameKey = (label: string) => label.trim().toLocaleLowerCase()
+
+export function repeatedNames(labels: string[]): Set<string> {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const key of labels.map(nameKey)) (seen.has(key) ? repeated : seen).add(key)
+  return repeated
+}

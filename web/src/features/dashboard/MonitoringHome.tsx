@@ -42,7 +42,9 @@ import {
   calm,
   changeOf,
   formatValue,
+  nameKey,
   planOf,
+  repeatedNames,
   tileLabel,
   tileStatus,
   tileView,
@@ -902,7 +904,7 @@ export function MonitoringHome({
           return source ? [monitoringSourceKey(source)] : []
         }),
       )
-      return [...groups.entries()]
+      const shown = [...groups.entries()]
         .map(
           ([key, entries]) =>
             [
@@ -922,6 +924,11 @@ export function MonitoringHome({
               pins.some((pin) => pin.id === entry.indicator.source.home_pin_id),
             ),
         )
+      const repeated = repeatedNames([
+        ...pins.map((pin) => tileLabel(pin.query_name, pin.query_description)),
+        ...shown.map(([, entries]) => readable(entries[0]!.indicator.name)),
+      ])
+      return shown
         .map(([key, entries]) => {
           const finding = shaped ? openHeadline(entries) : undefined
           const freshest = entries.reduce((latest, candidate) => {
@@ -952,6 +959,7 @@ export function MonitoringHome({
             node: (
               <MetricTile
                 label={label}
+                showSource={repeated.has(nameKey(label))}
                 href={sourceHref(entry.indicator.source)}
                 onOpen={() => openEntry(entry, label, status)}
                 source={entry.set.name}
@@ -1134,6 +1142,9 @@ export function MonitoringHome({
         : undefined
   const checking = ['queued', 'running'].includes(opened?.set.latest_evaluation?.status ?? '')
   const unchecked = !!opened && !assessment && !opened.finding && !(wholeSet && setResult)
+  const behindData = !!checkedAt && !!(details?.data_stale || details?.outdated)
+  const recheckInline =
+    !!opened && opened.set.capabilities.evaluate && (unchecked || (behindData && !resolvedFinding))
   const setRows = wholeSet
     ? (opened.set.indicators ?? [])
         .map((indicator) => {
@@ -1183,7 +1194,7 @@ export function MonitoringHome({
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
-          unchecked && opened.set.capabilities.evaluate
+          recheckInline
             ? null
             : {
                 label: 'Check now',
@@ -1380,7 +1391,7 @@ export function MonitoringHome({
                     ) : checkedAt ? (
                       <>
                         Checked <Timestamp value={checkedAt} mode="relative" />
-                        {(details?.data_stale || details?.outdated) && ', before the latest data'}
+                        {behindData && ', before the newest numbers came in'}
                       </>
                     ) : null,
                   ]}
@@ -1425,7 +1436,7 @@ export function MonitoringHome({
                 )}
                 {(!telling || !openFinding) && (
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                    {unchecked && opened.set.capabilities.evaluate && (
+                    {recheckInline && (
                       <Button
                         variant="secondary"
                         size="small"
@@ -1433,7 +1444,7 @@ export function MonitoringHome({
                         disabledReason={checking ? 'A check is already running.' : undefined}
                         onClick={() => mutation.mutate({ kind: 'evaluate', id: opened.set.id })}
                       >
-                        {checking ? 'Checking…' : 'Check now'}
+                        {checking ? 'Checking…' : unchecked ? 'Check now' : 'Check again'}
                       </Button>
                     )}
                     {onAsk && (
