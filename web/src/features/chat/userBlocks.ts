@@ -2,6 +2,7 @@ import type { AskContext } from '../../patterns/askContext'
 import { artifactLabel } from './artifactPick'
 import { splitAskContext } from './askContextBlock'
 import { dayChip, type DayChip } from './dayContext'
+import { splitViewContext } from './genui/viewContext'
 
 const FENCE_BEGIN = '<<<UNTRUSTED_ARTIFACT_CONTENT '
 const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
@@ -17,6 +18,7 @@ export interface UserBlocks {
   run: string | null
   about: DayChip | null
   askContext: AskContext | null
+  view: { title: string; state: string } | null
   files: string[]
   quote: string | null
   question: string
@@ -122,19 +124,26 @@ export const userBlocks = (text: string): UserBlocks => {
   const afterRun = run?.question ?? afterAttached
   const day = run ? null : splitDay(afterRun)
   const afterDay = day?.question ?? afterRun
-  const asked = splitAskContext(afterDay)
-  const afterAsked = asked?.question ?? afterDay
+  const viewFirst = splitViewContext(afterDay)
+  const afterViewFirst = viewFirst?.question ?? afterDay
+  const asked = splitAskContext(afterViewFirst)
+  const afterAskedRaw = asked?.question ?? afterViewFirst
+  const viewAfter = viewFirst ? null : splitViewContext(afterAskedRaw)
+  const afterAsked = viewAfter?.question ?? afterAskedRaw
   const uploads = splitUploads(afterAsked)
   const afterUploads = uploads.files.length > 0 ? uploads.rest : afterAsked
   const selection = splitSelection(afterUploads)
+  const viewInQuote =
+    selection && !viewFirst && !viewAfter ? splitViewContext(selection.question) : null
   return {
     artifacts: attached?.titles ?? [],
     run: run?.run ?? null,
     about: day?.about ?? null,
     askContext: asked?.context ?? null,
+    view: viewFirst?.view ?? viewAfter?.view ?? viewInQuote?.view ?? null,
     files: uploads.files,
     quote: selection?.quote ?? null,
-    question: selection?.question ?? afterUploads,
+    question: viewInQuote?.question ?? selection?.question ?? afterUploads,
     rewritten: attached !== null || run !== null || day !== null || uploads.files.length > 0,
   }
 }
