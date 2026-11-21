@@ -24,6 +24,8 @@ import {
   StatusMark,
   Timestamp,
   matchesAllTerms,
+  DebouncedSearchInput,
+  QUICK_FILTER_THRESHOLD,
   type OverflowMenuItem,
   type StatusTone,
 } from '../../patterns'
@@ -224,7 +226,7 @@ function comparisons(observation?: Observation) {
     changeOf(observation.value!, {
       previous: target ? null : (observation.previous ?? null),
       target: target ? (observation.target ?? null) : null,
-      good: null,
+      good: observation.good ?? null,
       unit: observation.unit ?? null,
       series: !!observation.series?.length,
     })
@@ -281,20 +283,13 @@ export function askQuestion(
 
 function Facts({ items }: { items: ReactNode[] }) {
   return (
-    <span
-      className="tw:block tw:overflow-hidden tw:text-sm tw:text-muted-foreground"
-      style={{ padding: 4, margin: -4 }}
-    >
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-y-1" style={{ marginLeft: -16 }}>
+    <span className="number-panel__facts tw:text-sm tw:text-muted-foreground">
+      <span className="number-panel__facts-row">
         {items
           .filter((item) => item !== null && item !== undefined && item !== false)
           .map((item, index) => (
             <span key={index} className="tw:inline-flex tw:items-center">
-              <span
-                aria-hidden="true"
-                className="tw:inline-block tw:text-center"
-                style={{ width: 16 }}
-              >
+              <span aria-hidden="true" className="number-panel__dot">
                 ·
               </span>
               <span>{item}</span>
@@ -384,6 +379,7 @@ export function MonitoringHome({
   const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [telling, setTelling] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [checkFilter, setCheckFilter] = useState('')
   const [selected, setSelected] = useState<{
     setId: string
     indicatorId: string
@@ -507,7 +503,21 @@ export function MonitoringHome({
   useEffect(() => {
     setTelling(false)
     setExpanded(false)
+    setCheckFilter('')
   }, [panelKey, openFindingId])
+  const wholeSetId = query.set && !query.finding ? query.set : null
+  const setFindings = useQuery({
+    queryKey: [...MONITORING_KEY, 'set-findings', wholeSetId],
+    enabled: enabled && !!wholeSetId,
+    queryFn: async () =>
+      (
+        await unwrap(
+          api.GET('/api/v1/monitoring/findings', {
+            params: { query: { set_id: wholeSetId!, limit: 100 } },
+          }),
+        )
+      ).data.filter((row) => row.status === 'open'),
+  })
   const ownerArtifact =
     opened?.indicator?.source.kind === 'artifact' ? opened.indicator.source.artifact_id : undefined
   const owner = useQuery({
@@ -853,13 +863,17 @@ export function MonitoringHome({
         : undefined
     },
     findingFor: (pin) => {
-      for (const entry of forPin(pin)) {
-        const candidates = (brief.data?.findings ?? []).filter(
-          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
-        )
-        const open = candidates.find((row) => !row.acknowledged && !row.snoozed) ?? candidates[0]
-        const described = open && surface.describeFinding(open.id)
-        if (open && described) return { ...described, id: open.id }
+      const ids = new Set(forPin(pin).map((entry) => entry.indicator.id))
+      const candidates = (brief.data?.findings ?? []).filter(
+        (row) => ids.has(row.indicator_id) && row.status === 'open',
+      )
+      const ordered = [
+        ...candidates.filter((row) => !row.acknowledged && !row.snoozed),
+        ...candidates.filter((row) => row.acknowledged || row.snoozed),
+      ]
+      for (const open of ordered) {
+        const described = surface.describeFinding(open.id)
+        if (described) return { ...described, id: open.id }
       }
       return undefined
     },
@@ -1145,6 +1159,16 @@ export function MonitoringHome({
             Number(b.judged?.status === 'attention') - Number(a.judged?.status === 'attention'),
         )
     : []
+  const shownRows = checkFilter
+    ? setRows.filter((row) => matchesAllTerms(readable(row.indicator.name), checkFilter))
+    : setRows
+  const openRow = (indicator: Indicator) => {
+    const open = (setFindings.data ?? []).filter((row) => row.indicator_id === indicator.id)
+    const finding = open.find((row) => !row.acknowledged && !row.snoozed) ?? open[0]
+    if (!finding) return openEntry({ set: opened!.set, indicator }, readable(indicator.name))
+    setShownName(readable(indicator.name))
+    onQuery({ finding: finding.id, set: undefined, number: undefined })
+  }
   const attention = panelTone.tone === 'needs-you'
   const statusMark = numberStatus ? (
     <span className="metric-tile__state" data-tone={numberStatus.tone} data-flush="">
@@ -1316,14 +1340,7 @@ export function MonitoringHome({
                     </span>
                     {snapshotChanges.previous && (
                       <span className="tw:inline-flex tw:items-center tw:gap-1.5">
-                        <DeltaChip
-                          {...snapshotChanges.previous}
-                          tone={
-                            attention && snapshotChanges.previous.movement !== 'flat'
-                              ? 'bad'
-                              : snapshotChanges.previous.tone
-                          }
-                        />
+                        <DeltaChip {...snapshotChanges.previous} />
                         {snapshotChanges.previous.short && previousPeriod && (
                           <span aria-hidden="true" className="tw:text-sm tw:text-muted-foreground">
                             vs {periodLabel(previousPeriod)}
@@ -1370,7 +1387,7 @@ export function MonitoringHome({
               )}
               <section
                 aria-label={`What ${brand} found`}
-                className="tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:bg-muted tw:p-4"
+                className="number-panel__finding tw:flex tw:flex-col tw:gap-3 tw:bg-muted tw:p-4"
               >
                 <h3 className="tw:sr-only">What {brand} found</h3>
                 <Facts
@@ -1394,22 +1411,16 @@ export function MonitoringHome({
                 {panelExplanation && (
                   <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
                     <div
-                      className="tw:text-muted-foreground"
-                      style={
+                      className={
                         longExplanation && !expanded
-                          ? {
-                              display: '-webkit-box',
-                              WebkitLineClamp: 4,
-                              WebkitBoxOrient: 'vertical',
-                              overflow: 'hidden',
-                            }
-                          : undefined
+                          ? 'number-panel__clamp tw:text-muted-foreground'
+                          : 'tw:text-muted-foreground'
                       }
                     >
                       <ProseBlock source={panelExplanation} />
                     </div>
                     {longExplanation && (
-                      <span style={{ marginLeft: -12 }}>
+                      <span className="number-panel__nudge">
                         <Button
                           variant="invisible"
                           size="small"
@@ -1542,8 +1553,16 @@ export function MonitoringHome({
               </section>
               {wholeSet && setRows.length > 0 && (
                 <SidePanelSection title="Numbers in this check">
+                  {setRows.length > QUICK_FILTER_THRESHOLD && (
+                    <DebouncedSearchInput
+                      q={checkFilter}
+                      label="Find a number in this check"
+                      placeholder="Find a number"
+                      onCommit={setCheckFilter}
+                    />
+                  )}
                   <LandingList label="Numbers in this check">
-                    {setRows.map(({ indicator, judged, seenValue }) => (
+                    {shownRows.map(({ indicator, judged, seenValue }) => (
                       <ListRow
                         key={indicator.id}
                         title={readable(indicator.name)}
@@ -1577,9 +1596,7 @@ export function MonitoringHome({
                             />
                           )
                         }
-                        onClick={() =>
-                          openEntry({ set: opened.set, indicator }, readable(indicator.name))
-                        }
+                        onClick={() => openRow(indicator)}
                       />
                     ))}
                   </LandingList>

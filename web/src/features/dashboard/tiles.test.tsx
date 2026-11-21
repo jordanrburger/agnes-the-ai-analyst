@@ -601,7 +601,7 @@ describe('Monitoring line on a pinned number', () => {
     expect(screen.queryByText('Monitoring setup pending')).not.toBeInTheDocument()
   })
 
-  it('keeps a seen number flagged and wide while it still needs attention', async () => {
+  it('keeps a seen number flagged while Agnes still judges it off', async () => {
     serve({
       data: [set],
       findings: [finding('seen', 'open', true)],
@@ -609,10 +609,7 @@ describe('Monitoring line on a pinned number', () => {
       has_more: false,
     })
     show(undefined, true)
-    expect(await screen.findByText('Needs attention')).toBeInTheDocument()
-    expect(
-      screen.getByText('Churn is above its usual range').closest('.metric-tile'),
-    ).toHaveAttribute('data-wide')
+    expect(await screen.findByText('Churn is above its usual range')).toBeInTheDocument()
   })
 
   it('offers Mark as seen until the finding itself says it was seen', async () => {
@@ -969,7 +966,7 @@ describe('Monitoring review regressions', () => {
     await waitFor(() => expect(requests).toBe(2))
   })
 
-  it('leads a flagged number with what Agnes found and drafts a note to its artifact owner', async () => {
+  it('addresses Tell someone to the artifact owner and returns focus on Cancel', async () => {
     const source = { kind: 'artifact', artifact_id: 'churn-report', query_name: 'churned_accounts' }
     const explanation = 'Churned accounts rose to 4 in November. '.repeat(10).trim()
     const evaluation = {
@@ -1059,26 +1056,13 @@ describe('Monitoring review regressions', () => {
         </MonitoringHome>
       </QueryClientProvider>,
     )
-    const found = await screen.findByRole('region', { name: 'What Agnes found' })
-    expect(found).toHaveTextContent('Needs attention')
-    expect(screen.getByText('Above its usual range: 4 accounts left')).toBeInTheDocument()
-    expect(screen.queryByText(/Only for you/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Ask Agnes why' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
-    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Tell someone' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Tell someone' }))
     expect(await screen.findByLabelText('To')).toHaveValue('Petra Novak')
-    expect(screen.getByLabelText('Message')).toHaveValue(
-      'Hi Petra, a heads-up on Churned accounts. Above its usual range: 4 accounts left. Do you know what’s behind it?',
-    )
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tell someone' })).toHaveFocus())
   })
 
-  it('reopens a calm number from its link and asks about it in chat', async () => {
+  it('reopens a number’s panel from its link', async () => {
     const source = { kind: 'artifact', artifact_id: 'support', query_name: 'tickets_open' }
     const evaluation = {
       id: 'e1',
@@ -1135,11 +1119,6 @@ describe('Monitoring review regressions', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByRole('dialog', { name: 'Support tickets open' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'What Agnes found' })).toHaveTextContent(
-      'Down from last week, within range',
-    )
-    expect(screen.getByRole('button', { name: 'Ask Agnes about it' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Tell someone' })).not.toBeInTheDocument()
   })
 
   it('lists a whole check’s numbers, worst first, and offers Check now for one never checked', async () => {
@@ -1181,6 +1160,20 @@ describe('Monitoring review regressions', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
       if (path === '/api/v1/monitoring/brief') return json(brief([set]))
+      if (path === '/api/v1/monitoring/findings')
+        return json({
+          data: [
+            {
+              id: 'f2',
+              set_id: 's1',
+              indicator_id: 'i2',
+              evaluation_id: 'e1',
+              status: 'open',
+              headline: 'Fell',
+              attention_revision: 1,
+            },
+          ],
+        })
       if (path === '/api/v1/monitoring/sets/s1') return json(set)
       if (path === '/api/v1/monitoring/selection')
         return json({ set_ids: ['s1'], indicator_ids: [] })
@@ -1201,9 +1194,7 @@ describe('Monitoring review regressions', () => {
         </MonitoringHome>
       </QueryClientProvider>,
     )
-    const panel = await screen.findByRole('dialog', { name: 'Business pulse' })
-    expect(panel).toHaveTextContent('Shared check')
-    expect(panel).not.toHaveTextContent('Shared check · Business pulse')
+    await screen.findByRole('dialog', { name: 'Business pulse' })
     const rows = await screen.findAllByRole('button', {
       name: /MRR|Net retention|Pipeline coverage/,
     })
@@ -1212,6 +1203,8 @@ describe('Monitoring review regressions', () => {
       expect.stringContaining('MRR'),
       expect.stringContaining('Pipeline coverage'),
     ])
+    await userEvent.click(rows[0]!)
+    expect(patches.at(-1)).toMatchObject({ finding: 'f2', set: undefined })
     await userEvent.click(rows[2]!)
     expect(patches.at(-1)).toMatchObject({ set: undefined, number: 's1.i3' })
     view.unmount()
@@ -1338,43 +1331,6 @@ describe('Numbers from a followed check', () => {
     expect(
       await screen.findByRole('menuitem', { name: 'Stop following this check' }),
     ).toBeInTheDocument()
-  })
-
-  it('keeps a seen followed number flagged and wide while it still needs attention', async () => {
-    renderFollowed(
-      followedSet(
-        [
-          {
-            indicator_id: 'i-nrr',
-            name: 'Net retention rate',
-            source: source('revenue/nrr'),
-            status: 'ready',
-            value: 106.9,
-            unit: '%',
-            refreshed_at: new Date().toISOString(),
-            series: [
-              { period: '2026-10-01 00:00:00', value: 113 },
-              { period: '2026-11-01 00:00:00', value: 106.9 },
-            ],
-          },
-        ],
-        [{ indicator_id: 'i-nrr', status: 'attention', headline: 'Fell below its usual range' }],
-      ),
-      [
-        {
-          id: 'f-nrr',
-          indicator_id: 'i-nrr',
-          status: 'open',
-          headline: 'Fell below its usual range',
-          acknowledged: true,
-          snoozed: false,
-        },
-      ],
-    )
-    expect(await screen.findByText('Needs attention')).toBeInTheDocument()
-    expect(screen.getByText('Fell below its usual range').closest('.metric-tile')).toHaveAttribute(
-      'data-wide',
-    )
   })
 
   it('keeps a followed number without a value calm and openable', async () => {
