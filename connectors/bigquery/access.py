@@ -471,6 +471,18 @@ def run_bq_query_to_arrow(
     return table, job_info
 
 
+def dry_run_rejected_statement(exc: BaseException) -> bool:
+    if not isinstance(exc, BqAccessError):
+        return False
+    if exc.kind == "bq_bad_request":
+        return True
+    try:
+        from google.api_core import exceptions as gax  # type: ignore
+    except ImportError:
+        return False
+    return isinstance(exc.__cause__ or exc.__context__, gax.NotFound)
+
+
 def dry_run_query_job(
     bq: BqAccess,
     sql: str,

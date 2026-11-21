@@ -771,20 +771,6 @@ def _forbidden_hint(message: str) -> str:
     return SERVICE_ACCOUNT_REFUSED_HINT
 
 
-def _rejected_by_bigquery(exc: Exception) -> bool:
-    from connectors.bigquery.access import BqAccessError
-
-    if not isinstance(exc, BqAccessError):
-        return False
-    if exc.kind == "bq_bad_request":
-        return True
-    try:
-        from google.api_core import exceptions as gax
-    except ImportError:
-        return False
-    return isinstance(exc.__cause__ or exc.__context__, gax.NotFound)
-
-
 def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
     from app.auth.session_binding import acting_user_id
     from connectors.bigquery.access import BqAccessError
@@ -837,11 +823,13 @@ def assert_service_statement(
         except Exception as exc:
             raise _dry_run_refusal(user, exc) from exc
 
+    from connectors.bigquery.access import dry_run_rejected_statement
+
     def _probe(ref: NamedReference, loose: bool) -> DryRun | None:
         try:
             return _run(_object_probe_sql(ref), None)
         except Exception as exc:
-            if loose and _rejected_by_bigquery(exc):
+            if loose and dry_run_rejected_statement(exc):
                 return None
             raise _dry_run_refusal(user, exc) from exc
 
