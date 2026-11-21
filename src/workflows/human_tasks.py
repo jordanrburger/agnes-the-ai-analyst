@@ -211,13 +211,15 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
 def list_pending(
     user_id: str, limit: int = 100, artifact_id: str | None = None, q: str | None = None
 ) -> list[dict[str, Any]]:
-    from src.repositories import workflow_human_tasks_repo
+    from src.repositories import artifacts_repo, workflow_human_tasks_repo
 
     terms = fold(q or "").split()
     rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), MAX_PENDING, artifact_id)
     if terms:
         rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
-    return [item_view(r) for r in rows[:limit]]
+    rows = rows[:limit]
+    artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
+    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title")) for r in rows]
 
 
 def fold(text: str) -> str:

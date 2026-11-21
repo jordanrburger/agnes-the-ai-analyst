@@ -49,6 +49,12 @@ class WorkflowCheckOut(BaseModel):
     fix_actor: str | None = Field(
         default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
     )
+    fix_in_definition: bool = Field(
+        default=False,
+        description="True when the fix is a change to the workflow's definition: the designer in the web app, "
+        "`agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` "
+        "over MCP.",
+    )
     steps: list[WorkflowStepRefOut] = Field(default_factory=list, description="The workflow steps this check affects.")
 
 
@@ -437,6 +443,7 @@ def _reduced_readiness(report: dict) -> dict:
                 "fix_link": None,
                 "fix_url": "",
                 "fix_actor": None,
+                "fix_in_definition": False,
                 "steps": [],
             }
             for c in report["checks"]
@@ -666,6 +673,17 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(requir
     return Response(status_code=204)
 
 
+def _may_read_live_workflow(user: Any, artifact_id: str) -> bool:
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo, workflows_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed" or workflows_repo().get(artifact_id) is None:
+        return False
+    level = effective_level(user, artifact)
+    return level is not None and at_least(level, "read")
+
+
 @router.get("/{artifact_id}/consent-request", response_model=WorkflowConsentRequestOut)
 def consent_request(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404."""
@@ -673,6 +691,14 @@ def consent_request(artifact_id: str, user: Any = Depends(get_current_user)) -> 
 
     shown = consent_rules.consent_request(artifact_id, require_person(user))
     if shown is None:
+        if _may_read_live_workflow(user, artifact_id):
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "nothing_asked",
+                    "message": "This workflow asks you to lend nothing: it names none of your agents or connections.",
+                },
+            )
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     rows = [ask["consent"] for ask in shown["asks"] if ask["consent"]] + shown["other_consents"]
     people = people_info([shown["owner_user_id"], *[row["person_user_id"] for row in rows]])
@@ -728,7 +754,8 @@ def set_deputy(
         resource=artifact_id,
         params={"deputy_user_id": deputy_user_id, "ends_at": body.ends_at.isoformat()},
     )
-    return row
+    person = people_info([row["deputy_user_id"]]).get(row["deputy_user_id"]) or {}
+    return {**row, "deputy_name": person.get("name"), "deputy_email": person.get("email")}
 
 
 @router.delete("/{artifact_id}/deputies/{deputy_user_id}", status_code=204, response_class=Response)

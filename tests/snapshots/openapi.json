@@ -171417,6 +171417,12 @@
             "description": "Who has to act: owner, admin, operator, person:<name> or none.",
             "title": "Fix Actor"
           },
+          "fix_in_definition": {
+            "default": false,
+            "description": "True when the fix is a change to the workflow's definition: the designer in the web app, `agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` over MCP.",
+            "title": "Fix In Definition",
+            "type": "boolean"
+          },
           "fix_link": {
             "anyOf": [
               {
@@ -172432,6 +172438,32 @@
         "title": "WorkflowEditOpResult",
         "type": "object"
       },
+      "WorkflowEditOperationOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "fields",
+          "description"
+        ],
+        "title": "WorkflowEditOperationOut",
+        "type": "object"
+      },
       "WorkflowEditPreviewIn": {
         "properties": {
           "base_version": {
@@ -172981,6 +173013,20 @@
             },
             "title": "Kinds",
             "type": "object"
+          },
+          "operations": {
+            "description": "The edit operations a preview or a saved edit takes, each with its fields; POST /api/workflows/{artifact_id}/edits/preview applies them in order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditOperationOut"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "slot": {
+            "default": "",
+            "description": "How an insert or a move names the place a step goes.",
+            "title": "Slot",
+            "type": "string"
           },
           "unavailable_actions": {
             "description": "Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
@@ -173808,6 +173854,18 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as instance workflows for an admin with a stack-surface token; it says why.",
+            "title": "Note"
           },
           "truncated": {
             "default": false,
@@ -318554,6 +318612,55 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only workflows whose title holds every word, any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only workflows whose title holds every word, any case.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "true: only workflows with an active version; false: only those without one.",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only workflows with an active version; false: only those without one.",
+              "title": "Active"
+            }
+          },
+          {
+            "description": "Only the workflows you own.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the workflows you own.",
+              "title": "Mine",
+              "type": "boolean"
             }
           },
           {

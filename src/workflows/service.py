@@ -568,8 +568,17 @@ def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, 
     return list_visible_workflows(user, limit)[0]
 
 
-def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[list[dict[str, Any]], bool]:
+def list_visible_workflows(
+    user: Any,
+    cap: int = WORKFLOW_LIST_CAP,
+    *,
+    query: str | None = None,
+    active: bool | None = None,
+    owner_user_id: str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     from datetime import UTC, datetime
+
+    from src.workflows.human_tasks import fold
 
     from app.artifacts.access import effective_level, human_id
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -579,6 +588,15 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
     shown = exposure.workflow_filter(user)
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
+    terms = fold(query or "").split()
+
+    def wanted(row: dict[str, Any], title: str | None) -> bool:
+        if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+            return False
+        if active is not None and (row["active_version"] is not None) != active:
+            return False
+        return all(term in fold(title or "") for term in terms)
+
     out: list[dict[str, Any]] = []
     after = None
     scanned = 0
@@ -594,6 +612,8 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
             if artifact is None or artifact.get("status") == "trashed" or not shown(row):
                 continue
             if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
+                continue
+            if not wanted(row, artifact.get("title")):
                 continue
             if len(out) >= cap:
                 return out, True

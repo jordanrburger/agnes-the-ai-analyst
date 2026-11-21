@@ -31,7 +31,11 @@ def require_workflows_surface(request: Request, user: Any = Depends(get_current_
     if artifact_id is not None and not exposure.visible():
         from src.repositories import workflows_repo
 
-        if not exposure.can_see(user, workflows_repo().get(artifact_id)):
+        workflow = workflows_repo().get(artifact_id)
+        if not exposure.can_see(user, workflow):
+            refusal = exposure.instance_admin_refusal(user) if exposure.is_instance_workflow(workflow) else None
+            if refusal is not None:
+                raise HTTPException(status_code=403, detail=refusal)
             raise _feature_disabled()
     if artifact_id is not None:
         hide_instance_workflow_unless_admin(user, artifact_id)
@@ -42,6 +46,9 @@ def hide_instance_workflow_unless_admin(user: Any, artifact_id: str) -> None:
 
     workflow = workflows_repo().get(artifact_id)
     if exposure.is_instance_workflow(workflow) and not exposure.is_instance_admin(user, stopping=True):
+        refusal = exposure.instance_admin_refusal(user)
+        if refusal is not None:
+            raise HTTPException(status_code=403, detail=refusal)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
 
@@ -53,6 +60,9 @@ def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
 
 def _require_authoring(user: Any, *, instance: bool) -> None:
     if not exposure.authoring_on_for(user, instance=instance):
+        refusal = exposure.instance_admin_refusal(user) if instance and exposure.engine_on() else None
+        if refusal is not None:
+            raise HTTPException(status_code=403, detail=refusal)
         if instance and exposure.visible():
             message = "only an admin creates an instance workflow"
             if not exposure.instance_ops_on() and exposure.is_instance_admin(user, stopping=True):
@@ -66,6 +76,9 @@ def _require_instance_admin_for(user: Any, artifact_id: str) -> None:
     from src.repositories import workflows_repo
 
     if exposure.is_instance_workflow(workflows_repo().get(artifact_id)) and not exposure.is_instance_admin(user):
+        refusal = exposure.instance_admin_refusal(user)
+        if refusal is not None:
+            raise HTTPException(status_code=403, detail=refusal)
         raise HTTPException(
             status_code=403, detail={"error": "not_eligible", "message": "only an admin operates an instance workflow"}
         )
@@ -170,6 +183,11 @@ class WorkflowListResponse(BaseModel):
     data: list[WorkflowListItem]
     truncated: bool = Field(
         default=False, description="True when the list may be incomplete: the limit or the scan budget was reached."
+    )
+    note: str | None = Field(
+        default=None,
+        description="Set when the caller's credential leaves workflows out that they could see with another one, "
+        "such as instance workflows for an admin with a stack-surface token; it says why.",
     )
 
 
@@ -356,6 +374,12 @@ class WorkflowEditorActionGroup(BaseModel):
     actions: list[str] = Field(description="The action contracts in the group, in menu order.")
 
 
+class WorkflowEditOperationOut(BaseModel):
+    op: str
+    fields: list[str]
+    description: str
+
+
 class WorkflowEditorCatalogue(BaseModel):
     workflow: WorkflowEditorPart
     kinds: dict[str, WorkflowEditorKind]
@@ -368,6 +392,12 @@ class WorkflowEditorCatalogue(BaseModel):
         default_factory=list,
         description="Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
     )
+    operations: list[WorkflowEditOperationOut] = Field(
+        default_factory=list,
+        description="The edit operations a preview or a saved edit takes, each with its fields; "
+        "POST /api/workflows/{artifact_id}/edits/preview applies them in order.",
+    )
+    slot: str = Field(default="", description="How an insert or a move names the place a step goes.")
 
 
 class DslOut(BaseModel):
@@ -502,13 +532,24 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
 @router.get("", response_model=WorkflowListResponse)
 def list_workflows(
     limit: int = Query(default=workflows.WORKFLOW_LIST_CAP, ge=1, le=workflows.WORKFLOW_LIST_CAP),
+    q: str | None = Query(
+        default=None, max_length=200, description="Only workflows whose title holds every word, any case."
+    ),
+    active: bool | None = Query(
+        default=None, description="true: only workflows with an active version; false: only those without one."
+    ),
+    mine: bool = Query(default=False, description="Only the workflows you own."),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
-    rows, truncated = workflows.list_visible_workflows(user, limit)
+    rows, truncated = workflows.list_visible_workflows(
+        user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
+    )
     people = people_info([row["owner_user_id"] for row in rows])
+    refusal = exposure.instance_admin_refusal(user) if exposure.instance_owner_id() is not None else None
     return {
         "truncated": truncated,
+        "note": f"Instance workflows are left out. {refusal['message']}" if refusal else None,
         "data": [
             {
                 **row,

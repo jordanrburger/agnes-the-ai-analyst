@@ -231,6 +231,8 @@ agnes workflow create support-watch.yaml
 agnes workflow list
 agnes workflow show <workflow>
 agnes workflow update <workflow> support-watch.yaml --base-version 1
+agnes workflow edit-preview <workflow> --ops edits.json
+agnes workflow update <workflow> --ops edits.json --base-version 1
 ```
 
 `validate` lists every problem with a code and the place it is in; nothing is
@@ -238,7 +240,16 @@ saved. `create` and `update` check the same way and refuse a definition with
 problems. A reference that fills a whole text field must point at text: `body: $count.output`
 (an object) is refused, so write `body: "Count: $count.output.rows.0.0"`. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
-definition of the latest version, or of the one you ask for with `--version`.
+owner, the active version and the definition of the latest version, or of the one you ask for with `--version`,
+and says when the workflow is in the trash. `list` takes `--query` (words of the title), `--active` or
+`--not-active`, and `--mine`.
+
+To change a few steps without rewriting the file, write the changes as edit operations: a JSON list such as
+`[{"op": "set", "step": "summarize", "field": "title", "value": "Summarize the week"}]`. `edit-preview` applies them
+to a saved version and shows the result and its problems without saving; `update --ops` saves it, and saves nothing
+unless every operation applies and the result is valid. `agnes workflow edit-preview --help` lists the operations,
+and `agnes workflow dsl --json` describes each one under `editor.operations`. When readiness says a fix belongs in
+the definition, this is the way to make it from a terminal.
 
 To go back to an older version, `agnes workflow restore <workflow> <version>
 --base-version N` saves that version's definition again as a new version. The

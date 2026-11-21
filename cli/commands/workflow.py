@@ -32,6 +32,14 @@ def _resolve(ctx: typer.Context, value: str) -> str:
     return artifact._resolve_ref(ctx, value)
 
 
+_CODE_WORDS = {
+    "artifact_not_found": "no workflow with this id that you can open; find it with agnes workflow list. "
+    "After a handover only the new owner opens it",
+    "not_a_workflow": "this artifact is not a workflow",
+    "not_found": "not found, or there is nothing here for you",
+}
+
+
 def _fail(resp) -> None:
     try:
         body = resp.json()
@@ -43,7 +51,8 @@ def _fail(resp) -> None:
             "Workflows are not turned on for this server. An admin enables them in the server settings.", err=True
         )
     elif isinstance(detail, dict):
-        typer.echo(f"Error: {detail.get('message') or detail.get('error')} (HTTP {resp.status_code})", err=True)
+        message = detail.get("message") or _CODE_WORDS.get(str(detail.get("error"))) or detail.get("error")
+        typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
         for issue in detail.get("errors") or []:
             typer.echo(f"  {issue['path']}: {issue['message']} [{issue['code']}]", err=True)
         if detail.get("hint"):
@@ -51,6 +60,18 @@ def _fail(resp) -> None:
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {detail or resp.text or ''}", err=True)
     raise typer.Exit(1)
+
+
+def _read_ops(ops_file: str) -> list[Any]:
+    try:
+        ops = json.loads(_read(ops_file))
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {ops_file} is not JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    if not isinstance(ops, list):
+        typer.echo(f"Error: {ops_file} holds a JSON list of edit operations.", err=True)
+        raise typer.Exit(1)
+    return ops
 
 
 def _issues(label: str, issues: list[dict]) -> None:
@@ -211,15 +232,16 @@ def workflow_edit_preview(
     """Preview edits to a workflow without saving them.
 
     Applies the operations to a saved version and checks the result as saving would. Editors only.
+
+    The operations are a JSON list of objects, each with op and its fields: set {step, field, value} (step null
+    for the workflow itself; field a dotted path such as title, input.channel or budget.usd; value null clears
+    it), set_binding {name, value}, remove_binding {name}, insert {slot, kind, title, name}, move {step, slot},
+    delete {step}, add_case {step, when, at}, remove_case {step, index}, add_branch {step, branch, kind} and
+    remove_branch {step, branch}. A slot is {"list": {"owner": a step or null, "part": "do", "case:N" or
+    "default"}, "after": a step or null}. Every operation is described in agnes workflow dsl --json, under
+    editor.operations. To save the result, run agnes workflow update WORKFLOW --ops FILE --base-version N.
     """
-    try:
-        ops = json.loads(_read(ops_file))
-    except json.JSONDecodeError as exc:
-        typer.echo(f"Error: {ops_file} is not JSON: {exc}", err=True)
-        raise typer.Exit(1) from None
-    if not isinstance(ops, list):
-        typer.echo(f"Error: {ops_file} holds a JSON list of edit operations.", err=True)
-        raise typer.Exit(1)
+    ops = _read_ops(ops_file)
     payload: dict[str, Any] = {"ops": ops, **({"base_version": version} if version else {})}
     if made_on:
         payload["made_on"] = {"version": made_on, "count": len(ops)}
@@ -327,10 +349,22 @@ def workflow_import_bpmn(
 @workflow_app.command("list", rich_help_panel="Read")
 def workflow_list(
     limit: int = typer.Option(100, "--limit", min=1, max=10000, help="At most this many."),
+    query: str | None = typer.Option(None, "--query", help="Only workflows whose title holds every word, any case."),
+    active: bool | None = typer.Option(
+        None, "--active/--not-active", help="Only workflows with an active version, or only those without one."
+    ),
+    mine: bool = typer.Option(False, "--mine", help="Only the workflows you own."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the workflows you can open."""
-    resp = api_get("/api/workflows", params={"limit": limit})
+    params: dict[str, Any] = {"limit": limit}
+    if query:
+        params["q"] = query
+    if active is not None:
+        params["active"] = "true" if active else "false"
+    if mine:
+        params["mine"] = "true"
+    resp = api_get("/api/workflows", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -338,7 +372,9 @@ def workflow_list(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     rows = body.get("data") or []
-    if not rows:
+    if not rows and len(params) > 1:
+        typer.echo("No workflow matches; drop --query, --active, --not-active or --mine to see them all.")
+    elif not rows:
         typer.echo("No workflows yet. Write one: agnes workflow create FILE")
     for row in rows:
         paused = f", paused ({row['paused_reason']})" if row.get("paused_reason") else ""
@@ -346,6 +382,8 @@ def workflow_list(
         typer.echo(f"[{row['artifact_id']}] {row.get('title')}  latest v{row.get('latest_version')}, {active}{paused}")
     if body.get("truncated"):
         typer.echo(f"The list may be incomplete (newest {limit} shown); raise --limit or look a workflow up by id.")
+    if body.get("note"):
+        typer.echo(body["note"])
 
 
 @workflow_app.command("show", rich_help_panel="Read")
@@ -368,7 +406,12 @@ def workflow_show(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"{body.get('title')} [{body['artifact_id']}], owner {body.get('owner_user_id')}")
+    owner = body.get("owner_email") or body.get("owner_name") or body.get("owner_user_id")
+    typer.echo(f"{body.get('title')} [{body['artifact_id']}], owner {owner}")
+    if body.get("artifact_status") == "trashed":
+        typer.echo("In the trash: it does not run. Restore it with agnes artifact restore.")
+    active = body.get("active_version")
+    typer.echo(f"Active: v{active}" if active else "Active: no version is active")
     if body.get("paused"):
         typer.echo(f"Paused: {body['paused']['reason']}")
     typer.echo("Versions: " + ", ".join(f"v{v['version_number']}" for v in body["versions"]))
@@ -418,13 +461,28 @@ def workflow_update(
     artifact_id: str = typer.Argument(
         ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
     ),
-    file: str = _FILE,
+    file: str | None = typer.Argument(
+        None, metavar="FILE", help="A workflow as YAML or JSON; - reads standard input. Leave it out with --ops."
+    ),
+    ops_file: str | None = typer.Option(
+        None,
+        "--ops",
+        metavar="FILE",
+        help="Edit operations as a JSON list, applied to --base-version as edit-preview shows; - reads standard input.",
+    ),
     base_version: int = typer.Option(..., "--base-version", min=1, help="The version your change starts from."),
     note: str | None = typer.Option(None, "--note", help="What changed."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Save a new version of a workflow (Editors)."""
-    payload = _body(file)
+    """Save a new version of a workflow (Editors).
+
+    Give the whole definition as FILE, or the edits with --ops. With --ops nothing is saved unless every operation
+    applies and the result is valid.
+    """
+    if (file is None) == (ops_file is None):
+        typer.echo("Error: give the definition as FILE or the edits with --ops, one of the two.", err=True)
+        raise typer.Exit(2)
+    payload = _body(file) if file is not None else {"definition": _edited(artifact_id, ops_file, base_version)}
     payload["base_version"] = base_version
     if note:
         payload["note"] = note
@@ -437,6 +495,24 @@ def workflow_update(
         return
     typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} ({body['digest']})")
     _issues("warning", body["warnings"])
+
+
+def _edited(artifact_id: str, ops_file: str, base_version: int) -> dict[str, Any]:
+    payload = {"ops": _read_ops(ops_file), "base_version": base_version}
+    resp = api_post(f"/api/workflows/{artifact_id}/edits/preview", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    skipped = [result for result in body["ops"] if not result["applied"]]
+    for result in skipped:
+        typer.echo(f"  #{result['index']} not applied: {result['reason']}", err=True)
+    if not body["valid"]:
+        for issue in body["errors"]:
+            typer.echo(f"  error {issue['path']}: {issue['message']} [{issue['code']}]", err=True)
+    if skipped or not body["valid"]:
+        typer.echo("Nothing is saved. Check the edits with agnes workflow edit-preview.", err=True)
+        raise typer.Exit(1)
+    return body["definition"]
 
 
 @workflow_app.command("restore", rich_help_panel="Write")

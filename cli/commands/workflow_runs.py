@@ -40,6 +40,12 @@ def _read_input(text: str) -> dict[str, Any]:
     return value
 
 
+def _started(body: dict[str, Any], what: str) -> str:
+    if body.get("created") is False:
+        return f"Already started with this key: {what} {body['id']} ({body['state']})"
+    return f"Started {what} {body['id']} ({body['state']})"
+
+
 def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -64,7 +70,7 @@ def workflow_run(
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()
-    _show(body, as_json, f"Started run {body['id']} ({body['state']})")
+    _show(body, as_json, _started(body, "run"))
 
 
 @workflow_app.command("test-run", rich_help_panel="Run and own")
@@ -113,7 +119,7 @@ def workflow_test_run(
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()
-    _show(body, as_json, f"Started test run {body['id']} ({body['state']})")
+    _show(body, as_json, _started(body, "test run"))
 
 
 def _filter_params(since: str | None, until: str | None, status: list[str] | None, mode: str | None) -> list[tuple]:
