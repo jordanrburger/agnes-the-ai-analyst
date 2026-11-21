@@ -50,7 +50,7 @@ class WorkflowCheckOut(BaseModel):
         default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
     )
     fix_in_definition: bool = Field(
-        default=False,
+        default_factory=bool,
         description="True when the fix is a change to the workflow's definition: the designer in the web app, "
         "`agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` "
         "over MCP.",

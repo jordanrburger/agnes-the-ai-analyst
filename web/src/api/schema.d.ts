@@ -52913,7 +52913,7 @@ export interface components {
         WorkflowCheckOut: {
             code: string;
             fix_actor?: string | null;
-            fix_in_definition: boolean;
+            fix_in_definition?: boolean;
             fix_link?: string | null;
             fix_text?: string | null;
             fix_url: string;
@@ -53153,7 +53153,7 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowEditorKind"];
             };
             operations?: components["schemas"]["WorkflowEditOperationOut"][];
-            slot: string;
+            slot?: string;
             unavailable_actions?: components["schemas"]["WorkflowEditorUnavailableAction"][];
             workflow: components["schemas"]["WorkflowEditorPart"];
         };

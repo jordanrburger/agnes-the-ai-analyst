@@ -171418,7 +171418,6 @@
             "title": "Fix Actor"
           },
           "fix_in_definition": {
-            "default": false,
             "description": "True when the fix is a change to the workflow's definition: the designer in the web app, `agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` over MCP.",
             "title": "Fix In Definition",
             "type": "boolean"
@@ -173023,7 +173022,6 @@
             "type": "array"
           },
           "slot": {
-            "default": "",
             "description": "How an insert or a move names the place a step goes.",
             "title": "Slot",
             "type": "string"

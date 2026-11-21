@@ -397,7 +397,7 @@ class WorkflowEditorCatalogue(BaseModel):
         description="The edit operations a preview or a saved edit takes, each with its fields; "
         "POST /api/workflows/{artifact_id}/edits/preview applies them in order.",
     )
-    slot: str = Field(default="", description="How an insert or a move names the place a step goes.")
+    slot: str = Field(default_factory=str, description="How an insert or a move names the place a step goes.")
 
 
 class DslOut(BaseModel):
