@@ -76,7 +76,7 @@ def _referenced(refs, *, statement_type="SELECT", targets=None, object_type=None
     )
 
 
-def _reports_itself(ref):
+def _reports_itself(ref, loose=False):
     return DryRun(bytes=0, referenced=(ref,), statement_type="SELECT")
 
 
@@ -225,7 +225,7 @@ RAW_BASE_REF = (PROJECT, "raw", "base")
 def _probe(unreported=(), reports=None):
     probed: list = []
 
-    def _run(ref):
+    def _run(ref, loose=False):
         probed.append(ref)
         if ref in unreported:
             return DryRun(bytes=0, referenced=(), statement_type="SELECT")
@@ -290,17 +290,26 @@ def test_a_statement_whose_every_named_object_reports_its_tables_runs(sql, refs,
 
 
 def test_a_view_whose_own_table_list_is_incomplete_fails_closed():
-    def _incomplete(ref):
+    def _incomplete(ref, loose=False):
         return DryRun(bytes=0, referenced=None, statement_type="SELECT")
 
     with pytest.raises(SourceAccessRefusal) as exc:
         _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), probe=_incomplete)
 
     assert exc.value.hint == UNVERIFIED_HINT
+    assert exc.value.extra == {"tables": ["svc"]}
+
+
+def test_a_passthrough_table_only_a_views_own_dry_run_reports_is_refused():
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), probe=_probe(reports=(UE_REF,)))
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert exc.value.extra["passthrough_tables"] == ["ue"]
 
 
 def test_an_incomplete_statement_list_is_refused_before_any_view_is_checked():
-    def _no_probe(ref):
+    def _no_probe(ref, loose=False):
         raise AssertionError("a view was checked after the statement was already refused")
 
     refs = tuple((PROJECT, "ops", f"t{i}") for i in range(50))
@@ -679,6 +688,67 @@ def test_every_service_path_refuses_an_unreported_view_joined_to_a_reported_tabl
     assert detail["hint"] == UNREPORTED_HINT
     assert SVC_VIEW_PROBE in seen
     _no_service_bigquery(mixed)
+
+
+def _bigquery_rejects(sql):
+    from google.api_core import exceptions as gax
+
+    from connectors.bigquery.access import BqProjects, translate_bq_error
+
+    error = gax.NotFound(f"Not found: {sql}") if "`test-data-prj.t." in sql else gax.BadRequest(f"not a table: {sql}")
+    try:
+        raise error
+    except gax.GoogleAPICallError as exc:
+        raise translate_bq_error(exc, BqProjects(billing=PROJECT, data=PROJECT), bad_request_status="client_error")
+
+
+def _dry_run_rejecting(monkeypatch, rejected, *, unreported=()):
+    import src.source_access.bq_references as refs
+
+    def _dry_run(bq, sql, *, labels=None, query_parameters=None):
+        if sql in rejected:
+            _bigquery_rejects(sql)
+        found = () if sql in unreported else ((PROJECT, "raw", "base"),)
+        return DryRun(bytes=1024, referenced=found, statement_type="SELECT")
+
+    monkeypatch.setattr(refs, "service_dry_run", _dry_run)
+
+
+@pytest.mark.parametrize(
+    "sql, rejected",
+    [
+        ("SELECT * FROM ops.svc_src AS t, t.arr", "SELECT 1 FROM `test-data-prj.t.arr`"),
+        ("SELECT * FROM ops.svc_src t JOIN t.items AS i ON TRUE", "SELECT 1 FROM `test-data-prj.t.items`"),
+        ("SELECT * FROM ML.PREDICT(MODEL fin.m, (SELECT * FROM ops.svc_src))", "SELECT 1 FROM `test-data-prj.fin.m`"),
+    ],
+    ids=["implicit-unnest", "implicit-unnest-join", "model-argument"],
+)
+def test_a_name_that_is_no_table_still_runs_when_bigquery_rejects_reading_it_alone(mixed, monkeypatch, sql, rejected):
+    from src.source_access import bq_references
+
+    _dry_run_rejecting(monkeypatch, {rejected})
+
+    assert bq_references.assert_service_statement(None, mixed.service, sql).passthrough == ()
+
+
+def test_a_name_in_a_from_clause_is_refused_when_bigquery_rejects_reading_it_alone(mixed, monkeypatch):
+    from src.source_access import bq_references
+
+    _dry_run_rejecting(monkeypatch, {SVC_VIEW_PROBE})
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        bq_references.assert_service_statement(None, mixed.service, "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries")
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_an_alias_rooted_name_that_is_a_view_reporting_no_tables_is_refused(mixed, monkeypatch):
+    from src.source_access import bq_references
+
+    _dry_run_rejecting(monkeypatch, set(), unreported={"SELECT 1 FROM `test-data-prj.t.arr`"})
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        bq_references.assert_service_statement(None, mixed.service, "SELECT * FROM ops.svc_src AS t, t.arr")
+    assert exc.value.hint == UNREPORTED_HINT
 
 
 class _FakeQuota:

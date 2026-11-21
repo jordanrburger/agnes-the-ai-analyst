@@ -413,10 +413,12 @@ agent or co-session principal) keep physical paths; for them, hybrid
    BigQuery table (or whose object type Agnes cannot determine), the
    statement stops. Tables nobody registered are allowed, as they are with no
    passthrough table at all. Each object the statement names that the list
-   does not hold by name is dry-run on its own, and the statement stops when
-   the statement or one of those objects reports no tables. That happens for
-   a view over a view in a linked dataset, until the view reads its source
-   tables directly or the share exposes the table rather than a view.
+   does not hold by name is dry-run on its own and its tables are checked the
+   same way; a name BigQuery cannot read as a table on its own (a field of a
+   table alias, a `MODEL` argument) is skipped. The statement stops when its
+   own dry run or one of those reports no tables, which happens for a view
+   over a view in a linked dataset until the view reads its source tables
+   directly or the share exposes the table rather than a view.
 
 | Finding | Answer |
 |---|---|
@@ -426,7 +428,7 @@ agent or co-session principal) keep physical paths; for them, hybrid
 | text Agnes cannot parse | `403 passthrough_path_unsupported`; nothing is sent to BigQuery |
 | a statement larger than 256 KiB | `403 passthrough_path_unsupported` ("too large to verify"); nothing is sent to BigQuery |
 | no table list from the dry run of the statement or of a view it names (for example a view over a view in a linked dataset) | `403 passthrough_path_unsupported`, with `tables` naming the view when it is registered and the caller can see it |
-| an incomplete table list from the dry run (50 or more tables, or an entry Agnes cannot read), or a statement type other than `SELECT` | `403 passthrough_path_unsupported` |
+| an incomplete table list from the dry run of the statement or of a view it names (50 or more tables, or an entry Agnes cannot read), or a statement type other than `SELECT` | `403 passthrough_path_unsupported`, with `tables` as above |
 | the dry run fails | `passthrough_path_unsupported`, never a server error: `400` with `bigquery_error` holding BigQuery's message when BigQuery rejected the statement itself, `403` otherwise; nothing runs |
 
 Matching a passthrough row ignores letter case, so a differently cased name
