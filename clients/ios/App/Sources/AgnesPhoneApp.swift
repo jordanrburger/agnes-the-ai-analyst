@@ -20,7 +20,7 @@ struct RootView: View {
     case .signedOut(let notice):
       SignInView(notice: notice)
     case .signedIn(let session):
-      AgentListView(session: session)
+      MainTabView(session: session)
         .id(session.tokenID)
     }
   }

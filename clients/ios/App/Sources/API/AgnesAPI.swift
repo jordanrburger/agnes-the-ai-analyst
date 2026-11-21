@@ -71,6 +71,42 @@ protocol ConversationBackend: Sendable {
   func openSocket(url: URL) -> ChatSocket
 }
 
+final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = RedirectGuard()
+
+  static func redirected(_ request: URLRequest, from source: URL?) -> URLRequest? {
+    guard let target = request.url, target.scheme?.lowercased() == "https" else { return nil }
+    guard let source, sameOrigin(source, target) else {
+      var stripped = request
+      stripped.setValue(nil, forHTTPHeaderField: "Authorization")
+      return stripped
+    }
+    return request
+  }
+
+  static func sameOrigin(_ left: URL, _ right: URL) -> Bool {
+    left.scheme?.lowercased() == right.scheme?.lowercased()
+      && left.host?.lowercased() == right.host?.lowercased()
+      && effectivePort(left) == effectivePort(right)
+  }
+
+  private static func effectivePort(_ url: URL) -> Int? {
+    if let port = url.port { return port }
+    switch url.scheme?.lowercased() {
+    case "https": return 443
+    case "http": return 80
+    default: return nil
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    Self.redirected(request, from: response.url ?? task.currentRequest?.url)
+  }
+}
+
 struct AgnesAPI: ConversationBackend {
   let origin: URL
   let token: String?
@@ -171,6 +207,99 @@ struct AgnesAPI: ConversationBackend {
       expiresAt: value["expires_at"]?.stringValue, tokenID: tokenID)
   }
 
+  func artifacts(scope: ListScope, query: String, offset: Int, limit: Int = 50) async throws -> ArtifactListPage {
+    var items = [
+      URLQueryItem(name: "view", value: scope.rawValue),
+      URLQueryItem(name: "include_trashed", value: "false"),
+      URLQueryItem(name: "limit", value: String(limit)),
+      URLQueryItem(name: "offset", value: String(offset)),
+    ]
+    let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    if term.isEmpty {
+      items.append(URLQueryItem(name: "sort", value: "updated"))
+    } else {
+      items.append(URLQueryItem(name: "q", value: term))
+      items.append(URLQueryItem(name: "sort", value: "relevance"))
+    }
+    return ArtifactListPage.decode(try await send("GET", "/api/artifacts", query: items))
+  }
+
+  func artifact(id: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(id))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
+    ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
+  }
+
+  func embedCode(artifactID: String, version: Int, pageID: String?) async throws -> EmbedCode {
+    do {
+      return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .view)
+    } catch let error as APIError where Self.viewPurposeRefused(error) {
+      return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed)
+    }
+  }
+
+  static func viewPurposeRefused(_ error: APIError) -> Bool {
+    guard case .server(let status, let code, _) = error else { return false }
+    return status == 422 || (status == 409 && code == "artifact_viewer_disabled")
+  }
+
+  private func mintEmbedCode(
+    artifactID: String, version: Int, pageID: String?, purpose: EmbedPurpose
+  ) async throws -> EmbedCode {
+    var body: [String: JSONValue] = [
+      "versions": .array([.number(Double(version))]), "purpose": .string(purpose.rawValue),
+    ]
+    if let pageID { body["page_id"] = .string(pageID) }
+    let value = try await send(
+      "POST", "/api/artifacts/\(Self.segment(artifactID))/embed-codes", body: .object(body))
+    guard let code = value["codes"]?[String(version)]?.stringValue, !code.isEmpty else {
+      throw APIError.invalidResponse
+    }
+    return EmbedCode(code: code, purpose: purpose)
+  }
+
+  func dataApps(scope: ListScope, query: String) async throws -> [DataAppSummary] {
+    var items = [URLQueryItem(name: "view", value: scope.rawValue)]
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !term.isEmpty { items.append(URLQueryItem(name: "q", value: term)) }
+    let value = try await send("GET", "/api/data-apps", query: items)
+    return (value.arrayValue ?? []).compactMap(DataAppSummary.decode)
+  }
+
+  func isOnInstance(_ raw: String) -> Bool {
+    resolve(raw).map { RedirectGuard.sameOrigin($0, origin) } ?? false
+  }
+
+  func resolve(_ raw: String) -> URL? {
+    guard let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+      url.scheme?.lowercased() == "https", url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
+  func imageData(_ raw: String) async throws -> Data {
+    guard let url = resolve(raw), RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
+    var request = URLRequest(url: url)
+    request.timeoutInterval = timeout
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (data, response): (Data, URLResponse)
+    do {
+      (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)
+    } catch {
+      throw APIError.transport(error.localizedDescription)
+    }
+    guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+    guard (200..<300).contains(http.statusCode) else {
+      throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
+    }
+    return data
+  }
+
   func revokeToken(id: String) async throws {
     _ = try await send("DELETE", "/auth/tokens/\(Self.segment(id))")
   }
@@ -220,6 +349,7 @@ struct AgnesAPI: ConversationBackend {
     }
     components.percentEncodedPath = path
     components.queryItems = query.isEmpty ? nil : query
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
     request.httpMethod = method
@@ -233,7 +363,7 @@ struct AgnesAPI: ConversationBackend {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await session.data(for: request)
+      (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)
     } catch {
       throw APIError.transport(error.localizedDescription)
     }

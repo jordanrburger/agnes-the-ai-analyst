@@ -4,11 +4,16 @@ A native SwiftUI app for talking to Agnes agents from an iPhone: sign in to an
 instance, see the agents with unread marks, open an agent's main conversation
 or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
-running answer. Nothing else: the Library, artifacts, channels, the inbox and
+running answer. Two read-only tabs sit beside **Agents**: **Artifacts** lists,
+searches and reads artifacts in the app, and **Apps** lists apps and opens them
+in Safari. A **More** tab links to the rest of the instance in Safari.
+Nothing else: the Library, editing and sharing, channels, the inbox and
 settings beyond the instance and sign-out stay on the web.
 
 iPhone first, iOS 17 or later, light and dark, Dynamic Type and VoiceOver
-labels, in the Agnes paper look (`AgnesPalette` from `AgnesCore`).
+labels, in the Agnes design system's colour roles (`AgnesPalette` from `AgnesCore`;
+views use only its roles through `Paper`, never a literal colour) and the
+system font.
 
 The user-facing guide is `app/user_docs/iphone-app.md`, served by every
 instance at `/documentation/iphone-app`.
@@ -73,6 +78,9 @@ App/
     API/
       AgnesAPI.swift                REST client (URLSession, async/await, bearer token)
       APIError.swift                typed errors and their normalization
+      LibraryModels.swift           artifact, Page and app rows, decoded tolerantly
+    Library/
+      ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -88,6 +96,15 @@ The transport-independent chat code is shared with the macOS app through the
 `AgentMarkdownParser`, `Vocabulary` and `AgnesPalette`. The macOS
 `AgentMarkdownView` is AppKit-flavoured and not shared; the app renders
 `AgentMarkdownParser` blocks with its own small SwiftUI renderer.
+
+The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
+sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
+once; a tab whose answer is `404`, or `403` with a code containing
+`disabled`, is hidden, any other answer shows it (and the tab shows its own
+error). A fourth tab, **More**, is always shown: the account, **Open Agnes
+in Safari** and rows that open instance pages (Settings, Inbox, Library,
+Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
+path resolved against the origin and `https` only, and **Sign out**.
 
 `AppModel` is the one place where a session starts (`signIn`) and ends
 (`signOut`, `expire`), a login revision lets a finished sign-out tell itself
@@ -152,6 +169,13 @@ REST (bearer personal access token, JSON):
 | `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, sent only while the conversation is on screen, the app is active and the newest message has been rendered |
 | `GET /api/chat/sessions/{id}/messages?direction=backward&limit=50&cursor=…` | history (`messages[]` with `parts`, `next_cursor`, `agent_post_seq`); `parts` rebuild each assistant turn in the order it happened, prose and tool steps with their results; rows without `parts` show the steps before the answer; an interrupted or cancelled row (an `interrupted` or `cancelled` entry in `tool_calls`) ends with its stored notice, or the app's own interrupted or Stopped wording when `content` only repeats the streamed text; a `turn_paused` row shows its `content` as the partial answer and the server's paused wording (the same text the live `turn_paused` error carries) |
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
+| `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&limit=50&offset=…&sort=updated` or `&q=…&sort=relevance` | the Artifacts tab (`data[]`: `id`, `title`, `owner_name`, `effective_updated_at`/`updated_at`, `cover_url`, `is_space`, `search_snippet`, `best_section`; `total`), paged by `offset` |
+| `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages` | `head_version` and the reader `url`; the Pages (`kind != home`, their `head_version` and `reader_url`); a failing Pages call means no Pages |
+| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, any other link opens in Safari. Try again mints a new code |
+| `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
+| embed response status | a main-frame answer outside 2xx is cancelled and shown natively: `401` without `WWW-Authenticate` is the password gate ("Open in Safari"), `401` with it means the code was not accepted (Try again), anything else is the failure state |
+| `GET /api/data-apps?view=all\|mine\|shared&q=…` | the Apps tab (bare list: `name`, `effective_description`, `owner_name`, `state_label`, `reachable`, `url`, `kind`, `external_url`, `cover_url`); a reachable app's `url`, resolved against the origin and `https` only, opens in Safari, which does not share the app's sign-in, so Safari may ask the person to sign in to the instance once |
+| every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
 
 Errors are normalized from `detail.code`, `detail.kind`, a top-level `error`
@@ -205,7 +229,8 @@ gone.
 
 ## Tests
 
-`AgnesPhoneTests` covers the sign-in callback validation, the frame adapter,
+`AgnesPhoneTests` covers the sign-in callback validation, the embed URL, the
+reader-host check and the search snippet parsing, the frame adapter,
 the error normalization, the WebSocket URL check, tool results restored from
 history, and the conversation behaviours that were bugs: a saved-but-undelivered
 message, a turn error surviving history reconciliation, a superseded history
