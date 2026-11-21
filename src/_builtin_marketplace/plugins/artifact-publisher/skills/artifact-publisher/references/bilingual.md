@@ -27,8 +27,9 @@ way.
    because the n-th Czech one is read as the translation of the n-th
    English one. A comment made in one language is then highlighted on the
    whole paired block in the other language, so keep the pairs short: a
-   block of more than 4,000 characters is not highlighted, which is why a
-   whole section per language does not work.
+   block of more than 4,000 characters is not highlighted. Pairing whole
+   sections per language risks that limit and highlights far more than the
+   comment is about.
 3. **Hide the other language with `display:none`, from the page root.**
    One class on `<html>` decides which language shows:
 
@@ -72,17 +73,18 @@ way.
 
 A link to a passage opens the document in its default language. A passage
 in the other language is then hidden and the link does not switch the
-language, so it lands nowhere. Share passage links from the default
-language, or tell the recipient to switch first.
+language, so it lands nowhere. Share passage links to text in the default
+language.
 
 ## Editing an existing bilingual artifact
 
 Change both languages in the same version. With `artifact_edit`, read the
 version's outline first: its span ids are single runs of text, not the
 `<span lang>` elements, so a language span that contains bold text or a
-link is several outline spans and needs one operation for each. Replace
-the same words in `markdown_source` in the same version (rule 7). A
-sentence changed in one language only leaves the translation wrong.
+link is several outline spans and needs one operation for each.
+`artifact_edit` changes the same words in `markdown_source` by itself, which
+works only when they match (rule 7). A sentence changed in one language only
+leaves the translation wrong.
 
 ## A starting point
 
