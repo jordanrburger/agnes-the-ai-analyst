@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
-from unittest import mock
 
-from src.workflows import contracts, validator
+from src.workflows import contracts
 from src.workflows.param_schema import check_values, compile_params, env_for, literal_problems
 
 SPEC = {
@@ -42,30 +41,6 @@ def test_values_are_checked_by_name_requirement_type_and_date():
     assert check_values(schema, {"mode": "full", "ghost": None})[0] is None
     assert check_values(schema, {"mode": "full", "dry_run": None}) == ({"mode": "full"}, [])
     assert [kind for _, _, kind in literal_problems(schema, {"mode": None})] == ["missing"]
-
-
-def _save(params: dict | None, *, instance: bool) -> validator.ValidationResult:
-    schema, _ = compile_params(SPEC)
-    call = {"app": "sync-app", "job": "sync", **({"params": params} if params is not None else {})}
-    definition = {
-        "workflow": "t",
-        "goal": "Sync.",
-        "trigger": {"manual": {}},
-        "budget": {"usd": 1, "minutes": 9},
-        "do": [{"sync": {"call": "app.run_job", "approval": "none", "input": call}}],
-    }
-    ctx = validator.ValidationContext(instance_only=instance, resolve_job_params=lambda app, job: (True, schema))
-    with mock.patch("src.workflows.contracts._available", return_value=True):
-        return validator.validate_definition(definition, ctx)
-
-
-def test_a_save_refuses_wrong_params_warns_on_a_missing_one_and_tells_a_personal_workflow_nothing():
-    assert [e.code for e in _save({"mode": "weekly"}, instance=True).errors] == ["job_params_invalid"]
-    missing = _save(None, instance=True)
-    assert missing.errors == [] and [w.code for w in missing.warnings] == ["job_param_missing"]
-    personal = _save({"mode": "weekly"}, instance=False)
-    assert "job_params_invalid" not in [e.code for e in personal.errors]
-    assert "weekly" not in " ".join(e.message for e in personal.errors)
 
 
 def test_values_reach_the_job_as_variables():

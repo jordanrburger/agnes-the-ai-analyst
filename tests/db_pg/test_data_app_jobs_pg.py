@@ -618,6 +618,16 @@ def test_a_job_gets_its_declared_params_from_a_run_by_hand_and_from_a_workflow(e
     assert "job_params_invalid" in saved.text and "weekly" in saved.text
     bare = client.post("/api/workflows", json={"yaml": _RUN_JOB, "instance": True}, headers=admin)
     assert bare.status_code == 201 and "job_param_missing" in bare.text, bare.text
+    bare_id = bare.json()["artifact_id"]
+    grant = client.put(f"/api/workflows/{bare_id}/job-grant", json={"app": "sync", "job": "sync"}, headers=admin)
+    assert grant.status_code == 200, grant.text
+    refused = client.post(f"/api/workflows/{bare_id}/activation", json={}, headers=admin)
+    assert refused.status_code != 200 and "job_params_invalid" in refused.text, refused.text
+    env["flags"]["agent_workflows"] = True
+    personal = client.post("/api/workflows", json={"yaml": wrong}, headers=admin)
+    env["flags"]["agent_workflows"] = False
+    assert personal.status_code == 422 and "app_job_instance_only" in personal.text, personal.text
+    assert "job_params_invalid" not in personal.text and "'full', 'delta'" not in personal.text
 
     for body in ({}, {"params": {"mode": "full", "extra": 1}}, {"params": {"mode": "full", "dry_run": "yes"}}):
         bad = client.post("/api/data-apps/sync/jobs/sync/runs", json=body, headers=owner)
