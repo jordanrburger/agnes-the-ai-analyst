@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useLoginOptions } from '../../features/login/api'
+import { signInName, useLoginOptions } from '../../features/login/api'
 import {
   EmailLinkForm,
   MagicLinkSentBody,
@@ -21,21 +21,22 @@ export const Route = createFileRoute('/login/email')({
 
 function EmailLoginRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { next = '', sent = false } = Route.useSearch()
-  const options = useLoginOptions(api, next, '')
+  const { next = '', sent = false, error = '' } = Route.useSearch()
+  const options = useLoginOptions(api, next, error)
   const [result, setResult] = useState<MagicLinkSent | null>(null)
   const done = Boolean(result) || sent
-  const head = magicLinkHead(result, done, bootstrap.instance.name || 'Agnes')
+  const head = magicLinkHead(result, done, signInName(options.data))
   return (
     <SignInPage
       loading={options.isPending}
+      logoSvg={options.data?.logo_svg ?? ''}
       view={done ? 'sent' : 'form'}
       title={head.title}
       description={head.description}
       error={
         options.isError
           ? 'Sign-in options could not be loaded. Reload the page to try again.'
-          : null
+          : (options.data?.error ?? null)
       }
     >
       {done ? (
@@ -46,6 +47,7 @@ function EmailLoginRoute() {
           next={options.data?.next ?? ''}
           allowedDomains={options.data?.allowed_domains ?? []}
           onSent={setResult}
+          otherWays={!options.data || options.data.providers.length > 1}
         />
       )}
     </SignInPage>

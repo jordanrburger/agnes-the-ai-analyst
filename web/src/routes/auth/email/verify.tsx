@@ -6,13 +6,15 @@ import {
 } from '../../../features/login/verifyLink'
 import { searchString } from '../../../features/password/api'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
+import { useSignInBrand } from '../../../features/login/api'
 
 export const Route = createFileRoute('/auth/email/verify')({
   component: EmailVerifyRoute,
 })
 
 function EmailVerifyRoute() {
-  const { api, bootstrap } = Route.useRouteContext()
+  const { api } = Route.useRouteContext()
+  const signIn = useSignInBrand(api)
   const search = Route.useSearch()
   const email = searchString(search, 'email')
   const next = searchString(search, 'next')
@@ -20,12 +22,10 @@ function EmailVerifyRoute() {
   const link = useMagicLinkSignIn(api, { email, token: searchString(search, 'token'), next })
   return (
     <SignInPage
+      loading={signIn.pending}
+      logoSvg={signIn.logoSvg}
       view={link.unusable ? 'unusable' : 'confirm'}
-      title={
-        link.unusable
-          ? "This sign-in link can't be used"
-          : `Sign in to ${bootstrap.instance.name || 'Agnes'}`
-      }
+      title={link.unusable ? "This sign-in link can't be used" : `Sign in to ${signIn.name}`}
       description={
         link.unusable ? (
           'It has expired or was already used. Request a new link to sign in.'
@@ -43,7 +43,9 @@ function EmailVerifyRoute() {
       ) : (
         <SignInWithLinkButton busy={link.busy} onClick={link.signIn} />
       )}
-      <SignInBackLink href={`/login${nextQuery}`}>Other ways to sign in</SignInBackLink>
+      {signIn.otherWays ? (
+        <SignInBackLink href={`/login${nextQuery}`}>Other ways to sign in</SignInBackLink>
+      ) : null}
     </SignInPage>
   )
 }

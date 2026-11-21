@@ -112,3 +112,12 @@ describe('EmailLinkForm', () => {
     expect(POST).not.toHaveBeenCalled()
   })
 })
+
+describe('signInName', () => {
+  it('names the product when the instance has no name of its own', async () => {
+    const { signInName } = await import('./api')
+    expect(signInName({ instance_name: '' })).toBe('Agnes')
+    expect(signInName(undefined)).toBe('Agnes')
+    expect(signInName({ instance_name: 'Northwind' })).toBe('Northwind')
+  })
+})
