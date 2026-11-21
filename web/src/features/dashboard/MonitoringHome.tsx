@@ -420,12 +420,16 @@ export function MonitoringHome({
               body: { set_id: target.setId!, selected: false },
             }),
           ),
-    onSuccess: () => {
+    onSuccess: (_result, target) => {
       void cache.invalidateQueries({ queryKey: MONITORING_KEY })
       void cache.invalidateQueries({ queryKey: PINS_KEY })
       setRemoving(null)
       close()
-      toast('Unpinned numbers and stopped their automatic tracking')
+      toast(
+        target.followedIn
+          ? `Unpinned “${target.name}”. You still follow “${target.followedIn}”.`
+          : 'Unpinned numbers and stopped their automatic tracking',
+      )
     },
     onError: () =>
       toast('Could not unpin the numbers. Refresh your indicators and try again.', 'error'),
