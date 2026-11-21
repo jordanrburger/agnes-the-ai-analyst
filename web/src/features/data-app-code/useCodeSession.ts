@@ -355,11 +355,11 @@ export function useCodeSession({
     (target: string) => {
       setStartError(null)
       detailClient.deploy(target, true).then(
-        () => undefined,
+        () => queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(target) }),
         (error: unknown) => setStartError({ slug: target, message: humanError(error) }),
       )
     },
-    [detailClient],
+    [detailClient, queryClient],
   )
 
   const commit = useMutation({

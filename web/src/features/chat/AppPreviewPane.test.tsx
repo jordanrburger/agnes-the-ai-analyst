@@ -182,6 +182,43 @@ describe('AppPreviewPane tabs', () => {
     ).toBeTruthy()
   })
 
+  it('restarts the preview after a turn in which Agnes changed files', async () => {
+    let head = 'h0'
+    let trees = 0
+    stubServer({
+      handle: async (pathname) => {
+        if (!pathname.endsWith('/code/tree')) return undefined
+        trees += 1
+        return json({
+          ref: 'draft',
+          sha: head,
+          base_sha: 'b1',
+          truncated: false,
+          limits: LIMITS,
+          entries: [],
+        })
+      },
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const api = createApiClient('csrf', 'http://localhost')
+    const pane = (turnInFlight: boolean) => (
+      <QueryClientProvider client={client}>
+        <AppPreviewPane
+          preview={previewOf()}
+          api={api}
+          turnInFlight={turnInFlight}
+          onAsk={() => undefined}
+          onSendToAgnes={() => undefined}
+        />
+      </QueryClientProvider>
+    )
+    const view = render(pane(true))
+    await waitFor(() => expect(trees).toBeGreaterThan(0))
+    head = 'h2'
+    view.rerender(pane(false))
+    expect(await screen.findByText('Restarting the draft')).toBeTruthy()
+  })
+
   it('attaches selected lines as a code ask', async () => {
     const onAsk = vi.fn()
     mount(false, onAsk)

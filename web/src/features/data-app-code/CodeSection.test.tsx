@@ -10,6 +10,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeSection } from './CodeSection'
 
@@ -91,10 +92,12 @@ function stubServer() {
   return calls
 }
 
-function mount(app: Partial<DataAppDetail>) {
+function mount(
+  app: Partial<DataAppDetail>,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const history = createMemoryHistory({ initialEntries: ['/apps/detail/demo'] })
   const api = createApiClient('csrf', 'http://localhost')
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = createRootRoute()
   const detail = createRoute({
     getParentRoute: () => root,
@@ -125,14 +128,20 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('CodeSection', () => {
   it('moves to the new draft with the same file open after the first save on a live app', async () => {
-    stubServer()
-    const router = mount({})
+    const calls = stubServer()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(DETAIL_QUERY_KEY('demo--zs'), { slug: 'demo--zs', state: 'stopped' })
+    const router = mount({}, client)
     const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
     await userEvent.type(editor, 'y')
     await userEvent.keyboard('{Meta>}s{/Meta}')
     await waitFor(() => expect(router.state.location.pathname).toBe('/apps/detail/demo--zs'))
     expect(router.state.location.search).toEqual({ file: 'public/app.js' })
     expect(await screen.findByText('Page of demo--zs')).toBeTruthy()
+    expect(calls).toContain('POST /api/data-apps/demo--zs/deploy')
+    await waitFor(() =>
+      expect(client.getQueryState(DETAIL_QUERY_KEY('demo--zs'))?.isInvalidated).toBe(true),
+    )
   })
 
   it('points the person on the live app at their own draft and saves into it', async () => {

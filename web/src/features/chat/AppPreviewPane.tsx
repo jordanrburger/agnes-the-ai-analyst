@@ -11,7 +11,7 @@ import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
 import { DraftJobs } from '../data-app-code/DraftJobs'
 import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
-import { useTurnChanges } from '../data-app-code/useTurnChanges'
+import { type TurnChanges, useTurnChanges } from '../data-app-code/useTurnChanges'
 import { useCodeSession } from '../data-app-code/useCodeSession'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
@@ -133,6 +133,22 @@ function CodePane({
   useEffect(() => {
     if (!turn.last) setReviewRange(null)
   }, [turn.last, setReviewRange])
+
+  const turnEnd = turn.last?.end ?? null
+  const seenTurnEnd = useRef<string | null>(null)
+  useEffect(() => {
+    if (turnEnd === null || turnEnd === seenTurnEnd.current) return
+    seenTurnEnd.current = turnEnd
+    setRestartNonce((n) => n + 1)
+  }, [turnEnd])
+  const paneTurn: TurnChanges = {
+    ...turn,
+    undo: async () => {
+      const result = await turn.undo()
+      if (result.restored.length > 0) setRestartNonce((n) => n + 1)
+      return result
+    },
+  }
 
   const latest = useRef(session)
   useEffect(() => {
@@ -285,7 +301,7 @@ function CodePane({
               </Note>
             ) : null}
             <TurnChangesNote
-              turn={turn}
+              turn={paneTurn}
               canUndo={Boolean(app.can_edit) && !turnInFlight}
               onReview={() => {
                 if (!turn.last) return
