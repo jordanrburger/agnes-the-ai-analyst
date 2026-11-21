@@ -61,8 +61,14 @@ Monitored numbers share the existing **Your numbers** section. Your existing
 pins are included automatically; pinning a number starts its personal monitoring
 and unpinning stops it. Shared sets remain available to follow separately.
 Findings reach your
-existing Inbox and Your day. Opening or reading an Inbox item is separate
-from acknowledging the finding's current revision.
+existing Inbox and Your day. An Inbox alert names the number, says what {{ brand }}
+found and, for a shared set, which set and whose it is; once it no longer
+needs attention it moves to Updates. Opening or reading an Inbox item is
+separate from acknowledging the finding's current revision.
+
+Before a check reads a number from a shared report, it refreshes the report
+if its data is older than half the number's freshness limit, so **Check now**
+judges current numbers instead of failing on an old snapshot.
 
 External agents can discover your followed priorities and new findings when
 they start working with {{ brand }}. They can manage monitoring on your

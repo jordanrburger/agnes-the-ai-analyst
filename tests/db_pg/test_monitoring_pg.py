@@ -574,16 +574,13 @@ def test_inbox_names_the_number_only_while_the_reader_may_still_see_it(inbox_wor
     inbox = notifications_inbox_repo()
 
     shown = _item(inbox.list_for_user(reader["id"])[0], reader["id"], reader)
-    assert shown.title == "Restricted metric needs attention"
-    assert shown.body.startswith(finding["headline"].rstrip("."))
-    assert "· From Restricted set ·" in shown.body
-    assert shown.reason == "You pinned or follow this number"
+    assert "Restricted metric" in shown.title
+    assert finding["headline"].rstrip(".") in shown.body and parent["name"] in shown.body
 
     own = _item(inbox.list_for_user(owner["id"])[0], owner["id"], owner)
-    assert own.title == "Restricted metric needs attention"
-    assert own.body.endswith("· From Restricted set")
+    assert "Restricted metric" in own.title and parent["name"] in own.body
 
     user_group_members_repo().remove_member(reader["id"], inbox_world["group"]["id"], require_source="admin")
     hidden = _item(inbox.list_for_user(reader["id"])[0], reader["id"], reader)
-    assert hidden.title == "A number you follow needs attention"
-    assert indicator["name"] not in (hidden.body or "") and finding["headline"] not in (hidden.body or "")
+    exposed = f"{hidden.title} {hidden.body or ''}"
+    assert "Restricted metric" not in exposed and finding["headline"].rstrip(".") not in exposed

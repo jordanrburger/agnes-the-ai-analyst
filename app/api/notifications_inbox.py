@@ -120,20 +120,21 @@ def _url(row: dict[str, Any]) -> str | None:
     return row.get("url")
 
 
-def _number_name(indicator: dict[str, Any], user: dict) -> str:
+def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
+    from app.api.home_pins import _view
     from src.repositories import home_pins_repo
 
-    pin_id = (indicator.get("source") or {}).get("home_pin_id")
-    if pin_id:
-        pin = next((row for row in home_pins_repo().list_for_user(user["id"]) if row["id"] == pin_id), None)
-        described = ((pin or {}).get("query_description") or "").strip()
+    pin_id = (indicator.get("source") or {}).get("_home_pin_id")
+    if pin_id and owner_id:
+        pin = next((row for row in home_pins_repo().list_for_user(owner_id) if row["id"] == pin_id), None)
+        described = ((_view(user, pin).query_description if pin else None) or "").strip()
         if described and len(described) <= 40:
             return described
     words = " ".join(re.sub(r"[_-]+", " ", indicator.get("name") or "").split())
     return words[:1].upper() + words[1:] if words else "A number"
 
 
-def _monitoring_text(row: dict[str, Any], user: dict) -> tuple[str, str] | None:
+def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dict]) -> tuple[str, str] | None:
     if row.get("target_type") != "monitoring_finding" or not row.get("target_id"):
         return None
     from app.services.monitoring import _finding
@@ -141,7 +142,7 @@ def _monitoring_text(row: dict[str, Any], user: dict) -> tuple[str, str] | None:
     from src.repositories import monitoring_repo, users_repo
 
     try:
-        finding = _finding(str(row["target_id"]), user)
+        finding = _finding(str(row["target_id"]), user, evaluations)
     except (HTTPException, MonitoringRefused):
         return None
     repo = monitoring_repo()
@@ -155,13 +156,16 @@ def _monitoring_text(row: dict[str, Any], user: dict) -> tuple[str, str] | None:
             owner_name = (owner.get("name") or "").strip() or (owner.get("email") or "").split("@")[0]
             if owner_name:
                 body += f" · {owner_name}"
-    return f"{_number_name(indicator, user)} needs attention", body
+    name = _number_name(indicator, checked.get("owner_user_id"), user)
+    return f"{name} {'needed' if row.get('resolved_at') else 'needs'} attention", body
 
 
-def _item(row: dict[str, Any], caller_id: str, user: dict | None = None) -> NotificationItem:
+def _item(
+    row: dict[str, Any], caller_id: str, user: dict | None = None, evaluations: dict[str, dict] | None = None
+) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     url = _url(row)
-    projected = _monitoring_text(row, user) if user else None
+    projected = _monitoring_text(row, user, {} if evaluations is None else evaluations) if user else None
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
@@ -216,7 +220,8 @@ def list_notifications(
     )
     last = rows[-1] if len(rows) == limit else None
     next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
-    return NotificationList(items=[_item(r, user["id"], user) for r in rows], next_cursor=next_cursor)
+    evaluations: dict[str, dict] = {}
+    return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
 
 
 def _needs_you_extras_on(request: Request) -> bool:
