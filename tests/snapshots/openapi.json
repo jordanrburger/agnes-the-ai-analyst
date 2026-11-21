@@ -80217,13 +80217,6 @@
             "title": "Material Change Reason",
             "type": "string"
           },
-          "next_step": {
-            "default": "",
-            "description": "For an indicator that needs attention, one concrete action the person could take next, such as who to ask or what to check, in one sentence. Empty when the evidence does not support one.",
-            "maxLength": 600,
-            "title": "Next Step",
-            "type": "string"
-          },
           "severity": {
             "default": "warning",
             "enum": [

@@ -166,7 +166,6 @@ interface MonitoringSurface {
 export interface DescribedFinding {
   name: string
   headline: string
-  nextStep?: string
   severity: string
   settled: boolean
 }
@@ -640,14 +639,10 @@ export function MonitoringHome({
       const name = pin
         ? tileLabel(pin.query_name, pin.query_description)
         : indicator?.name && readable(indicator.name)
-      const step = brief.data?.data
-        .flatMap((set) => set.evaluation?.result?.assessments ?? [])
-        .find((row) => row.indicator_id === finding.indicator_id)?.next_step
       return name
         ? {
             name,
             headline: finding.headline,
-            nextStep: step?.trim() || undefined,
             severity: finding.severity,
             settled: !!(finding.acknowledged || finding.snoozed),
           }
@@ -1113,12 +1108,6 @@ export function MonitoringHome({
               >
                 {panelHeadline && <p className="tw:m-0 tw:font-semibold">{panelHeadline}</p>}
                 {panelExplanation && <ProseBlock source={panelExplanation} />}
-                {assessment?.status === 'attention' && assessment.next_step?.trim() && (
-                  <p className="tw:m-0">
-                    <span className="tw:font-semibold">Suggested next step: </span>
-                    {assessment.next_step}
-                  </p>
-                )}
                 {(details?.data_stale || details?.outdated) && (
                   <StateView
                     state="empty"

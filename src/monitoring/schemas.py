@@ -25,29 +25,13 @@ class IndicatorAssessment(BaseModel):
     severity: Literal["info", "warning", "critical"] = "warning"
     material_change: bool = False
     material_change_reason: str = Field(default="", max_length=2000)
-    next_step: str = Field(
-        default="",
-        max_length=600,
-        description=(
-            "For an indicator that needs attention, one concrete action the person could take next, "
-            "such as who to ask or what to check, in one sentence. Empty when the evidence does not support one."
-        ),
-    )
     evidence: list[str] = Field(default_factory=list, max_length=50)
 
 
 class Assessment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    summary: str = Field(
-        min_length=1,
-        max_length=4000,
-        description=(
-            "Two to four plain sentences the person reads first on their Home. Lead with what matters most, "
-            "name the indicators that changed with their values and how they compare with target or the "
-            "previous period, give the likely cause when the evidence supports it, and say what needs them."
-        ),
-    )
+    summary: str = Field(min_length=1, max_length=4000)
     assessments: list[IndicatorAssessment] = Field(min_length=1, max_length=MAX_INDICATORS)
 
 
@@ -74,6 +58,4 @@ def validated_assessment(answer: str, observations: list[dict[str, Any]], eviden
             raise MonitoringRefused("assessment_unavailable_source", status=422)
         if row.status != "unknown" and not row.evidence:
             raise MonitoringRefused("assessment_evidence_missing", status=422)
-        if row.status != "attention":
-            row.next_step = ""
     return parsed.model_dump()

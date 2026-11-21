@@ -105,21 +105,6 @@ def test_assessment_validates_evidence_changes_and_source_availability():
     }
     accepted = validated_assessment(json.dumps(draft), observations, evidence)
     assert accepted["assessments"][0]["status"] == "okay"
-    stepped = {
-        **draft,
-        "assessments": [{**draft["assessments"][0], "status": "attention", "next_step": "Ask the owner"}],
-    }
-    assert validated_assessment(json.dumps(stepped), observations, evidence)["assessments"][0]["next_step"]
-    unknown = {
-        **draft,
-        "assessments": [{**draft["assessments"][0], "status": "unknown", "evidence": [], "next_step": "Ask the owner"}],
-    }
-    assert validated_assessment(json.dumps(unknown), observations, evidence)["assessments"][0]["next_step"] == ""
-    okay = {
-        **draft,
-        "assessments": [{**draft["assessments"][0], "status": "okay", "next_step": "Ask the owner"}],
-    }
-    assert validated_assessment(json.dumps(okay), observations, evidence)["assessments"][0]["next_step"] == ""
     for change in [
         {"evidence": ["private-source"]},
         {"material_change": True},
