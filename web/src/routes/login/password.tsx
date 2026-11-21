@@ -1,7 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { usePasswordLoginOptions } from '../../features/login/api'
-import { PasswordLoginPage } from '../../features/login/PasswordLoginPage'
+import {
+  PasswordSignIn,
+  passwordFootnote,
+  passwordHead,
+  passwordMode,
+} from '../../features/login/PasswordSignIn'
 import { validateLoginSearch } from '../../features/login/search'
+import { SignInPage } from '../../patterns/SignInPage'
 
 export const Route = createFileRoute('/login/password')({
   validateSearch: validateLoginSearch,
@@ -10,16 +16,28 @@ export const Route = createFileRoute('/login/password')({
 
 function PasswordLoginRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { next = '', error = '' } = Route.useSearch()
+  const { next = '', error = '', tab } = Route.useSearch()
   const options = usePasswordLoginOptions(api, next, error)
-  if (options.isPending) return null
+  const mode = passwordMode(tab)
+  const head = passwordHead(mode, bootstrap.instance.name || 'Agnes')
   return (
-    <PasswordLoginPage
-      instanceName={bootstrap.instance.name}
-      next={options.data?.next ?? ''}
-      googleUrl={options.data?.google_url ?? null}
-      error={options.data?.error ?? null}
-      csrfToken={bootstrap.csrf_token}
-    />
+    <SignInPage
+      loading={options.isPending}
+      title={head.title}
+      description={head.description}
+      error={
+        options.isError
+          ? 'Sign-in options could not be loaded. Reload the page to try again.'
+          : (options.data?.error ?? null)
+      }
+      footnote={passwordFootnote(mode)}
+    >
+      <PasswordSignIn
+        mode={mode}
+        next={options.data?.next ?? ''}
+        csrfToken={bootstrap.csrf_token}
+        googleUrl={options.data?.google_url ?? null}
+      />
+    </SignInPage>
   )
 }

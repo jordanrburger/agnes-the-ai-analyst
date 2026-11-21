@@ -34,9 +34,11 @@ A few things make it different from a general-purpose chatbot:
 
 Open your organization's {{ brand }} address and sign in with the method
 your organization set up — for example your work Google, Microsoft or Okta
-account, or a link sent to your email. If you are not sure which to use, ask
-whoever invited you. An emailed link opens a page that shows your address;
-choose **Sign In** there to finish.
+account, or a link sent to your email. The sign-in page shows the main ways
+in first and the others under **or**. If you are not sure which to use, ask
+whoever invited you, or the administrator the page names under **Need
+access?**. An emailed link opens a page that shows your address; choose
+**Sign In** there to finish.
 
 Depending on how your instance is configured, your first sign-in lands you
 either in the chat or on [Home](/home), which walks you through the setup. You

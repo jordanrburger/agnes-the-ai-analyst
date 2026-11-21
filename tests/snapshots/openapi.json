@@ -90027,13 +90027,6 @@
             ],
             "title": "Google Url"
           },
-          "hidden_features": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Hidden Features",
-            "type": "array"
-          },
           "logo_svg": {
             "title": "Logo Svg",
             "type": "string"
@@ -90057,7 +90050,6 @@
         "required": [
           "operator",
           "logo_svg",
-          "hidden_features",
           "providers",
           "error",
           "next",

@@ -1,0 +1,114 @@
+.sign-in-page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100svh;
+  padding: 48px 16px;
+}
+
+.sign-in-page__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--shell-canvas, var(--ds-surface-dim));
+}
+
+.sign-in-page__veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    60% 70% at 50% 48%,
+    color-mix(in srgb, var(--ds-surface) 34%, transparent),
+    color-mix(in srgb, var(--ds-surface) 8%, transparent) 70%,
+    color-mix(in srgb, var(--ds-surface) 16%, transparent)
+  );
+}
+
+.sign-in-page__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 400px;
+  padding: 40px 24px;
+  border-radius: var(--ds-radius-2xl);
+  background: color-mix(in srgb, var(--ds-surface) 76%, transparent);
+  box-shadow: var(--ds-shadow-lg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  backdrop-filter: blur(28px) saturate(1.5);
+}
+
+.sign-in-page__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 20px;
+  text-align: center;
+}
+
+.sign-in-page__orb {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 20px;
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--ds-ai-blue) 32%, transparent));
+}
+
+.sign-in-page__logo {
+  max-width: 200px;
+  max-height: 44px;
+  margin-bottom: 20px;
+}
+
+.sign-in-page__title {
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: var(--fs-28, 28px);
+  font-weight: var(--fw-600, 600);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--ds-text-primary);
+  text-wrap: balance;
+}
+
+.sign-in-page__lead {
+  margin: 12px 0 0;
+  font-size: var(--fs-15, 15px);
+  line-height: 1.5;
+  color: var(--ds-text-muted);
+  text-wrap: pretty;
+}
+
+.sign-in-page__note {
+  margin: 8px 0 0;
+  font-size: var(--fs-13, 13px);
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+
+.sign-in-page__text {
+  margin: 0;
+  font-size: var(--fs-13, 13px);
+  line-height: 1.45;
+  text-align: center;
+  color: var(--ds-text-muted);
+}
+
+.sign-in-page__footnote {
+  margin: 0;
+  padding-top: 12px;
+  font-size: var(--fs-13, 13px);
+  line-height: 1.45;
+  text-align: center;
+  color: var(--ds-text-muted);
+}
+
+@media (min-width: 640px) {
+  .sign-in-page__panel {
+    padding: 40px 32px;
+  }
+}

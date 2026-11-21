@@ -8438,7 +8438,7 @@ CLI: `agnes admin knowledge packaging run|status`. MCP:
 - /api/auth/login-options — public, unauthenticated. What the signed-out
   `/login`, `/login/email` and `/login/password` pages show: the sign-in
   providers `auth.providers` allows and are configured (label, link,
-  variant), the operator attribution, logo and hidden feature cards, the
+  variant), the operator attribution and logo, the
   message for an OAuth callback `error` code, and `next` when it is a
   same-site path (otherwise dropped, also from the provider links).
   `allowed_domains` is filled only when email-link sign-in is offered.
