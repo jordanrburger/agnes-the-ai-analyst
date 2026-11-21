@@ -129,10 +129,13 @@ read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
 to; tap **Back** to return to where you were. The share button and the Safari
-button then use that version too. A link to the home of a Space that opens on
-its list of artifacts opens that list in Safari straight away; if you choose
-such a Space in the **Artifacts** tab, or pick its **Home Page** from the
-menu, the app shows **Open in Safari** instead. A link to an artifact, Page
+button then use that version too. A Space that opens on its list of
+artifacts shows that list in the app, whether you choose it in the
+**Artifacts** tab, follow a link to it or pick its **Home Page** from the
+menu: its groups, each artifact's cover and summary, more as you scroll, and
+pull down to refresh. Tap an artifact to read it; **Back** returns to the
+list. An artifact you do not have access to shows a lock; if you may ask for
+access, tapping it opens the request in Safari. A link to an artifact, Page
 or version you cannot open, and a link that leads to another site, opens in
 Safari, and the artifact you were reading stays on screen. If an
 artifact does not load, press **Try again**. An artifact protected with a

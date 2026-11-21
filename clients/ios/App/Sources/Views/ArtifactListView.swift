@@ -8,6 +8,7 @@ struct ArtifactRoute: Hashable, Sendable {
   var pageID: String?
   var fragment: String?
   var version: Int?
+  var spaceIndex = false
 }
 
 @MainActor

@@ -104,6 +104,71 @@ struct ArtifactPageInfo: Identifiable, Equatable, Sendable {
   }
 }
 
+struct SpaceIndexItem: Identifiable, Equatable, Sendable {
+  let id: String
+  let title: String
+  let summary: String?
+  let coverURL: String?
+  let updatedAt: String?
+  let locked: Bool
+  let requestAccessURL: String?
+
+  static func decode(_ value: JSONValue) -> SpaceIndexItem? {
+    guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
+    let locked = value["locked"]?.boolValue ?? false
+    return SpaceIndexItem(
+      id: id,
+      title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
+      summary: locked ? nil : nonEmpty(value["summary"]?.stringValue),
+      coverURL: locked ? nil : nonEmpty(value["cover_url"]?.stringValue),
+      updatedAt: nonEmpty(value["updated_at"]?.stringValue),
+      locked: locked,
+      requestAccessURL: locked ? nonEmpty(value["request_access_url"]?.stringValue) : nil)
+  }
+}
+
+struct SpaceIndexGroup: Identifiable, Equatable, Sendable {
+  let label: String?
+  var items: [SpaceIndexItem]
+
+  var id: String { label.map { "label:\($0)" } ?? "unlabelled" }
+}
+
+struct SpaceIndexPage: Equatable, Sendable {
+  let title: String
+  let homeMode: String?
+  let groups: [SpaceIndexGroup]
+  let nextOffset: Int?
+
+  static func decode(_ value: JSONValue) -> SpaceIndexPage? {
+    guard let raw = value["groups"]?.arrayValue else { return nil }
+    let groups = raw.compactMap { group -> SpaceIndexGroup? in
+      let items = (group["items"]?.arrayValue ?? []).compactMap(SpaceIndexItem.decode)
+      return SpaceIndexGroup(label: nonEmpty(group["label"]?.stringValue), items: items)
+    }
+    return SpaceIndexPage(
+      title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
+      homeMode: value["home_mode"]?.stringValue,
+      groups: SpaceIndexPage.appending(groups, to: []),
+      nextOffset: value["next_offset"]?.intValue)
+  }
+
+  static func appending(_ groups: [SpaceIndexGroup], to existing: [SpaceIndexGroup]) -> [SpaceIndexGroup] {
+    var out = existing
+    var known = Set(existing.flatMap { $0.items.map(\.id) })
+    for group in groups {
+      let fresh = group.items.filter { known.insert($0.id).inserted }
+      guard !fresh.isEmpty else { continue }
+      if let index = out.firstIndex(where: { $0.label == group.label }) {
+        out[index].items += fresh
+      } else {
+        out.append(SpaceIndexGroup(label: group.label, items: fresh))
+      }
+    }
+    return out
+  }
+}
+
 enum EmbedPurpose: String, Sendable {
   case view
   case embed

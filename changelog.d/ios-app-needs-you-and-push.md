@@ -8,3 +8,9 @@
   notification for a card answered elsewhere or timed out is removed, best
   effort. The App ID needs the Push Notifications capability again. See
   [The iPhone app](/documentation/iphone-app).
+- **A Space that opens on its list of artifacts now shows that list in the
+  iPhone app** instead of sending you to Safari: its groups, covers and
+  summaries, more as you scroll, pull to refresh. Tap an artifact to read it
+  in the app; one you cannot open shows a lock and, where you may ask for
+  access, opens the request in Safari. See
+  [The iPhone app](/documentation/iphone-app).

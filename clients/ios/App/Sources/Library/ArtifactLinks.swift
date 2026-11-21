@@ -96,11 +96,18 @@ enum ArtifactLinkResolver {
       }
     } else if let version = link.version {
       try await api.requireArtifactVersion(id: info.id, number: version)
-    } else if try await api.spaceHomeIsIndex(id: info.id) {
-      throw APIError.invalidResponse
     }
-    return ArtifactRoute(
-      id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment, version: link.version)
+    var homeIsIndex = false
+    if link.pageID == nil, link.version == nil {
+      homeIsIndex = try await api.spaceHomeIsIndex(id: info.id)
+    }
+    return route(for: link, info: info, homeIsIndex: homeIsIndex)
+  }
+
+  static func route(for link: ArtifactLink, info: ArtifactInfo, homeIsIndex: Bool) -> ArtifactRoute {
+    ArtifactRoute(
+      id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment, version: link.version,
+      spaceIndex: homeIsIndex && link.pageID == nil && link.version == nil)
   }
 }
 

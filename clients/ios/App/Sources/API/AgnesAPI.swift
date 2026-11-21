@@ -278,6 +278,18 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     }
   }
 
+  func spaceIndex(id: String, offset: Int, limit: Int = 50) async throws -> SpaceIndexPage {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/space-index",
+      query: [
+        URLQueryItem(name: "limit", value: String(limit)),
+        URLQueryItem(name: "offset", value: String(offset)),
+        URLQueryItem(name: "include_locked", value: "true"),
+      ])
+    guard let page = SpaceIndexPage.decode(value) else { throw APIError.invalidResponse }
+    return page
+  }
+
   static func noSpaceIndex(_ error: APIError) -> Bool {
     guard case .server(404, let code, let message) = error else { return false }
     switch code {
