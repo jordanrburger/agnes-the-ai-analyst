@@ -70,12 +70,16 @@ def _count(value: Any) -> int:
 
 
 def run_failures(kind: str, result: Mapping[str, Any]) -> list[str]:
-    failures = [_named(e, ("corpus_id", "slug"), "error") for e in _listed(result, "errors")]
+    errors = _listed(result, "errors")
+    failures = [_named(e, ("corpus_id", "slug"), "error") for e in errors]
     if kind == "knowledge-digests":
+        named = {e.get("slug") for e in errors if isinstance(e, Mapping)}
         failures += [
             _named(s, ("slug",), "reason")
             for s in _listed(result, "stale")
-            if not (isinstance(s, Mapping) and str(s.get("reason") or "").startswith(_DEFERRED_PREFIX))
+            if "*" not in named
+            and not (isinstance(s, Mapping) and s.get("slug") in named)
+            and not (isinstance(s, Mapping) and str(s.get("reason") or "").startswith(_DEFERRED_PREFIX))
         ]
     if kind == "graph-record-reconcile":
         failures += [
