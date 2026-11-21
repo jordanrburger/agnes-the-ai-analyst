@@ -38,13 +38,14 @@ final class ArtifactListModel {
   func reload(api: AgnesAPI, scope: ListScope, query: String, onUnauthorized: () -> Void) async {
     generation += 1
     let current = generation
-    self.scope = scope
-    self.query = query
+    loadingMore = false
     if rows.isEmpty || phase != .loaded { phase = .loading } else { refreshing = true }
     defer { if current == generation { refreshing = false } }
     do {
       let page = try await api.artifacts(scope: scope, query: query, offset: 0, limit: Self.pageSize)
       guard current == generation else { return }
+      self.scope = scope
+      self.query = query
       rows = page.rows
       total = page.total
       nextOffset = page.received
@@ -57,13 +58,14 @@ final class ArtifactListModel {
   }
 
   func loadMore(api: AgnesAPI, onUnauthorized: () -> Void) async {
-    guard phase == .loaded, hasMore, !loadingMore else { return }
+    guard phase == .loaded, !refreshing, hasMore, !loadingMore else { return }
     let current = generation
+    let offset = nextOffset
     loadingMore = true
     defer { if current == generation { loadingMore = false } }
     do {
-      let page = try await api.artifacts(scope: scope, query: query, offset: nextOffset, limit: Self.pageSize)
-      guard current == generation else { return }
+      let page = try await api.artifacts(scope: scope, query: query, offset: offset, limit: Self.pageSize)
+      guard current == generation, offset == nextOffset else { return }
       let known = Set(rows.map(\.id))
       rows += page.rows.filter { !known.contains($0.id) }
       total = page.total

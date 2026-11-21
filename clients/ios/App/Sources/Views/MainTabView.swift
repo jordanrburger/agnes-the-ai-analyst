@@ -27,25 +27,21 @@ struct MainTabView: View {
   @State private var loader: CoverLoader?
 
   var body: some View {
-    Group {
-      if artifacts == .on || apps == .on {
-        TabView {
-          AgentListView(session: session)
-            .tabItem { Label(PhoneText.agentsTitle, systemImage: "bubble.left.and.bubble.right") }
-          if artifacts == .on {
-            ArtifactListView(session: session, loader: loader)
-              .tabItem { Label(PhoneText.artifactsTitle, systemImage: "doc.text") }
-          }
-          if apps == .on {
-            AppListView(session: session, loader: loader)
-              .tabItem { Label(PhoneText.appsTitle, systemImage: "square.grid.2x2") }
-          }
-        }
-        .tint(Paper.action)
-      } else {
-        AgentListView(session: session)
+    TabView {
+      AgentListView(session: session)
+        .tabItem { Label(PhoneText.agentsTitle, systemImage: "bubble.left.and.bubble.right") }
+      if artifacts == .on {
+        ArtifactListView(session: session, loader: loader)
+          .tabItem { Label(PhoneText.artifactsTitle, systemImage: "doc.text") }
       }
+      if apps == .on {
+        AppListView(session: session, loader: loader)
+          .tabItem { Label(PhoneText.appsTitle, systemImage: "square.grid.2x2") }
+      }
+      MoreView(session: session)
+        .tabItem { Label(PhoneText.moreTitle, systemImage: "ellipsis.circle") }
     }
+    .tint(Paper.action)
     .task { await probe() }
   }
 

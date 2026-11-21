@@ -78,6 +78,19 @@ enum PhoneText {
   static let justNow = "just now"
   static let yesterday = "yesterday"
   static let space = "Space"
+  static let moreTitle = "More"
+  static let openAgnesInSafari = "Open \(brand) in Safari"
+  static let onTheWeb = "On the web"
+  static let pagesOpenInSafari = "Pages open in Safari. Safari may ask you to sign in to this instance once."
+  static let webSettings = "Settings"
+  static let webKnowledge = "Knowledge"
+  static let webWorkflows = "Workflows"
+  static let webDocumentation = "Documentation"
+  static let webWhatsNew = "What's new"
+  static let settingsPath = "/settings"
+  static let libraryPath = "/library"
+  static let knowledgePath = "/knowledge"
+  static let workflowsPath = "/workflows"
 
   static func appUnavailable(_ state: String?) -> String {
     state.map { "This app cannot be opened right now: it is \($0.lowercased())." }

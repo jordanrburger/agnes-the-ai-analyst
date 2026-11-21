@@ -40,4 +40,23 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertFalse(ArtifactReading.stays(URL(string: "https://evil.example.com/p/s1")!, onReaderHost: host!))
     XCTAssertFalse(ArtifactReading.stays(URL(string: "http://artifacts.example.com/p/s1")!, onReaderHost: host!))
   }
+
+  func testOnlyTheEmbedLoadStaysAndUserLinksToPagesSwitchInApp() {
+    let initial = URL(string: "https://artifacts.example.com/p/s1/v/3/embed?c=abc&view=1")!
+    let policy = ReaderPolicy(readerURL: "https://artifacts.example.com/p/s1", initial: initial)
+    func decide(_ raw: String, main: Bool = true, user: Bool = true) -> ReaderNavigation {
+      policy.decide(ReaderNavigationRequest(url: URL(string: raw)!, mainFrame: main, userActivated: user))
+    }
+    XCTAssertEqual(decide(initial.absoluteString, user: false), .allow)
+    XCTAssertEqual(decide(initial.absoluteString + "#intro"), .allow)
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2"), .showPage("pg_2"))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil))
+    let versions = URL(string: "https://artifacts.example.com/p/s1/versions")!
+    XCTAssertEqual(decide(versions.absoluteString), .openOutside(versions))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openOutside(URL(string: "https://artifacts.example.com/p/other")!))
+    XCTAssertEqual(decide("https://evil.example.com/x", user: false), .cancel)
+    XCTAssertEqual(decide("tel:123", user: false), .cancel)
+    XCTAssertEqual(decide("https://cdn.example.com/chart", main: false, user: false), .allow)
+    XCTAssertEqual(decide("https://evil.example.com/x", main: false), .openOutside(URL(string: "https://evil.example.com/x")!))
+  }
 }

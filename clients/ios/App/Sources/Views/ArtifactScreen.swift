@@ -24,14 +24,15 @@ struct ArtifactScreen: View {
           attempt += 1
         }
       } else {
-        if let embedURL, let host = ArtifactReading.readerHost(info?.readerURL) {
+        if let embedURL, ArtifactReading.readerHost(info?.readerURL) != nil {
           ReaderWebView(
-            url: embedURL, readerHost: host,
+            url: embedURL, policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL),
             onFinish: { webLoaded = true },
             onFail: {
               webLoaded = false
               failure = PhoneText.artifactFailed
-            }
+            },
+            onPage: showPage
           )
           .opacity(webLoaded ? 1 : 0)
         }
@@ -58,6 +59,14 @@ struct ArtifactScreen: View {
       }
     }
     .task(id: LoadKey(pageID: pageID, attempt: attempt)) { await load() }
+  }
+
+  private func showPage(_ id: String?, link: URL) {
+    if id == nil || pages.contains(where: { $0.id == id }) {
+      pageID = id
+    } else {
+      UIApplication.shared.open(link)
+    }
   }
 
   private var contentsMenu: some View {
@@ -148,12 +157,13 @@ private struct ReaderSkeleton: View {
 
 struct ReaderWebView: UIViewRepresentable {
   let url: URL
-  let readerHost: String
+  let policy: ReaderPolicy
   let onFinish: () -> Void
   let onFail: () -> Void
+  let onPage: (String?, URL) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(readerHost: readerHost, onFinish: onFinish, onFail: onFail)
+    Coordinator(policy: policy, onFinish: onFinish, onFail: onFail, onPage: onPage)
   }
 
   func makeUIView(context: Context) -> WKWebView {
@@ -168,9 +178,10 @@ struct ReaderWebView: UIViewRepresentable {
   }
 
   func updateUIView(_ view: WKWebView, context: Context) {
-    context.coordinator.readerHost = readerHost
+    context.coordinator.policy = policy
     context.coordinator.onFinish = onFinish
     context.coordinator.onFail = onFail
+    context.coordinator.onPage = onPage
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     view.load(URLRequest(url: url))
@@ -183,37 +194,42 @@ struct ReaderWebView: UIViewRepresentable {
 
   @MainActor
   final class Coordinator: NSObject, WKNavigationDelegate {
-    var readerHost: String
+    var policy: ReaderPolicy
     var onFinish: () -> Void
     var onFail: () -> Void
+    var onPage: (String?, URL) -> Void
     var loaded: URL?
 
-    init(readerHost: String, onFinish: @escaping () -> Void, onFail: @escaping () -> Void) {
-      self.readerHost = readerHost
+    init(
+      policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
+      onPage: @escaping (String?, URL) -> Void
+    ) {
+      self.policy = policy
       self.onFinish = onFinish
       self.onFail = onFail
+      self.onPage = onPage
     }
 
     func webView(
       _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
       guard let url = navigationAction.request.url else { return .cancel }
-      let scheme = url.scheme?.lowercased()
-      let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-      if scheme == "about" || scheme == "data" || scheme == "blob" {
-        return mainFrame ? .cancel : .allow
-      }
-      let followsLink = navigationAction.navigationType == .linkActivated
-      guard mainFrame || followsLink else { return .allow }
-      if ArtifactReading.stays(url, onReaderHost: readerHost) {
-        if navigationAction.targetFrame == nil {
-          webView.load(navigationAction.request)
-          return .cancel
-        }
+      let request = ReaderNavigationRequest(
+        url: url,
+        mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+        userActivated: navigationAction.navigationType == .linkActivated)
+      switch policy.decide(request) {
+      case .allow:
         return .allow
+      case .cancel:
+        return .cancel
+      case .showPage(let id):
+        onPage(id, url)
+        return .cancel
+      case .openOutside(let target):
+        UIApplication.shared.open(target, options: [:], completionHandler: nil)
+        return .cancel
       }
-      if ArtifactReading.opensOutside(url) { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
-      return .cancel
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

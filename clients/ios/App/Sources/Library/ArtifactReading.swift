@@ -43,6 +43,73 @@ enum ArtifactReading {
   }
 }
 
+enum ReaderNavigation: Equatable {
+  case allow
+  case cancel
+  case showPage(String?)
+  case openOutside(URL)
+}
+
+struct ReaderNavigationRequest {
+  let url: URL
+  let mainFrame: Bool
+  let userActivated: Bool
+}
+
+struct ReaderPolicy: Equatable {
+  let readerHost: String
+  let shareID: String?
+  let initial: URL?
+
+  init(readerURL: String?, initial: URL?) {
+    readerHost = ArtifactReading.readerHost(readerURL) ?? ""
+    shareID = readerURL.flatMap(Self.shareID(in:))
+    self.initial = initial
+  }
+
+  static func shareID(in readerURL: String) -> String? {
+    guard let url = URL(string: readerURL) else { return nil }
+    let parts = url.path.split(separator: "/").map(String.init)
+    guard parts.count >= 2, parts[0] == "p", !parts[1].isEmpty else { return nil }
+    return parts[1]
+  }
+
+  func decide(_ request: ReaderNavigationRequest) -> ReaderNavigation {
+    let url = request.url
+    switch url.scheme?.lowercased() {
+    case "about", "data", "blob":
+      return request.mainFrame ? .cancel : .allow
+    default:
+      break
+    }
+    let onHost = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
+    if !request.mainFrame {
+      if request.userActivated && !onHost {
+        return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+      }
+      return .allow
+    }
+    if let initial, Self.withoutFragment(url) == Self.withoutFragment(initial) {
+      return .allow
+    }
+    guard request.userActivated else { return .cancel }
+    if onHost, let shareID {
+      let parts = url.path.split(separator: "/").map(String.init)
+      if parts.count >= 2, parts[0] == "p", parts[1] == shareID {
+        if parts.count == 2 { return .showPage(nil) }
+        if parts.count >= 4, parts[2] == "pages", !parts[3].isEmpty { return .showPage(parts[3]) }
+      }
+    }
+    return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+  }
+
+  private static func withoutFragment(_ url: URL) -> String {
+    var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    components?.fragment = nil
+    return components?.string ?? url.absoluteString
+  }
+}
+
 struct SnippetRun: Equatable, Sendable {
   let text: String
   let marked: Bool

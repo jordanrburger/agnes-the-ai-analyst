@@ -63,6 +63,7 @@ public enum AgnesPalette {
   public static let assistantHover = PaletteColor(light: "1c2f79", dark: "0369a1")
   public static let assistantSoft = PaletteColor(light: "eff3ff", dark: "1a3450")
   public static let assistantLine = PaletteColor(light: "c6d4f6", dark: "22587c")
+  public static let assistantInk = PaletteColor(light: "1c2f79", dark: "7dd3fc")
   public static let userBubble = PaletteColor(light: "f5f7fb", dark: "1c2440")
 
   public static let successBackground = PaletteColor(

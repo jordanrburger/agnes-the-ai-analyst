@@ -99,7 +99,16 @@ that is stopped, failed or not deployed yet is shown greyed out with its
 state and cannot be opened until its owner deploys it again.
 
 The **Artifacts** and **Apps** tabs appear only when artifacts or apps are on
-for this instance. When both are off, the app shows only your agents.
+for this instance.
+
+## More
+
+The **More** tab shows the account you are signed in with and this
+instance's address. **Open {{ brand }} in Safari** opens the instance's home
+page; the rows under **On the web** open Settings, your Inbox, your Library,
+Knowledge, Workflows, Channels, the Documentation and What's new in Safari
+with one tap. Safari may ask you to sign in to this instance once, because the
+app's sign-in is not shared with Safari. **Sign out** is at the bottom.
 
 ## When the connection drops
 
@@ -111,8 +120,9 @@ keeps trying.
 
 ## Signing out
 
-Open the account menu at the top right of the agents, artifacts or apps
-list and choose **Sign out**. The app
+Choose **Sign out** at the bottom of the **More** tab, or open the account
+menu at the top right of the agents, artifacts or apps list and choose
+**Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal

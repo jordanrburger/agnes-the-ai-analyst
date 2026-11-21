@@ -116,6 +116,14 @@ final class AgnesThemeTests: XCTestCase {
     }
   }
 
+  func testAssistantInkClearsTextContrastOnSurfacesInBothThemes() {
+    let ink = AgnesPalette.assistantInk
+    for surface in [AgnesPalette.surface, AgnesPalette.surfaceMuted] {
+      XCTAssertGreaterThanOrEqual(Self.contrastRatio(ink.light, surface.light), 4.5)
+      XCTAssertGreaterThanOrEqual(Self.contrastRatio(ink.dark, surface.dark), 4.5)
+    }
+  }
+
   // MARK: - WCAG contrast helper
 
   private static func relativeLuminance(_ hex: String) -> Double {

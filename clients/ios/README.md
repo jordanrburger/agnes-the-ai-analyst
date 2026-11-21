@@ -6,8 +6,9 @@ or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
 running answer. Two read-only tabs sit beside **Agents**: **Artifacts** lists,
 searches and reads artifacts in the app, and **Apps** lists apps and opens them
-in Safari. Nothing else: the Library, editing and sharing, channels, the inbox
-and settings beyond the instance and sign-out stay on the web.
+in Safari. A **More** tab links to the rest of the instance in Safari.
+Nothing else: the Library, editing and sharing, channels, the inbox and
+settings beyond the instance and sign-out stay on the web.
 
 iPhone first, iOS 17 or later, light and dark, Dynamic Type and VoiceOver
 labels, in the Agnes design system's colour roles (`AgnesPalette` from `AgnesCore`;
@@ -100,7 +101,10 @@ The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
-error). With both hidden the app is the agent list alone, as before.
+error). A fourth tab, **More**, is always shown: the account, **Open Agnes
+in Safari** and rows that open instance pages (Settings, Inbox, Library,
+Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
+path resolved against the origin and `https` only, and **Sign out**.
 
 `AppModel` is the one place where a session starts (`signIn`) and ends
 (`signOut`, `expire`), a login revision lets a finished sign-out tell itself
