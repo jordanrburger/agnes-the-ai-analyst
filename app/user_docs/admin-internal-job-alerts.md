@@ -52,5 +52,9 @@ the new details.
 - When a run succeeds, the item is marked resolved for every admin.
 - If an alert webhook is set for service problems, a new item is also posted
   there once.
+- A run that ends while {{ brand }} is restarting is not reported, whether it
+  failed or succeeded. A job that keeps failing is reported by its next
+  scheduled run. That is minutes later for most jobs, an hour for the hourly
+  ones, and up to a day for memory questions to people.
 
 Postgres only.

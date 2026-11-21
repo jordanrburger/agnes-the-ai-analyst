@@ -52,8 +52,9 @@ service problem (`app/services/service_problems.py::report_problems`, source `in
 **Not during a shutdown drain.** A job that finishes inside `_drain_in_flight` reports nothing, on purpose:
 - the drain is bounded and must only save outcomes, never wait on an Inbox write or a webhook post;
 - a failure caused by the shutdown itself should not alert;
-- a job that keeps failing fails again on its next scheduled run, 15 minutes to an hour later, and that run
-  reports it.
+- a job that keeps failing fails again on its next scheduled run, and that run reports it. That is 10 minutes
+  later for memory checks, 15 minutes for packaging, relabel and embed, 30 for digests, an hour for improve,
+  recheck and graph reconcile, and up to a day for memory questions to people.
 
 An open item also stays open until a later run succeeds.
 
