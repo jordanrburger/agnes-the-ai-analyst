@@ -438,17 +438,17 @@ describe('artifact review helper bilingual documents', () => {
     showOnly('cs')
     const opened: string[] = []
     loadWithAnchors(BILINGUAL, [
-      { tid: 'on-en', exact: 'Acme says yes' },
       { tid: 'on-cs', exact: 'Acme řekne ano' },
+      { tid: 'on-en', exact: 'Acme says yes' },
     ])
     vi.mocked(window.postMessage).mockImplementation((message: unknown) => {
       const m = message as { type: string; tid?: string }
       if (m.type === 'pub-open' && m.tid) opened.push(m.tid)
     })
-    const own = [...document.querySelectorAll('mark[data-pub-tid="on-cs"]')].find(
-      (m) => !m.hasAttribute('data-pub-twin'),
+    const inner = document.querySelector(
+      'mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="on-en"][data-pub-twin]',
     )!
-    own.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(opened).toEqual(['on-cs'])
   })
 
@@ -472,6 +472,30 @@ describe('artifact review helper bilingual documents', () => {
       [{ tid: 't1', exact: 'One.Two.' }],
     )
     expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')).toHaveLength(2)
+  })
+
+  it('finds the translation of a paragraph when the quote crosses an inline phrase in a third language', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<p><span lang="cs">Máme pocit déjà vu z trhu.</span>' +
+        '<span lang="en">We have a <i lang="fr">déjà vu</i> about the market.</span></p>',
+      [{ tid: 't1', exact: 'a déjà vu about' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Máme pocit déjà vu z trhu.')
+  })
+
+  it('highlights only the translation of the paragraph read when a selection crossed a hidden one', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs">Beta dva.</p></div>',
+      [{ tid: 't1', exact: 'one.Alfa jedna.Beta' }],
+    )
+    const alpha = document.querySelectorAll('p')[0]!
+    expect([...alpha.querySelectorAll('mark[data-pub-twin]')]).toHaveLength(0)
+    const twins = [...document.querySelectorAll('mark[data-pub-tid="t1"][data-pub-twin]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Beta dva.')
   })
 
   it('highlights the translation of every paragraph a comment spans', () => {

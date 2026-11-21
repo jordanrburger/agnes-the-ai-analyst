@@ -456,17 +456,25 @@
     var marks = marksOf(tid);
     if (!marks.length) { return false; }
     var holders = [];
+    var paired = [];
     for (var i = 0; i < marks.length; i++) {
-      var holder = langHolder(marks[i]);
+      var holder = null;
+      var found = null;
+      for (var el = langHolder(marks[i]); el; el = langHolder(el)) {
+        found = counterpart(el);
+        if (found) { holder = el; break; }
+      }
       if (!holder) { return false; }
-      if (holders.indexOf(holder) < 0) { holders.push(holder); }
+      if (holders.indexOf(holder) < 0) { holders.push(holder); paired.push(found); }
     }
     var twins = [];
+    var lang = "";
     for (var h = 0; h < holders.length; h++) {
-      var twin = counterpart(holders[h]);
-      if (!twin) { return false; }
-      twins.push(twin);
+      if (holders.indexOf(paired[h]) >= 0) { continue; }
+      twins.push(paired[h]);
+      if (!lang) { lang = holders[h].getAttribute("lang"); }
     }
+    if (!twins.length) { return false; }
     var flat = flatten();
     var ranges = [];
     for (var t = 0; t < twins.length; t++) {
@@ -485,7 +493,6 @@
       if (wrap(flat, ranges[r][0], ranges[r][1], tid)) { made = true; }
     }
     if (!made) { return false; }
-    var lang = holders[0].getAttribute("lang");
     var all = marksOf(tid);
     for (var k = 0; k < all.length; k++) {
       for (var w = 0; w < twins.length; w++) {
