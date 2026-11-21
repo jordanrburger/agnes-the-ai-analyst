@@ -2701,13 +2701,13 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
   - → `slack` Slack — Artifact watch digests [HTTPS]
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
-  - → `googleChat` Google Chat — Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
+  - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
   - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]

@@ -80,7 +80,7 @@ only shared with them — set up a watch rather than promising to check back.
    artifact_watch_channel_add(
        name="policy-changes", target_kind="agent", agent="<one of the user's agents>",
        instruction="When an artifact changes, read the diff and tell me whether it affects my team.",
-       deliver_to="agnes",          # or "telegram" / "slack" if linked
+       deliver_to="agnes",          # or "telegram" / "slack" / "google_chat" if it reaches you
        digest_minutes=15,           # changes within this window arrive as one digest; 0 = each change
    )
    ```

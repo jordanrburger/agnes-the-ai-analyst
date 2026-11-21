@@ -19634,7 +19634,7 @@ def register_foundation_tools(
         url: str | None = None,
         agent: str | None = None,
         instruction: str | None = None,
-        deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
+        deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] = "agnes",
         digest_minutes: int = 15,
         header_name: str | None = None,
         header_value: str | None = None,
@@ -19663,9 +19663,9 @@ def register_foundation_tools(
                              tell me whether it affects my team." (max 4000).
             deliver_to:     agent channels: ``agnes`` (in-app notification;
                              the answer is in your session history),
-                             ``telegram`` or ``slack`` — only one you have
-                             linked (``artifact_watch_channel_list`` →
-                             ``surfaces``).
+                             ``telegram``, ``slack`` or ``google_chat`` —
+                             only one that reaches you
+                             (``artifact_watch_channel_list`` → ``surfaces``).
             digest_minutes: 0-1440; 0 delivers every change on its own.
             header_name, header_value: url channels only: one request header
                              (``Authorization`` or ``X-<Name>``) the receiver
@@ -19707,8 +19707,9 @@ def register_foundation_tools(
         Returns ``{"data": [{"id", "name", "target_kind", "agent_slug",
         "deliver_to", "digest_minutes", "active", "watch_count",
         "last_status", "last_error", ...}], "surfaces": {"agnes", "telegram",
-        "slack"}, "max_channels"}`` — ``surfaces`` says where an agent
-        channel can reach you right now. Mirrors
+        "slack", "google_chat"?}, "max_channels"}`` — ``surfaces`` says where
+        an agent channel can reach you right now (``google_chat`` only while
+        Google Chat is on for the instance). Mirrors
         ``GET /api/me/artifact-watch-channels`` and ``agnes artifact channel list``.
         """
         async with _self_call_client() as c:
@@ -19722,7 +19723,7 @@ def register_foundation_tools(
         name: str | None = None,
         url: str | None = None,
         instruction: str | None = None,
-        deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
+        deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] | None = None,
         digest_minutes: int | None = None,
         active: bool | None = None,
         header_name: str | None = None,
