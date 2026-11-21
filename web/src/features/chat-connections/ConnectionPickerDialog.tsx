@@ -112,7 +112,9 @@ export const ConnectionPickerDialog = ({
             }
             title={offer.name}
             sub={offerState(offer, agentName, mine)}
-            disabled={busy || (mine && offer.state !== 'sign_in_needed' && offer.state !== 'no_access')}
+            disabled={
+              busy || (mine && offer.state !== 'sign_in_needed' && offer.state !== 'no_access')
+            }
             onClick={() => pick(offerTarget(offer))}
           />
         ))}

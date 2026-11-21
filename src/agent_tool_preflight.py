@@ -165,6 +165,10 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "You are not signed in to {source}.",
         "Connect {source} from your Connections page.",
     ),
+    "owner_credential_missing": (
+        "{source} signs in with the agent owner's account, which is not connected.",
+        "The agent's owner can connect it.",
+    ),
     "approval_required": (
         "This tool needs approval and will be refused on an API run unless it is approved in advance.",
         "The agent's owner can approve it for the agent.",

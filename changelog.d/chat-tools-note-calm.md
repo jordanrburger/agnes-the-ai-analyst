@@ -13,7 +13,9 @@
   one conversation. Tools that
   change data your groups may not change are no longer part of the warning.
   The agent explains them in one sentence when a request needs one and
-  offers a draft instead. The run-start tool snapshot gains `tools_scope`
+  offers a draft instead. A connection that signs in with the agent owner's
+  account is no longer reported as yours to connect when the owner's account
+  is missing (new reason `owner_credential_missing`). The run-start tool snapshot gains `tools_scope`
   (`all` or `selected`).
 
 ### Internal

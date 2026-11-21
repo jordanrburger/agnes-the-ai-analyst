@@ -139,6 +139,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
+import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { lastUserText, transcriptReducer } from './transcriptReducer'
@@ -817,9 +818,11 @@ export const ChatPage = ({
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
   const canConnectMine =
     agentChatSetup &&
-    !panelInParent &&
+    !canConnect &&
     chatId !== null &&
-    (row?.agent_is_default ?? railRow?.is_default) === true &&
+    (row?.agent_is_default ??
+      railRow?.is_default ??
+      (panelInParent ? pageAgent?.is_default : undefined)) === true &&
     !readOnly
   const picked = usePickedConnections(agentChatSetup, chatId, session.state)
   useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
@@ -1796,12 +1799,13 @@ export const ChatPage = ({
               onConnect={
                 agentChatSetup
                   ? (sourceId, fallbackHref) => {
+                      const page = sameOriginParent() ?? window
                       chatConnectionsClient.card({ sourceId }, chatId).then(
                         (card) =>
-                          window.location.assign(
+                          page.location.assign(
                             card.kind === 'connect' && card.href ? card.href : fallbackHref,
                           ),
-                        () => window.location.assign(fallbackHref),
+                        () => page.location.assign(fallbackHref),
                       )
                     }
                   : undefined

@@ -68,7 +68,11 @@ describe('toolsSummary', () => {
       false,
     )
     expect(summary?.text).toBe('Slack isn’t connected yet')
-    expect(summary?.link).toEqual({ label: 'Connect', href: '/settings/connections?source=slack' })
+    expect(summary?.link).toEqual({
+      label: 'Connect',
+      href: '/settings/connections?source=slack',
+      target: '_top',
+    })
     expect(summary?.connectSource).toBe('slack')
     expect(summary?.details).not.toContain('mutating_not_allowed')
   })
@@ -101,7 +105,7 @@ describe('toolsSummary', () => {
       false,
     )
     expect(two?.text).toBe('Slack and GitHub aren’t connected yet')
-    expect(two?.link?.href).toBe('/settings/connections?view=attention')
+    expect(two?.link?.href).toBe('/settings/connections')
     expect(two?.connectSource).toBeNull()
     const four = toolsSummary(
       snap({
@@ -131,7 +135,11 @@ describe('toolsSummary', () => {
       false,
     )
     expect(summary?.text).toBe('Some of this agent’s tools aren’t available to you')
-    expect(summary?.link).toEqual({ label: 'Details', href: '/agents?open=agent-1' })
+    expect(summary?.link).toEqual({
+      label: 'Details',
+      href: '/agents?open=agent-1',
+      target: '_top',
+    })
   })
 
   it('says when the check itself failed, without a link', () => {
@@ -139,20 +147,22 @@ describe('toolsSummary', () => {
     expect(summary?.text).toBe('Couldn’t check which tools this agent can use')
     expect(summary?.link).toBeNull()
   })
-
 })
 
 describe('dismissal memory', () => {
   beforeEach(() => localStorage.clear())
 
-  const slackAndGitHub = { agent: 'agent-1', problems: ['github:credential_missing', 'slack:credential_missing'] }
+  const slackAndGitHub = {
+    agent: 'agent-1',
+    problems: ['github:credential_missing', 'slack:credential_missing'],
+  }
 
   it('stays dismissed while what is left is part of what was dismissed', () => {
     rememberToolsNoteDismissed(slackAndGitHub)
     expect(isToolsNoteDismissed(slackAndGitHub)).toBe(true)
-    expect(isToolsNoteDismissed({ agent: 'agent-1', problems: ['github:credential_missing'] })).toBe(
-      true,
-    )
+    expect(
+      isToolsNoteDismissed({ agent: 'agent-1', problems: ['github:credential_missing'] }),
+    ).toBe(true)
   })
 
   it('comes back when something new breaks, or for another agent', () => {
@@ -214,7 +224,7 @@ describe('ToolsNote', () => {
     expect(onConnect).toHaveBeenCalledWith('slack', '/settings/connections?source=slack')
   })
 
-  it('links several services to the Needs you list instead', () => {
+  it('links several services to the Connections page instead', () => {
     const onConnect = vi.fn()
     render(
       <ToolsNote
@@ -230,7 +240,7 @@ describe('ToolsNote', () => {
     )
     expect(screen.getByRole('link', { name: 'Connect' })).toHaveAttribute(
       'href',
-      '/settings/connections?view=attention',
+      '/settings/connections',
     )
   })
 })

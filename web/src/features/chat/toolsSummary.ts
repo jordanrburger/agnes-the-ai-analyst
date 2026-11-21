@@ -3,7 +3,6 @@ import type { ToolsSnapshot } from './useChatSession'
 import { pluralWord } from '../../patterns/pluralize'
 
 const CONNECTIONS_HREF = '/settings/connections'
-const NEEDS_YOU_HREF = '/settings/connections?view=attention'
 const DISMISSED_KEY = 'agnes-chat-tools-note-dismissed-v2'
 const DISMISSED_MAX = 200
 const NAMED_SOURCES = 2
@@ -17,7 +16,7 @@ const POLICY_CODES: ReadonlySet<string> = new Set([
 
 export interface ToolsSummary {
   text: string
-  link: { label: string; href: string } | null
+  link: { label: string; href: string; target: '_top' } | null
   connectSource: string | null
   details: string
   agent: string
@@ -53,7 +52,8 @@ const sourcesOf = (rows: readonly Limited[]): { id: string | null; name: string 
   const seen = new Map<string, { id: string | null; name: string }>()
   rows.forEach((t, at) => {
     const key = t.source_id ?? `unidentified-${at}`
-    if (!seen.has(key)) seen.set(key, { id: t.source_id ?? null, name: t.source_name || 'A connection' })
+    if (!seen.has(key))
+      seen.set(key, { id: t.source_id ?? null, name: t.source_name || 'A connection' })
   })
   return [...seen.values()]
 }
@@ -99,7 +99,7 @@ export const toolsSummary = (
   const notConnected = sourcesOf(limited.filter((t) => t.code === 'credential_missing'))
   if (notConnected.length > 0) {
     const only = notConnected.length === 1 ? notConnected[0] : undefined
-    const more = limited.length > 0 && limited.some((t) => t.code !== 'credential_missing')
+    const more = limited.some((t) => t.code !== 'credential_missing')
     const text = notConnectedText(notConnected.map((s) => s.name))
     return {
       text:
@@ -110,7 +110,8 @@ export const toolsSummary = (
         label: 'Connect',
         href: only?.id
           ? `${CONNECTIONS_HREF}?source=${encodeURIComponent(only.id)}`
-          : NEEDS_YOU_HREF,
+          : CONNECTIONS_HREF,
+        target: '_top',
       },
       connectSource: only?.id ?? null,
       details,
@@ -120,7 +121,9 @@ export const toolsSummary = (
   }
   return {
     text: 'Some of this agent’s tools aren’t available to you',
-    link: agent ? { label: 'Details', href: `/agents?open=${encodeURIComponent(agent)}` } : null,
+    link: agent
+      ? { label: 'Details', href: `/agents?open=${encodeURIComponent(agent)}`, target: '_top' }
+      : null,
     connectSource: null,
     details,
     agent,
