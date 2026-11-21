@@ -62,6 +62,7 @@ export type MetricTileState =
 
 export interface MetricTileProps {
   label: string
+  showSource?: boolean
   state: MetricTileState
   href?: string
   source?: string
@@ -251,11 +252,11 @@ function Actions({
       )}
       {onRemove && (
         <TooltipProvider>
-          <Tooltip tooltip={removeLabel ?? 'Remove from Home'} placement="top" triggerAsChild>
+          <Tooltip tooltip={removeLabel ?? 'Unpin from Home'} placement="top" triggerAsChild>
             <Button
               variant="invisible"
               size="icon-sm"
-              aria-label={removeLabel ? `${removeLabel}: ${label}` : `Remove ${label} from Home`}
+              aria-label={removeLabel ? `${removeLabel}: ${label}` : `Unpin ${label} from Home`}
               onClick={onRemove}
             >
               <PinOff size={14} aria-hidden />
@@ -271,7 +272,7 @@ function CardMenu({
   label,
   onAsk,
   onRemove,
-  removeLabel = 'Remove from Home',
+  removeLabel = 'Unpin from Home',
 }: {
   label: string
   onAsk?: () => void
@@ -358,6 +359,7 @@ function ReadyTile({
     <MetricCard
       {...picked}
       label={label}
+      showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
       mark={picked.mark}
@@ -430,6 +432,7 @@ export function MetricTile(props: MetricTileProps) {
     <MetricCard
       {...picked}
       label={label}
+      showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
       state={state.kind}
