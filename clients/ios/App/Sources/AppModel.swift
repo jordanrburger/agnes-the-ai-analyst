@@ -1,6 +1,7 @@
 import AgnesCore
 import Foundation
 import Observation
+import SwiftUI
 
 struct AgentRoute: Hashable, Sendable {
   let slug: String
@@ -21,7 +22,7 @@ final class AppModel {
   private(set) var signingIn = false
   private(set) var signInError: String?
   private(set) var loginRevision = 0
-  var path: [AgentRoute] = []
+  var path = NavigationPath()
   var typedInstance: String
 
   typealias Teardown = @Sendable (AuthSession) async -> Bool
@@ -95,7 +96,7 @@ final class AppModel {
         return
       }
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
-      path = []
+      path = NavigationPath()
       phase = .signedIn(session)
       loginRevision += 1
     } catch WebSignIn.Failure.cancelled {
@@ -111,7 +112,7 @@ final class AppModel {
     guard let session else { return }
     loginRevision += 1
     sessions.wipe()
-    path = []
+    path = NavigationPath()
     phase = .signedOut(notice: nil)
     let revision = loginRevision
     let teardown = teardown
@@ -126,7 +127,7 @@ final class AppModel {
     guard session != nil else { return }
     loginRevision += 1
     sessions.wipe()
-    path = []
+    path = NavigationPath()
     phase = .signedOut(notice: PhoneText.sessionExpired)
   }
 

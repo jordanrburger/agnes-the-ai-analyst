@@ -38,6 +38,15 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(ArtifactReading.embedURL(readerURL: "https://artifacts.example.com/p/s1", version: 0, pageID: nil, code: embed))
   }
 
+  func testTheSharedReaderLinkNamesThePinnedVersion() {
+    let home = URL(string: "https://artifacts.example.com/p/s1/")!
+    XCTAssertEqual(ArtifactReading.pinned(home, version: 4).absoluteString, "https://artifacts.example.com/p/s1/v/4")
+    let page = URL(string: "https://artifacts.example.com/p/s1/pages/pg_2")!
+    XCTAssertEqual(
+      ArtifactReading.pinned(page, version: 7).absoluteString, "https://artifacts.example.com/p/s1/pages/pg_2/v/7")
+    XCTAssertEqual(ArtifactReading.pinned(page, version: nil), page)
+  }
+
   func testOnlyTheReaderHostStaysInTheWebView() {
     let host = ArtifactReading.readerHost("https://Artifacts.example.com/p/s1")
     XCTAssertEqual(host, "artifacts.example.com")
@@ -54,14 +63,58 @@ final class ArtifactReadingTests: XCTestCase {
     }
     XCTAssertEqual(decide(initial.absoluteString, user: false), .allow)
     XCTAssertEqual(decide(initial.absoluteString + "#intro"), .allow)
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2#costs"), .showPage("pg_2", fragment: "costs"))
-    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/s1/pages/pg_2#costs"), .showPage("pg_2", fragment: "costs", version: nil))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil, version: nil))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/s1/pages/pg_2/v/3"), .showPage("pg_2", fragment: nil, version: 3))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/v/2#top"), .showPage(nil, fragment: "top", version: 2))
     let versions = URL(string: "https://artifacts.example.com/p/s1/versions")!
     XCTAssertEqual(decide(versions.absoluteString), .openOutside(versions))
-    XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openOutside(URL(string: "https://artifacts.example.com/p/other")!))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openArtifact(ArtifactLink(ref: .share("other"))))
+    XCTAssertEqual(decide("https://elsewhere.example.com/p/other"), .openOutside(URL(string: "https://elsewhere.example.com/p/other")!))
     XCTAssertEqual(decide("https://evil.example.com/x", user: false), .cancel)
     XCTAssertEqual(decide("tel:123", user: false), .cancel)
     XCTAssertEqual(decide("https://cdn.example.com/chart", main: false, user: false), .allow)
     XCTAssertEqual(decide("https://evil.example.com/x", main: false), .openOutside(URL(string: "https://evil.example.com/x")!))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/other#costs", main: false),
+      .openArtifact(ArtifactLink(ref: .share("other"), fragment: "costs")))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/other", main: false, user: false), .allow)
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2", main: false), .allow)
+  }
+
+  func testArtifactLinksAreRecognisedByShapeAndOnlyOnTheInstanceForMainOriginLinks() {
+    let origin = URL(string: "https://agnes.example.com")!
+    func classify(_ raw: String) -> ArtifactLink? { ArtifactLink.classify(URL(string: raw)!, origin: origin) }
+    XCTAssertEqual(classify("https://artifacts.example.com/p/s1"), ArtifactLink(ref: .share("s1")))
+    XCTAssertEqual(
+      classify("https://artifacts.example.com/p/s1/pages/pg_2/v/3#costs"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", fragment: "costs", version: 3))
+    XCTAssertEqual(classify("https://artifacts.example.com/p/s1/v/4"), ArtifactLink(ref: .share("s1"), version: 4))
+    XCTAssertEqual(
+      classify("https://artifacts.example.com/p/s1/pages/pg_2/v/7"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 7))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/v/0"))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/v/latest"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?version=5&page_version=9"),
+      ArtifactLink(ref: .id("art_1"), version: 5))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?page=pg_9&version=5&page_version=3"),
+      ArtifactLink(ref: .id("art_1"), pageID: "pg_9", version: 3))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/open?share=s2&version=2"), ArtifactLink(ref: .share("s2"), version: 2))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/versions"))
+    XCTAssertEqual(classify("https://agnes.example.com/a/Red-Fox-Blue-Sky"), ArtifactLink(ref: .words("red-fox-blue-sky")))
+    XCTAssertNil(classify("https://other.example.com/a/red-fox-blue-sky"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?page=pg_9#top"),
+      ArtifactLink(ref: .id("art_1"), pageID: "pg_9", fragment: "top"))
+    XCTAssertEqual(classify("https://agnes.example.com/artifacts/open?share=s2"), ArtifactLink(ref: .share("s2")))
+    XCTAssertNil(classify("https://agnes.example.com/artifacts/handoff"))
+    XCTAssertNil(classify("https://other.example.com/artifacts/art_1"))
+    XCTAssertNil(classify("http://artifacts.example.com/p/s1"))
+    XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
 }

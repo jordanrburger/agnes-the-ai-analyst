@@ -36,6 +36,7 @@ struct ConversationScreen: View {
       }
     }
     .background(Paper.canvas)
+    .opensArtifactLinksInApp()
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) { titleMenu }

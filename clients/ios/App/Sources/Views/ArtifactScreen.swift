@@ -5,6 +5,7 @@ import WebKit
 
 struct ArtifactScreen: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.pushArtifact) private var push
   let route: ArtifactRoute
   let api: AgnesAPI
 
@@ -17,11 +18,30 @@ struct ArtifactScreen: View {
   @State private var protected = false
   @State private var fragment: String?
   @State private var attempt = 0
+  @State private var opener = ArtifactLinkOpener()
+  @State private var pinnedVersion: Int?
+  @State private var homeIsIndex = false
+  @State private var shown: LoadKey?
+  @State private var pageCheck: Task<Void, Never>?
+  @State private var checking = false
+  @State private var tapToken = 0
+
+  init(route: ArtifactRoute, api: AgnesAPI) {
+    self.route = route
+    self.api = api
+    _pageID = State(initialValue: route.pageID)
+    _fragment = State(initialValue: route.fragment)
+    _pinnedVersion = State(initialValue: route.version)
+  }
 
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
-      if protected {
+      if homeIsIndex, pageID == nil, pinnedVersion == nil {
+        ListMessage(title: nil, message: PhoneText.artifactSpaceIndex, actionTitle: PhoneText.openInSafari) {
+          if let link = currentReaderLink { UIApplication.shared.open(link) }
+        }
+      } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
           if let link = currentReaderLink { UIApplication.shared.open(link) }
         }
@@ -32,20 +52,26 @@ struct ArtifactScreen: View {
       } else {
         if let embedURL, ArtifactReading.readerHost(info?.readerURL) != nil {
           ReaderWebView(
-            url: embedURL, policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL),
+            url: embedURL,
+            policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL, origin: api.origin),
             onFinish: { webLoaded = true },
             onFail: {
               webLoaded = false
               failure = PhoneText.artifactFailed
             },
             onRefused: refused,
-            onPage: showPage
+            onPage: showPage,
+            onArtifact: openArtifact
           )
           .opacity(webLoaded ? 1 : 0)
         }
         if !webLoaded { ReaderSkeleton() }
       }
     }
+    .overlay(alignment: .top) {
+      if opener.resolving || checking { ResolvingBadge() }
+    }
+    .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -65,20 +91,96 @@ struct ArtifactScreen: View {
         }
       }
     }
-    .task(id: LoadKey(pageID: pageID, attempt: attempt)) { await load() }
+    .task(id: loadKey) {
+      let key = loadKey
+      guard shown != key else { return }
+      if await load() { shown = key }
+    }
   }
 
-  private func showPage(_ id: String?, fragment: String?, link: URL) {
-    guard id == nil || pages.contains(where: { $0.id == id }) else {
+  private var loadKey: LoadKey {
+    LoadKey(pageID: pageID, version: pinnedVersion, attempt: attempt)
+  }
+
+  private func stopPendingTaps() {
+    tapToken += 1
+    pageCheck?.cancel()
+    pageCheck = nil
+    checking = false
+    opener.cancel()
+  }
+
+  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
+    stopPendingTaps()
+    let token = tapToken
+    if id == nil, version == nil, homeIsIndex {
       UIApplication.shared.open(link)
       return
     }
+    let known = id == nil || pages.contains(where: { $0.id == id })
+    if known, version == nil {
+      switchTo(id, fragment: fragment, version: nil)
+      return
+    }
+    guard let artifactID = info?.id else {
+      UIApplication.shared.open(link)
+      return
+    }
+    let revision = app.loginRevision
+    checking = true
+    pageCheck = Task { @MainActor in
+      let outcome: Result<[ArtifactPageInfo]?, Error>
+      do {
+        var refreshed: [ArtifactPageInfo]?
+        if let id, !known {
+          let listed = try await api.artifactPages(id: artifactID)
+          guard listed.contains(where: { $0.id == id }) else { throw APIError.invalidResponse }
+          refreshed = listed
+        }
+        if let version {
+          if let id {
+            let versions = try await api.artifactPageVersions(id: artifactID, pageID: id)
+            guard versions.contains(version) else { throw APIError.invalidResponse }
+          } else {
+            try await api.requireArtifactVersion(id: artifactID, number: version)
+          }
+        }
+        outcome = .success(refreshed)
+      } catch {
+        outcome = .failure(error)
+      }
+      guard !Task.isCancelled, tapToken == token, app.loginRevision == revision, app.session != nil else { return }
+      checking = false
+      pageCheck = nil
+      switch outcome {
+      case .success(let refreshed):
+        if let refreshed { pages = refreshed }
+        switchTo(id, fragment: fragment, version: version)
+      case .failure(APIError.unauthorized):
+        app.expire()
+      case .failure:
+        UIApplication.shared.open(link, options: [:], completionHandler: nil)
+      }
+    }
+  }
+
+  private func switchTo(_ id: String?, fragment: String?, version: Int?) {
     self.fragment = fragment
+    pinnedVersion = version
     if pageID == id {
       attempt += 1
     } else {
       pageID = id
     }
+  }
+
+  private func openArtifact(_ link: ArtifactLink, url: URL) {
+    stopPendingTaps()
+    guard let push else {
+      UIApplication.shared.open(url)
+      return
+    }
+    opener.open(link, url: url, app: app, push: push)
   }
 
   private func refused(status: Int, signIn: Bool) {
@@ -94,7 +196,16 @@ struct ArtifactScreen: View {
 
   private var contentsMenu: some View {
     Menu {
-      Picker(PhoneText.contents, selection: $pageID) {
+      Picker(
+        PhoneText.contents,
+        selection: Binding(
+          get: { pageID },
+          set: { selected in
+            stopPendingTaps()
+            pinnedVersion = nil
+            pageID = selected
+          })
+      ) {
         Text(PhoneText.homePage).tag(String?.none)
         ForEach(pages) { page in
           Text(page.title).tag(Optional(page.id))
@@ -109,50 +220,70 @@ struct ArtifactScreen: View {
   private var currentReaderLink: URL? {
     let raw = pageID.flatMap { id in pages.first { $0.id == id }?.readerURL } ?? info?.readerURL
     guard let raw, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
-    return url
+    return ArtifactReading.pinned(url, version: pinnedVersion)
   }
 
-  private func load() async {
+  private func load() async -> Bool {
     failure = nil
     protected = false
     webLoaded = false
     embedURL = nil
+    shown = nil
     let fragment = self.fragment
     self.fragment = nil
     do {
       if info == nil {
         async let detail = api.artifact(id: route.id)
         async let listed = pagesOrEmpty()
+        async let index = indexOrAuthored()
         info = try await detail
         pages = await listed
+        homeIsIndex = await index
       }
-      guard let info else { return }
+      guard let info else { return false }
+      if homeIsIndex, pageID == nil, pinnedVersion == nil { return true }
+      if let pageID, !pages.contains(where: { $0.id == pageID }) {
+        let refreshed = try await api.artifactPages(id: route.id)
+        guard !Task.isCancelled, self.pageID == pageID else { return false }
+        pages = refreshed
+        guard pages.contains(where: { $0.id == pageID }) else {
+          failure = PhoneText.artifactPageMissing
+          return false
+        }
+      }
       guard let readerURL = info.readerURL, ArtifactReading.readerHost(readerURL) != nil else {
         failure = PhoneText.artifactNoReader
-        return
+        return false
       }
       let page = pageID.flatMap { id in pages.first { $0.id == id } }
-      guard let version = page == nil ? info.headVersion : page?.headVersion else {
+      guard let version = pinnedVersion ?? (page == nil ? info.headVersion : page?.headVersion) else {
         failure = PhoneText.artifactNoVersion
-        return
+        return false
       }
       let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return false }
       guard
         let url = ArtifactReading.embedURL(
           readerURL: readerURL, version: version, pageID: page?.id, code: code, fragment: fragment)
       else {
         failure = PhoneText.artifactFailed
-        return
+        return false
       }
       embedURL = url
+      return true
     } catch APIError.unauthorized {
       app.expire()
+      return false
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return false }
       let message = (error as? APIError)?.userMessage
       failure = message.map { "\(PhoneText.artifactFailed) \($0)" } ?? PhoneText.artifactFailed
+      return false
     }
+  }
+
+  private func indexOrAuthored() async -> Bool {
+    (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
   }
 
   private func pagesOrEmpty() async -> [ArtifactPageInfo] {
@@ -162,6 +293,7 @@ struct ArtifactScreen: View {
 
 private struct LoadKey: Equatable {
   let pageID: String?
+  let version: Int?
   let attempt: Int
 }
 
@@ -188,10 +320,13 @@ struct ReaderWebView: UIViewRepresentable {
   let onFinish: () -> Void
   let onFail: () -> Void
   let onRefused: (Int, Bool) -> Void
-  let onPage: (String?, String?, URL) -> Void
+  let onPage: (String?, String?, Int?, URL) -> Void
+  let onArtifact: (ArtifactLink, URL) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage)
+    Coordinator(
+      policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage,
+      onArtifact: onArtifact)
   }
 
   func makeUIView(context: Context) -> WKWebView {
@@ -211,6 +346,7 @@ struct ReaderWebView: UIViewRepresentable {
     context.coordinator.onFail = onFail
     context.coordinator.onRefused = onRefused
     context.coordinator.onPage = onPage
+    context.coordinator.onArtifact = onArtifact
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     context.coordinator.refusing = false
@@ -228,19 +364,22 @@ struct ReaderWebView: UIViewRepresentable {
     var onFinish: () -> Void
     var onFail: () -> Void
     var onRefused: (Int, Bool) -> Void
-    var onPage: (String?, String?, URL) -> Void
+    var onPage: (String?, String?, Int?, URL) -> Void
+    var onArtifact: (ArtifactLink, URL) -> Void
     var loaded: URL?
     var refusing = false
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
-      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, URL) -> Void
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL) -> Void,
+      onArtifact: @escaping (ArtifactLink, URL) -> Void
     ) {
       self.policy = policy
       self.onFinish = onFinish
       self.onFail = onFail
       self.onRefused = onRefused
       self.onPage = onPage
+      self.onArtifact = onArtifact
     }
 
     func webView(
@@ -267,8 +406,11 @@ struct ReaderWebView: UIViewRepresentable {
         return .allow
       case .cancel:
         return .cancel
-      case .showPage(let id, let fragment):
-        onPage(id, fragment, url)
+      case .showPage(let id, let fragment, let version):
+        onPage(id, fragment, version, url)
+        return .cancel
+      case .openArtifact(let link):
+        onArtifact(link, url)
         return .cancel
       case .openOutside(let target):
         UIApplication.shared.open(target, options: [:], completionHandler: nil)

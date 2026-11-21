@@ -230,6 +230,53 @@ struct AgnesAPI: ConversationBackend {
     return info
   }
 
+  func artifactByShare(_ shareID: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-share/\(Self.segment(shareID))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactByWords(_ words: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-code/\(Self.segment(words))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactPageVersions(id: String, pageID: String) async throws -> [Int] {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/pages/\(Self.segment(pageID))/versions")
+    return (value["data"]?.arrayValue ?? []).compactMap { row in
+      guard row["state"]?.stringValue ?? "live" == "live" else { return nil }
+      return row["number"]?.intValue
+    }
+  }
+
+  func requireArtifactVersion(id: String, number: Int) async throws {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(id))/versions/\(number)")
+    guard value["state"]?.stringValue == "live" else {
+      throw APIError.server(status: 404, code: "version_not_found", message: nil)
+    }
+  }
+
+  func spaceHomeIsIndex(id: String) async throws -> Bool {
+    do {
+      let value = try await send(
+        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
+      return value["home_mode"]?.stringValue == "index"
+    } catch let error as APIError where Self.noSpaceIndex(error) {
+      return false
+    }
+  }
+
+  static func noSpaceIndex(_ error: APIError) -> Bool {
+    guard case .server(404, let code, let message) = error else { return false }
+    switch code {
+    case "artifact_knowledge_spaces_disabled", "artifact_space_reader_disabled": return true
+    case "not_found": return message == "no such Space"
+    default: return false
+    }
+  }
+
   func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }
