@@ -459,6 +459,11 @@
     return holders[0];
   }
 
+  function tagCrossed(crossed, source) {
+    for (var i = 0; i < crossed.length; i++) { crossed[i].setAttribute(TWIN_ATTR, source); }
+    return crossed.length > 0;
+  }
+
   function markTranslation(tid) {
     var marks = marksOf(tid);
     if (!marks.length) { return false; }
@@ -478,19 +483,19 @@
     var incidental = holderOf(holders, paired, marks[marks.length - 1]).getAttribute("lang") === source;
     var twins = [];
     var lang = "";
-    var marked = false;
+    var crossed = [];
     for (var h = 0; h < holders.length; h++) {
       if (holders.indexOf(paired[h]) >= 0) {
         if (!incidental || holders[h].getAttribute("lang") === source) { continue; }
         for (var m = 0; m < marks.length; m++) {
-          if (holders[h].contains(marks[m])) { marks[m].setAttribute(TWIN_ATTR, source); marked = true; }
+          if (holders[h].contains(marks[m])) { crossed.push(marks[m]); }
         }
         continue;
       }
       twins.push(paired[h]);
       if (!lang) { lang = holders[h].getAttribute("lang"); }
     }
-    if (!twins.length) { return marked; }
+    if (!twins.length) { return tagCrossed(crossed, source); }
     var flat = flatten();
     var ranges = [];
     for (var t = 0; t < twins.length; t++) {
@@ -508,7 +513,8 @@
     for (var r = ranges.length - 1; r >= 0; r--) {
       if (wrap(flat, ranges[r][0], ranges[r][1], tid)) { made = true; }
     }
-    if (!made) { return marked; }
+    if (!made) { return false; }
+    tagCrossed(crossed, source);
     var all = marksOf(tid);
     for (var k = 0; k < all.length; k++) {
       for (var w = 0; w < twins.length; w++) {

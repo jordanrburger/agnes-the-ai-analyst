@@ -495,7 +495,7 @@ describe('artifact review helper bilingual documents', () => {
     const alpha = document.querySelectorAll('p')[0]!
     expect([...alpha.querySelectorAll('mark[data-pub-twin]')]).toHaveLength(0)
     const twins = [...document.querySelectorAll('mark[data-pub-tid="t1"][data-pub-twin]')]
-    expect(twins.map((m) => m.textContent).join('')).toBe('Beta dva.')
+    expect(twins.map((m) => m.textContent).join('')).toBe('Alfa jedna.Beta dva.')
   })
 
   it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', () => {
@@ -513,9 +513,28 @@ describe('artifact review helper bilingual documents', () => {
       const m = message as { type: string; tid?: string }
       if (m.type === 'pub-open' && m.tid) opened.push(m.tid)
     })
-    const inner = document.querySelector('mark[data-pub-tid="on-cs"] mark[data-pub-tid="cross"]')!
+    const inner = document.querySelector(
+      'p[lang="cs"] mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="cross"]',
+    )!
     inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(opened).toEqual(['on-cs'])
+  })
+
+  it('retries a selection across paragraphs once its last translation appears', async () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<div><p lang="en">Alpha one.</p><p lang="cs">Alfa jedna.</p>' +
+        '<p lang="en">Beta two.</p><p lang="cs" id="late"></p></div>',
+      [{ tid: 't1', exact: 'one.Alfa jedna.Beta' }],
+    )
+    expect(document.querySelectorAll('mark[data-pub-twin]')).toHaveLength(0)
+    document.querySelector('#late')!.textContent = 'Beta dva.'
+    showOnly('cs')
+    document.documentElement.classList.add('cs-chosen')
+    await waitFor(() =>
+      expect(document.querySelector('#late mark[data-pub-tid="t1"][data-pub-twin]')).not.toBeNull(),
+    )
+    document.documentElement.classList.remove('cs-chosen')
   })
 
   it('highlights the translation of every paragraph a comment spans', () => {
