@@ -34,7 +34,6 @@ function PasswordLoginRoute() {
     : passwordHead(mode, signInName(options.data))
   return (
     <SignInPage
-      scene={mode === 'signup' ? 'welcome' : 'work'}
       loading={options.isPending}
       logoSvg={options.data?.logo_svg ?? ''}
       view={requested ? 'requested' : mode}

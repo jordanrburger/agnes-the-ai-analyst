@@ -33,7 +33,6 @@ function PasswordSetupRoute() {
         }
   return (
     <SignInPage
-      scene="welcome"
       loading={signIn.pending}
       logoSvg={signIn.logoSvg}
       title={head.title}

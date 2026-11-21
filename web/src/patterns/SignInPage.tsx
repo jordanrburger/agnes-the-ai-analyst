@@ -1,5 +1,4 @@
 import { Alert, Button, Separator } from '@keboola/design'
-import { ArchiveIcon, Building2Icon, KeyRoundIcon, ShieldCheckIcon } from '@keboola/design/icons'
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
@@ -20,11 +19,8 @@ export interface SignInPageProps {
   footnote?: ReactNode
   loading?: boolean
   view?: string
-  scene?: SignInScene
   children?: ReactNode
 }
-
-export type SignInScene = 'work' | 'welcome' | 'secure' | 'away'
 
 export function SignInPage({
   title,
@@ -35,7 +31,6 @@ export function SignInPage({
   footnote,
   loading,
   view,
-  scene = 'work',
   children,
 }: SignInPageProps) {
   const titleRef = useRef<HTMLHeadingElement | null>(null)
@@ -110,7 +105,7 @@ export function SignInPage({
           </>
         )}
       </div>
-      {wide ? <SignInShowcase scene={scene} /> : null}
+      {wide ? <SignInShowcase /> : null}
     </div>
   )
 }
@@ -236,174 +231,8 @@ function WorkCards() {
   )
 }
 
-function FactCard({ icon, title, text }: { icon: ReactNode; title: string; text: string }) {
-  return (
-    <div className="sign-in-showcase__card sign-in-showcase__fact">
-      <span className="sign-in-showcase__fact-icon">{icon}</span>
-      <span className="sign-in-showcase__agent-text">
-        <span className="sign-in-showcase__agent-name">{title}</span>
-        <span className="sign-in-showcase__agent-what">{text}</span>
-      </span>
-    </div>
-  )
-}
-
-function AgentCard({
-  seed,
-  colour,
-  shape,
-  eyebrow,
-  name,
-  text,
-  state = 'idle',
-}: {
-  seed: string
-  colour: string
-  shape: string
-  eyebrow: string
-  name: string
-  text: string
-  state?: 'idle' | 'working' | 'success'
-}) {
-  return (
-    <div className="sign-in-showcase__card sign-in-showcase__agent">
-      <AgentAvatar seed={seed} size={44} glass state={state} look={{ colour, shape }} />
-      <div className="sign-in-showcase__agent-text">
-        <span className="sign-in-showcase__eyebrow">{eyebrow}</span>
-        <span className="sign-in-showcase__agent-name">{name}</span>
-        <span className="sign-in-showcase__agent-what">{text}</span>
-      </div>
-    </div>
-  )
-}
-
-function WelcomeCards() {
-  return (
-    <>
-      <div className="sign-in-showcase__card sign-in-showcase__answer">
-        <p className="sign-in-showcase__question">What did we sell last week?</p>
-        <div className="sign-in-showcase__reply">
-          <AgentAvatar seed="agnes" kind="default" size={24} />
-          <p className="sign-in-showcase__answer-text">
-            Ask in plain words. Agnes reads your team’s data and answers with its sources.
-          </p>
-        </div>
-      </div>
-      <div className="sign-in-showcase__card sign-in-showcase__chips">
-        <span className="sign-in-showcase__agent-name">Your team’s data, ready to ask</span>
-        <span className="sign-in-showcase__chip-row">
-          <ResourceChip kind="data" name="Sales" size="sm" />
-          <ResourceChip kind="data" name="Finance" size="sm" />
-          <ResourceChip kind="data" name="Support" size="sm" />
-        </span>
-      </div>
-      <AgentCard
-        seed="welcome-analyst"
-        colour="violet"
-        shape="cloud"
-        eyebrow="Meet your agents"
-        name="They do the routine work"
-        text="Agents prepare reports, watch your numbers and tell you when something changes."
-        state="success"
-      />
-      <div className="sign-in-showcase__card sign-in-showcase__chips">
-        <span className="sign-in-showcase__agent-name">Knowledge your team shares</span>
-        <span className="sign-in-showcase__chip-row">
-          <ResourceChip kind="collection" name="Playbooks" size="sm" />
-          <ResourceChip kind="metric" name="Churn rate" size="sm" />
-          <ResourceChip kind="skill" name="Weekly review" size="sm" />
-        </span>
-      </div>
-      <div className="sign-in-showcase__card sign-in-showcase__card--tile">
-        <MetricTile label="Revenue this month" state={REVENUE} source="Example data" shaped />
-      </div>
-    </>
-  )
-}
-
-function SecureCards() {
-  return (
-    <>
-      <FactCard
-        icon={<KeyRoundIcon />}
-        title="A reset link works once"
-        text="It stops working once you have used it to set a new password."
-      />
-      <FactCard
-        icon={<ShieldCheckIcon />}
-        title="You only see what you’re granted"
-        text="Every request is checked against your groups."
-      />
-      <AgentCard
-        seed="secure-agent"
-        colour="teal"
-        shape="pebble"
-        eyebrow="Agents"
-        name="Never more access than you"
-        text="An agent you build can never see more than you can."
-      />
-      <FactCard
-        icon={<Building2Icon />}
-        title="Your organization decides who gets in"
-        text="Administrators choose the sign-in methods and which groups can use this workspace."
-      />
-    </>
-  )
-}
-
-function AwayCards() {
-  return (
-    <>
-      <div className="sign-in-showcase__card sign-in-showcase__away-head">
-        <span className="sign-in-showcase__agent-name">While you’re away</span>
-        <span className="sign-in-showcase__agent-what">
-          Agents can keep working on a schedule. For example:
-        </span>
-      </div>
-      <AgentCard
-        seed="pipeline-digest"
-        colour="cobalt"
-        shape="egg"
-        eyebrow="Example · Mondays at 8:00"
-        name="Pipeline digest"
-        text="Sends the week’s deals at risk to #sales."
-      />
-      <AgentCard
-        seed="finance-analyst"
-        colour="emerald"
-        shape="loaf"
-        eyebrow="Example · 1st of each month"
-        name="Finance close"
-        text="Checks the books and flags anything that doesn’t add up."
-      />
-      <AgentCard
-        seed="support-triage"
-        colour="teal"
-        shape="pebble"
-        eyebrow="Example · Every hour"
-        name="Support triage"
-        text="Sorts new tickets and routes the urgent ones."
-        state="working"
-      />
-      <FactCard
-        icon={<ArchiveIcon />}
-        title="Everything stays where you left it"
-        text="Your chats, artifacts and agents are here when you sign back in."
-      />
-    </>
-  )
-}
-
-const SCENE_CARDS: Record<SignInScene, () => ReactNode> = {
-  work: WorkCards,
-  welcome: WelcomeCards,
-  secure: SecureCards,
-  away: AwayCards,
-}
-
-function SignInShowcase({ scene }: { scene: SignInScene }) {
+function SignInShowcase() {
   const { dark } = useMotionEnv()
-  const Cards = SCENE_CARDS[scene]
   return (
     <aside className="sign-in-showcase" aria-hidden="true">
       <Iridescence
@@ -417,10 +246,10 @@ function SignInShowcase({ scene }: { scene: SignInScene }) {
       <div className="sign-in-showcase__window">
         <div className="sign-in-showcase__track">
           <div className="sign-in-showcase__set">
-            <Cards />
+            <WorkCards />
           </div>
           <div className="sign-in-showcase__set">
-            <Cards />
+            <WorkCards />
           </div>
         </div>
       </div>
