@@ -355,17 +355,6 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id, watch_id: watchId } },
       }),
     ),
-  updateWatch: (
-    id: string,
-    watchId: string,
-    events: components['schemas']['WatchUpdate']['events'],
-  ): Promise<ArtifactWatch> =>
-    unwrap(
-      api.PATCH('/api/artifacts/{artifact_id}/watches/{watch_id}', {
-        params: { path: { artifact_id: id, watch_id: watchId } },
-        body: { events },
-      }),
-    ),
   testChannel: (channelId: string): Promise<DeliveryTestResult> =>
     unwrap(
       api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {

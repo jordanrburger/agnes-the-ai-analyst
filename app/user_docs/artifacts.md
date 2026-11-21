@@ -1774,7 +1774,7 @@ Actions need an agent the reader may run. Read what a version declares with
 
 Tabs above the list are views of your artifacts: **All**, **Mine**
 (what you own), **Shared with me** (what was sent to you or one of your groups),
-**Following**, **Recent** (what you opened lately), and for admins **All on
+**Watching**, **Recent** (what you opened lately), and for admins **All on
 instance** (while super admin mode is on, only a super admin can open it). Each
 starts from its own, empty set of filters. **Shared with me** leaves out what
 everyone on {{ brand }} can open; those are in **All**. Search sits in the page
@@ -1925,7 +1925,7 @@ Form). Pointing at one shows a short animation of the result and the prompt;
 copies it. Where Apps are off it's called **What can artifacts do?** and lists
 the pages only. When All or Mine is empty, the same choices show
 in full, with **New page**.
-**What you follow**, in the **⋯** menu next to **New**, opens your [What you follow page](/me/artifact-watches), where
+**My watches**, in the **⋯** menu next to **New**, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
@@ -1951,27 +1951,27 @@ page can show verified numbers, not that they are verified right now: that is
 judged each time the page is opened. Pick **Kind: Report** in the filter to
 see only reports (pages still include them); a page that only uses its own SQL is not one.
 
-The bell at the end of a row follows the artifact, your own included: you hear
+The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
-you choose on your [What you follow page](/me/artifact-watches). The first time you
-follow something without a channel, a dialog asks where changes should go: one
+you choose on your [watches page](/me/artifact-watches). The first time you
+watch something without a channel, a dialog asks where changes should go: one
 of your channels, or a new one (your agent, or a URL of yours). Your first
-channel becomes your default, so the next follow is one click; following through
+channel becomes your default, so the next watch is one click; watching through
 another channel leaves the default as it is, and **Make default** on your
-What you follow page changes it. On everything you
-follow the bell rings; select it again to stop.
+watches page changes it. On everything you
+watch the eye sits on a filled background; select it again to stop.
 
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
-`X-…` header). The What you follow page shows the header's name, never its value. You
-set it in the dialog or on that page by filling **Auth header name** and
+`X-…` header). The watches page shows the header's name, never its value. You
+set it in the dialog or on the watches page by filling **Auth header name** and
 **Auth header value** when you choose a URL; leave both empty for no header. To
 replace or remove it later, use the command line (`agnes artifact channel add`
 and `agnes artifact channel update`, with `--header-stdin` so the value stays
 out of your shell history) or ask your agent.
 
 When your admin has turned on channel editing, **Edit** in a channel's ⋯ menu
-on the What you follow page changes its name, how often it sends, its auth header and, for a
+on the watches page changes its name, how often it sends, its auth header and, for a
 URL channel, the receiver URL; for an agent channel, what the agent does and
 where its answer goes. Every artifact that uses the channel follows the change,
 so a new URL needs no re-watching, and the signing secret stays the same. The
@@ -1990,7 +1990,7 @@ be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
 
-To reuse a channel you already set up on your What you follow page, your agent or a URL,
+To reuse a channel you already set up on your watches page, your agent or a URL,
 select **Use a saved watch channel** in the same section instead of pasting the URL
 again. The dialog starts on a channel this artifact doesn't use yet; channels
 already on it are marked and can't be picked twice.
@@ -2076,8 +2076,7 @@ on the Artifacts page opens it in {{ brand }} on the whole screen, with live
 data and forms working as on its own link. A slim bar on top has Back, the
 title, its status, the version picker (pick an older version to read it in
 place), **Ask {{ brand }}**, **Present** (full screen, Escape to leave),
-**Share**, a bell to **Follow** it (Every change, Comments only or Off, a daily
-digest, and **Notification settings**), a **⋯** menu with the links to copy, **Settings…**,
+**Share**, a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
 **Rename…**, the link and password actions and the trash, and the panel
 button at the far right. Where the web editor is on, an Editor also sees a
 pencil: it opens the editor, or editing with {{ brand }} when the page has
@@ -2305,10 +2304,10 @@ copies any of the four. In the command line the Knowledge map is
   [Your artifact agent](/me/personal-agent), where you can also report a
   change it should have told you about. A digest posted in the conversation is
   checked for access when it is posted and stays there afterwards.
-- **Follow** an artifact someone shared with you — the bell on its row at
-  [Artifacts](/artifacts) or in the viewer's bar — to be told about new
-  versions and comments. Manage what you follow and where the updates go at
-  [What you follow](/me/artifact-watches).
+- **Watch** an artifact someone shared with you — the *Watch* toggle on its
+  row at [Artifacts](/artifacts) — to be told about new versions and
+  comments. Manage what you watch and where the updates go at
+  [Artifact watches](/me/artifact-watches).
 - Every document has a **document menu**, opened from the round menu
   button (three lines) on the document. At the top it tells you the version, whether it is a
   draft or final, until when it is valid, whether reads are recorded and how

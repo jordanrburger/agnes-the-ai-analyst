@@ -61,7 +61,7 @@ function ArtifactWatchesRoute() {
   const refreshAgents = async () => (agentProfiles ? ((await agents.refetch()).data ?? []) : [])
 
   useEffect(() => {
-    document.title = `What you follow — ${bootstrap.instance.brand || bootstrap.instance.name}`
+    document.title = `My watches — ${bootstrap.instance.brand || bootstrap.instance.name}`
   }, [bootstrap.instance.brand, bootstrap.instance.name])
 
   const refresh = () => {
@@ -73,14 +73,14 @@ function ArtifactWatchesRoute() {
     <DetailPage
       wide
       query={channels}
-      loading="Loading what you follow…"
+      loading="Loading your watches…"
       failed={watchErrorText(channels.error, 'Could not load your channels')}
       notFound={channels.error instanceof ApiError && channels.error.status === 404}
       header={() => ({
         eyebrow: lookNext ? undefined : 'Settings',
-        title: 'What you follow',
+        title: 'My watches',
         subtitle:
-          'Artifacts you follow, and where their changes reach you. One channel can carry many artifacts — changes arrive bundled.',
+          'Artifacts you watch, and where their changes reach you. One channel can carry many artifacts — changes arrive bundled.',
         back: backLink(lookNext, from),
       })}
       sections={(data) => [
@@ -89,7 +89,7 @@ function ArtifactWatchesRoute() {
           title: 'Channels',
           description: (
             <>
-              Your <strong>default</strong> channel is the one <strong>Follow</strong> on the
+              Your <strong>default</strong> channel is the one <strong>Watch</strong> on the
               artifacts list uses.
             </>
           ),
@@ -117,7 +117,7 @@ function ArtifactWatchesRoute() {
         },
         {
           id: 'watches',
-          title: 'Artifacts you follow',
+          title: 'Watched artifacts',
           body: watches.data ? (
             <WatchList api={api} watches={watches.data} onChanged={refresh} />
           ) : (
@@ -125,8 +125,8 @@ function ArtifactWatchesRoute() {
               state={watches.isError ? 'failed' : 'loading'}
               message={
                 watches.isError
-                  ? watchErrorText(watches.error, 'Could not load what you follow')
-                  : 'Loading what you follow…'
+                  ? watchErrorText(watches.error, 'Could not load your watches')
+                  : 'Loading your watches…'
               }
             />
           ),

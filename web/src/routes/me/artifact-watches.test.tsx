@@ -131,7 +131,7 @@ async function rowAction(user: ReturnType<typeof userEvent.setup>, channel: stri
 describe('/me/artifact-watches', () => {
   it('lists channels and watched artifacts with their states', async () => {
     mount()
-    expect(await screen.findByRole('heading', { name: 'What you follow' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'My watches' })).toBeInTheDocument()
     expect(await screen.findByText('Policy digest')).toBeInTheDocument()
     expect(screen.getByText('Default')).toBeInTheDocument()
     expect(
@@ -163,7 +163,7 @@ describe('/me/artifact-watches', () => {
       'GET /api/me/artifact-watches': () => json({ data: [] }),
     })
     expect(await screen.findByText(/chat is turned off on this instance/)).toBeInTheDocument()
-    expect(await screen.findByText(/You are not following any artifact/)).toBeInTheDocument()
+    expect(await screen.findByText(/You are not watching any artifact/)).toBeInTheDocument()
   })
 
   it('tests, pauses and removes a channel, and stops a watch', async () => {
@@ -196,7 +196,7 @@ describe('/me/artifact-watches', () => {
       expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/ch-url'))).toBe(true),
     )
 
-    await user.click(screen.getByRole('button', { name: 'Stop following' }))
+    await user.click(screen.getByRole('button', { name: 'Stop watching' }))
     await waitFor(() =>
       expect(calls.some((c) => c.path === '/api/artifacts/art-1/watches/w1')).toBe(true),
     )
