@@ -245,9 +245,7 @@ export function useComments(ctx: CommentsContext) {
     const group = (t: Thread) => (t.kind === 'document' ? 0 : spot.has(t.id) ? 1 : 2)
     return [...rows].sort(
       (a, b) =>
-        group(a) - group(b) ||
-        (spot.get(a.id) ?? 0) - (spot.get(b.id) ?? 0) ||
-        at(b) - at(a),
+        group(a) - group(b) || (spot.get(a.id) ?? 0) - (spot.get(b.id) ?? 0) || at(b) - at(a),
     )
   }, [threads, selection, order, places])
   const statusPick = selection.status?.length === 1 ? (selection.status[0] as Status) : null
