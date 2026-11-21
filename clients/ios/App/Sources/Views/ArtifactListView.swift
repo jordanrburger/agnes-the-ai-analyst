@@ -7,6 +7,7 @@ struct ArtifactRoute: Hashable, Sendable {
   let title: String
   var pageID: String?
   var fragment: String?
+  var version: Int?
 }
 
 @MainActor

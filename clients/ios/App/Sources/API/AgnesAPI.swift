@@ -242,6 +242,26 @@ struct AgnesAPI: ConversationBackend {
     return info
   }
 
+  func artifactPageVersions(id: String, pageID: String) async throws -> [Int] {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/pages/\(Self.segment(pageID))/versions")
+    return (value["data"]?.arrayValue ?? []).compactMap { $0["number"]?.intValue }
+  }
+
+  func requireArtifactVersion(id: String, number: Int) async throws {
+    _ = try await send("GET", "/api/artifacts/\(Self.segment(id))/versions/\(number)")
+  }
+
+  func spaceHomeIsIndex(id: String) async throws -> Bool {
+    do {
+      let value = try await send(
+        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
+      return value["home_mode"]?.stringValue == "index"
+    } catch let error as APIError where error.isFeatureOff {
+      return false
+    }
+  }
+
   func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }

@@ -19,18 +19,26 @@ struct ArtifactScreen: View {
   @State private var fragment: String?
   @State private var attempt = 0
   @State private var opener = ArtifactLinkOpener()
+  @State private var pinnedVersion: Int?
+  @State private var homeIsIndex = false
+  @State private var shown: LoadKey?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
     self.api = api
     _pageID = State(initialValue: route.pageID)
     _fragment = State(initialValue: route.fragment)
+    _pinnedVersion = State(initialValue: route.version)
   }
 
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
-      if protected {
+      if homeIsIndex, pageID == nil, pinnedVersion == nil {
+        ListMessage(title: nil, message: PhoneText.artifactSpaceIndex, actionTitle: PhoneText.openInSafari) {
+          if let link = currentReaderLink { UIApplication.shared.open(link) }
+        }
+      } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
           if let link = currentReaderLink { UIApplication.shared.open(link) }
         }
@@ -80,7 +88,12 @@ struct ArtifactScreen: View {
         }
       }
     }
-    .task(id: LoadKey(pageID: pageID, attempt: attempt)) { await load() }
+    .task(id: LoadKey(pageID: pageID, attempt: attempt)) {
+      let key = LoadKey(pageID: pageID, attempt: attempt)
+      guard shown != key else { return }
+      if await load() { shown = key }
+    }
+    .onChange(of: pageID) { _, _ in pinnedVersion = nil }
   }
 
   private func showPage(_ id: String?, fragment: String?, link: URL) {
@@ -135,7 +148,7 @@ struct ArtifactScreen: View {
     return url
   }
 
-  private func load() async {
+  private func load() async -> Bool {
     failure = nil
     protected = false
     webLoaded = false
@@ -146,45 +159,55 @@ struct ArtifactScreen: View {
       if info == nil {
         async let detail = api.artifact(id: route.id)
         async let listed = pagesOrEmpty()
+        async let index = indexOrAuthored()
         info = try await detail
         pages = await listed
+        homeIsIndex = await index
       }
-      guard let info else { return }
+      guard let info else { return false }
+      if homeIsIndex, pageID == nil, pinnedVersion == nil { return true }
       if let pageID, !pages.contains(where: { $0.id == pageID }) {
         let refreshed = try await api.artifactPages(id: route.id)
-        guard !Task.isCancelled, self.pageID == pageID else { return }
+        guard !Task.isCancelled, self.pageID == pageID else { return false }
         pages = refreshed
         guard pages.contains(where: { $0.id == pageID }) else {
           failure = PhoneText.artifactPageMissing
-          return
+          return false
         }
       }
       guard let readerURL = info.readerURL, ArtifactReading.readerHost(readerURL) != nil else {
         failure = PhoneText.artifactNoReader
-        return
+        return false
       }
       let page = pageID.flatMap { id in pages.first { $0.id == id } }
-      guard let version = page == nil ? info.headVersion : page?.headVersion else {
+      guard let version = pinnedVersion ?? (page == nil ? info.headVersion : page?.headVersion) else {
         failure = PhoneText.artifactNoVersion
-        return
+        return false
       }
       let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return false }
       guard
         let url = ArtifactReading.embedURL(
           readerURL: readerURL, version: version, pageID: page?.id, code: code, fragment: fragment)
       else {
         failure = PhoneText.artifactFailed
-        return
+        return false
       }
       embedURL = url
+      return true
     } catch APIError.unauthorized {
       app.expire()
+      return false
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return false }
       let message = (error as? APIError)?.userMessage
       failure = message.map { "\(PhoneText.artifactFailed) \($0)" } ?? PhoneText.artifactFailed
+      return false
     }
+  }
+
+  private func indexOrAuthored() async -> Bool {
+    (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
   }
 
   private func pagesOrEmpty() async -> [ArtifactPageInfo] {

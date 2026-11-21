@@ -77,8 +77,21 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(classify("https://artifacts.example.com/p/s1"), ArtifactLink(ref: .share("s1")))
     XCTAssertEqual(
       classify("https://artifacts.example.com/p/s1/pages/pg_2/v/3#costs"),
-      ArtifactLink(ref: .share("s1"), pageID: "pg_2", fragment: "costs"))
-    XCTAssertEqual(classify("https://artifacts.example.com/p/s1/v/4"), ArtifactLink(ref: .share("s1")))
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", fragment: "costs", version: 3))
+    XCTAssertEqual(classify("https://artifacts.example.com/p/s1/v/4"), ArtifactLink(ref: .share("s1"), version: 4))
+    XCTAssertEqual(
+      classify("https://artifacts.example.com/p/s1/pages/pg_2/v/7"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 7))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/v/0"))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/v/latest"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?version=5&page_version=9"),
+      ArtifactLink(ref: .id("art_1"), version: 5))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?page=pg_9&version=5&page_version=3"),
+      ArtifactLink(ref: .id("art_1"), pageID: "pg_9", version: 3))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/open?share=s2&version=2"), ArtifactLink(ref: .share("s2"), version: 2))
     XCTAssertNil(classify("https://artifacts.example.com/p/s1/versions"))
     XCTAssertEqual(classify("https://agnes.example.com/a/Red-Fox-Blue-Sky"), ArtifactLink(ref: .words("red-fox-blue-sky")))
     XCTAssertNil(classify("https://other.example.com/a/red-fox-blue-sky"))

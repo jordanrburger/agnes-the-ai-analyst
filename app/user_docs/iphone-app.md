@@ -86,8 +86,9 @@ between its **Home Page** and its other Pages, the share button shares its
 reader link, and the Safari button opens it in Safari. Reading in the app is
 read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link to another artifact, in an agent's answer or inside an artifact,
-opens that artifact in the app, on the Page and section it points to; tap
-**Back** to return. A link to an artifact you cannot open, and a link that
+opens that artifact in the app, on the Page, version and section it points
+to; tap **Back** to return to where you were. A Space that opens on its list
+of artifacts opens in Safari. A link to an artifact you cannot open, and a link that
 leads to another site, opens in Safari. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a

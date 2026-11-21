@@ -13,6 +13,7 @@ struct ArtifactLink: Equatable, Sendable {
   let ref: ArtifactLinkRef
   var pageID: String?
   var fragment: String?
+  var version: Int?
 
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
 
@@ -32,14 +33,14 @@ struct ArtifactLink: Equatable, Sendable {
       return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: fragment)
     }
     let query = components.queryItems ?? []
-    let page = query.first { $0.name == "page" }?.value.flatMap { isToken($0) ? $0 : nil }
-    if parts.count == 2, parts[0] == "artifacts", parts[1] == "open",
-      let share = query.first(where: { $0.name == "share" })?.value, isToken(share)
-    {
-      return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment)
+    func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+    let page = value("page").flatMap { isToken($0) ? $0 : nil }
+    let version = versionNumber(value(page == nil ? "version" : "page_version"))
+    if parts.count == 2, parts[0] == "artifacts", parts[1] == "open", let share = value("share"), isToken(share) {
+      return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
     }
     if parts.count == 2, parts[0] == "artifacts", !notIDs.contains(parts[1]), isToken(parts[1]) {
-      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: fragment)
+      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: fragment, version: version)
     }
     return nil
   }
@@ -51,9 +52,19 @@ struct ArtifactLink: Equatable, Sendable {
       page = rest[1]
       rest.removeFirst(2)
     }
-    if rest.count == 2, rest[0] == "v", Int(rest[1]) != nil { rest.removeAll() }
+    var version: Int?
+    if rest.count == 2, rest[0] == "v" {
+      guard let number = versionNumber(rest[1]) else { return nil }
+      version = number
+      rest.removeAll()
+    }
     guard rest.isEmpty else { return nil }
-    return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment)
+    return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
+  }
+
+  private static func versionNumber(_ raw: String?) -> Int? {
+    guard let raw, raw.count <= 9, raw.allSatisfy(\.isASCII), let number = Int(raw), number > 0 else { return nil }
+    return number
   }
 
   private static func isToken(_ value: String) -> Bool {
@@ -69,17 +80,27 @@ struct ArtifactLink: Equatable, Sendable {
 
 enum ArtifactLinkResolver {
   static func route(for link: ArtifactLink, api: AgnesAPI) async throws -> ArtifactRoute {
-    let info: ArtifactInfo
+    let id: String
     switch link.ref {
-    case .id(let id): info = try await api.artifact(id: id)
-    case .share(let share): info = try await api.artifactByShare(share)
-    case .words(let words): info = try await api.artifactByWords(words)
+    case .id(let value): id = value
+    case .share(let share): id = try await api.artifactByShare(share).id
+    case .words(let words): id = try await api.artifactByWords(words).id
     }
+    let info = try await api.artifact(id: id)
     if let pageID = link.pageID {
       let pages = try await api.artifactPages(id: info.id)
       guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }
+      if let version = link.version {
+        let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
+        guard versions.contains(version) else { throw APIError.invalidResponse }
+      }
+    } else if let version = link.version {
+      try await api.requireArtifactVersion(id: info.id, number: version)
+    } else if try await api.spaceHomeIsIndex(id: info.id) {
+      throw APIError.invalidResponse
     }
-    return ArtifactRoute(id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment)
+    return ArtifactRoute(
+      id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment, version: link.version)
   }
 }
 
