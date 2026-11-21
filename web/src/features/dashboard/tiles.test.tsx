@@ -1138,4 +1138,39 @@ describe('Numbers from a followed check', () => {
       ]),
     )
   })
+
+  it('shows the finding of the check that supplies a shared number', async () => {
+    const indicator = (id: string) => ({
+      indicators: [{ id, name: 'Net retention rate', source: source('revenue/nrr') }],
+    })
+    const empty = { ...followedSet([]), ...indicator('i-empty'), id: 'empty', name: 'Old' }
+    const pulse = {
+      ...followedSet(
+        [
+          {
+            indicator_id: 'i-pulse',
+            name: 'Net retention rate',
+            source: source('revenue/nrr'),
+            status: 'ready',
+            value: 106.9,
+            unit: '%',
+            refreshed_at: new Date().toISOString(),
+          },
+        ],
+        [{ indicator_id: 'i-pulse', status: 'attention', headline: 'Fell below its usual range' }],
+      ),
+      ...indicator('i-pulse'),
+    }
+    const open = { status: 'open', acknowledged: false, snoozed: false }
+    renderFollowed(
+      [empty, pulse],
+      [
+        { ...open, id: 'f-empty', indicator_id: 'i-empty', headline: 'Dropped last quarter' },
+        { ...open, id: 'f-pulse', indicator_id: 'i-pulse', headline: 'Fell below its usual range' },
+      ],
+    )
+    expect(await screen.findByText('106.9%')).toBeInTheDocument()
+    expect(screen.getAllByText('Fell below its usual range').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Dropped last quarter')).not.toBeInTheDocument()
+  })
 })
