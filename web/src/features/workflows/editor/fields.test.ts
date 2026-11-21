@@ -117,3 +117,75 @@ describe('an instance workflow’s app job', () => {
     })
   })
 })
+
+describe('a destination that takes several bindings', () => {
+  const EMAIL: ContractView = {
+    name: 'email.send',
+    title: 'Send an email',
+    effect: 'write',
+    inputs: [
+      {
+        name: 'to',
+        type: 'string_list',
+        label: 'To',
+        help: 'Who gets it.',
+        control: 'binding',
+        binding_kinds: ['email'],
+        required: true,
+      },
+    ],
+    destinations: [],
+  } as unknown as ContractView
+  const INPUTS: EditorField = {
+    key: 'input',
+    label: 'Inputs',
+    help: '',
+    control: 'inputs',
+    required: false,
+  }
+  const definition = {
+    bindings: { ops: { email: 'ops@example.com' }, sales: { email: 'sales@example.com' } },
+  }
+  const ctx = { ...CTX, definition, contracts: new Map([[EMAIL.name, EMAIL]]) }
+
+  it('picks bindings with toggles and writes a list, keeping values it does not offer', () => {
+    const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
+    const [control] = fieldControls(INPUTS, body, ctx)
+    const [summary, ops, sales] = control!.fields
+    expect(summary).toMatchObject({ kind: 'readonly', label: 'To' })
+    expect(ops).toMatchObject({ kind: 'toggle', label: 'Ops (ops@example.com)' })
+    expect(sales).toMatchObject({ kind: 'toggle', label: 'Sales (sales@example.com)' })
+    expect(control!.read(body)).toEqual({ [ops!.name]: true, [sales!.name]: false })
+    expect(control!.write!({ [ops!.name]: true, [sales!.name]: true }, body)).toEqual([
+      'cfo@example.com',
+      '$bindings.ops',
+      '$bindings.sales',
+    ])
+    expect(
+      control!.write!(
+        { [ops!.name]: false, [sales!.name]: false },
+        { call: 'email.send', input: { to: ['$bindings.ops'] } },
+      ),
+    ).toBeNull()
+    const value = summary!.kind === 'readonly' ? summary!.value : null
+    expect(typeof value === 'function' && value({ [ops!.name]: true })).toBe(
+      'cfo@example.com, Ops (ops@example.com)',
+    )
+  })
+})
+
+describe('a decision’s conditions', () => {
+  const WHEN: EditorField = {
+    key: 'switch.*.when',
+    label: 'Condition',
+    help: 'When this case runs.',
+    control: 'condition',
+    required: true,
+  }
+
+  it('keeps the condition field of a case whose condition was cleared, but not of the default', () => {
+    const body = { switch: [{ when: '$a.ok', do: [] }, { do: [] }, { default: [] }] }
+    const keys = fieldControls(WHEN, body, CTX).map((control) => control.key)
+    expect(keys).toEqual(['switch.0.when', 'switch.1.when'])
+  })
+})

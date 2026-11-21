@@ -66,7 +66,11 @@ def parse_edit_start(definition: Any, yaml_text: str | None) -> dict[str, Any] |
         raise BadInput("a workflow definition is an object")
     if edits.too_deep(start):
         raise InputRefused("too_deep", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels")
-    if len(canonical_json(start)) > MAX_DEFINITION_BYTES:
+    try:
+        size = len(canonical_json(start))
+    except (TypeError, ValueError) as exc:
+        raise BadInput("a definition holds only text, numbers, booleans, lists and objects") from exc
+    if size > MAX_DEFINITION_BYTES:
         raise InputRefused("too_large", f"a definition is at most {MAX_DEFINITION_BYTES // 1024} KB")
     return start
 
@@ -79,6 +83,7 @@ def preview_edits(
     start: dict[str, Any] | None,
     ops: list[dict[str, Any]],
     scope_for: list[str],
+    made_on: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflows_repo
     from src.workflows.changes import step_changes
@@ -95,7 +100,17 @@ def preview_edits(
     base = head if base_version is None else repo.get_version(artifact_id, base_version)
     if head is None or base is None:
         raise VersionNotFound(base_version)
-    edited, results = edits.apply_edits(base["definition"] if start is None else start, ops)
+    moved: frozenset[str] = frozenset()
+    checked = 0
+    if start is None and made_on is not None and made_on["version"] != int(base["version_number"]):
+        older = repo.get_version(artifact_id, made_on["version"])
+        before = edits.case_lists(older["definition"]) if older is not None else {}
+        after = edits.case_lists(base["definition"])
+        moved = frozenset(step for step, cases in after.items() if before.get(step) != cases)
+        checked = made_on["count"]
+    edited, results = edits.apply_edits(
+        base["definition"] if start is None else start, ops, moved_cases=moved, checked=checked
+    )
     result = validate(edited, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id, actor=actor)
     shown = result.normalized if result.normalized is not None else edited
     return {
@@ -263,8 +278,7 @@ def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: boo
         return "App jobs aren't turned on here. An admin turns them on in Settings first."
     if not instance:
         return (
-            "Only an instance workflow runs a job of an app. An admin creates one with "
-            "New workflow → Run an app job."
+            "Only an instance workflow runs a job of an app. An admin creates one with New workflow → Run an app job."
         )
     if not _service_app_ready():
         return (

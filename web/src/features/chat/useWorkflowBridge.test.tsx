@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { useWorkflowBridge } from './useWorkflowBridge'
+import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
   ({ type: 'tool_call', tool, tool_use_id: id, args: { artifact_id: artifact } }) as ServerFrame
@@ -121,6 +122,20 @@ describe('useWorkflowBridge', () => {
       { type: 'agnes:workflow-proposed', artifactId: 'wf-1', ops: OPS, baseVersion: 4 },
       window.location.origin,
     )
+  })
+
+  it('refuses to send when its page never hands over the working copy', async () => {
+    vi.useFakeTimers()
+    try {
+      fromParent()
+      const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+      const asked = hook.current.workingCopy()
+      const refused = expect(asked).rejects.toBeInstanceOf(WorkingCopyMissing)
+      await vi.advanceTimersByTimeAsync(WORKING_COPY_WAIT_MS)
+      await refused
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('outside the diagram editor sends no working copy and proposes nothing', async () => {

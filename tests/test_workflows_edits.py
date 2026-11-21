@@ -6,7 +6,7 @@ import pytest
 
 from src.workflows.canonical import parse_definition_text
 from src.workflows.changes import step_changes
-from src.workflows.edits import apply_edits, scope_at, scopes_at
+from src.workflows.edits import apply_edits, case_lists, scope_at, scopes_at
 from src.workflows.validator import validate_definition
 
 FIXTURE = Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml"
@@ -258,3 +258,37 @@ def test_scope_lists_bindings_run_variables_and_the_steps_before():
 def test_a_definition_that_is_not_an_object_applies_nothing(value):
     edited, results = apply_edits(value, [{"op": "delete", "step": "read"}])
     assert edited == value and results == [{"index": 0, "applied": False, "reason": "the definition is not an object"}]
+
+
+def test_a_replayed_case_edit_skips_when_that_decisions_cases_moved():
+    older = {"do": [{"route": {"switch": [{"when": "a", "do": []}, {"when": "b", "do": []}, {"when": "c", "do": []}]}}]}
+    newer = {"do": [{"route": {"switch": [{"when": "b", "do": []}, {"when": "c", "do": []}]}}]}
+    moved = frozenset(step for step, cases in case_lists(newer).items() if case_lists(older).get(step) != cases)
+    assert moved == {"route"}
+    removal = {"op": "remove_case", "step": "route", "index": 1}
+    edited, results = apply_edits(newer, [removal, removal], moved_cases=moved, checked=1)
+    assert results[0] == {
+        "index": 0,
+        "applied": False,
+        "reason": "the cases of route changed in a newer version; make this change again",
+    }
+    assert results[1]["applied"] is True
+    assert [case["when"] for case in edited["do"][0]["route"]["switch"]] == ["b"]
+
+
+def test_an_insert_into_an_empty_list_written_as_null_starts_the_list():
+    edited, results = apply_edits({"do": None}, [{"op": "insert", "slot": _root(None), "kind": "agent"}])
+    assert results[0]["applied"] is True
+    assert len(edited["do"]) == 1
+    nested = {"do": [{"each": {"for": {"in": "$input.rows", "do": None}}}]}
+    into_each = {"list": {"owner": "each", "part": "do"}, "after": None}
+    edited, results = apply_edits(nested, [{"op": "insert", "slot": into_each, "kind": "agent"}])
+    assert results[0]["applied"] is True
+    assert len(edited["do"][0]["each"]["for"]["do"]) == 1
+
+
+def test_a_draft_holding_a_value_json_cannot_hold_is_bad_input():
+    from src.workflows.service import BadInput, parse_edit_start
+
+    with pytest.raises(BadInput, match="only text, numbers"):
+        parse_edit_start(None, "goal: !!binary aGVsbG8=\n")

@@ -59,6 +59,7 @@ import {
   type StreamStatus,
 } from './stream'
 import { ModelChoiceRefused } from './modelChoice'
+import { WorkingCopyMissing } from './workflowPropose'
 import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
@@ -1313,10 +1314,12 @@ export const useChatSession = ({
       context: ComposerContext = EMPTY_CONTEXT,
     ) => {
       let id: string
+      let copy: WorkingCopy | null
       try {
         id = await ensureChat()
         await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
+        copy = (await live.current.workingCopy?.()) ?? null
       } catch (error: unknown) {
         const typed = stripLines(text, extras.uploads)
         dispatch({ type: 'discard', clientMsgId })
@@ -1348,7 +1351,10 @@ export const useChatSession = ({
           setLine({ text: chatLimitCopy(chatLimitOf(error)), tone: 'warn' })
           return
         }
-        const refusal = refusalCopy(b, errorStatus(error), code, message)
+        const refusal =
+          error instanceof WorkingCopyMissing
+            ? { text: `${error.message} Your question is back in the box.`, tone: 'warn' as const }
+            : refusalCopy(b, errorStatus(error), code, message)
         const noteId = `create-${clientMsgId}`
         notice({
           id: noteId,
@@ -1374,7 +1380,6 @@ export const useChatSession = ({
           unsent: false,
         },
       ])
-      const copy = (await live.current.workingCopy?.()) ?? null
       await stream.send(clientMsgId, text, extras.artifacts, {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),

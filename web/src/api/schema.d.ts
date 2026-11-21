@@ -53007,6 +53007,10 @@ export interface components {
             owner?: string | null;
             part: string;
         };
+        WorkflowEditMadeOn: {
+            count: number;
+            version: number;
+        };
         WorkflowEditMove: {
             op: "move";
             slot: components["schemas"]["WorkflowEditSlot"];
@@ -53023,6 +53027,7 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+            made_on?: components["schemas"]["WorkflowEditMadeOn"] | null;
             ops?: (components["schemas"]["WorkflowEditSet"] | components["schemas"]["WorkflowEditSetBinding"] | components["schemas"]["WorkflowEditRemoveBinding"] | components["schemas"]["WorkflowEditInsert"] | components["schemas"]["WorkflowEditMove"] | components["schemas"]["WorkflowEditDelete"] | components["schemas"]["WorkflowEditAddCase"] | components["schemas"]["WorkflowEditRemoveCase"] | components["schemas"]["WorkflowEditAddBranch"] | components["schemas"]["WorkflowEditRemoveBranch"])[];
             scope_for?: string[];
             yaml?: string | null;

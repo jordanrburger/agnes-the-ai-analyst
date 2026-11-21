@@ -172181,6 +172181,27 @@
         "title": "WorkflowEditList",
         "type": "object"
       },
+      "WorkflowEditMadeOn": {
+        "properties": {
+          "count": {
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "count"
+        ],
+        "title": "WorkflowEditMadeOn",
+        "type": "object"
+      },
       "WorkflowEditMove": {
         "properties": {
           "op": {
@@ -172274,6 +172295,17 @@
             ],
             "description": "Start from this definition instead of the version's. Send this, yaml or neither.",
             "title": "Definition"
+          },
+          "made_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditMadeOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the first `count` operations were made on, when the base moved since; an operation on a decision's case is skipped when that decision's cases differ between the two versions."
           },
           "ops": {
             "description": "The operations, applied in order; one that cannot apply is reported and skipped.",

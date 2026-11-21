@@ -202,10 +202,13 @@ describe('useWorkflowEditor', () => {
     act(() => hook.result.current.apply({ op: 'delete', step: 'notify' }))
     act(() => vi.advanceTimersByTime(PREVIEW_DELAY_MS))
     await settle(calls[1], previewOf(applied(2)))
+    expect(hook.result.current.previewBase).toBe(7)
     act(() => hook.result.current.rebase(9))
     expect(calls).toHaveLength(3)
-    expect(calls[2]!.body).toMatchObject({ base_version: 9 })
+    expect(calls[2]!.body).toMatchObject({ base_version: 9, made_on: { version: 7, count: 2 } })
     expect(calls[2]!.body.ops).toHaveLength(2)
+    expect(hook.result.current.base).toBe(9)
+    expect(hook.result.current.previewBase).toBe(7)
     await settle(
       calls[2],
       previewOf(

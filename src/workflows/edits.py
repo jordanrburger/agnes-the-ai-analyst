@@ -249,8 +249,15 @@ def _fixed_list(items: list[Any], depth: int, case: dict[str, Any] | None = None
     return _ListAt(items, lambda: items, depth, items, case)
 
 
+def _steps_of(holder: dict[str, Any]) -> list[Any]:
+    if holder.get("do") is None:
+        holder["do"] = []
+    steps: list[Any] = holder["do"]
+    return steps
+
+
 def _keyed_list(holder: dict[str, Any], depth: int) -> _ListAt:
-    return _ListAt(holder.get("do"), lambda: holder.setdefault("do", []), depth, holder)
+    return _ListAt(holder.get("do"), lambda: _steps_of(holder), depth, holder)
 
 
 def _own_list(body: dict[str, Any], owner: str, depth: int) -> _ListAt:
@@ -299,7 +306,7 @@ def _resolve_list(definition: dict[str, Any], ref: Any) -> _ListAt:
         root = definition.get("do")
         if root is not None and not isinstance(root, list):
             raise _Skip("the workflow's steps are not a list")
-        return _ListAt(root, lambda: definition.setdefault("do", []), 0, definition)
+        return _ListAt(root, lambda: _steps_of(definition), 0, definition)
     owner = _name_arg(ref, "owner")
     place = _find(definition, owner)
     if not isinstance(place.body, dict):
@@ -587,11 +594,44 @@ def _apply_one(definition: Any, op: Any) -> str | None:
     return handler(definition, op)
 
 
-def apply_edits(definition: Any, ops: list[Any]) -> tuple[Any, list[dict[str, Any]]]:
+def case_lists(definition: Any) -> dict[str, list[Any]]:
+    if not isinstance(definition, dict):
+        return {}
+    found: dict[str, list[Any]] = {}
+    for place in _places(definition):
+        switch = place.body.get("switch") if isinstance(place.body, dict) else None
+        if isinstance(switch, list):
+            found[place.name] = [case.get("when") if isinstance(case, dict) else None for case in switch]
+    return found
+
+
+def _case_owner(op: Any) -> str | None:
+    if not isinstance(op, dict):
+        return None
+    kind = op.get("op")
+    if kind in ("add_case", "remove_case") or (kind == "set" and str(op.get("field", "")).startswith("switch.")):
+        step = op.get("step")
+        return step if isinstance(step, str) else None
+    if kind in ("insert", "move"):
+        slot = op.get("slot")
+        ref = slot.get("list") if isinstance(slot, dict) else None
+        part = ref.get("part") if isinstance(ref, dict) else None
+        owner = ref.get("owner") if isinstance(ref, dict) else None
+        if isinstance(part, str) and part.startswith("case:") and isinstance(owner, str):
+            return owner
+    return None
+
+
+def apply_edits(
+    definition: Any, ops: list[Any], *, moved_cases: frozenset[str] = frozenset(), checked: int = 0
+) -> tuple[Any, list[dict[str, Any]]]:
     current = copy.deepcopy(definition)
     results: list[dict[str, Any]] = []
     for index, op in enumerate(ops):
         try:
+            owner = _case_owner(op) if index < checked else None
+            if owner is not None and owner in moved_cases:
+                raise _Skip(f"the cases of {owner} changed in a newer version; make this change again")
             name = _apply_one(current, op)
         except _Skip as skipped:
             results.append({"index": index, "applied": False, "reason": skipped.reason})

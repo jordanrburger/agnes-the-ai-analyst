@@ -32,6 +32,7 @@ export interface WorkflowEditor {
   from: number
   ops: readonly EditOp[]
   preview: EditPreview | null
+  previewBase: number | null
   answered: number
   checking: boolean
   failure: unknown
@@ -76,10 +77,12 @@ interface Core {
   merge: boolean
   revision: number
   replayed: Replayed | null
+  madeOn: { version: number; count: number } | null
 }
 
 interface Answer {
   edits: number
+  base: number
   preview: EditPreview
   ops: EditOp[]
 }
@@ -142,6 +145,7 @@ export function useWorkflowEditor({
     merge: false,
     revision: 0,
     replayed: null,
+    madeOn: null,
   }))
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [failure, setFailure] = useState<{ edits: number; error: unknown } | null>(null)
@@ -176,6 +180,11 @@ export function useWorkflowEditor({
         scope_for: [...scopeRef.current],
       }
       if (sent.start.definition) body.definition = sent.start.definition
+      else if (sent.madeOn)
+        body.made_on = {
+          version: sent.madeOn.version,
+          count: Math.min(sent.madeOn.count, sent.ops.length),
+        }
       client.previewEdits(id, body).then(
         (preview) => {
           if (!live) return
@@ -185,7 +194,7 @@ export function useWorkflowEditor({
           if (ops !== sent.ops)
             setCore((c) => (c.edits === sent.edits && c.ops === sent.ops ? { ...c, ops } : c))
           setFailure(null)
-          setAnswer({ edits: sent.edits, preview, ops })
+          setAnswer({ edits: sent.edits, base: sent.start.head, preview, ops })
           setAnswered((count) => count + 1)
         },
         (error: unknown) => {
@@ -309,6 +318,8 @@ export function useWorkflowEditor({
         ...c,
         ops: c.ops.filter((_, index) => index !== at),
         units: dropAt(c.units, at),
+        madeOn:
+          c.madeOn && at < c.madeOn.count ? { ...c.madeOn, count: c.madeOn.count - 1 } : c.madeOn,
         edits: c.edits + 1,
         now: true,
         merge: false,
@@ -331,6 +342,10 @@ export function useWorkflowEditor({
           c.ops.length > 0 || c.start.edited === true
             ? { from: c.replayed?.from ?? c.start.head, to: head }
             : null,
+        madeOn:
+          !kept && c.ops.length > 0
+            ? (c.madeOn ?? { version: c.start.head, count: c.ops.length })
+            : c.madeOn,
       }
     })
   }, [])
@@ -345,6 +360,7 @@ export function useWorkflowEditor({
       merge: false,
       revision: c.revision + 1,
       replayed: null,
+      madeOn: null,
     }))
   }, [])
   const flush = useCallback(() => {
@@ -378,6 +394,7 @@ export function useWorkflowEditor({
     from: core.start.from,
     ops: core.ops,
     preview: answer?.preview ?? null,
+    previewBase: answer?.base ?? null,
     answered,
     checking: !current && !failed,
     failure: failed ? failure.error : null,

@@ -7,6 +7,7 @@ import {
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
   WORKING_COPY_WAIT_MS,
+  WorkingCopyMissing,
   proposedOps,
   tellParent as tell,
   workingCopyFrom,
@@ -79,7 +80,8 @@ export function useWorkflowBridge(
         waiting.current.add(wake)
         tell({ type: WORKFLOW_FRAME_READY_MESSAGE, artifactId })
       }))
-    sentBase.current = copy?.base_version ?? null
+    if (!copy) throw new WorkingCopyMissing()
+    sentBase.current = copy.base_version
     return copy
   }, [proposing, artifactId])
 

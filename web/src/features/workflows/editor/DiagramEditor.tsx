@@ -594,7 +594,7 @@ export function useDiagramEditor({
           }}
           onSave={(note) => {
             setSaveError(undefined)
-            save.mutate({ yaml: preview.yaml, base: editor.base, note })
+            save.mutate({ yaml: preview.yaml, base: editor.previewBase ?? editor.base, note })
           }}
         />
       ) : null}

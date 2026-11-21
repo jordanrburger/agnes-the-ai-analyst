@@ -127,6 +127,7 @@ export function DesignerBubble({
           role="dialog"
           aria-labelledby={titleId}
           tabIndex={-1}
+          hidden={!open}
           className={`${SURFACE} ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : WIDE_SIZE}`}
           onKeyDown={onKeyDown}
         >

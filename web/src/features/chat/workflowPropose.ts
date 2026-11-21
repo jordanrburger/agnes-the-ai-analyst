@@ -13,6 +13,12 @@ export const WORKING_COPY_WAIT_MS = 3_000
 
 export type DesignerConversation = 'current' | 'new' | 'earlier'
 
+export class WorkingCopyMissing extends Error {
+  constructor() {
+    super('The diagram’s unsaved changes could not be read, so nothing was sent.')
+  }
+}
+
 export interface DesignerSessions {
   earlier: boolean
   viewing: 'current' | 'earlier'

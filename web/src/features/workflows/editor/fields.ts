@@ -426,6 +426,69 @@ function connectionTools(chosen: readonly string[], known: ReadonlySet<string>):
   ]
 }
 
+function bindingListControl(
+  key: string,
+  base: Pick<EditorField, 'label' | 'help' | 'required'>,
+  kinds: readonly string[],
+  current: unknown,
+  ctx: ControlContext,
+): Control {
+  const options = bindingOptions(ctx.definition, kinds)
+  const known = new Set(options.map((option) => option.value))
+  const others = list(current)
+    .filter((item) => typeof item !== 'string' || !known.has(item))
+    .map((item) => plainValue(key, item, ctx.definition))
+  if (options.length === 0)
+    return readonly(
+      key,
+      base.label,
+      others.length > 0 ? others.join(', ') : 'None chosen yet',
+      noBindingsHelp(base.help, options),
+    )
+  const names = options.map((_, index) => fieldName(`${key}-${index}`))
+  const chosen = (values: FormValues): string => {
+    const picked = options
+      .filter((_, index) => values[names[index]!] === true)
+      .map((option) => option.label)
+    const all = [...others, ...picked]
+    return all.length > 0 ? all.join(', ') : 'None chosen yet'
+  }
+  return {
+    key,
+    fields: [
+      {
+        kind: 'readonly',
+        name: fieldName(`ro-${key}`),
+        label: base.label,
+        value: chosen,
+        help: base.help,
+        problems: ctx.problems(key),
+      },
+      ...options.map((option, index): FormField => ({
+        kind: 'toggle',
+        name: names[index]!,
+        label: option.label,
+      })),
+    ],
+    read: (source) => {
+      const now = list(valueAt(source, key))
+      return Object.fromEntries(
+        options.map((option, index) => [names[index]!, now.includes(option.value)]),
+      )
+    },
+    write: (values, source) => {
+      const kept = list(valueAt(source, key)).filter(
+        (item) => typeof item !== 'string' || !known.has(item),
+      )
+      const picked = options
+        .filter((_, index) => values[names[index]!] === true)
+        .map((option) => option.value)
+      const next = [...kept, ...picked]
+      return next.length > 0 ? next : null
+    },
+  }
+}
+
 function toolsControl(field: EditorField, current: unknown, ctx: ControlContext): Control {
   const options = field.options ?? []
   const chosen = list(current).filter((item): item is string => typeof item === 'string')
@@ -484,7 +547,7 @@ function conditionControls(field: EditorField, source: Obj, ctx: ControlContext)
   const [head, , tail] = field.key.split('.')
   if (!head || !tail) return []
   return list(source[head]).flatMap((entry, index) => {
-    if (!isObj(entry) || !(tail in entry)) return []
+    if (!isObj(entry) || (!(tail in entry) && 'default' in entry)) return []
     const key = `${head}.${index}.${tail}`
     return [
       refControl(
@@ -521,7 +584,9 @@ function inputControl(
     case 'service_job':
       return appJobControl(key, base, 'job', source, ctx)
     case 'binding':
-      return bindingControl(key, base, input.binding_kinds ?? [], current, ctx)
+      return input.type === 'string_list'
+        ? bindingListControl(key, base, input.binding_kinds ?? [], current, ctx)
+        : bindingControl(key, base, input.binding_kinds ?? [], current, ctx)
     case 'number':
       return numberControl(key, base, ctx)
     case 'text_with_refs':

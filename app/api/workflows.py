@@ -777,6 +777,11 @@ WorkflowEditOp = Annotated[
 ]
 
 
+class WorkflowEditMadeOn(BaseModel):
+    version: int = Field(ge=1)
+    count: int = Field(ge=0, le=workflow_edits.MAX_OPS)
+
+
 class WorkflowEditPreviewIn(BaseModel):
     base_version: int | None = Field(
         default=None,
@@ -798,6 +803,11 @@ class WorkflowEditPreviewIn(BaseModel):
         default_factory=list,
         max_length=workflow_edits.MAX_SCOPE_NAMES,
         description="The steps whose references in scope to return.",
+    )
+    made_on: WorkflowEditMadeOn | None = Field(
+        default=None,
+        description="The version the first `count` operations were made on, when the base moved since; an operation "
+        "on a decision's case is skipped when that decision's cases differ between the two versions.",
     )
 
 
@@ -867,6 +877,7 @@ def preview_workflow_edits(body: WorkflowEditPreviewIn, ctx: Any = Depends(_requ
             start=start,
             ops=[op.model_dump(by_alias=True) for op in body.ops],
             scope_for=body.scope_for,
+            made_on=body.made_on.model_dump() if body.made_on else None,
         )
     except workflows.BadInput as exc:
         raise _bad_input(exc) from exc
