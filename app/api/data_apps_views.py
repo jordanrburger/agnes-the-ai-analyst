@@ -241,6 +241,7 @@ async def read_data_app_view(
     row = _get_row_or_404(slug, user=user)
     _authorize(user, row)
     client_kind = client_kind_from_user(user)
+    surface = await run_in_threadpool(_surface, user, client_kind)
     caller_user_id = views_service.caller_person_id(user)
     try:
         declaration = await run_in_threadpool(views_service.require_agent_ready, row)
@@ -258,7 +259,7 @@ async def read_data_app_view(
                 params={
                     "view": view,
                     "agent_id": _agent_id(user),
-                    "surface": _surface(user, client_kind),
+                    "surface": surface,
                     "refusal": "forbidden",
                 },
                 result="denied",
@@ -277,7 +278,7 @@ async def read_data_app_view(
                     "agent_id": _agent_id(user),
                     "caller_user_id": caller_user_id,
                     "data_identity": data_identity_of(row),
-                    "surface": _surface(user, client_kind),
+                    "surface": surface,
                     "refusal": exc.code,
                 },
                 result="denied",
@@ -295,7 +296,7 @@ async def read_data_app_view(
             "acting_as": identity.kind,
             "acting_user_id": identity.user_id,
             "data_identity": data_identity_of(row),
-            "surface": _surface(user, client_kind),
+            "surface": surface,
             "row_count": result["row_count"],
             "truncated": result["truncated"],
         },
@@ -323,12 +324,13 @@ async def call_data_app_action(
     row = _get_row_or_404(slug, user=user)
     _authorize(user, row)
     client_kind = client_kind_from_user(user)
+    surface = await run_in_threadpool(_surface, user, client_kind)
     caller_user_id = views_service.caller_person_id(user)
     base_params = {
         "action": action,
         "agent_id": _agent_id(user),
         "caller_user_id": caller_user_id,
-        "surface": _surface(user, client_kind),
+        "surface": surface,
     }
     try:
         declaration = await run_in_threadpool(views_service.require_agent_ready, row)
@@ -348,6 +350,14 @@ async def call_data_app_action(
             fresh = _get_row_or_404(slug, user=user)
             state, ready = await run_in_threadpool(settle_readiness, fresh)
             if not (ready and state == "running"):
+                log_safe(
+                    user_id=caller_user_id,
+                    action="data_app.agent_action_call",
+                    resource=f"data_app:{slug}",
+                    params={**base_params, "refusal": "app_waking"},
+                    result="denied",
+                    client_kind=client_kind,
+                )
                 raise HTTPException(
                     status_code=409,
                     detail={
