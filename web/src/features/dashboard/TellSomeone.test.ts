@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { askQuestion } from './MonitoringHome'
 import { draftMessage } from './TellSomeone'
 
 describe('draftMessage', () => {
@@ -28,6 +29,27 @@ describe('draftMessage', () => {
   it('asks how the number is doing without a headline', () => {
     expect(draftMessage('New trials')).toBe(
       'Hi, could you take a look at New trials and tell me how it’s doing?',
+    )
+  })
+})
+
+describe('askQuestion', () => {
+  it('asks what is behind a number with the last check in words, not ids', () => {
+    expect(
+      askQuestion(
+        'Agnes',
+        'Support tickets open',
+        'Your numbers',
+        'Down from last week, within range',
+      ),
+    ).toBe(
+      'What’s behind “Support tickets open”? Agnes’s last check of it in “Your numbers” said: Down from last week, within range.',
+    )
+  })
+
+  it('asks how a number is doing before its first check', () => {
+    expect(askQuestion('Agnes', 'New trials', 'New trials', null)).toBe(
+      'How is “New trials” doing? Agnes checks it.',
     )
   })
 })

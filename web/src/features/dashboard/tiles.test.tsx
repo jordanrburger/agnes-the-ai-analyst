@@ -1049,6 +1049,7 @@ describe('Monitoring review regressions', () => {
     expect(found).toHaveTextContent('Needs attention')
     expect(screen.getByText('Above its usual range: 4 accounts left')).toBeInTheDocument()
     expect(screen.queryByText(/Only for you/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask Agnes why' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
     expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
       'aria-expanded',
@@ -1061,5 +1062,69 @@ describe('Monitoring review regressions', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tell someone' })).toHaveFocus())
+  })
+
+  it('reopens a calm number from its link and asks about it in chat', async () => {
+    const source = { kind: 'artifact', artifact_id: 'support', query_name: 'tickets_open' }
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'All calm',
+        evaluated_at: new Date().toISOString(),
+        observations: [{ indicator_id: 'i1', source, status: 'ready', value: 29, previous: 31 }],
+        assessments: [
+          {
+            indicator_id: 'i1',
+            status: 'okay',
+            headline: 'Down from last week, within range',
+            evidence: [],
+          },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Your numbers',
+      scope: 'personal',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [{ id: 'i1', name: 'Support tickets open', source }],
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief([set]))
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          onAsk={() => undefined}
+          query={{ number: 's1.i1' }}
+          onQuery={() => undefined}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('dialog', { name: 'Support tickets open' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'What Agnes found' })).toHaveTextContent(
+      'Down from last week, within range',
+    )
+    expect(screen.getByRole('button', { name: 'Ask Agnes about it' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tell someone' })).not.toBeInTheDocument()
   })
 })

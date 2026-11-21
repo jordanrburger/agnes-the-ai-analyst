@@ -34,6 +34,7 @@ import { SectionFailed } from '../../patterns/SectionEmpty'
 import { TileFigure, periodLabel, periodName, rangeOf } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
+import { askInChat } from '../../patterns/askHandoff'
 import { changeOf, formatValue, planOf, tileLabel } from './tileView'
 import { TellSomeone } from './TellSomeone'
 import { metricHref } from './metricTiles'
@@ -178,6 +179,18 @@ const readable = (name: string) =>
 const fineSeries = (series: { value: number }[] | null | undefined, unit: string | null) =>
   unit === '%' && (series ?? []).some((point) => !Number.isInteger(point.value))
 
+export function askQuestion(
+  brand: string,
+  name: string,
+  checkName: string,
+  headline: string | null,
+): string {
+  const where = checkName && checkName !== name ? ` in “${checkName}”` : ''
+  return headline
+    ? `What’s behind “${name}”? ${brand}’s last check of it${where} said: ${headline.trim().replace(/[.!?]+$/, '')}.`
+    : `How is “${name}” doing? ${brand} checks it${where}.`
+}
+
 function Facts({ items }: { items: ReactNode[] }) {
   return (
     <span
@@ -248,7 +261,13 @@ function PanelChart({
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
 
-type MonitoringQuery = { numbers?: string; cursor?: string; finding?: string; set?: string }
+type MonitoringQuery = {
+  numbers?: string
+  cursor?: string
+  finding?: string
+  set?: string
+  number?: string
+}
 
 export function MonitoringHome({
   api,
@@ -283,7 +302,20 @@ export function MonitoringHome({
     displayName?: string
   } | null>(null)
   const cursor = query.cursor
-  const localSelection = query.finding || query.set ? null : selected
+  const linkedNumber = query.number?.includes('.')
+    ? {
+        setId: query.number.slice(0, query.number.lastIndexOf('.')),
+        indicatorId: query.number.slice(query.number.lastIndexOf('.') + 1),
+      }
+    : null
+  const localSelection =
+    query.finding || query.set
+      ? null
+      : !linkedNumber ||
+          (selected?.setId === linkedNumber.setId &&
+            selected.indicatorId === linkedNumber.indicatorId)
+        ? selected
+        : { ...linkedNumber, displayName: undefined as string | undefined }
   const brief = useQuery({
     queryKey: [...MONITORING_KEY, cursor, query.numbers],
     enabled,
@@ -571,7 +603,11 @@ export function MonitoringHome({
     )
     const finding = open.find((row) => !row.acknowledged && !row.snoozed) ?? open[0]
     setShownName(displayName)
-    onQuery({ finding: finding?.id, set: undefined })
+    onQuery({
+      finding: finding?.id,
+      set: undefined,
+      number: finding ? undefined : `${entry.set.id}.${entry.indicator.id}`,
+    })
     setSelected(
       finding ? null : { setId: entry.set.id, indicatorId: entry.indicator.id, displayName },
     )
@@ -871,15 +907,21 @@ export function MonitoringHome({
     setShownName(undefined)
     setShownPin(undefined)
     setShownStatus(undefined)
-    onQuery({ finding: undefined, set: undefined })
+    onQuery({ finding: undefined, set: undefined, number: undefined })
     const back = returnTo.current
     returnTo.current = null
     if (back) requestAnimationFrame(() => back.isConnected && back.focus({ preventScroll: true }))
   }
+  const pinnedHere = opened?.indicator?.source.home_pin_id
+    ? cache
+        .getQueryData<HomePinList>(PINS_KEY)
+        ?.pins.find((row) => row.id === opened.indicator?.source.home_pin_id)
+    : undefined
   const panelName =
     shownName ??
     (opened?.finding ? surface.describeFinding(opened.finding.id)?.name : undefined) ??
-    opened?.indicator?.name ??
+    (pinnedHere ? tileLabel(pinnedHere.query_name, pinnedHere.query_description) : undefined) ??
+    (opened?.indicator ? readable(opened.indicator.name) : undefined) ??
     (opened && !opened.finding ? opened.set.name : undefined) ??
     opened?.finding?.headline ??
     'Number'
@@ -1231,16 +1273,15 @@ export function MonitoringHome({
                         variant="secondary"
                         size="small"
                         onClick={() =>
-                          onAsk(
-                            `${
-                              panelHeadline
-                                ? `Tell me more about ${panelName}: ${panelHeadline}`
-                                : `How is ${panelName} doing?`
-                            } (${about})`,
+                          void askInChat(
+                            askQuestion(brand, panelName, opened.set.name, panelHeadline),
+                            [],
+                            undefined,
+                            true,
                           )
                         }
                       >
-                        Ask in chat
+                        {attention || openFinding ? `Ask ${brand} why` : `Ask ${brand} about it`}
                       </Button>
                     )}
                     {openFinding && onAsk && (
