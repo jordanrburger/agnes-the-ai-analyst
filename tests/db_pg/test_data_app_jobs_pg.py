@@ -624,7 +624,7 @@ def test_a_job_gets_its_declared_params_from_a_run_by_hand_and_from_a_workflow(e
     refused = client.post(f"/api/workflows/{bare_id}/activation", json={}, headers=admin)
     assert refused.status_code != 200 and "job_params_invalid" in refused.text, refused.text
     env["flags"]["agent_workflows"] = True
-    personal = client.post("/api/workflows", json={"yaml": wrong}, headers=admin)
+    personal = client.post("/api/workflows", json={"yaml": wrong}, headers=env["viewer"])
     env["flags"]["agent_workflows"] = False
     assert personal.status_code == 422 and "app_job_instance_only" in personal.text, personal.text
     assert "job_params_invalid" not in personal.text and "'full', 'delta'" not in personal.text
