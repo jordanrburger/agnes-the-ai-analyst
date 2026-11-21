@@ -1141,4 +1141,91 @@ describe('Monitoring review regressions', () => {
     expect(screen.getByRole('button', { name: 'Ask Agnes about it' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Tell someone' })).not.toBeInTheDocument()
   })
+
+  it('lists a whole check’s numbers, worst first, and offers Check now for one never checked', async () => {
+    const metric = (id: string) => ({ kind: 'metric', metric_id: id })
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'One number needs attention.',
+        evaluated_at: new Date().toISOString(),
+        observations: [
+          { indicator_id: 'i1', source: metric('mrr'), status: 'ready', value: 120 },
+          { indicator_id: 'i2', source: metric('nrr'), status: 'ready', value: 97 },
+        ],
+        assessments: [
+          { indicator_id: 'i1', status: 'okay', headline: 'Steady', evidence: [] },
+          { indicator_id: 'i2', status: 'attention', headline: 'Fell', evidence: [] },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Business pulse',
+      scope: 'shared',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [
+        { id: 'i1', name: 'MRR', source: metric('mrr') },
+        { id: 'i2', name: 'Net retention', source: metric('nrr') },
+        { id: 'i3', name: 'Pipeline coverage', source: metric('pipe') },
+      ],
+    }
+    const patches: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief([set]))
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          query={{ set: 's1' }}
+          onQuery={(patch) => patches.push(patch)}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Business pulse' })
+    expect(panel).toHaveTextContent('Shared check')
+    expect(panel).not.toHaveTextContent('Shared check · Business pulse')
+    const rows = await screen.findAllByRole('button', {
+      name: /MRR|Net retention|Pipeline coverage/,
+    })
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Net retention'),
+      expect.stringContaining('MRR'),
+      expect.stringContaining('Pipeline coverage'),
+    ])
+    await userEvent.click(rows[2]!)
+    expect(patches.at(-1)).toMatchObject({ set: undefined, number: 's1.i3' })
+    view.unmount()
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MonitoringHome api={api} enabled query={{ number: 's1.i3' }} onQuery={() => undefined}>
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Check now' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: /^More for/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Check now' })).not.toBeInTheDocument()
+  })
 })

@@ -26,3 +26,8 @@
   sent, naming the number and what Agnes's last check said, instead of quietly
   filling the Home box behind the panel. Every open number panel is in the page
   address now, so Back from chat returns to it.
+- **A whole check's panel lists its numbers.** Opening a check (for example
+  from its notification) shows each number in it with its value and status,
+  the ones that need attention first, and selecting one opens its panel. A
+  number Agnes hasn't checked yet offers Check now in the panel when you own
+  the check, and the unpin confirmation names the number as Home shows it.

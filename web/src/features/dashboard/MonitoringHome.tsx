@@ -972,10 +972,26 @@ export function MonitoringHome({
         : undefined
   const panelSubtitle =
     opened && opened.set.scope === 'shared'
-      ? `Shared check · ${opened.set.name}`
-      : opened && !opened.indicator?.source.home_pin_id
+      ? wholeSet
+        ? 'Shared check'
+        : `Shared check · ${opened.set.name}`
+      : opened && !wholeSet && !opened.indicator?.source.home_pin_id
         ? opened.set.name
         : undefined
+  const checking = ['queued', 'running'].includes(opened?.set.latest_evaluation?.status ?? '')
+  const unchecked = !!opened && !assessment && !opened.finding && !(wholeSet && setResult)
+  const setRows = wholeSet
+    ? (opened.set.indicators ?? [])
+        .map((indicator) => {
+          const judged = setResult?.assessments.find((row) => row.indicator_id === indicator.id)
+          const seenValue = setResult?.observations.find((row) => row.indicator_id === indicator.id)
+          return { indicator, judged, seenValue }
+        })
+        .sort(
+          (a, b) =>
+            Number(b.judged?.status === 'attention') - Number(a.judged?.status === 'attention'),
+        )
+    : []
   const attention = panelTone.tone === 'needs-you'
   const statusMark = numberStatus ? (
     <span className="metric-tile__state" data-tone={numberStatus.tone} data-flush="">
@@ -1008,19 +1024,21 @@ export function MonitoringHome({
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
-          {
-            label: 'Check now',
-            disabled:
-              mutation.isPending ||
-              !opened.set.capabilities.evaluate ||
-              ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? ''),
-            disabledReason: !opened.set.capabilities.evaluate
-              ? 'Only the owner of this check can run it now.'
-              : ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? '')
-                ? 'A check is already running.'
-                : undefined,
-            onSelect: () => mutation.mutate({ kind: 'evaluate', id: opened.set.id }),
-          },
+          unchecked && opened.set.capabilities.evaluate
+            ? null
+            : {
+                label: 'Check now',
+                disabled:
+                  mutation.isPending ||
+                  !opened.set.capabilities.evaluate ||
+                  ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? ''),
+                disabledReason: !opened.set.capabilities.evaluate
+                  ? 'Only the owner of this check can run it now.'
+                  : ['queued', 'running'].includes(opened.set.latest_evaluation?.status ?? '')
+                    ? 'A check is already running.'
+                    : undefined,
+                onSelect: () => mutation.mutate({ kind: 'evaluate', id: opened.set.id }),
+              },
           opened.indicator && !numberLinked && sourceHref(opened.indicator.source)
             ? {
                 label: opened.indicator.source.kind === 'metric' ? 'Open metric' : 'Open artifact',
@@ -1035,7 +1053,7 @@ export function MonitoringHome({
                 onSelect: () =>
                   setRemoving({
                     pinId: shownPin,
-                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
+                    name: panelName,
                     followedIn: opened.set.name,
                   }),
               }
@@ -1048,7 +1066,7 @@ export function MonitoringHome({
                 onSelect: () =>
                   setRemoving({
                     pinId: ownPin,
-                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
+                    name: panelName,
                   }),
               }
             : automaticSet && opened.followed !== false
@@ -1261,6 +1279,17 @@ export function MonitoringHome({
                 )}
                 {(!telling || !openFinding) && (
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    {unchecked && opened.set.capabilities.evaluate && (
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={mutation.isPending || checking}
+                        disabledReason={checking ? 'A check is already running.' : undefined}
+                        onClick={() => mutation.mutate({ kind: 'evaluate', id: opened.set.id })}
+                      >
+                        {checking ? 'Checking…' : 'Check now'}
+                      </Button>
+                    )}
                     {onAsk && (
                       <Button
                         variant="secondary"
@@ -1358,6 +1387,51 @@ export function MonitoringHome({
                   </div>
                 )}
               </section>
+              {wholeSet && setRows.length > 0 && (
+                <SidePanelSection title="Numbers in this check">
+                  <LandingList label="Numbers in this check">
+                    {setRows.map(({ indicator, judged, seenValue }) => (
+                      <ListRow
+                        key={indicator.id}
+                        title={readable(indicator.name)}
+                        sub={
+                          typeof seenValue?.value === 'number'
+                            ? formatValue(seenValue.value, seenValue.unit ?? null)
+                            : undefined
+                        }
+                        trailing={
+                          judged?.status === 'attention' ? (
+                            <span className="metric-tile__state" data-tone="bad" data-flush="">
+                              <span className="metric-tile__state-dot" aria-hidden="true" />
+                              Needs attention
+                            </span>
+                          ) : (
+                            <StatusMark
+                              tone={
+                                judged?.status === 'okay'
+                                  ? 'ready'
+                                  : judged
+                                    ? 'unavailable'
+                                    : 'scheduled'
+                              }
+                              label={
+                                judged?.status === 'okay'
+                                  ? 'Within its usual range'
+                                  : judged
+                                    ? 'Couldn’t judge'
+                                    : 'Not checked yet'
+                              }
+                            />
+                          )
+                        }
+                        onClick={() =>
+                          openEntry({ set: opened.set, indicator }, readable(indicator.name))
+                        }
+                      />
+                    ))}
+                  </LandingList>
+                </SidePanelSection>
+              )}
               {evidence.some(
                 (item) =>
                   readable(
