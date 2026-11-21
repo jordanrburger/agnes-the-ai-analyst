@@ -284,7 +284,13 @@ export function TileFigure({
   wide?: boolean
 }) {
   const { shape, values } = data
-  if (shape === 'goal') return <Goal data={data} alert={alert} wide={wide} />
+  if (shape === 'goal')
+    return (
+      <>
+        <Goal data={data} alert={alert} wide={wide} />
+        {values.length > 1 && <span className="tw:sr-only">{historyText(data)}</span>}
+      </>
+    )
   if (values.length < 2) return null
   const body =
     shape === 'count' ? (

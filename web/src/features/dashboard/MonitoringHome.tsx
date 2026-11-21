@@ -240,6 +240,7 @@ export function MonitoringHome({
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PinRemoval | null>(null)
   const [shownName, setShownName] = useState<string>()
+  const [shownPin, setShownPin] = useState<string>()
   const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [selected, setSelected] = useState<{
     setId: string
@@ -497,8 +498,9 @@ export function MonitoringHome({
     returnTo.current =
       active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null
   }
-  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus) => {
+  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus, pinId?: string) => {
     remember()
+    setShownPin(pinId)
     setShownStatus(status)
     const open = (brief.data?.findings ?? []).filter(
       (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
@@ -599,7 +601,7 @@ export function MonitoringHome({
         : undefined
       const entry = entries.find((row) => row.indicator.id === owner) ?? entries[0]
       return entry
-        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status)
+        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status, pin.id)
         : undefined
     },
     describeFinding: (findingId) => {
@@ -803,6 +805,7 @@ export function MonitoringHome({
   const close = () => {
     setSelected(null)
     setShownName(undefined)
+    setShownPin(undefined)
     setShownStatus(undefined)
     onQuery({ finding: undefined, set: undefined })
     const back = returnTo.current
@@ -891,6 +894,7 @@ export function MonitoringHome({
     </span>
   ) : undefined
   const snapshotChanges = comparisons(observation)
+  const openedPin = opened?.indicator?.source.home_pin_id ?? shownPin
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
@@ -913,15 +917,15 @@ export function MonitoringHome({
                 href: sourceHref(opened.indicator.source)!,
               }
             : null,
-          opened.indicator?.source.home_pin_id
+          openedPin
             ? {
                 label: 'Unpin and stop checking',
                 danger: true,
                 separator: true,
                 onSelect: () =>
                   setRemoving({
-                    pinId: opened.indicator!.source.home_pin_id!,
-                    name: opened.indicator!.name,
+                    pinId: openedPin,
+                    name: shownName ?? opened.indicator?.name ?? opened.set.name,
                   }),
               }
             : automaticSet && opened.followed !== false

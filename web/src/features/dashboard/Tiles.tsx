@@ -1319,7 +1319,7 @@ export function Tiles({
           </>
         }
       >
-        {!sectionFailed && monitoring?.status}
+        {monitoring?.status}
         {numberSearch &&
           monitoring?.settled &&
           !pins.isPending &&

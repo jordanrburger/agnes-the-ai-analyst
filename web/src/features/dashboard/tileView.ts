@@ -329,12 +329,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       : onTarget || (good === 'up' ? value >= goalTarget : value <= goalTarget)
         ? ('good' as const)
         : ('bad' as const)
-  const planRatio =
-    planTone && goalTarget && value
-      ? good === 'down'
-        ? goalTarget / value
-        : value / goalTarget
-      : undefined
+  const planRatio = !planTone || !goalTarget ? undefined : proximity(value, goalTarget, good)
   return {
     stale,
     previous,
@@ -550,6 +545,11 @@ export function fixPrompt({
 }
 
 export const CLOSE_TO_TARGET = 0.95
+
+function proximity(value: number, target: number, good: string | null) {
+  if (value > 0 && target > 0) return good === 'down' ? target / value : value / target
+  return 1 - Math.abs(value - target) / Math.abs(target)
+}
 
 export function tileStatus(state: MetricTileState, attention: boolean): MetricStatus | undefined {
   if (attention) return { label: 'Needs attention', tone: 'bad' }
