@@ -135,40 +135,37 @@ def test_the_digest_pass_reports_failed_digests_but_not_deferred_ones(env, monke
     assert _open(env) == []
 
 
-def test_a_job_finished_during_the_shutdown_drain_is_reported_after_every_job_is_saved(env, monkeypatch):
+def test_a_job_finished_during_the_shutdown_drain_is_reported_even_when_another_outlasts_it(env, monkeypatch):
     import time
 
     from app.worker import runtime
-    from src.repositories import jobs_repo
+    from src.repositories import jobs_repo, service_problem_posts_repo
 
-    order: list[str] = []
-    real_complete = jobs_repo().complete
-
-    def complete(job_id, *args, **kwargs):
-        order.append(f"saved:{job_id}")
-        return real_complete(job_id, *args, **kwargs)
-
-    def report(kind_name, **outcome):
-        order.append(f"reported:{kind_name}")
-        real_report(kind_name, **outcome)
-
-    real_report = runtime.report_internal_outcome
-    monkeypatch.setattr(runtime, "report_internal_outcome", report)
+    sent: list[dict] = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/alerts")
+    monkeypatch.setattr("app.services.service_problems._send", lambda url, payload: sent.append(payload) or True)
     repo = jobs_repo()
-    monkeypatch.setattr(repo, "complete", complete)
-    monkeypatch.setattr(runtime, "_jobs_repo", lambda: repo)
-
     claimed = []
-    for kind in ("knowledge-packaging", "graph-record-reconcile"):
+    for kind in ("knowledge-packaging", "graph-record-reconcile", "corpus-chunks-embed"):
         repo.enqueue(kind, {}, max_attempts=1, idempotency_key=kind)
         claimed.append(repo.claim_next(kinds=[kind], worker_id="test"))
+    statuses_when_reported: list[dict[str, str]] = []
+    real_report = runtime.report_internal_outcome
+
+    def report(kind_name, **outcome):
+        statuses_when_reported.append({job["kind"]: repo.get(job["id"])["status"] for job in claimed})
+        real_report(kind_name, **outcome)
+
+    monkeypatch.setattr(runtime, "report_internal_outcome", report)
     broken = {"built": [], "errors": [{"corpus_id": "col_b", "error": "disk full"}]}
 
     async def drain():
+        loop = asyncio.get_running_loop()
         entries = {}
-        for job, result in zip(claimed, (broken, {"status": "ran", "kinds": []}), strict=True):
-            future = asyncio.get_running_loop().create_future()
-            future.set_result(result)
+        for job, result in zip(claimed, (broken, {"status": "ran", "kinds": []}, None), strict=True):
+            future = loop.create_future()
+            if result is not None:
+                future.set_result(result)
             entries[job["id"]] = runtime._InFlightJob(
                 job_id=job["id"],
                 kind_name=job["kind"],
@@ -180,14 +177,13 @@ def test_a_job_finished_during_the_shutdown_drain_is_reported_after_every_job_is
                 lane="light",
                 started_at=time.monotonic(),
             )
-        await runtime._drain_in_flight(entries, "test", budget_s=30)
+        await runtime._drain_in_flight(entries, "test", budget_s=0.5)
 
     asyncio.run(drain())
-    first, second = (job["id"] for job in claimed)
-    assert order == [
-        f"saved:{first}",
-        f"saved:{second}",
-        "reported:knowledge-packaging",
-        "reported:graph-record-reconcile",
-    ]
+    finished = {"knowledge-packaging": "done", "graph-record-reconcile": "done", "corpus-chunks-embed": "running"}
+    assert statuses_when_reported == [finished, finished]
     assert _open(env) == [PACKAGING]
+    assert sent == []
+    assert service_problem_posts_repo().last_queued_at(
+        PACKAGING, ["service_problem:internal-job:knowledge-packaging:failing"]
+    )

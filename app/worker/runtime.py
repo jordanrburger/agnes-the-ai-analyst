@@ -1233,7 +1233,6 @@ async def _drain_in_flight(
         timeout,
         sorted(in_flight),
     )
-    deadline = time.monotonic() + timeout
     drained_outcomes: list[tuple[str, dict[str, Any]]] = []
     futures = [entry.handler_future for entry in in_flight.values()]
     _done, pending = await asyncio.wait(futures, timeout=timeout)
@@ -1386,19 +1385,8 @@ async def _drain_in_flight(
                 await entry.hb_task
         finally:
             obs_metrics.end_job_running(entry.kind_name, entry.lane)
-    await _report_drained_outcomes(drained_outcomes, deadline, worker_id)
-
-
-async def _report_drained_outcomes(outcomes: list[tuple[str, dict[str, Any]]], deadline: float, worker_id: str) -> None:
-    for index, (kind_name, outcome) in enumerate(outcomes):
-        if time.monotonic() >= deadline:
-            logger.warning(
-                "worker %s: shutdown budget spent; %d internal job outcome(s) not reported to the admins",
-                worker_id,
-                len(outcomes) - index,
-            )
-            return
-        await to_thread_drain_on_cancel(report_internal_outcome, kind_name, **outcome)
+    for kind_name, outcome in drained_outcomes:
+        await to_thread_drain_on_cancel(report_internal_outcome, kind_name, deliver=False, **outcome)
 
 
 async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
