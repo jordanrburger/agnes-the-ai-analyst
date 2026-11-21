@@ -72,7 +72,6 @@ _ROLE_MEANING = {
     "Editor": "Editor (can also publish versions, change settings and moderate comments)",
 }
 _OUTCOME = {"accepted": "Accepted", "rejected": "Rejected", "deferred": "Deferred"}
-_DELIVER_TO = {"agnes": "Agnes notifications", "telegram": "Telegram", "slack": "Slack"}
 
 
 # ── small value helpers ─────────────────────────────────────────────────────
@@ -1254,7 +1253,9 @@ def _channel_fields(ctx: _Ctx) -> None:
     ctx.fact("Instruction", _str(ctx.get("instruction")))
     deliver = ctx.get("deliver_to")
     if deliver is not None:
-        ctx.fact("Delivers to", _pick(_DELIVER_TO, deliver) or _raw(deliver))
+        from src.artifacts.watches import SURFACE_NAMES
+
+        ctx.fact("Delivers to", _pick({**SURFACE_NAMES, "agnes": "Agnes notifications"}, deliver) or _raw(deliver))
     minutes = _int(ctx.get("digest_minutes"))
     if minutes is not None:
         ctx.fact("Collects changes for", f"{minutes} minute" + ("s" if minutes != 1 else "") + " before sending")

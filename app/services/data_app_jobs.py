@@ -173,10 +173,14 @@ def start_run(
     timeout_s: int | None = None,
     before_insert: Any = None,
     audit_extra: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.api import data_apps as api
+    from src.workflows.param_schema import file_text
 
     repo = data_app_jobs_repo()
+    values = dict(params or {})
+    audit_extra = {**(audit_extra or {}), "param_names": sorted(values)}
     slug = row["slug"]
     run_id = run_id or uuid.uuid4().hex
     limit = int(job["timeout_s"]) if timeout_s is None else min(int(timeout_s), int(job["timeout_s"]))
@@ -193,6 +197,7 @@ def start_run(
         container_name=job_container_name(slug, run_id),
         timeout_s=limit,
         keep=grammar.RUNS_KEEP,
+        params=values,
         before_insert=before_insert,
     )
     if run is None:
@@ -208,10 +213,15 @@ def start_run(
         repo.set_credentials(run_id, credentials)
         _require_same_identity(row, identity, job_token_scopes(row, identity))
         spec = build_job_spec(
-            row, {**job, "timeout_s": limit}, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir()
+            row,
+            {**job, "timeout_s": limit},
+            run_id=run_id,
+            defaults=api._effective_config(),
+            data_dir=_data_dir(),
+            params=values,
         )
         sending = True
-        api._runner().job_up(slug, run_id, spec, config_json)
+        api._runner().job_up(slug, run_id, spec, config_json, file_text(values))
     except RunnerUnavailable:
         if not sending:
             _abandon(run, credentials, RunnerUnavailable("the apps runner did not answer"))
@@ -759,6 +769,7 @@ def run_out(run: dict, emails: dict[str, str | None], *, full: bool = False) -> 
         "triggered_by_email": None if by == grammar.TRIGGER_SCHEDULE else emails.get(by),
         "deployment_id": run.get("deployment_id"),
         "timeout_s": run["timeout_s"],
+        "params": dict(run.get("params") or {}),
     }
     if full:
         out["log_tail"] = run.get("log_tail") or ""
@@ -822,6 +833,7 @@ def jobs_payload(row: dict) -> dict[str, Any]:
             "schedule": job["schedule"],
             "schedule_words": schedule_words(job["schedule"]),
             "timeout_s": job["timeout_s"],
+            "params": job.get("params"),
             "deployment_id": job.get("deployment_id"),
             "defined_at": job["defined_at"],
             "next_run_at": _next_run_at(row, job, run, now) if enabled else None,

@@ -167,6 +167,14 @@ def _agent_profile_resolver(owner_user_id: str | None):
     return resolve
 
 
+def _job_params_resolver(app_slug: str, job_name: str) -> tuple[bool, dict[str, Any] | None]:
+    from src.repositories import data_app_jobs_repo, data_apps_repo
+
+    app = data_apps_repo().get_by_slug(app_slug)
+    job = data_app_jobs_repo().get_job(app["id"], job_name) if app else None
+    return (job is not None, job.get("params") if job else None)
+
+
 def build_context(
     owner_user_id: str | None,
     artifact_id: str | None,
@@ -180,6 +188,7 @@ def build_context(
         policy=get_execution_policy(),
         resolve_workflow=_resolver(actor),
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
+        resolve_job_params=_job_params_resolver,
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
         instance_only=exposure.is_instance_owner(owner_user_id) if instance is None else instance,
@@ -568,8 +577,17 @@ def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, 
     return list_visible_workflows(user, limit)[0]
 
 
-def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[list[dict[str, Any]], bool]:
+def list_visible_workflows(
+    user: Any,
+    cap: int = WORKFLOW_LIST_CAP,
+    *,
+    query: str | None = None,
+    active: bool | None = None,
+    owner_user_id: str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     from datetime import UTC, datetime
+
+    from src.workflows.human_tasks import fold
 
     from app.artifacts.access import effective_level, human_id
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -579,6 +597,15 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
     shown = exposure.workflow_filter(user)
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
+    terms = fold(query or "").split()
+
+    def wanted(row: dict[str, Any], title: str | None) -> bool:
+        if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+            return False
+        if active is not None and (row["active_version"] is not None) != active:
+            return False
+        return all(term in fold(title or "") for term in terms)
+
     out: list[dict[str, Any]] = []
     after = None
     scanned = 0
@@ -592,6 +619,8 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
             if artifact is None or artifact.get("status") == "trashed" or not shown(row):
+                continue
+            if not wanted(row, artifact.get("title")):
                 continue
             if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
                 continue

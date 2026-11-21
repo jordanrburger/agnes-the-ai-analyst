@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { MessageSquare, SquareArrowOutUpRight } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -19,7 +19,7 @@ import {
 } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -74,6 +74,8 @@ import {
   hasArrival,
   readArrival,
   utmTags,
+  linkLanguage,
+  withLanguage,
   withVersion,
   withoutArrival,
 } from './arrival'
@@ -313,6 +315,7 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
   const [campaign] = useState(() => utmTags(window.location.search))
+  const lang = useRouterState({ select: () => linkLanguage(window.location.search) })
   const [screen] = useState(
     () => new URLSearchParams(window.location.search).get('refresh') === 'auto',
   )
@@ -1694,13 +1697,17 @@ export function useArtifactViewer(
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
-            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
-            loadKey={`${viewedPage.id}:${pageVersion}:${reloadTick}`}
+            openHref={withLanguage(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+              lang,
+            )}
+            loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang)}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                 pageId: viewedPage.id,
                 reading: true,
                 utm: campaign,
+                lang,
                 hash: documentHash(window.location.hash),
               })
             }
@@ -1776,8 +1783,13 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
-          openHref={a.url}
-          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}:${reloadTick}`}
+          openHref={a.url ? withLanguage(a.url, lang) : a.url}
+          loadKey={readingFrameKey(
+            showing,
+            highlight ? (changes?.compare?.from ?? null) : null,
+            reloadTick,
+            lang,
+          )}
           load={() =>
             embedSrc(
               api,
@@ -1787,6 +1799,7 @@ export function useArtifactViewer(
               {
                 reading: true,
                 utm: campaign,
+                lang,
                 hash: documentHash(window.location.hash),
                 onTicket: (value) => setTicket({ key: `${showing}`, value }),
               },

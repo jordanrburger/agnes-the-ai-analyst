@@ -981,6 +981,11 @@
             ],
             "title": "Owner Id"
           },
+          "service_managed": {
+            "default": false,
+            "title": "Service Managed",
+            "type": "boolean"
+          },
           "super_admin_only": {
             "default": false,
             "title": "Super Admin Only",
@@ -50022,6 +50027,21 @@
             ],
             "title": "Tools Limited"
           },
+          "tools_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "selected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Scope"
+          },
           "tools_unavailable": {
             "anyOf": [
               {
@@ -52042,6 +52062,19 @@
             "description": "When the schedule starts it next, a hint; null for a `manual` job, while jobs are switched off or while the app is stopped, failed or not deployed.",
             "title": "Next Run At"
           },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The params the job takes, as a JSON Schema object compiled from the `params` of its entry in `jobs.json`: each property is text, a number, yes or no, a choice (`enum`), a date (`format: date`), a list or an object, with its help as `description`; `required` lists the ones a run must pass. Null when the job takes none.",
+            "title": "Params"
+          },
           "schedule": {
             "description": "When it runs: `every Nm`, `every Nh`, `daily HH:MM`, `cron ...` or `manual`.",
             "title": "Schedule",
@@ -52124,6 +52157,12 @@
             "title": "Log Tail",
             "type": "string"
           },
+          "params": {
+            "additionalProperties": true,
+            "description": "The params the run was started with, as the job got them in `/data/params.json`; empty when it got none. Params are not secret.",
+            "title": "Params",
+            "type": "object"
+          },
           "started_at": {
             "format": "date-time",
             "title": "Started At",
@@ -52183,6 +52222,26 @@
         "title": "DataAppJobRunDetailOut",
         "type": "object"
       },
+      "DataAppJobRunIn": {
+        "description": "What a manual run of a job starts with.",
+        "properties": {
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Values for the params the job declares, by name. Each is checked against the job's `params`: a name the job does not declare, a missing required param or a wrong type is refused with `422`. Params are not secret; credentials belong in the app's secrets.",
+            "title": "Params"
+          }
+        },
+        "title": "DataAppJobRunIn",
+        "type": "object"
+      },
       "DataAppJobRunOut": {
         "description": "One run of an App job: a one-off container started from the app's deployed code.",
         "properties": {
@@ -52230,6 +52289,12 @@
             "description": "The name of the job in the app's `agnes-config/jobs.json`.",
             "title": "Job",
             "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "The params the run was started with, as the job got them in `/data/params.json`; empty when it got none. Params are not secret.",
+            "title": "Params",
+            "type": "object"
           },
           "started_at": {
             "format": "date-time",
@@ -90565,13 +90630,6 @@
             ],
             "title": "Google Url"
           },
-          "hidden_features": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Hidden Features",
-            "type": "array"
-          },
           "logo_svg": {
             "title": "Logo Svg",
             "type": "string"
@@ -90595,7 +90653,6 @@
         "required": [
           "operator",
           "logo_svg",
-          "hidden_features",
           "providers",
           "error",
           "next",
@@ -136700,6 +136757,14 @@
             "title": "Glossary",
             "type": "array"
           },
+          "import_notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Import Notes",
+            "type": "array"
+          },
           "is_imported": {
             "title": "Is Imported",
             "type": "boolean"
@@ -151167,7 +151232,7 @@
             "type": "string"
           },
           "display_name": {
-            "description": "Provider name, shown on the login page as \u201cSign in with <name>\u201d \u2014 the name only, e.g. Okta",
+            "description": "Provider name, shown on the login page as \u201cContinue with <name>\u201d \u2014 the name only, e.g. Okta",
             "title": "Display Name",
             "type": "string"
           },
@@ -170457,7 +170522,8 @@
             "enum": [
               "agnes",
               "telegram",
-              "slack"
+              "slack",
+              "google_chat"
             ],
             "title": "Deliver To",
             "type": "string"
@@ -170636,7 +170702,8 @@
                 "enum": [
                   "agnes",
                   "telegram",
-                  "slack"
+                  "slack",
+                  "google_chat"
                 ],
                 "type": "string"
               },
@@ -170807,6 +170874,18 @@
             "title": "Agnes",
             "type": "string"
           },
+          "google_chat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ready, not_linked, not_reachable or not_configured; present only while Google Chat is on for the instance.",
+            "title": "Google Chat"
+          },
           "slack": {
             "title": "Slack",
             "type": "string"
@@ -170829,6 +170908,18 @@
           "agnes": {
             "title": "Agnes",
             "type": "boolean"
+          },
+          "google_chat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only while Google Chat is on for the instance.",
+            "title": "Google Chat"
           },
           "slack": {
             "title": "Slack",
@@ -171979,6 +172070,11 @@
             "description": "Who has to act: owner, admin, operator, person:<name> or none.",
             "title": "Fix Actor"
           },
+          "fix_in_definition": {
+            "description": "True when the fix is a change to the workflow's definition: the designer in the web app, `agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` over MCP.",
+            "title": "Fix In Definition",
+            "type": "boolean"
+          },
           "fix_link": {
             "anyOf": [
               {
@@ -172678,6 +172774,7 @@
         "type": "object"
       },
       "WorkflowEditAddBranch": {
+        "additionalProperties": false,
         "properties": {
           "branch": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -172728,6 +172825,7 @@
         "type": "object"
       },
       "WorkflowEditAddCase": {
+        "additionalProperties": false,
         "properties": {
           "at": {
             "anyOf": [
@@ -172801,6 +172899,7 @@
         "type": "object"
       },
       "WorkflowEditDelete": {
+        "additionalProperties": false,
         "properties": {
           "op": {
             "const": "delete",
@@ -172821,6 +172920,7 @@
         "type": "object"
       },
       "WorkflowEditInsert": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "enum": [
@@ -172882,6 +172982,7 @@
         "type": "object"
       },
       "WorkflowEditList": {
+        "additionalProperties": false,
         "properties": {
           "owner": {
             "anyOf": [
@@ -172929,6 +173030,7 @@
         "type": "object"
       },
       "WorkflowEditMove": {
+        "additionalProperties": false,
         "properties": {
           "op": {
             "const": "move",
@@ -172992,6 +173094,32 @@
           "applied"
         ],
         "title": "WorkflowEditOpResult",
+        "type": "object"
+      },
+      "WorkflowEditOperationOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "fields",
+          "description"
+        ],
+        "title": "WorkflowEditOperationOut",
         "type": "object"
       },
       "WorkflowEditPreviewIn": {
@@ -173196,6 +173324,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveBinding": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -173216,6 +173345,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveBranch": {
+        "additionalProperties": false,
         "properties": {
           "branch": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -173242,6 +173372,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveCase": {
+        "additionalProperties": false,
         "properties": {
           "index": {
             "minimum": 0.0,
@@ -173356,6 +173487,7 @@
         "type": "object"
       },
       "WorkflowEditSet": {
+        "additionalProperties": false,
         "properties": {
           "field": {
             "description": "A dotted path in the step or the workflow, such as title, input.channel or budget.usd.",
@@ -173382,18 +173514,20 @@
             "title": "Step"
           },
           "value": {
-            "description": "The new value; null clears the field.",
+            "description": "The new value; null clears the field. Required, so a left-out value is refused.",
             "title": "Value"
           }
         },
         "required": [
           "op",
-          "field"
+          "field",
+          "value"
         ],
         "title": "WorkflowEditSet",
         "type": "object"
       },
       "WorkflowEditSetBinding": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -173421,6 +173555,7 @@
         "type": "object"
       },
       "WorkflowEditSlot": {
+        "additionalProperties": false,
         "properties": {
           "after": {
             "anyOf": [
@@ -173544,6 +173679,19 @@
             "title": "Kinds",
             "type": "object"
           },
+          "operations": {
+            "description": "The edit operations a preview or a saved edit takes, each with its fields; POST /api/workflows/{artifact_id}/edits/preview applies them in order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditOperationOut"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "slot": {
+            "description": "How an insert or a move names the place a step goes.",
+            "title": "Slot",
+            "type": "string"
+          },
           "unavailable_actions": {
             "description": "Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
             "items": {
@@ -173596,7 +173744,8 @@
               "trigger",
               "inputs",
               "service_app",
-              "service_job"
+              "service_job",
+              "job_params"
             ],
             "title": "Control",
             "type": "string"
@@ -174370,6 +174519,18 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as instance workflows for an admin with a stack-surface token; it says why.",
+            "title": "Note"
           },
           "truncated": {
             "default": false,
@@ -177823,7 +177984,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.47.0+2026.11.44816297614"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -251754,7 +251915,7 @@
         ]
       },
       "post": {
-        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account. A draft runs the job once from its latest commit as the\napp's owner, never as a service account, with `AGNES_RUN_MODE=draft`; anything the job sends outside Agnes\nhappens for real.",
+        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`params` are checked against the job's declared params: `422 data_app_job_params_invalid` with the problems\nwhen a name is unknown, a required param is missing or a value has the wrong type.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account. A draft runs the job once from its latest commit as the\napp's owner, never as a service account, with `AGNES_RUN_MODE=draft`; anything the job sends outside Agnes\nhappens for real.",
         "operationId": "start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post",
         "parameters": [
           {
@@ -251792,6 +251953,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DataAppJobRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -267125,7 +267303,7 @@
     },
     "/api/me/artifact-watch-channels": {
       "get": {
-        "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),\nand the per-user channel cap.",
+        "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /\n``not_configured``; ``google_chat`` only while Google Chat is on),\nand the per-user channel cap.",
         "operationId": "list_watch_channels_api_me_artifact_watch_channels_get",
         "parameters": [
           {
@@ -319736,6 +319914,55 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only workflows whose title holds every word, any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only workflows whose title holds every word, any case.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "true: only workflows with an active version; false: only those without one.",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only workflows with an active version; false: only those without one.",
+              "title": "Active"
+            }
+          },
+          {
+            "description": "Only the workflows you own.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the workflows you own.",
+              "title": "Mine",
+              "type": "boolean"
             }
           },
           {

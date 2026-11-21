@@ -574,13 +574,13 @@ describe('Monitoring line on a pinned number', () => {
       throw new Error(`Unexpected ${path}`)
     })
   }
-  function show(onQuery: (patch: { finding?: string }) => void = () => undefined) {
+  function show(onQuery: (patch: { finding?: string }) => void = () => undefined, shaped = false) {
     const api = createApiClient('csrf', 'http://localhost')
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={queries}>
         <MonitoringHome api={api} enabled query={{}} onQuery={onQuery}>
-          <Tiles client={homeDashboardApi(api)} />
+          <Tiles client={homeDashboardApi(api)} byAttention={shaped} />
         </MonitoringHome>
       </QueryClientProvider>,
     )
@@ -599,6 +599,17 @@ describe('Monitoring line on a pinned number', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Churn is above its usual range' }))
     expect(patches.at(-1)?.finding).toBe('new')
     expect(screen.queryByText('Monitoring setup pending')).not.toBeInTheDocument()
+  })
+
+  it('keeps a seen number flagged while Agnes still judges it off', async () => {
+    serve({
+      data: [set],
+      findings: [finding('seen', 'open', true)],
+      selected_count: 1,
+      has_more: false,
+    })
+    show(undefined, true)
+    expect(await screen.findByText('Churn is above its usual range')).toBeInTheDocument()
   })
 
   it('offers Mark as seen until the finding itself says it was seen', async () => {
@@ -943,7 +954,9 @@ describe('Monitoring review regressions', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('42')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Open metric' })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    expect(screen.queryByRole('menuitem', { name: 'Open metric' })).not.toBeInTheDocument()
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(queuedReads).toBeGreaterThan(0))
     completed = true
@@ -951,6 +964,264 @@ describe('Monitoring review regressions', () => {
     await userEvent.click(screen.getByRole('button', { name: /^More for / }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(requests).toBe(2))
+  })
+
+  it('addresses Tell someone to the artifact owner and returns focus on Cancel', async () => {
+    const source = { kind: 'artifact', artifact_id: 'churn-report', query_name: 'churned_accounts' }
+    const explanation = 'Churned accounts rose to 4 in November. '.repeat(10).trim()
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'One number needs attention',
+        evaluated_at: new Date().toISOString(),
+        observations: [
+          {
+            indicator_id: 'i1',
+            source,
+            status: 'ready',
+            value: 4,
+            previous: 3,
+            period: '2026-11',
+            series: [
+              { period: '2026-09', value: 3 },
+              { period: '2026-10', value: 3 },
+              { period: '2026-11', value: 4 },
+            ],
+          },
+        ],
+        assessments: [
+          {
+            indicator_id: 'i1',
+            status: 'attention',
+            headline: 'Above its usual range: 4 accounts left',
+            explanation,
+            evidence: [],
+          },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Your numbers',
+      scope: 'personal',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [{ id: 'i1', name: 'Churned accounts', source }],
+    }
+    const finding = {
+      id: 'f1',
+      set_id: 's1',
+      indicator_id: 'i1',
+      evaluation_id: 'e1',
+      status: 'open',
+      headline: 'Above its usual range: 4 accounts left',
+      explanation,
+      attention_revision: 1,
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/monitoring/brief') return json({ ...brief([set]), findings: [finding] })
+      if (path === '/api/v1/monitoring/findings') return json({ data: [finding] })
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path.startsWith('/api/v1/monitoring/evaluations/')) return json(evaluation)
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      if (path === '/api/artifacts')
+        return json({
+          data: [{ id: 'churn-report', owner_name: 'Petra Novak', owner_user_id: 'u2' }],
+        })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          viewerId="u1"
+          onAsk={() => undefined}
+          query={{ finding: 'f1' }}
+          onQuery={() => undefined}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Tell someone' }))
+    expect(await screen.findByLabelText('To')).toHaveValue('Petra Novak')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tell someone' })).toHaveFocus())
+  })
+
+  it('reopens a number’s panel from its link', async () => {
+    const source = { kind: 'artifact', artifact_id: 'support', query_name: 'tickets_open' }
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'All calm',
+        evaluated_at: new Date().toISOString(),
+        observations: [{ indicator_id: 'i1', source, status: 'ready', value: 29, previous: 31 }],
+        assessments: [
+          {
+            indicator_id: 'i1',
+            status: 'okay',
+            headline: 'Down from last week, within range',
+            evidence: [],
+          },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Your numbers',
+      scope: 'personal',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [{ id: 'i1', name: 'Support tickets open', source }],
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief([set]))
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          onAsk={() => undefined}
+          query={{ number: 's1.i1' }}
+          onQuery={() => undefined}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('dialog', { name: 'Support tickets open' })).toBeInTheDocument()
+  })
+
+  it('lists a whole check’s numbers, worst first, and offers Check now for one never checked', async () => {
+    const metric = (id: string) => ({ kind: 'metric', metric_id: id })
+    const evaluation = {
+      id: 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'One number needs attention.',
+        evaluated_at: new Date().toISOString(),
+        observations: [
+          { indicator_id: 'i1', source: metric('mrr'), status: 'ready', value: 120 },
+          { indicator_id: 'i2', source: metric('nrr'), status: 'ready', value: 97 },
+        ],
+        assessments: [
+          { indicator_id: 'i1', status: 'okay', headline: 'Steady', evidence: [] },
+          { indicator_id: 'i2', status: 'attention', headline: 'Fell', evidence: [] },
+        ],
+        evidence: [],
+      },
+    }
+    const set = {
+      id: 's1',
+      name: 'Business pulse',
+      scope: 'shared',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: 'e1',
+      evaluation,
+      latest_evaluation: evaluation,
+      indicators: [
+        { id: 'i1', name: 'MRR', source: metric('mrr') },
+        { id: 'i2', name: 'Net retention', source: metric('nrr') },
+        { id: 'i3', name: 'Pipeline coverage', source: metric('pipe') },
+      ],
+    }
+    const patches: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief')
+        return json({
+          ...brief([set]),
+          findings: [
+            {
+              id: 'f2',
+              set_id: 's1',
+              indicator_id: 'i2',
+              evaluation_id: 'e1',
+              status: 'open',
+              headline: 'Fell',
+              acknowledged: false,
+              snoozed: false,
+              attention_revision: 1,
+            },
+          ],
+        })
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          query={{ set: 's1' }}
+          onQuery={(patch) => patches.push(patch)}
+        >
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('dialog', { name: 'Business pulse' })
+    const rows = await screen.findAllByRole('button', {
+      name: /MRR|Net retention|Pipeline coverage/,
+    })
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Net retention'),
+      expect.stringContaining('MRR'),
+      expect.stringContaining('Pipeline coverage'),
+    ])
+    await userEvent.click(rows[0]!)
+    expect(patches.at(-1)).toMatchObject({ finding: 'f2', set: undefined })
+    await userEvent.click(rows[2]!)
+    expect(patches.at(-1)).toMatchObject({ set: undefined, number: 's1.i3' })
+    view.unmount()
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MonitoringHome api={api} enabled query={{ number: 's1.i3' }} onQuery={() => undefined}>
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Check now' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: /^More for/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Check now' })).not.toBeInTheDocument()
   })
 })
 

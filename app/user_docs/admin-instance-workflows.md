@@ -83,6 +83,16 @@ not the one the definition starts, the page says so at the top.
            job: sync
    ```
 
+   When the job declares [params](/documentation/data-apps#params), the step
+   passes them under `params`, for example `params: {mode: delta, dry_run: true}`.
+   {{ brand }} refuses to save a step whose params the job does not declare or
+   are of the wrong type. A missing required param is only a warning when you
+   save, so **Run an app job** can create the workflow first; readiness then
+   refuses to activate it until the param is set. Everything is checked again
+   right before each start, so a deploy that renamed a param pauses the workflow
+   instead of starting the job without it. In the diagram
+   editor the step's panel shows one field per param of the job you pick.
+
 3. Create it, grant its job and activate it:
 
    ```bash
@@ -91,8 +101,22 @@ not the one the definition starts, the page says so at the top.
    agnes workflow activate <workflow>
    ```
 
+These commands need a credential with the full data-read surface. The token
+`agnes auth login` stores is narrower and is filtered like an analyst's, so with
+it {{ brand }} says so instead of showing the workflow; use `agnes init --as-admin`
+or a personal access token you create on your profile page. `validate --instance`
+warns when `budget.usd` is missing, because readiness refuses to activate a
+workflow without it.
+
+The same is possible from an MCP client: `workflow_dsl`, `workflow_validate`
+and `workflow_create` take `instance`, and `workflow_grant_job` and
+`workflow_revoke_job` grant and revoke the job. Use a personal access token
+with the full data-read surface for that client; a connector signed in through
+the browser has the narrower surface and is refused.
+
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
-way. On the workflow's page under **Workflows** an admin has the same
+way. Without a job grant, or with one for another job, starting a run is refused
+with the reason, before anything runs. On the workflow's page under **Workflows** an admin has the same
 controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
 **Pause** and **Deactivate** in the header menu, **Resume** on a paused
 workflow, and **Grant job**, **Change job** and **Revoke** under

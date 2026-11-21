@@ -627,7 +627,7 @@ Microsoft provider reads its three variables at import time and registers its
 OAuth client once, and the static `config/instance.yaml` is not re-read the way
 the writable overlay is. So configure auth **before** your first `up -d`, or
 `docker compose up -d --force-recreate app` afterwards and then confirm the
-"Sign in with Microsoft" button actually renders and the boot log carries no
+"Continue with Microsoft" button actually renders and the boot log carries no
 `microsoft_not_configured`. (If you later want Entra group sync, that needs
 `GroupMember.Read.All` with admin consent plus another restart.)
 

@@ -42,7 +42,9 @@ account* below) is still a hosted app, and it carries a second mark, **Service
 app**, with the name of the account it runs as. It is listed with your other
 apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
 see one, lists only those apps, and **Filter → Type → Not a service app** hides
-them. `agnes app list` shows such an app as `hosted (service app)`.
+them. Where apps are listed in Artifacts, the row shows the same mark and
+**Filter → Type** works the same way. `agnes app list` shows such an app as
+`hosted (service app)`.
 
 ## Who can build one
 
@@ -531,6 +533,61 @@ history is cleaned up, so that cleanup does not reopen an App job problem.
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
 
+### Params
+
+A job can take params, such as a dry run or the day to start from, so the
+same job does different things on different runs. Declare them as `params`
+in its entry of `jobs.json`, written the way a workflow writes a form's
+fields:
+
+```json
+[
+  {
+    "name": "sync",
+    "command": "python sync.py",
+    "schedule": "manual",
+    "params": {
+      "dry_run?": {"type": "bool", "help": "Report the changes, write nothing."},
+      "mode": ["full", "delta"],
+      "since?": "date",
+      "tables?": ["string"]
+    }
+  }
+]
+```
+
+Each param has a name (lowercase letters, digits and `_`, at most 32) and a
+type: `string` (text), `int` or `number`, `bool` (yes or no), a list of words
+to choose from (`["full", "delta"]`), `date` (written `YYYY-MM-DD`), a list
+(`["string"]`, `["int"]`, `["date"]`) or an object of named fields
+(`{"rows": "int"}`). A name ending in `?` is optional; the others are
+required. Write `{"type": ..., "help": "..."}` to give a param one line of
+help, which the run form and the workflow editor show beside the field. A job
+takes up to 20 params. A job with its own schedule may only have optional
+params, because a scheduled run passes none.
+
+**Run now** on a job with params opens a short form for them, `agnes app jobs
+run <app> <job> --param mode=full --param dry_run=true` passes them from the
+command line, and an [instance workflow](/documentation/admin-instance-workflows)
+passes them in its `app.run_job` step. A name the job does not declare, a
+missing required param or a value of the wrong type is refused before the run
+starts, and a workflow that passes an undeclared name or a wrong type is
+refused when it is saved.
+
+The job reads them in two ways:
+
+- `/data/params.json`, a JSON object of the params the run got (`{}` when it
+  got none); its path is also in `AGNES_JOB_PARAMS_FILE`;
+- one variable per param it got, named `AGNES_JOB_PARAM_` and the name in
+  capitals: `AGNES_JOB_PARAM_DRY_RUN=true`, `AGNES_JOB_PARAM_MODE=full`. Text,
+  words and dates are written as they are, yes and no as `true` and `false`,
+  numbers as numbers, and lists and objects as JSON. An optional param the run
+  did not get has no variable.
+
+Params are not secret: the run keeps them and shows them in its history, and
+whoever starts the job sees them. Keep passwords and tokens in the app's
+secrets.
+
 ## Query speed
 
 When an app runs the same query again for the same reader while the data it reads is
@@ -832,6 +889,7 @@ agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 agnes app jobs list <slug>                      # the app's jobs and their last run
 agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs run <slug> <job> --param mode=full --param dry_run=true   # with params
 agnes app jobs runs <slug> <job>                # its recent runs
 agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores

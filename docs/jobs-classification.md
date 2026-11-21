@@ -34,6 +34,49 @@ row below (`app/worker/kinds_session_topics.py::run_assign` enqueues it under
 a fixed idempotency key once it decides a refit is due), not cron'd, so it
 doesn't appear in `build_jobs()` either.
 
+## Failure alerts for internal jobs
+
+The internal jobs listed in `app/services/internal_job_problems.py::WATCHED` report their outcome as an admin
+service problem (`app/services/service_problems.py::report_problems`, source `internal-job:<kind>`):
+
+- `knowledge-packaging`, `knowledge-digests`;
+- `corporate-memory-improve`, `corporate-memory-check`, `corporate-memory-recheck`, `memory-question-asks`;
+- `knowledge-repository-relabel-sweep`, `corpus-chunks-embed`, `graph-record-reconcile`.
+
+**When the worker reports.** A job of one of these kinds reports when it ends:
+- `failed`: the handler raised on its last attempt, or `reap_exhausted` finalized it after lost leases;
+- `done`.
+
+`knowledge-digests` reports from `POST /api/admin/run-knowledge-digests`, which runs the pass inline.
+
+**Not during a shutdown drain.** A job that finishes inside `_drain_in_flight` reports nothing, on purpose:
+- the drain is bounded and must only save outcomes, never wait on an Inbox write or a webhook post;
+- a failure caused by the shutdown itself should not alert;
+- a job that keeps failing fails again on its next scheduled run, and that run reports it. That is 10 minutes
+  later for memory checks, 15 minutes for packaging, relabel and embed, 30 for digests, an hour for improve,
+  recheck and graph reconcile, and up to a day for memory questions to people.
+
+An open item also stays open until a later run succeeds.
+
+**What opens the problem.** Every outcome uses the one problem key `failing`, so a job that alternates between
+raising and returning errors keeps one item and only its title and body change. The key opens when:
+- the run raised;
+- its result reports execution failures, by `run_failures`:
+  - a non-empty `errors` list (packaging, digests);
+  - a digest in `stale` whose reason is not a `deferred:` budget or deadline deferral;
+  - a `graph-record-reconcile` kind report with status `error`, `partial` or `stopped_large_delete`;
+  - the counters `failed_conversations` (improve), `failed` (check) and `check_draft_errors` (recheck).
+
+**What does not.** Business outcomes such as a memory item failing or flaking its re-check, and `list_refused`
+or `skipped` graph kinds, are not failures.
+
+**What changes nothing.** A run whose result has `status` `skipped` or `busy`, or `skipped: lock_held`.
+
+**What closes it.** Any other finished run reports an empty, complete list, which resolves the open item.
+`report_problems` dedupes per admin and posts a new item to the alert webhook once.
+
+On a DuckDB instance nothing is reported.
+
 ## All scheduler rows
 
 | name | current target | classification | why |

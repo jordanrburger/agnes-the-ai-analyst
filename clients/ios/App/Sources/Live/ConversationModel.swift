@@ -44,7 +44,6 @@ final class ConversationModel {
   @ObservationIgnored private let api: any ConversationBackend
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let onRead: (String, Int) -> Void
-  @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
   @ObservationIgnored private var socket: ChatSocket?
@@ -65,15 +64,13 @@ final class ConversationModel {
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
-    onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }
+    onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void
   ) {
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
     self.onUnauthorized = onUnauthorized
     self.onRead = onRead
-    self.onVisibilityChange = onVisibilityChange
   }
 
   var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
@@ -379,7 +376,6 @@ final class ConversationModel {
 
   func setVisible(_ value: Bool) {
     visible = value
-    onVisibilityChange(sessionID, value)
     acknowledgeIfShown()
   }
 

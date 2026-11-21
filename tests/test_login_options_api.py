@@ -18,7 +18,6 @@ def test_signed_out_caller_gets_only_page_data(client):
     assert set(body) == {
         "operator",
         "logo_svg",
-        "hidden_features",
         "providers",
         "error",
         "next",

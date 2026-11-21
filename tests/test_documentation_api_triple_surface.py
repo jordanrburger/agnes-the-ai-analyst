@@ -181,6 +181,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/deputies": ("workflow deputy list", "workflow_deputies"),
     "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": ("workflow deputy add", "workflow_deputy_set"),
     "/api/workflows/{artifact_id}/handover": ("workflow handover", "workflow_handover"),
+    "/api/workflows/{artifact_id}/job-grant": ("workflow grant-job", "workflow_grant_job"),
     "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/decision-requests": ("decision-request file", "decision_request_file"),
     "/api/notifications": ("notifications list", "notifications_list"),
@@ -1768,11 +1769,6 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
         "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
-    ),
-    "/api/workflows/{artifact_id}/job-grant": (
-        "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "
-        "and MCP is left out on purpose because instance workflows are operated by admins, not agents (TEAG-1344 "
-        "decision Q114)"
     ),
     "/api/artifacts/{artifact_id}/opened": (
         "web-app open signal for the person's own Recently opened history; CLI and agent reads must not count as "

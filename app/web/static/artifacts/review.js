@@ -1704,11 +1704,22 @@
     return true;
   }
 
+  function frameLanguage(src) {
+    var found = [];
+    try { found = new URL(String(src || ""), location.origin).searchParams.getAll("lang"); } catch (err) { return ""; }
+    var value = found.length === 1 ? found[0] : "";
+    return /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(value) ? value : "";
+  }
+
   function reloadFrame() {
     var frame = $("rv-frame");
     frameDirty = false;
     if (frame) {
-      frame.src = REVIEW_PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      var lang = frameLanguage(frame.src);
+      var query = [];
+      if (headVersion) { query.push("v=" + headVersion); }
+      if (lang) { query.push("lang=" + encodeURIComponent(lang)); }
+      frame.src = REVIEW_PATH + "/review/frame" + (query.length ? "?" + query.join("&") : "");
       docScrollY = null;
       docLoadedAt = Date.now();
     }

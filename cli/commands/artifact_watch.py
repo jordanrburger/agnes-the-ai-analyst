@@ -106,7 +106,9 @@ def channel_add(
     agent: str | None = typer.Option(None, "--agent", help="Run this agent of yours (slug, or a shared agent's id)"),
     instruction: str | None = typer.Option(None, "--instruction", help="What the agent does with each digest"),
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
-    deliver_to: str = typer.Option("agnes", "--deliver-to", help="agnes | telegram | slack (agent channels)"),
+    deliver_to: str = typer.Option(
+        "agnes", "--deliver-to", help="agnes | telegram | slack | google_chat (agent channels)"
+    ),
     digest_minutes: int = typer.Option(15, "--digest-minutes", help="Coalesce changes this long; 0 = immediately"),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
@@ -153,7 +155,7 @@ def channel_update(
     ),
     instruction: str | None = typer.Option(None, "--instruction"),
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
-    deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack"),
+    deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack | google_chat"),
     digest_minutes: int | None = typer.Option(None, "--digest-minutes"),
     active: bool | None = typer.Option(None, "--active/--inactive", help="Switch the channel on or off"),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
