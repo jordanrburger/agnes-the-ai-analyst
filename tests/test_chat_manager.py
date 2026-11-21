@@ -8034,24 +8034,6 @@ def test_a_cancelled_runner_watcher_keeps_the_hold_so_a_retry_is_not_written(man
     asyncio.run(_run())
 
 
-def test_archiving_a_chat_retires_its_open_cards_so_their_alerts_are_retracted(manager: ChatManager, monkeypatch):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        _open_card(live, "approval", "appr-1")
-        _open_card(live, "question", "ques-1")
-        retired: list[tuple[str, str]] = []
-        monkeypatch.setattr(
-            manager._push, "card_resolved", lambda live, frame: retired.append((frame["type"], frame["request_id"]))
-        )
-        await manager.kill(s.id, reason="archived")
-        assert sorted(retired) == [("approval_resolved", "appr-1"), ("question_resolved", "ques-1")]
-
-    asyncio.run(_run())
-
-
 def test_a_keyed_answer_fingerprints_only_the_bounded_change_and_an_unkeyed_one_keeps_none(manager: ChatManager):
     async def _run():
         from app.chat.manager import DeliveryOutcome

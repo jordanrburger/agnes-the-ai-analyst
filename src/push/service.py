@@ -155,6 +155,8 @@ def enqueue_for_email(email: str | None, intent: PushIntent) -> int:
 
 
 def card_resolved(session_id: str, request_id: str) -> int:
+    if not apns_enabled():
+        return 0
     presence.resolve_card(session_id, request_id)
     return enqueue_retract(session_id, request_id)
 

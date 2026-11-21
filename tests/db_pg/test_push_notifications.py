@@ -462,6 +462,63 @@ def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(
     assert len(apns_calls.calls) == 1
 
 
+def test_archiving_a_chat_queues_a_retract_for_the_alert_of_its_open_card(pg_only, store_key, tmp_path):
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.duckdb_conn import _open_duckdb
+    from tests.chat_fakes import FakeHandle, FakeProvider
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    manager = ChatManager(
+        provider=FakeProvider(),
+        workdir_mgr=workdir,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    async def run() -> str:
+        session = await manager.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+        assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session.id, "appr-1", 300)) == 1
+        _sql("UPDATE push_deliveries SET status = 'sent', sent_at = now() WHERE target_id = 'appr-1'")
+        live = LiveSession(
+            chat_id=session.id,
+            user_email="analyst@test.com",
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+            surface=Surface.WEB.value,
+            sinks=[],
+        )
+        live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
+        manager._live[session.id] = live
+        await manager.kill(session.id, reason="archived")
+        await asyncio.gather(*manager._push._tasks)
+        return session.id
+
+    session_id = asyncio.run(run())
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert [(d["session_id"], d["target_id"]) for d in retract] == [(session_id, "appr-1")]
+    assert not presence.is_card_pending(session_id, "appr-1")
+
+
 def test_a_card_resolved_while_its_push_is_in_flight_is_retracted_once_the_send_lands(pg_only, store_key, monkeypatch):
     calls: list[httpx.Request] = []
     client = pg_only["client"]

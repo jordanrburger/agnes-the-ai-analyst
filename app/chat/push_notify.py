@@ -105,7 +105,7 @@ class ChatPushNotifier:
 
     def card_resolved(self, live: LiveSession, frame: dict) -> None:
         request_id = frame.get("request_id")
-        if frame.get("type") not in RESOLVED_FRAME_TYPES or not request_id or not apns_enabled():
+        if frame.get("type") not in RESOLVED_FRAME_TYPES or not request_id:
             return
         self._spawn(asyncio.to_thread(card_resolved, live.chat_id, str(request_id)))
 
