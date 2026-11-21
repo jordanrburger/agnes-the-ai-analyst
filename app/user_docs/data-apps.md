@@ -42,7 +42,9 @@ account* below) is still a hosted app, and it carries a second mark, **Service
 app**, with the name of the account it runs as. It is listed with your other
 apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
 see one, lists only those apps, and **Filter → Type → Not a service app** hides
-them. `agnes app list` shows such an app as `hosted (service app)`.
+them. Where apps are listed in Artifacts, the row shows the same mark and
+**Filter → Type** works the same way. `agnes app list` shows such an app as
+`hosted (service app)`.
 
 ## Who can build one
 

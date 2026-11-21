@@ -198,6 +198,12 @@ export function rowFlags(
         New
       </Badge>,
     )
+  if (row.app?.service_account)
+    flags.push(
+      <Badge key="service" color="teal-inverse">
+        {`Service app · Runs as ${row.app.service_account.name ?? 'a service account'}`}
+      </Badge>,
+    )
   const verifiable = row.verifiable_numbers ?? 0
   if (verifiable > 0)
     flags.push(
