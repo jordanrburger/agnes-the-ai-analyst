@@ -566,6 +566,21 @@ describe('artifact review helper bilingual documents', () => {
     document.documentElement.classList.remove('both-shown')
   })
 
+  it('reorders the comments when a wider window shows both languages', async () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() => expect(anchoredMessages().at(-1)!.tids).toEqual(['later', 'first']))
+  })
+
   it('highlights the translation of every paragraph a comment spans', () => {
     showOnly('cs')
     loadWithAnchors(

@@ -598,6 +598,11 @@
     reportAnchored();
   }
 
+  window.addEventListener("resize", function () {
+    if (retryTimer !== null || !anchoredTids.length) { return; }
+    retryTimer = window.setTimeout(retryTranslations, RETRY_MS);
+  });
+
   if (window.MutationObserver) {
     new window.MutationObserver(function (records) {
       if (retryTimer !== null || !anchoredTids.length) { return; }
