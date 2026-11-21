@@ -90,6 +90,7 @@ export type ToolsSnapshot = Pick<
   | 'tools_label'
   | 'tools_limited'
   | 'tools_unavailable'
+  | 'tools_scope'
 >
 
 export interface ChatSessionOptions {

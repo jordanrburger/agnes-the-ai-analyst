@@ -108,6 +108,82 @@ describe('an instance workflow’s app job', () => {
     ])
   })
 
+  it('draws one field per param of the picked job and writes them typed', () => {
+    const withParams = {
+      ...JOB_CONTRACT,
+      inputs: [
+        ...JOB_CONTRACT.inputs,
+        { name: 'params', label: 'Params', help: '', control: 'job_params', required: false },
+      ],
+    } as unknown as ContractView
+    const schema = {
+      type: 'object',
+      properties: {
+        dry_run: { type: 'boolean', description: 'Report only.' },
+        mode: { type: 'string', enum: ['full', 'delta'] },
+        rows: { type: 'integer' },
+      },
+      required: ['mode'],
+    }
+    const source = { ...body, input: { ...body.input, params: { mode: 'delta', old: 1 } } }
+    const controls = fieldControls(INPUTS, source, {
+      ...ctx,
+      contracts: new Map([[withParams.name, withParams]]),
+      appJobs: { ...ctx.appJobs, jobs: [{ name: 'sync', ownSchedule: false, params: schema }] },
+    })
+    const params = controls.find((control) => control.key === 'input.params')!
+    const [dryRun, mode, rows] = params.fields
+    expect(dryRun).toMatchObject({ kind: 'select', label: 'Dry run' })
+    expect(mode).toMatchObject({ kind: 'select', required: true })
+    expect(rows).toMatchObject({ kind: 'custom', label: 'Rows' })
+    const values = params.read(source)
+    expect(values[mode!.name]).toBe('delta')
+    expect(
+      params.write!(
+        { ...values, [dryRun!.name]: 'true', [rows!.name]: '5', [mode!.name]: 'full' },
+        source,
+      ),
+    ).toEqual({ old: 1, dry_run: true, mode: 'full', rows: 5 })
+    expect(params.write!({}, source)).toEqual({ mode: 'delta', old: 1 })
+  })
+
+  it('keeps untouched params as they were and a choice that looks like the empty one', () => {
+    const withParams = {
+      ...JOB_CONTRACT,
+      inputs: [
+        ...JOB_CONTRACT.inputs,
+        { name: 'params', label: 'Params', help: '', control: 'job_params', required: false },
+      ],
+    } as unknown as ContractView
+    const schema = {
+      type: 'object',
+      properties: {
+        tables: { type: 'array', items: { type: 'string' } },
+        mode: { type: 'string', enum: ['-', 'not set', 'full'] },
+        dry_run: { type: 'boolean' },
+        rows: { type: 'integer' },
+      },
+      required: [],
+    }
+    const source = {
+      ...body,
+      input: { ...body.input, params: { tables: [], mode: '-', dry_run: false } },
+    }
+    const [params] = fieldControls(INPUTS, source, {
+      ...ctx,
+      contracts: new Map([[withParams.name, withParams]]),
+      appJobs: { ...ctx.appJobs, jobs: [{ name: 'sync', ownSchedule: false, params: schema }] },
+    }).filter((control) => control.key === 'input.params')
+    const [, , dryRun, rows] = params!.fields
+    const values = params!.read(source)
+    expect(
+      params!.write!(
+        { ...values, [dryRun!.name]: 'true', [rows!.name]: '9007199254740993' },
+        source,
+      ),
+    ).toEqual({ tables: [], mode: '-', dry_run: true, rows: '9007199254740993' })
+  })
+
   it('shows the approval fixed as Nobody, with the reason', () => {
     const [control] = fieldControls(APPROVAL, body, ctx)
     expect(control!.fields[0]).toMatchObject({

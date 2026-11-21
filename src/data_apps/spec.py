@@ -251,7 +251,17 @@ def job_config_dir(data_dir: str, run_id: str) -> str:
     return f"{data_dir}/apps/{JOBS_CONFIG_SUBDIR}/{run_id}"
 
 
-def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaults: dict, data_dir: str) -> dict:
+def build_job_spec(
+    app_row: dict,
+    job: Mapping[str, Any],
+    *,
+    run_id: str,
+    defaults: dict,
+    data_dir: str,
+    params: Mapping[str, Any] | None = None,
+) -> dict:
+    from src.workflows.param_schema import FILE_ENV, FILE_PATH, env_for
+
     web = build_container_spec(app_row, defaults=defaults, data_dir=data_dir)
     slug = app_row["slug"]
     shared = ("image", "network", "internal_network", "cache_volume", "mem_limit", "cpus", "pids_limit")
@@ -268,6 +278,8 @@ def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaul
         "env": {
             "PYTHONUNBUFFERED": "1",
             **web["env"],
+            **env_for(params or {}),
+            FILE_ENV: FILE_PATH,
             "AGNES_JOB_NAME": str(job["name"]),
             "AGNES_JOB_RUN_ID": run_id,
             "AGNES_JOB_SHA": str(job["sha"]),

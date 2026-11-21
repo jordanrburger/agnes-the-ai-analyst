@@ -25141,8 +25141,12 @@ def run_knowledge_digests(
         params=audit_params,
     )
 
+    from app.services.internal_job_problems import report_outcome
+
     if job_error is not None:
+        report_outcome("knowledge-digests", error=audit_params["unhandled_error"])
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
+    report_outcome("knowledge-digests", result=summary)
 
     return {"ok": not summary.get("errors"), "details": summary}
 

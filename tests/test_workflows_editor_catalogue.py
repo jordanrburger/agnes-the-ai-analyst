@@ -152,3 +152,12 @@ def test_the_action_field_disables_an_action_this_workflow_cannot_use_with_its_r
     options = next(f for f in catalogue["kinds"]["call"]["fields"] if f["key"] == "call")["options"]
     held = [(option["value"], option["unavailable"]) for option in options if option.get("unavailable")]
     assert held == [(job.name, "Only an instance workflow.")]
+
+
+def test_every_edit_operation_is_described_once_with_its_fields():
+    from src.workflows.edits import OPERATIONS
+
+    described = [op["op"] for op in CATALOGUE["operations"]]
+    assert sorted(described) == sorted(OPERATIONS) and len(described) == len(set(described))
+    assert all(op["fields"] and op["description"] for op in CATALOGUE["operations"])
+    assert '"after"' in CATALOGUE["slot"]

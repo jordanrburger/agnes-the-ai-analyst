@@ -358,6 +358,7 @@ EditorControl = Literal[
     "inputs",
     "service_app",
     "service_job",
+    "job_params",
 ]
 EDITOR_CONTROLS: tuple[str, ...] = get_args(EditorControl)
 
@@ -611,6 +612,7 @@ def editor_catalogue(
     unavailable: Iterable[tuple[ActionContract, str]] = (),
 ) -> dict[str, Any]:
     from src.workflows.contracts import action_groups, group_label
+    from src.workflows.edits import OPERATION_GUIDE, SLOT_GUIDE
 
     schema = workflow_json_schema()
     step = schema["$defs"]["step_body"]
@@ -880,4 +882,6 @@ def editor_catalogue(
         "insertable": insertable,
         "action_groups": groups,
         "unavailable_actions": [_unavailable(contract, reason) for contract, reason in held],
+        "operations": [dict(op, fields=list(op["fields"])) for op in OPERATION_GUIDE],
+        "slot": SLOT_GUIDE,
     }

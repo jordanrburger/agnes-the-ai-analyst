@@ -131,6 +131,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.api.health_probes import to_thread_drain_on_cancel
+from app.services.internal_job_problems import report_job as report_internal_job
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import otlp_inbox_drain, wakeup
@@ -925,6 +926,7 @@ async def _run_one(
                 from src.data_apps.alerts import record_deliver_failed
 
                 record_deliver_failed(job)
+                await to_thread_drain_on_cancel(report_internal_job, job, error=str(exc))
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return
@@ -964,6 +966,7 @@ async def _run_one(
                 _maybe_continue_facts_extraction(job, handler_result)
                 _maybe_continue_embedding_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
+                await to_thread_drain_on_cancel(report_internal_job, job, result=handler_result)
         finally:
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
@@ -1116,6 +1119,9 @@ async def _reap_loop(poll_interval_s: float) -> None:
                     )
                     _notify_folder_reindex_job(
                         job["id"], job["kind"], result=None, error=job.get("error") or "lease_expired"
+                    )
+                    await to_thread_drain_on_cancel(
+                        report_internal_job, job, error=job.get("error") or "lease expired after max attempts"
                     )
         except Exception:
             logger.exception("worker: reap_exhausted sweep failed (non-fatal)")

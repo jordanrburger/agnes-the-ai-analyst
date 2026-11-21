@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -23,6 +23,7 @@ from app.services import data_app_jobs as jobs_service
 from app.switches import get_switch
 from src.data_apps import jobs as grammar
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
+from src.workflows import param_schema
 
 router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
 
@@ -52,6 +53,11 @@ class DataAppJobRunOut(BaseModel):
     triggered_by_email: str | None = Field(default=None, description="The email of the person who started it.")
     deployment_id: str | None = Field(default=None, description="The deployment whose code and jobs file it ran.")
     timeout_s: int = Field(description="How long the run may take before it is stopped, in seconds.")
+    params: dict[str, Any] = Field(
+        default_factory=dict,
+        description="The params the run was started with, as the job got them in `/data/params.json`; empty "
+        "when it got none. Params are not secret.",
+    )
 
 
 class DataAppJobRunDetailOut(DataAppJobRunOut):
@@ -69,6 +75,13 @@ class DataAppJobOut(BaseModel):
     schedule: str = Field(description="When it runs: `every Nm`, `every Nh`, `daily HH:MM`, `cron ...` or `manual`.")
     schedule_words: str = Field(description="The schedule in words, for example `Every day at 05:00 UTC`.")
     timeout_s: int
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description="The params the job takes, as a JSON Schema object compiled from the `params` of its entry in "
+        "`jobs.json`: each property is text, a number, yes or no, a choice (`enum`), a date (`format: date`), a "
+        "list or an object, with its help as `description`; `required` lists the ones a run must pass. Null when "
+        "the job takes none.",
+    )
     deployment_id: str | None = Field(default=None, description="The deployment that last applied the job.")
     defined_at: datetime = Field(description="When the job first appeared with this schedule.")
     next_run_at: datetime | None = Field(
@@ -77,6 +90,17 @@ class DataAppJobOut(BaseModel):
         "or while the app is stopped, failed or not deployed.",
     )
     last_run: DataAppJobRunOut | None = None
+
+
+class DataAppJobRunIn(BaseModel):
+    """What a manual run of a job starts with."""
+
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description="Values for the params the job declares, by name. Each is checked against the job's `params`: "
+        "a name the job does not declare, a missing required param or a wrong type is refused with `422`. Params "
+        "are not secret; credentials belong in the app's secrets.",
+    )
 
 
 class DataAppJobsOut(BaseModel):
@@ -142,11 +166,18 @@ async def list_data_app_jobs(slug: str, user: dict = Depends(get_current_user)):
     response_model=DataAppJobRunOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_current_user)):
+async def start_data_app_job_run(
+    slug: str,
+    name: str,
+    body: DataAppJobRunIn | None = Body(default=None),
+    user: dict = Depends(get_current_user),
+):
     """Start one run of a job now, outside its schedule.
 
     The app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it
     back with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.
+    `params` are checked against the job's declared params: `422 data_app_job_params_invalid` with the problems
+    when a name is unknown, a required param is missing or a value has the wrong type.
     `409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs
     switch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`
     when the app runs as a deactivated service account.
@@ -155,6 +186,16 @@ async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_
     if not grammar.jobs_enabled():
         raise jobs_disabled()
     job = await run_in_threadpool(_job_or_404, row, name)
+    params, problems = param_schema.check_values(job.get("params"), body.params if body else None)
+    if params is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "data_app_job_params_invalid",
+                "message": "The params do not fit what the job declares: " + "; ".join(problems),
+                "problems": problems,
+            },
+        )
     if not row.get("deployed_sha"):
         raise HTTPException(
             status_code=409,
@@ -170,7 +211,7 @@ async def start_data_app_job_run(slug: str, name: str, user: dict = Depends(get_
         )
     try:
         run = await run_in_threadpool(
-            lambda: jobs_service.start_run(row, job, triggered_by=user["id"], actor_id=user["id"])
+            lambda: jobs_service.start_run(row, job, triggered_by=user["id"], actor_id=user["id"], params=params)
         )
     except jobs_service.JobRunning as exc:
         raise HTTPException(

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { LogoutPage } from '../../features/login/LogoutPage'
+import { LogoutForm } from '../../features/login/LogoutForm'
+import { SignInPage } from '../../patterns/SignInPage'
 
 export const Route = createFileRoute('/auth/logout')({
   component: LogoutRoute,
@@ -8,10 +9,16 @@ export const Route = createFileRoute('/auth/logout')({
 function LogoutRoute() {
   const { bootstrap } = Route.useRouteContext()
   return (
-    <LogoutPage
-      brand={bootstrap.instance.brand}
-      email={bootstrap.user.email ?? ''}
-      csrfToken={bootstrap.csrf_token}
-    />
+    <SignInPage
+      title="Log out?"
+      description={
+        <>
+          Sign out of {bootstrap.instance.name || 'Agnes'} on this browser as{' '}
+          <strong>{bootstrap.user.email ?? ''}</strong>.
+        </>
+      }
+    >
+      <LogoutForm csrfToken={bootstrap.csrf_token} />
+    </SignInPage>
   )
 }
