@@ -1,6 +1,6 @@
 import { Alert, Button, Separator } from '@keboola/design'
 import { ArchiveIcon, Building2Icon, KeyRoundIcon, ShieldCheckIcon } from '@keboola/design/icons'
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import { contrast, useLogoInk, useLogoPlate, type Rgb } from './logoPlate'
@@ -52,9 +52,19 @@ export function SignInPage({
   const { plate, onLoad } = useLogoPlate(logoSrc)
   const ink = useLogoInk(logoSrc)
   const { dark } = useMotionEnv()
-  const logoPlate = dark ? (ink && contrast(ink, DARK_PANEL) >= 3 ? null : 'light') : plate
+  const page = useRef<HTMLDivElement | null>(null)
+  const [surface, setSurface] = useState<Rgb | null>(null)
+  useEffect(() => {
+    const node = page.current
+    if (!node || !dark) return
+    const style = getComputedStyle(node)
+    setSurface(
+      cssColourRgb(wide ? style.backgroundColor : style.getPropertyValue('--ds-surface').trim()),
+    )
+  }, [wide, dark])
+  const logoPlate = dark ? (ink && surface && contrast(ink, surface) >= 3 ? null : 'light') : plate
   return (
-    <div className={wide ? 'sign-in-page sign-in-page--split' : 'sign-in-page'}>
+    <div ref={page} className={wide ? 'sign-in-page sign-in-page--split' : 'sign-in-page'}>
       {wide ? null : (
         <div className="sign-in-page__backdrop" aria-hidden="true">
           <Iridescence
@@ -116,7 +126,15 @@ export function SignInPage({
   )
 }
 
-const DARK_PANEL: Rgb = [15, 17, 24]
+function cssColourRgb(colour: string): Rgb | null {
+  if (!colour) return null
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.fillStyle = colour
+  ctx.fillRect(0, 0, 1, 1)
+  const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data
+  return a ? [r, g, b] : null
+}
 
 const WIDE = '(min-width: 1024px)'
 
