@@ -1,6 +1,7 @@
 import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
+import { NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
@@ -15,6 +16,7 @@ export const NOT_PUBLISHED = 'Not published yet'
 export const HOSTED = 'Hosted'
 export const LINKED = 'Linked'
 export const HOSTING = [HOSTED, LINKED] as const
+export const APP_TYPES = [SERVICE_APP, NOT_SERVICE_APP] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
   [PAGE]: 'Artifact: something to read, comment on and present.',

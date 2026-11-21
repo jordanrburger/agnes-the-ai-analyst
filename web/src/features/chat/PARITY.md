@@ -164,7 +164,7 @@ the reason.
 - [x] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame` (React: `frameLine` sets the status line; audit row U20)
 - [x] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`) (React: refreshes the conversation list query and dispatches `agnes:turn-end`)
 - [x] `session_renamed` updates the header title and the history row live — `applySessionRename` (header only; the history list is slice 6)
-- [x] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
+- [x] Passthrough tools warning "Passthrough tools, checked at run start", dismissible — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed` (React: only for an agent with `tools_scope: selected`, without write-policy reasons, dismissal remembered per agent and set of problems)
 
 ## Slice 2 — composer extras
 

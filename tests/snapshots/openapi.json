@@ -49508,6 +49508,21 @@
             ],
             "title": "Tools Limited"
           },
+          "tools_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "selected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Scope"
+          },
           "tools_unavailable": {
             "anyOf": [
               {

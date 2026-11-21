@@ -1135,6 +1135,9 @@ def passthrough_forward_verdict(
     try:
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
+        person = authority.driver_user_id if authority.driven_by_non_owner else None
+        if person and forward_user_id != person:
+            return Refusal("owner_credential_missing", exc)
         return Refusal("credential_missing", exc)
     except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)
