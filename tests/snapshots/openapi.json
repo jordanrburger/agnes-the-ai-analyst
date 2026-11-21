@@ -129217,6 +129217,86 @@
         "title": "RunCardListResponse",
         "type": "object"
       },
+      "RunCardRefusal": {
+        "properties": {
+          "code": {
+            "enum": [
+              "instance_admin_only",
+              "not_activated",
+              "workflow_paused",
+              "needs_reactivation",
+              "deputy_cannot_start",
+              "not_owner"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "RunCardRefusal",
+        "type": "object"
+      },
+      "RunCardRight": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the person may not, in plain words; null when they may.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "RunCardRight",
+        "type": "object"
+      },
+      "RunCardRun": {
+        "properties": {
+          "href": {
+            "description": "Where the person sees the run: its run detail, or the form's receipts.",
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "state",
+          "href"
+        ],
+        "title": "RunCardRun",
+        "type": "object"
+      },
       "RunCardTask": {
         "properties": {
           "outcome": {
@@ -130647,6 +130727,19 @@
       },
       "RunStart": {
         "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -156876,7 +156969,7 @@
                 "type": "null"
               }
             ],
-            "description": "With replay_run_id: refuse with version_changed if the active activation is another one.",
+            "description": "Refuse with version_changed if the active activation is another one. Not combined with from_step, seed_run_id or version.",
             "title": "Expected Activation Id"
           },
           "from_step": {
@@ -172463,6 +172556,195 @@
           "restored_from"
         ],
         "title": "WorkflowRestored",
+        "type": "object"
+      },
+      "WorkflowRunCardOut": {
+        "properties": {
+          "activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activation Id"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's budget cap in USD; null when it has none.",
+            "title": "Budget Usd"
+          },
+          "delivery": {
+            "description": "`card` only for a web chat session of the person; `link` everywhere else (Slack, Teams, Telegram, an outside MCP client, the API), where the agent gives the person `link` instead.",
+            "enum": [
+              "card",
+              "link"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a workflow that starts from a form: the form as a JSON Schema object.",
+            "title": "Fields"
+          },
+          "href": {
+            "description": "The workflow page, or its form page, where the person can start it by hand.",
+            "title": "Href",
+            "type": "string"
+          },
+          "instance": {
+            "default": false,
+            "title": "Instance",
+            "type": "boolean"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `delivery: link`: the absolute address of `href`.",
+            "title": "Link"
+          },
+          "live": {
+            "$ref": "#/components/schemas/RunCardRight",
+            "description": "Whether the person may start a live run."
+          },
+          "offer_id": {
+            "description": "Identifies this card. Its runs start with the idempotency key `run-card:<offer_id>`, so a second click returns the same run.",
+            "title": "Offer Id",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's name; null for an instance workflow or your own.",
+            "title": "Owner Name"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the person may start neither: the reason, in plain words."
+          },
+          "started_live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live run this card started, if any."
+          },
+          "started_test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The test run this card started, if any."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the workflow does, in one line (its goal).",
+            "title": "Summary"
+          },
+          "test": {
+            "$ref": "#/components/schemas/RunCardRight",
+            "description": "Whether the person may start a test run."
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The active version a click runs.",
+            "title": "Version"
+          },
+          "yours": {
+            "default": false,
+            "description": "True when the person behind the chat owns the workflow.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offer_id",
+          "artifact_id",
+          "title",
+          "live",
+          "test",
+          "href",
+          "expires_at",
+          "expired",
+          "delivery"
+        ],
+        "title": "WorkflowRunCardOut",
         "type": "object"
       },
       "WorkflowSaved": {
@@ -319120,6 +319402,109 @@
           }
         },
         "summary": "Resume",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/run-card": {
+      "get": {
+        "description": "The Run card a chat shows for one workflow: its active version, what it does, its form fields and budget cap, and whether the person behind the chat may start a live run or a test run, with the reason when not. Nothing starts here: the person's own click calls `POST /api/workflows/{id}/runs`, `/test-runs` or `/form-runs` with the key `run-card:<offer_id>`. With `offer` (and `activation`) it also returns the runs that card started. Called by the `workflow_run_offer` tool and by the card in the browser; `404 artifact_not_found` for a workflow neither the chat nor the person may open.",
+        "operationId": "workflow_run_card_api_workflows__artifact_id__run_card_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An earlier card's `offer_id`.",
+            "in": "query",
+            "name": "offer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An earlier card's `offer_id`.",
+              "title": "Offer"
+            }
+          },
+          {
+            "description": "With `offer`: the card's `activation_id`, to find its runs.",
+            "in": "query",
+            "name": "activation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `offer`: the card's `activation_id`, to find its runs.",
+              "title": "Activation"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunCardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workflow Run Card",
         "tags": [
           "workflows"
         ]
