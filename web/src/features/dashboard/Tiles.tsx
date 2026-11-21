@@ -218,7 +218,10 @@ function PinnedTile({
   const flagged = tileStatus({ kind: 'loading' }, !!monitoring?.attention(pin))
   const after = monitoring?.decoration(pin)
   const label = tileLabel(pin.query_name, pin.query_description)
-  const removeLabel = monitoring?.tracks(pin) ? 'Unpin and stop checking' : 'Unpin from Home'
+  const removeLabel =
+    monitoring?.tracks(pin) && !monitoring.followedOnly(pin)
+      ? 'Unpin and stop checking'
+      : 'Unpin from Home'
   const href = pinHref(pin)
   const retry = () => void data.refetch()
   const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
