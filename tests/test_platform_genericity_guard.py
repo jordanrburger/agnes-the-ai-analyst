@@ -97,6 +97,9 @@ ALLOWED_LINES: dict[tuple[str, str], str] = {
     ("app/auth/group_write_policy.py", '"microsoft_managed_readonly",'): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"Microsoft Entra ID group sync",'): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"the Entra admin center",'): "provider table of sync origins",
+    ("app/services/semantic_model_overview.py", "src.semantic.powerbi_context import import_notes"): (
+        "reads the import notes stored by the Power BI model import (TEAG-1720)"
+    ),
 }
 
 

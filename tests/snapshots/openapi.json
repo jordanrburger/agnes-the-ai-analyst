@@ -136429,6 +136429,14 @@
             "title": "Glossary",
             "type": "array"
           },
+          "import_notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Import Notes",
+            "type": "array"
+          },
           "is_imported": {
             "title": "Is Imported",
             "type": "boolean"
