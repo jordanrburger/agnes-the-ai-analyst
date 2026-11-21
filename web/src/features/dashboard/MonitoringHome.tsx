@@ -697,7 +697,7 @@ export function MonitoringHome({
     const sets = [
       ...new Map(
         entries
-          .filter((entry) => entry.set.capabilities.evaluate)
+          .filter((entry) => entry.set.capabilities.evaluate && entry.set.enabled !== false)
           .map((entry) => [entry.set.id, entry.set]),
       ).values(),
     ]
@@ -837,28 +837,29 @@ export function MonitoringHome({
             ),
         )
         .map(([key, entries]) => {
-          const entry = entries.reduce((latest, candidate) => {
+          const finding = shaped ? openHeadline(entries) : undefined
+          const freshest = entries.reduce((latest, candidate) => {
             const candidateHasNumber = hasNumericObservation(candidate)
             const latestHasNumber = hasNumericObservation(latest)
             if (candidateHasNumber !== latestHasNumber)
               return candidateHasNumber ? candidate : latest
             return observationTime(candidate) > observationTime(latest) ? candidate : latest
           })
+          const entry = finding && hasNumericObservation(finding.entry) ? finding.entry : freshest
           const observation = observationFor(entry)
           const label = readable(entry.indicator.name)
           const result = observation && observationResult(observation)
           const view = result ? tileView(result) : undefined
           const status = tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
-          const flagged = shaped && status?.tone === 'bad' ? openHeadline(entries) : undefined
-          const headline = flagged?.headline
+          const headline =
+            status?.tone === 'bad' && finding?.entry === entry ? finding.headline : undefined
           const moved =
             !!onAsk &&
             view?.state.kind === 'ready' &&
             (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
-          const owner = flagged?.entry ?? entry
           const failed = entries.filter((item) => item.set.latest_evaluation?.status === 'failed')
           const retry = view && failed.length > 0 ? recheck(failed) : undefined
-          const followsSet = !!owner.set.following_set
+          const followsSet = !!entry.set.following_set
           return {
             key: `monitoring:${key}`,
             label,
@@ -866,8 +867,8 @@ export function MonitoringHome({
               <MetricTile
                 label={label}
                 href={sourceHref(entry.indicator.source)}
-                onOpen={() => openEntry(owner, label, status)}
-                source={owner.set.name}
+                onOpen={() => openEntry(entry, label, status)}
+                source={entry.set.name}
                 updated={observation?.refreshed_at}
                 stale={
                   !!view && (observation?.status === 'stale' || !!entry.set.evaluation?.outdated)
@@ -883,7 +884,7 @@ export function MonitoringHome({
                   moved
                     ? () =>
                         void askInChat(
-                          `Why did “${label}” change? It comes from the “${owner.set.name}” check.`,
+                          `Why did “${label}” change? It comes from the “${entry.set.name}” check.`,
                         )
                     : undefined
                 }
@@ -893,11 +894,11 @@ export function MonitoringHome({
                 onRemove={() =>
                   mutation.mutate({
                     kind: 'follow',
-                    id: followsSet ? owner.set.id : owner.indicator.id,
+                    id: followsSet ? entry.set.id : entry.indicator.id,
                     indicator: !followsSet,
                     selected: false,
                     message: followsSet
-                      ? `Stopped following “${owner.set.name}”`
+                      ? `Stopped following “${entry.set.name}”`
                       : `Stopped following “${label}”`,
                   })
                 }

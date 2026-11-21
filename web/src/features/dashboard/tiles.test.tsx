@@ -987,12 +987,17 @@ describe('Numbers from a followed check', () => {
     const evaluations: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
-      if (path === '/api/v1/monitoring/sets/pulse/evaluate') {
+      if (/^\/api\/v1\/monitoring\/sets\/[^/]+\/evaluate$/.test(path)) {
         evaluations.push(path)
         return json({ id: 'e-again', status: 'queued' })
       }
       if (path === '/api/v1/monitoring/brief')
-        return json({ data: [set], findings, selected_count: 1, has_more: false })
+        return json({
+          data: Array.isArray(set) ? set : [set],
+          findings,
+          selected_count: 1,
+          has_more: false,
+        })
       if (path === '/api/me/home/pins') return json({ pins: [], limit: 8 })
       if (path === '/api/me/home/tile-candidates')
         return json({ candidates: [], usage: [], metrics: [] })
@@ -1094,5 +1099,38 @@ describe('Numbers from a followed check', () => {
     expect(again).toHaveLength(2)
     await userEvent.click(again[0]!)
     await waitFor(() => expect(evaluations).toHaveLength(1))
+  })
+
+  it('checks every failed, running check behind one shared number again', async () => {
+    const nrr = (value: number) => ({
+      indicator_id: 'i-nrr',
+      name: 'Net retention rate',
+      source: source('revenue/nrr'),
+      status: 'ready',
+      value,
+      unit: '%',
+      refreshed_at: new Date().toISOString(),
+    })
+    const failed = {
+      latest_evaluation: { id: 'e-failed', status: 'failed' },
+      indicators: [{ id: 'i-nrr', name: 'Net retention rate', source: source('revenue/nrr') }],
+    }
+    const pulse = { ...followedSet([nrr(106.9)]), ...failed }
+    const finance = { ...followedSet([nrr(107.1)]), ...failed, id: 'finance', name: 'Finance' }
+    const paused = {
+      ...followedSet([nrr(105)]),
+      ...failed,
+      id: 'paused',
+      name: 'Old pulse',
+      enabled: false,
+    }
+    const evaluations = renderFollowed([pulse, finance, paused])
+    await userEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    await waitFor(() =>
+      expect([...evaluations].sort()).toEqual([
+        '/api/v1/monitoring/sets/finance/evaluate',
+        '/api/v1/monitoring/sets/pulse/evaluate',
+      ]),
+    )
   })
 })
