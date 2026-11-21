@@ -287,6 +287,8 @@ def start_test_run(
         raise RunRefused(
             "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
         )
+    if expected_activation_id is not None and version_number is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with version", 422)
     tester = _require_tester(workflow, caller_user_id, user, editors=plain)
     if tester == "editor" and version_number is not None:
         _require_editor_may_test(workflow, version_number)

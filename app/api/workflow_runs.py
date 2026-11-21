@@ -77,7 +77,7 @@ class TestRunStart(RunStart):
         default=None,
         max_length=100,
         description="Refuse with version_changed if the active activation is another one. Not combined with "
-        "from_step or seed_run_id.",
+        "from_step, seed_run_id or version.",
     )
     version: int | None = Field(
         default=None,

@@ -21666,11 +21666,9 @@ def register_foundation_tools(
         Returns the run (``id``, ``state``, ``mode``). Mirrors ``POST /api/workflows/{id}/runs`` and ``agnes workflow run``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {
-            k: v
-            for k, v in {"idempotency_key": idempotency_key, "expected_activation_id": expected_activation_id}.items()
-            if v
-        }
+        payload: dict[str, Any] = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        if expected_activation_id is not None:
+            payload["expected_activation_id"] = expected_activation_id
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
 
     @tool(read_only=True)
@@ -21745,7 +21743,7 @@ def register_foundation_tools(
             replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
             expected_activation_id: Refuse with ``version_changed`` if the active activation is another
-                             one. Not combined with ``from_step`` or ``seed_run_id``.
+                             one. Not combined with ``from_step``, ``seed_run_id`` or ``version``.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
                              combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with

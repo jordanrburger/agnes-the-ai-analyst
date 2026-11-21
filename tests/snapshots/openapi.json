@@ -156955,7 +156955,7 @@
                 "type": "null"
               }
             ],
-            "description": "Refuse with version_changed if the active activation is another one. Not combined with from_step or seed_run_id.",
+            "description": "Refuse with version_changed if the active activation is another one. Not combined with from_step, seed_run_id or version.",
             "title": "Expected Activation Id"
           },
           "from_step": {

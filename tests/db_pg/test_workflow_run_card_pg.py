@@ -60,10 +60,19 @@ def test_the_owner_runs_from_the_card_once_and_the_card_names_the_run(svc, seede
     assert reloaded["started_live"]["href"].endswith(f"?tab=runs&run={first.json()['id']}")
     assert reloaded["started_test"] is None and reloaded["offer_id"] == card["offer_id"]
 
-    test_key = {"idempotency_key": f"run-card:{card['offer_id']}:answers", "expected_activation_id": activation["id"]}
-    tested = client.post(f"/api/workflows/{aid}/test-runs", json=test_key, headers=_token(OWNER))
-    assert tested.status_code == 201, tested.text
-    assert _card(client, aid, OWNER, card).json()["started_test"]["id"] == tested.json()["id"]
+    tests = [
+        client.post(
+            f"/api/workflows/{aid}/test-runs",
+            json={
+                "idempotency_key": f"run-card:{card['offer_id']}:{click}",
+                "expected_activation_id": activation["id"],
+            },
+            headers=_token(OWNER),
+        )
+        for click in ("a1", "a2")
+    ]
+    assert [r.status_code for r in tests] == [201, 201] and tests[0].json()["id"] != tests[1].json()["id"]
+    assert _card(client, aid, OWNER, card).json()["started_test"]["id"] == tests[1].json()["id"]
 
 
 def test_a_named_submitter_sends_the_form_but_may_not_test_and_a_stranger_sees_nothing(svc, seeded_app_both, switch):

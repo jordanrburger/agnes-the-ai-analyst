@@ -57,7 +57,9 @@ def workflow_run(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a live run of the active version (the owner)."""
-    payload = {k: v for k, v in {"idempotency_key": key, "expected_activation_id": expect_activation}.items() if v}
+    payload = {"idempotency_key": key} if key else {}
+    if expect_activation is not None:
+        payload["expected_activation_id"] = expect_activation
     resp = api_post(f"/api/workflows/{artifact_id}/runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)
@@ -74,7 +76,9 @@ def workflow_test_run(
         None, "--replay", help="An earlier run: the active version runs over its input and event context."
     ),
     expect_activation: str | None = typer.Option(
-        None, "--expect-activation", help="Refuse if the active activation is another one (not with --from-step)."
+        None,
+        "--expect-activation",
+        help="Refuse if the active activation is another one (not with --from-step or --version).",
     ),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
     input_text: str | None = typer.Option(
@@ -97,11 +101,12 @@ def workflow_test_run(
             "seed_run_id": seed_run,
             "idempotency_key": key,
             "replay_run_id": replay,
-            "expected_activation_id": expect_activation,
             "version": version,
         }.items()
         if v
     }
+    if expect_activation is not None:
+        payload["expected_activation_id"] = expect_activation
     if input_text is not None:
         payload["input"] = _read_input(input_text)
     resp = api_post(f"/api/workflows/{artifact_id}/test-runs", json=payload)
