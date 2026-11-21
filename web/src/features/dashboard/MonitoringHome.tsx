@@ -967,9 +967,11 @@ export function MonitoringHome({
           const candidateHasNumber = hasNumericObservation(candidate)
           const latestHasNumber = hasNumericObservation(latest)
           if (candidateHasNumber !== latestHasNumber) return candidateHasNumber ? candidate : latest
-          const candidateCurrent = !candidate.set.evaluation?.outdated
-          if (candidateCurrent !== !latest.set.evaluation?.outdated)
-            return candidateCurrent ? candidate : latest
+          if (candidateHasNumber) {
+            const candidateCurrent = !candidate.set.evaluation?.outdated
+            if (candidateCurrent !== !latest.set.evaluation?.outdated)
+              return candidateCurrent ? candidate : latest
+          }
           return observationTime(candidate) > observationTime(latest) ? candidate : latest
         })
         const entry = finding && hasNumericObservation(finding.entry) ? finding.entry : freshest
