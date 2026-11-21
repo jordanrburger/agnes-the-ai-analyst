@@ -184,6 +184,12 @@ def google_chat_status(user_id: str) -> str | None:
     return {"opted_out": "not_linked"}.get(state, state)
 
 
+def telegram_status(user_id: str) -> str:
+    if not telegram_token():
+        return "not_configured"
+    return "ready" if telegram_chat_id(user_id) is not None else "not_linked"
+
+
 def surface_status(user_id: str) -> dict[str, str]:
     """Why each place an agent's answer can go is (un)available for this
     user: ``ready``, ``not_linked`` (the bot is set up, this account is not
@@ -200,7 +206,7 @@ def surface_status(user_id: str) -> dict[str, str]:
 
     status = {
         "agnes": "ready",
-        "telegram": _one(bool(telegram_token()), lambda: telegram_chat_id(user_id) is not None),
+        "telegram": telegram_status(user_id),
         "slack": _one(bool(slack_token()), lambda: bool(slack_user_id(user_id))),
     }
     google_chat = google_chat_status(user_id)
@@ -339,6 +345,8 @@ _UNAVAILABLE_HINTS: dict[tuple[str, str | None], str] = {
 def _check_deliver_to(user_id: str, value: Any) -> str:
     if value not in DELIVER_TO:
         raise InvalidContent(f"deliver_to must be one of {', '.join(DELIVER_TO)}")
+    if value == "agnes":
+        return value
     state = surface_status(user_id).get(value)
     if state != "ready":
         raise ArtifactError(

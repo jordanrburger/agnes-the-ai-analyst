@@ -194,11 +194,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
                     value={s}
                     disabled={state !== 'ready'}
                     description={
-                      s === 'google_chat' && !draft.surfaces?.google_chat ? (
-                        GOOGLE_CHAT_OFF
-                      ) : (
-                        <SurfaceNote surface={s} state={state} />
-                      )
+                      <SurfaceNote surface={s} state={state} offered={!!draft.surfaces?.[s]} />
                     }
                   >
                     {SURFACE_LABELS[s]}
@@ -303,7 +299,16 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
   )
 }
 
-function SurfaceNote({ surface, state }: { surface: PushSurface; state: string }) {
+function SurfaceNote({
+  surface,
+  state,
+  offered,
+}: {
+  surface: PushSurface
+  state: string
+  offered: boolean
+}) {
+  if (surface === 'google_chat' && !offered) return <>{GOOGLE_CHAT_OFF}</>
   if (state === 'ready') return <>{SURFACE_READY[surface]}</>
   if (state === 'not_linked') {
     const hint = SURFACE_NOT_LINKED[surface]

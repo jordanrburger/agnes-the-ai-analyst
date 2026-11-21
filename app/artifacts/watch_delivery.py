@@ -468,8 +468,8 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
-GOOGLE_CHAT_GONE = frozenset({"opted_out", "inactive", "not_in_directory", "inactive_in_workspace"})
-GOOGLE_CHAT_WHY = {
+_GOOGLE_CHAT_GONE = frozenset({"opted_out", "inactive", "not_in_directory", "inactive_in_workspace"})
+_GOOGLE_CHAT_WHY = {
     "opted_out": "Google Chat messages are turned off in your notification settings",
     "disabled": "Google Chat is turned off on this instance",
     "not_configured": "Google Chat is not set up on this instance",
@@ -484,8 +484,8 @@ def send_google_chat(user_id: str, text: str, request_id: str) -> tuple[str, str
     if result.status == SENT:
         return RELAY_DELIVERED, ""
     logger.warning("artifact-watch: google_chat send to %s not delivered (%s)", user_id, result.reason)
-    why = GOOGLE_CHAT_WHY.get(result.reason, "Agnes cannot reach you there")
-    return (RELAY_PERMANENT if result.reason in GOOGLE_CHAT_GONE else RELAY_RETRY), why
+    why = _GOOGLE_CHAT_WHY.get(result.reason, "Agnes cannot reach you there")
+    return (RELAY_PERMANENT if result.reason in _GOOGLE_CHAT_GONE else RELAY_RETRY), why
 
 
 def notify_in_app(user_id: str, payload: dict) -> bool:
