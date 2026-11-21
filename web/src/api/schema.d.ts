@@ -42617,6 +42617,7 @@ export interface components {
         MonitoringObservationOut: {
             error?: string | null;
             evidence?: string[];
+            good?: ("up" | "down") | null;
             indicator_id: string;
             name: string;
             period?: string | null;

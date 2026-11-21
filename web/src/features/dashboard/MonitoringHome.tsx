@@ -145,6 +145,7 @@ function observationResult(observation: Observation): QueryResult | undefined {
     return undefined
   const unit = observation.unit ?? null
   const target = observation.target ?? null
+  const good = observation.good ?? null
   const points = observation.series ?? []
   const last = points[points.length - 1]
   const series =
@@ -159,8 +160,9 @@ function observationResult(observation: Observation): QueryResult | undefined {
           value: point.value,
           unit,
           target,
+          good,
         }))
-      : [{ value, previous: observation.previous ?? null, target, unit }]
+      : [{ value, previous: observation.previous ?? null, target, good, unit }]
   return {
     columns: Object.keys(rows[0]!),
     rows,
@@ -680,14 +682,34 @@ export function MonitoringHome({
       )
       return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
     })
-  const openHeadline = (entries: Entry[]) =>
-    (brief.data?.findings ?? []).find(
+  const openHeadline = (entries: Entry[]) => {
+    const finding = (brief.data?.findings ?? []).find(
       (row) =>
         entries.some((entry) => entry.indicator.id === row.indicator_id) &&
         row.status === 'open' &&
         !row.acknowledged &&
         !row.snoozed,
-    )?.headline
+    )
+    const owner = finding && entries.find((entry) => entry.indicator.id === finding.indicator_id)
+    return finding && owner ? { headline: finding.headline, entry: owner } : undefined
+  }
+  const recheck = (entry: Entry) =>
+    entry.set.capabilities.evaluate ? (
+      <Button
+        variant="secondary"
+        size="small"
+        onClick={() =>
+          mutation.mutate({
+            kind: 'evaluate',
+            id: entry.set.id,
+            message: `Checking “${entry.set.name}” again`,
+          })
+        }
+      >
+        <RotateCw size={14} aria-hidden />
+        Check again
+      </Button>
+    ) : undefined
   const partial = !brief.isSuccess || !!brief.data?.has_more || !!cursor || !!query.numbers?.trim()
   const surface: MonitoringSurface = {
     matches: () => true,
@@ -817,10 +839,14 @@ export function MonitoringHome({
           const result = observation && observationResult(observation)
           const view = result ? tileView(result) : undefined
           const status = tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
-          const headline = shaped && status?.tone === 'bad' ? openHeadline(entries) : undefined
+          const flagged = shaped && status?.tone === 'bad' ? openHeadline(entries) : undefined
+          const headline = flagged?.headline
           const moved =
+            !!onAsk &&
             view?.state.kind === 'ready' &&
             (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
+          const failed = entry.set.latest_evaluation?.status === 'failed'
+          const retry = view && failed ? recheck(entry) : undefined
           const followsSet = !!entry.set.following_set
           return {
             key: `monitoring:${key}`,
@@ -829,7 +855,7 @@ export function MonitoringHome({
               <MetricTile
                 label={label}
                 href={sourceHref(entry.indicator.source)}
-                onOpen={() => openEntry(entry, label, status)}
+                onOpen={() => openEntry(flagged?.entry ?? entry, label, status)}
                 source={entry.set.name}
                 updated={observation?.refreshed_at}
                 stale={
@@ -837,28 +863,7 @@ export function MonitoringHome({
                 }
                 status={status}
                 state={
-                  view
-                    ? calm(view.state, shaped)
-                    : emptyState(
-                        entry,
-                        observation,
-                        entry.set.capabilities.evaluate ? (
-                          <Button
-                            variant="secondary"
-                            size="small"
-                            onClick={() =>
-                              mutation.mutate({
-                                kind: 'evaluate',
-                                id: entry.set.id,
-                                message: `Checking “${entry.set.name}” again`,
-                              })
-                            }
-                          >
-                            <RotateCw size={14} aria-hidden />
-                            Check again
-                          </Button>
-                        ) : undefined,
-                      )
+                  view ? calm(view.state, shaped) : emptyState(entry, observation, recheck(entry))
                 }
                 shaped={shaped}
                 wide={!!headline}
@@ -886,9 +891,12 @@ export function MonitoringHome({
                   })
                 }
                 after={
-                  view
-                    ? entries.map((item) => tileCheck(item, undefined, entries.length > 1))
-                    : undefined
+                  view ? (
+                    <>
+                      {entries.map((item) => tileCheck(item, undefined, entries.length > 1))}
+                      {retry && <div className="metric-tile__unavailable-actions">{retry}</div>}
+                    </>
+                  ) : undefined
                 }
               />
             ),

@@ -984,8 +984,13 @@ describe('Numbers from a followed check', () => {
   })
 
   function renderFollowed(set: unknown, findings: unknown[] = []) {
+    const evaluations: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/sets/pulse/evaluate') {
+        evaluations.push(path)
+        return json({ id: 'e-again', status: 'queued' })
+      }
       if (path === '/api/v1/monitoring/brief')
         return json({ data: [set], findings, selected_count: 1, has_more: false })
       if (path === '/api/me/home/pins') return json({ pins: [], limit: 8 })
@@ -1002,6 +1007,7 @@ describe('Numbers from a followed check', () => {
         </MonitoringHome>
       </QueryClientProvider>,
     )
+    return evaluations
   }
 
   it('shapes a followed number from its history like a pinned one', async () => {
@@ -1068,9 +1074,25 @@ describe('Numbers from a followed check', () => {
     ).toBeInTheDocument()
   })
 
-  it('offers Check again when the last check of a followed number failed', async () => {
-    renderFollowed({ ...followedSet([]), latest_evaluation: { id: 'e-failed', status: 'failed' } })
-    expect(await screen.findAllByText('Last check failed')).toHaveLength(2)
-    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(2)
+  it('checks a followed number again from its card after a failed check', async () => {
+    const evaluations = renderFollowed({
+      ...followedSet([
+        {
+          indicator_id: 'i-nrr',
+          name: 'Net retention rate',
+          source: source('revenue/nrr'),
+          status: 'ready',
+          value: 106.9,
+          unit: '%',
+          refreshed_at: new Date().toISOString(),
+        },
+      ]),
+      latest_evaluation: { id: 'e-failed', status: 'failed' },
+    })
+    expect(await screen.findByText('106.9%')).toBeInTheDocument()
+    const again = screen.getAllByRole('button', { name: 'Check again' })
+    expect(again).toHaveLength(2)
+    await userEvent.click(again[0]!)
+    await waitFor(() => expect(evaluations).toHaveLength(1))
   })
 })
