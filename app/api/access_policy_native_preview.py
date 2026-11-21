@@ -594,6 +594,16 @@ class NativePolicyPreview:
     def run(
         self, personas: list[NativePersona], *, with_samples: bool = True, continue_on_persona_error: bool = False
     ) -> NativePreviewResult:
+        from src.source_access import bq_references
+
+        with bq_references.statement_scope():
+            return self._run_personas(
+                personas, with_samples=with_samples, continue_on_persona_error=continue_on_persona_error
+            )
+
+    def _run_personas(
+        self, personas: list[NativePersona], *, with_samples: bool, continue_on_persona_error: bool
+    ) -> NativePreviewResult:
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter, bq_table_metadata
 
         max_personas, max_bytes = preview_caps()

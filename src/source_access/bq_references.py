@@ -579,10 +579,12 @@ class RegistryTargets:
     def classify_referenced(
         self, dry_run: DryRun, *, object_type: Callable[[Reference], str | None]
     ) -> ReferenceVerdict:
-        gap = _unverified(dry_run)
-        if gap is not None:
-            return ReferenceVerdict(unverified=gap)
-        refs = dry_run.referenced or ()
+        refs = dry_run.referenced
+        statement_type = (dry_run.statement_type or "").upper()
+        if refs == () and statement_type == "SELECT":
+            return ReferenceVerdict(unverified=_UNREPORTED)
+        if not refs or len(refs) >= INCOMPLETE_REFERENCE_COUNT or statement_type != "SELECT":
+            return ReferenceVerdict(unverified=_INCOMPLETE)
         service: set[str] = set()
         passthrough: set[str] = set()
         unregistered: set[str] = set()
@@ -632,16 +634,6 @@ class RegistryTargets:
                 )
             verdict = verdict.merged(found)
         return verdict
-
-
-def _unverified(dry_run: DryRun) -> str | None:
-    refs = dry_run.referenced
-    statement_type = (dry_run.statement_type or "").upper()
-    if refs == () and statement_type == "SELECT":
-        return _UNREPORTED
-    if not refs or len(refs) >= INCOMPLETE_REFERENCE_COUNT or statement_type != "SELECT":
-        return _INCOMPLETE
-    return None
 
 
 def _listed(ref: NamedReference, reported: Iterable[Reference]) -> bool:
@@ -698,13 +690,11 @@ def gate_active(snapshot: Any = None) -> bool:
 
 def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
     from app.auth.session_binding import acting_user_id
-    from src.source_access.refusals import mixed_enforcement_refusal
+    from src.source_access.refusals import mixed_enforcement_refusal, tables_visible_to
 
     if verdict.passthrough:
         if verdict.service:
             raise mixed_enforcement_refusal(user, passthrough=verdict.passthrough, service=verdict.service)
-        from src.source_access.refusals import tables_visible_to
-
         named = {"tables": list(verdict.passthrough)} if tables_visible_to(user, verdict.passthrough) else {}
         raise SourceAccessRefusal(
             "passthrough_path_unsupported",
@@ -713,16 +703,11 @@ def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
             **named,
         )
     if verdict.unverified:
-        from src.source_access.refusals import tables_visible_to
-
         logger.info("service BigQuery statement refused: the dry run gave %s", verdict.unverified)
         hint = UNREPORTED_HINT if verdict.unverified == _UNREPORTED else UNVERIFIED_HINT
         views = list(verdict.unreported)
-        if views and tables_visible_to(user, views):
-            raise SourceAccessRefusal(
-                "passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user), tables=views
-            )
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+        shown: dict[str, Any] = {"tables": views} if views and tables_visible_to(user, views) else {}
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user), **shown)
 
 
 def classify_statement(
@@ -756,23 +741,24 @@ def classify_statement(
     first = targets.classify_named(named.references)
     _refuse(user, first)
 
-    def _read(result: DryRun | None) -> DryRun | None:
-        if result is not None and refuse_information_schema and _names_information_schema(result.referenced):
+    def _refuse_metadata(refs: Iterable[Reference] | None) -> None:
+        if refuse_information_schema and _names_information_schema(refs):
             logger.info("service BigQuery statement refused: reads INFORMATION_SCHEMA")
             raise SourceAccessRefusal(
                 "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
             )
-        return result
+
+    def _checked_probe(ref: NamedReference, loose: bool) -> DryRun | None:
+        probed = probe(ref, loose)
+        if probed is not None:
+            _refuse_metadata(probed.referenced)
+        return probed
 
     checked = dry_run()
-    _read(checked)
+    _refuse_metadata(checked.referenced)
     verdict = first.merged(targets.classify_referenced(checked, object_type=object_type))
     _refuse(user, verdict)
-    verdict = verdict.merged(
-        targets.classify_unreported(
-            named, checked, probe=lambda ref, loose: _read(probe(ref, loose)), object_type=object_type
-        )
-    )
+    verdict = verdict.merged(targets.classify_unreported(named, checked, probe=_checked_probe, object_type=object_type))
     _refuse(user, verdict)
     return verdict
 

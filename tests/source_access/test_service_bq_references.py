@@ -644,14 +644,8 @@ def _unreported_svc(sql):
     return [] if sql == SVC_VIEW_PROBE else [(PROJECT, "hr", "salaries")]
 
 
-def _via_query(mixed, sql):
-    r = mixed.client.post("/api/query", json={"sql": sql}, headers=_auth(mixed.token))
-    assert r.status_code == 403, r.text
-    return r.json()["detail"]
-
-
-def _via_estimate(mixed, sql):
-    r = mixed.client.post("/api/query", json={"sql": sql, "dry_run": True}, headers=_auth(mixed.token))
+def _via_query(mixed, sql, **extra):
+    r = mixed.client.post("/api/query", json={"sql": sql, **extra}, headers=_auth(mixed.token))
     assert r.status_code == 403, r.text
     return r.json()["detail"]
 
@@ -677,7 +671,7 @@ def test_every_service_path_refuses_an_unreported_view_joined_to_a_reported_tabl
     seen = fake_service_dry_run(monkeypatch, referenced=_unreported_svc)
     run = {
         "query": lambda: _via_query(mixed, "SELECT * FROM svc CROSS JOIN hr.salaries"),
-        "estimate": lambda: _via_estimate(mixed, "SELECT * FROM svc CROSS JOIN hr.salaries"),
+        "estimate": lambda: _via_query(mixed, "SELECT * FROM svc CROSS JOIN hr.salaries", dry_run=True),
         "registration": lambda: _via_registration(mixed, "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries"),
         "materialize": lambda: _via_materialize(mixed, "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", tmp_path),
     }[path]
@@ -703,15 +697,12 @@ def _bigquery_rejects(sql):
 
 
 def _dry_run_rejecting(monkeypatch, rejected, *, unreported=()):
-    import src.source_access.bq_references as refs
-
-    def _dry_run(bq, sql, *, labels=None, query_parameters=None):
+    def _referenced(sql):
         if sql in rejected:
             _bigquery_rejects(sql)
-        found = () if sql in unreported else ((PROJECT, "raw", "base"),)
-        return DryRun(bytes=1024, referenced=found, statement_type="SELECT")
+        return () if sql in unreported else (RAW_BASE_REF,)
 
-    monkeypatch.setattr(refs, "service_dry_run", _dry_run)
+    fake_service_dry_run(monkeypatch, referenced=_referenced)
 
 
 @pytest.mark.parametrize(
