@@ -1,6 +1,21 @@
 import { useId, useState, type CSSProperties, type PointerEvent } from 'react'
-import { rangeOf } from './RangeChart'
 import './TileFigure.css'
+
+const RANGE_PERIODS = 6
+
+export interface RangeView {
+  low: number
+  high: number
+  periods: number
+}
+
+export function rangeOf(values: number[], periods = RANGE_PERIODS): RangeView | null {
+  const earlier = values.slice(0, -1).slice(-periods)
+  if (earlier.length < 3) return null
+  const low = Math.min(...earlier)
+  const high = Math.max(...earlier)
+  return { low, high, periods: earlier.length }
+}
 
 const percent = (value: number) => `${value}%`
 const box = (style: CSSProperties) => style
@@ -57,12 +72,14 @@ function scaleFor(values: number[], extra: number[]) {
   return (v: number) => H - PAD - ((v - min) / (max - min || 1)) * (H - PAD * 2)
 }
 
-function useScrub(count: number) {
+function useScrub(count: number, slots = false) {
   const [index, setIndex] = useState<number | null>(null)
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const share = Math.min(1, Math.max(0, (event.clientX - box.left) / (box.width || 1)))
-    setIndex(Math.round(share * (count - 1)))
+    setIndex(
+      slots ? Math.min(count - 1, Math.floor(share * count)) : Math.round(share * (count - 1)),
+    )
   }
   return { index, onPointerMove, onPointerLeave: () => setIndex(null) }
 }
@@ -164,7 +181,7 @@ function Bars({
   labels?: boolean
 }) {
   const { values, periods } = data
-  const scrub = useScrub(values.length)
+  const scrub = useScrub(values.length, true)
   const band = alert ? rangeOf(values) : null
   const top = Math.max(...values, band?.high ?? 0) || 1
   const pct = (v: number) => `${Math.max(3, (Math.max(0, v) / top) * 100)}%`
@@ -291,6 +308,17 @@ export function TileFigure({
         </div>
       )}
       {data.caption && <p className="tile-figure__caption">{data.caption}</p>}
+      <span className="tw:sr-only">{historyText(data)}</span>
     </div>
   )
+}
+
+function historyText({ values, periods, display }: TileFigureData) {
+  return values
+    .map((value, i) => {
+      const shown = display?.[i] ?? String(value)
+      const period = periods?.[i]
+      return period ? `${periodName(period)}: ${shown}` : shown
+    })
+    .join(', ')
 }

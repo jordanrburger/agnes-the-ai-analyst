@@ -1248,6 +1248,8 @@ export function Tiles({
   )
   const shownExtras = monitoredExtras
   const shownSuggested = suggested.filter((item) => matchesAllTerms([item.label], numberSearch))
+  const sectionFailed =
+    allFailed && !editing && shownExtras.length === 0 && shownSuggested.length === 0
   const openedReport = suggested.find((item) => item.key === report)
   const noneYet = (
     <SectionEmpty
@@ -1317,7 +1319,7 @@ export function Tiles({
           </>
         }
       >
-        {!(allFailed && !editing) && monitoring?.status}
+        {!sectionFailed && monitoring?.status}
         {numberSearch &&
           monitoring?.settled &&
           !pins.isPending &&
@@ -1343,7 +1345,7 @@ export function Tiles({
           </MetricTileGrid>
         ) : pins.isError ? (
           <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
-        ) : allFailed && !editing ? (
+        ) : sectionFailed ? (
           <SectionFailed
             title="Your numbers didn’t load"
             onRetry={() => tiles.forEach((tile) => void tile.refetch())}

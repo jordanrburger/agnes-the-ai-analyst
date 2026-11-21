@@ -407,7 +407,7 @@ function ReadyTile({
 }
 
 export function MetricTile(props: MetricTileProps) {
-  const { label, state, href, source, updated, stale, onRemove, select } = props
+  const { label, state, href, source, updated, stale, onRemove, select, onOpen } = props
   if (state.kind === 'ready') return <ReadyTile props={props} state={state} />
   const fresh = source || updated || stale
   const picked = selectProps(label, select)
@@ -415,7 +415,8 @@ export function MetricTile(props: MetricTileProps) {
     <MetricCard
       {...picked}
       label={label}
-      href={href}
+      href={onOpen ? undefined : href}
+      onOpen={onOpen}
       state={state.kind}
       stale={stale}
       foot={fresh ? <Foot source={source} updated={updated} stale={stale} /> : undefined}

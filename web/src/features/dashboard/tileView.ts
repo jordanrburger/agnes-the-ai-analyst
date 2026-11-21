@@ -3,7 +3,7 @@ import type { MetricChange, MetricStatus, MetricTileState } from '../../patterns
 import { pluralize } from '../../patterns/pluralize'
 import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
 import { periodLabel, type TileFigureData, type TileShape } from '../../patterns/TileFigure'
-import { rangeOf } from '../../patterns/RangeChart'
+import { rangeOf } from '../../patterns/TileFigure'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -207,7 +207,8 @@ export function shapeOf({
   if (good === 'down') return 'lower'
   if (unit === '%') return 'rate'
   if (CURRENCIES.has(unit?.toUpperCase() ?? '')) return 'money'
-  if (series.every(Number.isInteger) && series.length <= 12) return 'count'
+  if (series.every((point) => Number.isInteger(point) && point >= 0) && series.length <= 12)
+    return 'count'
   return 'trend'
 }
 
@@ -323,13 +324,17 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     : undefined
   const onTarget = plan === 'On target'
   const planTone =
-    target === null || target === 0 || (good !== 'up' && good !== 'down')
+    goalTarget === null || (good !== 'up' && good !== 'down')
       ? undefined
-      : onTarget || (good === 'up' ? value >= target : value <= target)
+      : onTarget || (good === 'up' ? value >= goalTarget : value <= goalTarget)
         ? ('good' as const)
         : ('bad' as const)
   const planRatio =
-    planTone && target ? (good === 'down' ? target / value : value / target) : undefined
+    planTone && goalTarget && value
+      ? good === 'down'
+        ? goalTarget / value
+        : value / goalTarget
+      : undefined
   return {
     stale,
     previous,

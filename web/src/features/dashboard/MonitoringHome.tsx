@@ -31,8 +31,7 @@ import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
-import { rangeOf } from '../../patterns/RangeChart'
-import { TileFigure, periodName } from '../../patterns/TileFigure'
+import { TileFigure, rangeOf } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
 import { changeOf, formatValue, planOf, tileLabel } from './tileView'
@@ -47,7 +46,7 @@ type SetRow = components['schemas']['MonitoringSetOut']
 type Finding = components['schemas']['MonitoringFindingOut']
 type Evaluation = components['schemas']['MonitoringEvaluationOut']
 type Entry = { set: SetRow; indicator: Indicator }
-type PinRemoval = { name: string; pinId?: string; setId?: string }
+type PinRemoval = { name: string; pinId?: string; setId?: string; unsure?: boolean }
 type Opened = {
   set: SetRow
   indicator?: Indicator
@@ -190,12 +189,7 @@ function PanelChart({
   const fine = fineSeries(series, unit)
   const range = rangeOf(values)
   return (
-    <figure
-      className="tw:m-0"
-      aria-label={`${label}: ${series
-        .map((point) => `${periodName(point.period)} ${formatValue(point.value, unit, fine)}`)
-        .join(', ')}`}
-    >
+    <figure className="tw:m-0" aria-label={label}>
       <TileFigure
         wide
         alert={alert}
@@ -210,6 +204,7 @@ function PanelChart({
               ? `Usual range ${formatValue(range.low, unit, fine)}–${formatValue(range.high, unit, fine)}`
               : undefined,
             target === null ? undefined : `Goal ${formatValue(target, unit, fine)}`,
+            `Lowest ${formatValue(Math.min(...values), unit, fine)}, highest ${formatValue(Math.max(...values), unit, fine)}`,
           ]
             .filter(Boolean)
             .join(' · '),
@@ -577,9 +572,10 @@ export function MonitoringHome({
       </p>
     )
   }
+  const partial = !brief.isSuccess || !!brief.data?.has_more || !!cursor || !!query.numbers?.trim()
   const surface: MonitoringSurface = {
     matches: () => true,
-    tracks: (pin) => forPin(pin).length > 0,
+    tracks: (pin) => partial || forPin(pin).length > 0,
     attention: (pin) =>
       forPin(pin).some((entry) => {
         if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
@@ -590,9 +586,18 @@ export function MonitoringHome({
         return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
       }),
     confirmUnpin: (pin) =>
-      setRemoving({ pinId: pin.id, name: tileLabel(pin.query_name, pin.query_description) }),
+      setRemoving({
+        pinId: pin.id,
+        name: tileLabel(pin.query_name, pin.query_description),
+        unsure: forPin(pin).length === 0,
+      }),
     opener: (pin, status) => {
-      const entry = forPin(pin)[0]
+      const entries = forPin(pin)
+      const found = surface.findingFor(pin)
+      const owner = found
+        ? brief.data?.findings.find((row) => row.id === found.id)?.indicator_id
+        : undefined
+      const entry = entries.find((row) => row.indicator.id === owner) ?? entries[0]
       return entry
         ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status)
         : undefined
@@ -1219,7 +1224,9 @@ export function MonitoringHome({
         }
         body={
           removing?.pinId
-            ? 'This removes the number from Home and stops its automatic tracking.'
+            ? removing.unsure
+              ? 'This removes the number from Home and stops any automatic tracking of it.'
+              : 'This removes the number from Home and stops its automatic tracking.'
             : 'This removes every number in this set from Home and stops their automatic tracking.'
         }
         confirmLabel={removing?.pinId ? 'Unpin' : 'Unpin all numbers'}

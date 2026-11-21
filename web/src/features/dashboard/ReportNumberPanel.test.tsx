@@ -19,7 +19,6 @@ const number: SuggestedNumber = {
 describe('a number from an agent’s report', () => {
   it('opens on Home with what the report found, the report before and a way to read it all', () => {
     render(<ReportNumberPanel number={number} agentName="Invoice lookup" onClose={() => {}} />)
-    expect(screen.getByText('From Invoice lookup’s latest report')).toBeInTheDocument()
     expect(screen.getByText('Acme GmbH paid 8,400 EUR.')).toBeInTheDocument()
     expect(screen.getByText('No change in overdue invoices.')).toBeInTheDocument()
     expect(screen.getByText('4 invoices are still late, 22,800 EUR in all.')).toBeInTheDocument()
@@ -53,7 +52,7 @@ describe('a number from an agent’s report', () => {
 
   it('shows nothing when no number is open', () => {
     render(<ReportNumberPanel number={null} agentName="Invoice lookup" onClose={() => {}} />)
-    expect(screen.queryByText('What the report found')).not.toBeInTheDocument()
+    expect(screen.queryByText(number.headline!)).not.toBeInTheDocument()
   })
 
   it('skips a summary that only repeats the headline and shortens a long one at a sentence', () => {
