@@ -447,8 +447,12 @@ def test_update_route_env_conflict_has_no_text_and_take_live_resolves(api_env, c
     url = f"/api/data-apps/{draft}/code/update"
     r = client_as_user.post(url, json={"base": base, "main": main})
     assert r.status_code == 409 and r.json()["detail"] == "update_conflicts"
-    assert r.json()["conflicts"] == [{"path": ".env.example", "kind": "content", "base": None, "mine": None, "live": None}]
-    r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {".env.example": {"content": "K=X\n"}}})
+    assert r.json()["conflicts"] == [
+        {"path": ".env.example", "kind": "content", "base": None, "mine": None, "live": None}
+    ]
+    r = client_as_user.post(
+        url, json={"base": base, "main": main, "resolutions": {".env.example": {"content": "K=X\n"}}}
+    )
     assert r.status_code == 400 and r.json()["detail"] == "env_file_refused"
     r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {".env.example": {"take": "live"}}})
     assert r.status_code == 200, r.text
@@ -484,6 +488,7 @@ def test_save_restart_waits_for_a_busy_draft_and_deploy_waits_for_it(api_env, cl
     restarts, waiting = [], []
     monkeypatch.setattr(apps_mod, "redeploy_current", lambda r: restarts.append(r["slug"]))
     monkeypatch.setattr(apps_mod, "recorded_deployment", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(apps_mod, "_await_container_ready", lambda slug, budget: "ready")
     monkeypatch.setattr(svc, "_start", lambda target, *args: waiting.append((target, args)))
 
     acquired, deploy_holder = apps_mod.try_acquire_op_lease(draft)
@@ -494,6 +499,7 @@ def test_save_restart_waits_for_a_busy_draft_and_deploy_waits_for_it(api_env, cl
     for target, args in waiting:
         target(*args)
     assert restarts == [draft]
+    assert data_apps_repo().get(row["id"])["state"] == "running"
 
     svc.reload_draft(row, actor_id="u")
     svc.clear_pending_reload(draft)

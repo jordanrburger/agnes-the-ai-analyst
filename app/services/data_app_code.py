@@ -72,13 +72,28 @@ def pause_for_reload() -> None:
 
 
 def _restart(row: dict) -> bool:
-    from app.api.data_apps import recorded_deployment, redeploy_current
+    from app.api.data_apps import (
+        _await_container_ready,
+        _deploy_wait_seconds,
+        recorded_deployment,
+        redeploy_current,
+    )
 
     repo = data_apps_repo()
     try:
         repo.set_state(row["id"], "deploying", "reloading")
         with recorded_deployment(row, sha=row.get("deployed_sha") or "", trigger="code-save", triggered_by=""):
             redeploy_current(row)
+        readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
+        if readiness == "ready":
+            repo.set_state(row["id"], "running")
+        elif readiness == "failed":
+            app_alerts.mark_error(
+                repo,
+                row["id"],
+                "container exited during deploy",
+                reason_code="container_exited_during_deploy",
+            )
         return True
     except Exception as exc:
         logger.exception("draft reload failed for data app %s", row.get("slug"))
