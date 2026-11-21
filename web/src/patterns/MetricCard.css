@@ -373,7 +373,7 @@
 }
 
 .metric-tile__state[data-tone='good'] .metric-tile__state-dot {
-  background: var(--ds-accent-success-icon, var(--ds-accent-success-ink));
+  background: var(--ds-accent-success-ink);
 }
 
 .metric-tile__state[data-tone='warn'] .metric-tile__state-dot {
@@ -385,7 +385,7 @@
 }
 
 .metric-tile__state[data-tone='bad'] .metric-tile__state-dot {
-  background: var(--ds-accent-danger-icon, var(--ds-accent-danger-ink));
+  background: var(--ds-accent-danger-ink);
 }
 
 .metric-tile__source-line {
