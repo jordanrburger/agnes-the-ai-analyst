@@ -953,3 +953,124 @@ describe('Monitoring review regressions', () => {
     await waitFor(() => expect(requests).toBe(2))
   })
 })
+
+describe('Numbers from a followed check', () => {
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  const source = (metric: string) => ({ kind: 'metric', metric_id: metric })
+  const followedSet = (observations: unknown[], assessments: unknown[] = []) => ({
+    id: 'pulse',
+    name: 'Business pulse',
+    scope: 'shared',
+    enabled: true,
+    following_set: true,
+    capabilities: { evaluate: true },
+    indicators: [
+      { id: 'i-nrr', name: 'Net retention rate', source: source('revenue/nrr') },
+      { id: 'i-pipe', name: 'Pipeline coverage', source: source('sales/pipeline') },
+    ],
+    evaluation: {
+      id: 'e-pulse',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        evaluated_at: '2026-11-20T08:00:00Z',
+        observations,
+        assessments,
+        evidence: [],
+      },
+    },
+  })
+
+  function renderFollowed(set: unknown, findings: unknown[] = []) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief')
+        return json({ data: [set], findings, selected_count: 1, has_more: false })
+      if (path === '/api/me/home/pins') return json({ pins: [], limit: 8 })
+      if (path === '/api/me/home/tile-candidates')
+        return json({ candidates: [], usage: [], metrics: [] })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{}} onQuery={() => undefined}>
+          <Tiles client={homeDashboardApi(api)} byAttention />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('shapes a followed number from its history like a pinned one', async () => {
+    renderFollowed(
+      followedSet(
+        [
+          {
+            indicator_id: 'i-nrr',
+            name: 'Net retention rate',
+            source: source('revenue/nrr'),
+            status: 'ready',
+            value: 106.9,
+            unit: '%',
+            period: '2026-11-01 00:00:00',
+            refreshed_at: new Date().toISOString(),
+            series: [
+              { period: '2026-06-01 00:00:00', value: 114.2 },
+              { period: '2026-07-01 00:00:00', value: 113.8 },
+              { period: '2026-08-01 00:00:00', value: 114.6 },
+              { period: '2026-09-01 00:00:00', value: 112 },
+              { period: '2026-10-01 00:00:00', value: 113 },
+              { period: '2026-11-01 00:00:00', value: 106.9 },
+            ],
+          },
+        ],
+        [{ indicator_id: 'i-nrr', status: 'attention', headline: 'Fell below its usual range' }],
+      ),
+      [
+        {
+          id: 'f-nrr',
+          indicator_id: 'i-nrr',
+          status: 'open',
+          headline: 'Fell below its usual range',
+          acknowledged: false,
+          snoozed: false,
+        },
+      ],
+    )
+    expect(await screen.findByText('106.9%')).toBeInTheDocument()
+    expect(screen.getByText('vs Oct')).toBeInTheDocument()
+    expect(screen.getByText('Needs attention')).toBeInTheDocument()
+    expect(screen.getByText('Fell below its usual range')).toBeInTheDocument()
+    expect(screen.getByText(/^Usual range/)).toBeInTheDocument()
+    expect(screen.queryByText(/2026-11-01/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Monitoring snapshot/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'More for Net retention rate' }))
+    expect(
+      await screen.findByRole('menuitem', { name: 'Stop following this check' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps a followed number without a value calm and openable', async () => {
+    renderFollowed(followedSet([]))
+    expect(await screen.findAllByText('Not checked yet')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Pipeline coverage' })).toBeInTheDocument()
+    expect(
+      screen.getAllByText('It shows here after the next check of “Business pulse”.'),
+    ).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Open assessment' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Open the assessment/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'More for Pipeline coverage' }))
+    expect(
+      await screen.findByRole('menuitem', { name: 'Stop following this check' }),
+    ).toBeInTheDocument()
+  })
+
+  it('offers Check again when the last check of a followed number failed', async () => {
+    renderFollowed({ ...followedSet([]), latest_evaluation: { id: 'e-failed', status: 'failed' } })
+    expect(await screen.findAllByText('Last check failed')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(2)
+  })
+})
