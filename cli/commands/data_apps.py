@@ -2753,6 +2753,15 @@ def jobs_run(
     """
     values = _run_params(slug, job, param or [], params_text)
     resp = api_post(f"/api/data-apps/{slug}/jobs/{job}/runs", json={"params": values} if values else {})
+    if resp.status_code == 422:
+        detail = resp.json().get("detail")
+        if isinstance(detail, dict) and detail.get("problems"):
+            typer.echo(
+                f"Error: the params do not fit what job {job} declares (`agnes app jobs list {slug}`):", err=True
+            )
+            for problem in detail["problems"]:
+                typer.echo(f"  {problem}", err=True)
+            raise typer.Exit(2)
     if resp.status_code != 202:
         _jobs_fail(resp, slug)
     run = resp.json()

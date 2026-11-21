@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSON, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -17,7 +17,7 @@ class DataAppJob(Base):
     command: Mapped[str] = mapped_column(sa.Text, nullable=False)
     schedule: Mapped[str] = mapped_column(sa.String, nullable=False)
     timeout_s: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    params: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
     deployment_id: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     sha: Mapped[str] = mapped_column(sa.String, nullable=False, server_default=sa.text("''"))

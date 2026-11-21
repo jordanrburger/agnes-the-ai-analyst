@@ -36,7 +36,7 @@ required param (`job_params_required_on_schedule`), because a scheduled run pass
 ## Where it is checked
 
 - **Deploy.** `parse_job` compiles `params`; a bad declaration fails the deploy like any other jobs file error
-  (`job_params_invalid`). The compiled schema is stored in `data_app_jobs.params` (JSONB, migration).
+  (`job_params_invalid`). The compiled schema is stored in `data_app_jobs.params` (`JSON`, not `JSONB`, so the declared order of the params survives for the forms; migration).
 - **Save** of a workflow. The validator looks the job's schema up (a resolver in `ValidationContext`, as for agent
   profiles) and checks literal values: unknown name, missing required, wrong type. A value that is a reference
   (`$...`) is checked at run time only. A job the validator cannot find is readiness's `job_not_found`.

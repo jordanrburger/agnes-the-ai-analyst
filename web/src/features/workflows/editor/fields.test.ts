@@ -144,6 +144,7 @@ describe('an instance workflow’s app job', () => {
         source,
       ),
     ).toEqual({ old: 1, dry_run: true, mode: 'full', rows: 5 })
+    expect(params.write!({}, source)).toEqual({ mode: 'delta', old: 1 })
   })
 
   it('shows the approval fixed as Nobody, with the reason', () => {

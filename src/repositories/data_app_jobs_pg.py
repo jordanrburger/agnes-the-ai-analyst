@@ -70,7 +70,7 @@ class DataAppJobsPgRepository:
                         INSERT INTO data_app_jobs
                           (app_id, name, command, schedule, timeout_s, params, position, deployment_id, sha)
                         VALUES
-                          (:app_id, :name, :command, :schedule, :timeout_s, CAST(:params AS JSONB), :position,
+                          (:app_id, :name, :command, :schedule, :timeout_s, CAST(:params AS JSON), :position,
                            :deployment_id, :sha)
                         ON CONFLICT (app_id, name) DO UPDATE SET
                           command = EXCLUDED.command,

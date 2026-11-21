@@ -320,8 +320,14 @@ function jobParamsControl(
       const out: Obj = isObj(before)
         ? Object.fromEntries(Object.entries(before).filter(([name]) => !names.has(name)))
         : {}
+      const held = isObj(before) ? before : {}
       for (const field of fields) {
-        const text = textOf(values[nameOf(field)])
+        const raw = values[nameOf(field)]
+        if (raw === undefined) {
+          if (held[field.name] !== undefined) out[field.name] = held[field.name]
+          continue
+        }
+        const text = textOf(raw)
         const value = text === PARAM_UNSET ? undefined : paramValue(field, text)
         if (value !== undefined) out[field.name] = value
       }

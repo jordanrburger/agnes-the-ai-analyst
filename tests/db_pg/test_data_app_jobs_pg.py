@@ -606,7 +606,8 @@ def test_a_job_gets_its_declared_params_from_a_run_by_hand_and_from_a_workflow(e
     )
     client, admin, owner, runner = env["client"], env["admin"], env["owner"], env["runner"]
     listed = client.get("/api/data-apps/sync/jobs", headers=owner).json()["data"][0]["params"]
-    assert (listed["required"], listed["properties"]["dry_run"]) == (
+    assert (list(listed["properties"]), listed["required"], listed["properties"]["dry_run"]) == (
+        ["dry_run", "mode"],
         ["mode"],
         {"type": "boolean", "description": "Report the changes, write nothing."},
     )

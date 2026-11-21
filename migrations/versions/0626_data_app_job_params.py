@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSON, JSONB
 
 revision = "0626_data_app_job_params"
 down_revision = "0625_watch_google_chat"
@@ -11,7 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("data_app_jobs", sa.Column("params", JSONB(), nullable=True))
+    op.add_column("data_app_jobs", sa.Column("params", JSON(), nullable=True))
     op.add_column(
         "data_app_job_runs",
         sa.Column("params", JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
