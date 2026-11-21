@@ -12,14 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  ArrowUpRight,
-  Bell,
-  ChevronDown,
-  BellIcon,
-  Sparkles,
-  Trash2Icon,
-} from '@keboola/design/icons'
+import { ArrowUpRight, ChevronDown, EyeIcon, Sparkles, Trash2Icon } from '@keboola/design/icons'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -1111,15 +1104,12 @@ export function ArtifactsFiltersPage({
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
       if (row.i_watch)
-        toast.success('Stopped following', {
+        toast.success('Stopped watching', {
           id: `unwatch-${row.id}`,
-          action: {
-            label: 'Follow again',
-            onClick: () => watch.mutate({ ...row, i_watch: false }),
-          },
+          action: { label: 'Watch again', onClick: () => watch.mutate({ ...row, i_watch: false }) },
         })
       else
-        toast.success('Following', {
+        toast.success('Watching', {
           id: `watch-${row.id}`,
           description: (
             <span>
@@ -1274,7 +1264,7 @@ export function ArtifactsFiltersPage({
       const what = {
         final: 'Marked as final',
         draft: 'Reopened as draft',
-        watch: 'Following',
+        watch: 'Watching',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
@@ -1468,9 +1458,9 @@ export function ArtifactsFiltersPage({
       }
     if (place === 'watching')
       return {
-        title: 'You’re not following anything yet',
-        icon: <BellIcon aria-hidden />,
-        message: 'Select the bell on an artifact to hear about its new versions and comments.',
+        title: 'You’re not watching anything yet',
+        icon: <EyeIcon aria-hidden />,
+        message: 'Select the eye on an artifact to hear about its new versions and comments.',
         action: seeAll,
       }
     if (place === 'shared')
@@ -1947,7 +1937,7 @@ export function ArtifactsFiltersPage({
   ) : null
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
-      ? [{ label: 'What you follow', onSelect: () => router?.history.push(WATCHES_PATH) }]
+      ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
@@ -2096,7 +2086,7 @@ export function ArtifactsFiltersPage({
                   disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
-                  Follow
+                  Watch
                 </Button>
                 {canAddToSpace && (
                   <Button
@@ -2226,7 +2216,7 @@ export function ArtifactsFiltersPage({
                 disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
-                Follow
+                Watch
               </Button>
               {anyEditable && (
                 <Button
@@ -2275,9 +2265,9 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <AppLink href={WATCHES_PATH} title="Opens what you follow and where notifications go">
-        <Bell aria-hidden size={16} />
-        What you follow
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
+        <EyeIcon aria-hidden size={16} />
+        {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
       </AppLink>
     </Button>
@@ -2790,18 +2780,18 @@ export function ArtifactsFiltersPage({
                     })
                   return refresh()
                 })
-              toast.success('Following', {
+              toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
                     {isDefault
-                      ? 'Later follows go to the same place.'
-                      : 'It is not your default channel, so the next follow asks again. Set one on'}{' '}
+                      ? 'Later watches go to the same place.'
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
                     <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
-                      What you follow
+                      My watches
                     </AppLink>
                   </span>
                 ),

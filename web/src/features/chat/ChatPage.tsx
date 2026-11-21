@@ -1,4 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { markViewContextSent, pendingViewContext } from './genui/viewState'
+import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -964,6 +966,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       seedRef.current = { text, turnId }
       submit(text)
@@ -1224,8 +1227,13 @@ export const ChatPage = ({
       recordAccept(text)
       const asked = codeAsk
       if (asked) setCodeAsk(null)
+      const view =
+        text.trimStart().startsWith('/') || splitViewContext(text)
+          ? null
+          : pendingViewContext(chatId)
+      if (view || splitViewContext(text)) markViewContextSent(chatId)
       session.send(
-        asked ? withAskContext(text, asked) : text,
+        withViewContext(asked ? withAskContext(text, asked) : text, view),
         attachments.take(),
         composerContext.take(text.trim() !== '', text),
         reuse,

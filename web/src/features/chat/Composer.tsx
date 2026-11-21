@@ -1,5 +1,12 @@
 import { chatColumn, formatNumber, useLookNext } from '../../patterns'
-import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
+import {
+  Badge,
+  Button,
+  ContextChip,
+  ModeChip,
+  PROMPT_INPUT_CONTAINER,
+  PromptInput,
+} from '@keboola/design'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
@@ -9,6 +16,7 @@ import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
 import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
 import { ComposerContextChips } from './ComposerContextChips'
+import { markViewContextSent, usePendingView } from './genui/viewState'
 import { ComposerDialogs } from './ComposerDialogs'
 import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
@@ -147,6 +155,7 @@ export const Composer = ({
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
+  const pendingView = usePendingView(chatId)
   const tooLong = lengthOver(value, maxChars)
   const hint =
     tooLong && maxChars !== undefined
@@ -248,8 +257,15 @@ export const Composer = ({
           }
           suffix={model}
           attachments={
-            attachments.count > 0 || hasContext ? (
+            attachments.count > 0 || hasContext || pendingView ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
+                {pendingView && (
+                  <ContextChip
+                    label={pendingView.title}
+                    excerpt={pendingView.state}
+                    onRemove={() => markViewContextSent(chatId)}
+                  />
+                )}
                 {hasContext && <ComposerContextChips context={context} />}
                 {codeAsk && (
                   <ModeChip removeLabel="Remove the code reference" onRemove={codeAsk.onRemove}>

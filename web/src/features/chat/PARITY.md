@@ -528,6 +528,12 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] `?data_app=<slug>` starts a `data-app-discuss` conversation with `profile_context.data_app_slug`, never with memory off, and removes the link from the address; a failed start toasts the cap or chat error copy, else "you may not have access to build it" — `_takeDataAppSlugFromUrl`, `_dataAppStartMessage`, `_memoryOffForNewChat` (React: `discussLink.ts` `data_app` intent, `useDiscussStart.ts`, `chatApi.createDataAppDiscuss`, `errorCopy.ts` `dataAppStartMessage`; `SessionSubject.kind` widened to `data_app` in `app/api/chat_models.py`)
 - [x] "Discussing: <title>" line for a data app: title "Untitled app", link for `https?://` or a same-origin `/path`, no version, no dock, no starter chips — `_syncSubjectLine` `kind === "data_app"` (React: `useDiscussSubject.ts` `dataAppSubject`, `ChatPage` `DiscussSubject`, `artifactTarget.ts` `dataAppTitle` and `subjectHref`)
 
+## Interactive views (React only, no Jinja counterpart)
+
+- [x] An answer's ` ```agnes-view ` fence is drawn as a validated, interactive view; a fence still streaming shows a skeleton; an invalid fence shows a quiet note with the raw data behind a toggle; parts that fail validation are left out with a count (`genui/schema.ts` `parseView`, `genui/ChatViewBlock.tsx`, `AnswerMarkdown`)
+- [x] View state (ticks, picks, open day, tab, filter) is kept per chat and view content in `localStorage`; the next message carries a `[Your view of “…”: …]` line the bubble shows as a "With your view of" chip (`genui/viewState.ts`, `genui/viewContext.ts`, `userBlocks.ts`, `SentAttachments`)
+- [x] Copy answer turns a view into plain text (`genui/plain.ts`, `plainCopy.ts`); Slack and Teams get it as markdown cards (`app/chat/answer_views.py`, `reply_cards.visible_reply`)
+
 ## Not ported (decided)
 
 - [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)

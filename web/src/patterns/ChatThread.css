@@ -935,7 +935,11 @@ button.chat-agent-chip:focus-visible {
   content: none;
 }
 
-:root[data-look='next'] .chat-answer-frame [data-answer-text] .tw\:prose :is(ul, ol) {
+:root[data-look='next']
+  .chat-answer-frame
+  [data-answer-text]
+  .tw\:prose
+  :is(ul, ol):not(.chat-view *) {
   padding-left: 24px;
 }
 

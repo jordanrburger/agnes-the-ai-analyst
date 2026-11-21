@@ -1,8 +1,9 @@
 import { Button, Tooltip } from '@keboola/design'
 import { AreaChart, BarChart, LineChart, PieChart } from '@keboola/design/charts'
-import { ChartColumn, ChartLine, ChartPie, Copy, Download } from '@keboola/design/icons'
-import { memo } from 'react'
+import { ChartColumn, ChartLine, ChartPie, Copy, Download, Maximize2 } from '@keboola/design/icons'
+import { memo, useState, type ReactNode } from 'react'
 import { ChatCaption, ChatFigure } from '../../patterns'
+import { DialogShell } from '../../patterns/DialogShell'
 import { formatNumber, formatPercent } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { copyText } from '../../patterns/useCopy'
@@ -41,13 +42,17 @@ const fileName = (title: string) =>
       .replace(/^-|-$/g, '') || 'agnes-chart'
   }.csv`
 
-const Plot = ({ spec }: { spec: AnswerChartSpec }) => {
+const Plot = ({ spec, height }: { spec: AnswerChartSpec; height: number }) => {
   const valueFormatter = formatterOf(spec.unit)
   const pivoted = spec.columns.length === 3
-  const series = spec.series.map((key) => ({
-    dataKey: key,
-    name: pivoted ? key : readableName(key),
-  }))
+  const series = spec.series.map((key) => {
+    const slot = spec.colors?.[key]
+    return {
+      dataKey: key,
+      name: pivoted ? key : readableName(key),
+      ...(slot === undefined ? {} : { color: ((slot % 5) + 1) as 1 | 2 | 3 | 4 | 5 }),
+    }
+  })
   const legend = spec.series.length > 1
   if (spec.kind === 'pie')
     return (
@@ -56,7 +61,7 @@ const Plot = ({ spec }: { spec: AnswerChartSpec }) => {
         nameKey={spec.xKey}
         dataKey={spec.series[0] ?? ''}
         innerRadius="58%"
-        height={HEIGHT}
+        height={height}
         valueFormatter={valueFormatter}
       />
     )
@@ -64,7 +69,7 @@ const Plot = ({ spec }: { spec: AnswerChartSpec }) => {
     data: spec.data,
     xKey: spec.xKey,
     series,
-    height: HEIGHT,
+    height,
     showLegend: legend,
     valueFormatter,
   }
@@ -73,24 +78,55 @@ const Plot = ({ spec }: { spec: AnswerChartSpec }) => {
   return <BarChart {...common} stacked={spec.kind === 'stacked'} />
 }
 
-export const AnswerChart = memo(function AnswerChart({ spec }: { spec: AnswerChartSpec }) {
+export const AnswerChart = memo(function AnswerChart({
+  spec,
+  meta,
+  switcher,
+  toolbar,
+  height = HEIGHT,
+  expandable = true,
+}: {
+  spec: AnswerChartSpec
+  height?: number
+  expandable?: boolean
+  meta?: string | null
+  switcher?: ReactNode
+  toolbar?: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
   const title = spec.title || readableName(spec.series[0] ?? 'Chart')
   const points = spec.data.length
   const table = tableOf(spec)
   return (
     <ChatFigure
       label={title}
+      toolbar={toolbar}
       caption={
         <ChatCaption
           icon={ICONS[spec.kind]}
           title={title}
           meta={
-            spec.kind === 'pie'
-              ? pluralize(points, 'slice', 'slices')
-              : `${readableName(spec.xKey)} · ${pluralize(points, 'point', 'points')}`
+            meta !== undefined
+              ? (meta ?? undefined)
+              : spec.kind === 'pie'
+                ? pluralize(points, 'slice', 'slices')
+                : `${readableName(spec.xKey)} · ${pluralize(points, 'point', 'points')}`
           }
           actions={
             <>
+              {switcher}
+              {expandable && (
+                <Tooltip tooltip="Expand" placement="top" triggerAsChild>
+                  <Button
+                    variant="invisible"
+                    size="icon-xs"
+                    aria-label={`Expand ${title}`}
+                    onClick={() => setExpanded(true)}
+                  >
+                    <Maximize2 aria-hidden />
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip tooltip="Copy data" placement="top" triggerAsChild>
                 <Button
                   variant="invisible"
@@ -120,7 +156,18 @@ export const AnswerChart = memo(function AnswerChart({ spec }: { spec: AnswerCha
         />
       }
     >
-      <Plot spec={spec} />
+      <Plot spec={spec} height={height} />
+      {expandable && (
+        <DialogShell
+          open={expanded}
+          size="wide"
+          title={title}
+          onDismiss={() => setExpanded(false)}
+          actions={null}
+        >
+          {expanded && <Plot spec={spec} height={420} />}
+        </DialogShell>
+      )}
     </ChatFigure>
   )
 })

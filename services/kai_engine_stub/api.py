@@ -1209,11 +1209,574 @@ SCENARIOS: dict[str, list[dict]] = {
             "- approval: clean up the scratch folder\n"
             "- notconnected: what are my open Linear issues?\n"
             "- askuser: build me a churn report\n"
+            "- viewkpi: how did revenue do this month?\n"
             "```\n"
         ),
         {"type": "finish"},
     ],
 }
+
+
+def _view_fence(view: dict) -> list[dict]:
+    body = json.dumps(view, ensure_ascii=False)
+    third = max(1, len(body) // 3)
+    return [
+        _text("```agnes-view\n"),
+        _text(body[:third]),
+        _pause(2),
+        _text(body[third : 2 * third]),
+        _pause(2),
+        _text(body[2 * third :] + "\n```\n\n"),
+    ]
+
+
+_VIEW_WEEK = {
+    "title": "Your week, 23 to 27 November",
+    "blocks": [
+        {
+            "type": "schedule",
+            "id": "day",
+            "start": "2026-11-23",
+            "days": [
+                {
+                    "date": "2026-11-23",
+                    "items": [
+                        {"time": "09:30", "title": "Pipeline review with Sales", "tag": "Meeting"},
+                        {"time": "13:00", "title": "Write the Q4 board update draft", "tag": "Focus"},
+                    ],
+                },
+                {
+                    "date": "2026-11-24",
+                    "items": [
+                        {
+                            "time": "10:00",
+                            "title": "Customer onboarding call",
+                            "detail": "Bring the data access checklist.",
+                        },
+                        {"time": "15:00", "title": "1:1 with your manager", "tag": "Meeting"},
+                    ],
+                },
+                {"date": "2026-11-25", "items": [{"time": "All day", "title": "Design review sprint", "tag": "Focus"}]},
+                {
+                    "date": "2026-11-26",
+                    "items": [
+                        {"time": "11:00", "title": "Churn deep dive with Finance"},
+                        {"time": "16:30", "title": "Send the board update for review", "tag": "Deadline"},
+                    ],
+                },
+                {"date": "2026-11-27", "items": []},
+            ],
+        },
+        {
+            "type": "checklist",
+            "id": "todo",
+            "title": "Before Thursday",
+            "items": [
+                {"id": "numbers", "label": "Pull October revenue and churn numbers", "meta": "Mon"},
+                {"id": "draft", "label": "Draft the board update", "meta": "Mon"},
+                {"id": "access", "label": "Prepare the data access checklist", "meta": "Tue"},
+                {"id": "review", "label": "Get Finance to check the churn figures", "meta": "Wed"},
+                {"id": "send", "label": "Send the board update", "meta": "Thu"},
+            ],
+        },
+        {
+            "type": "actions",
+            "items": [
+                {
+                    "kind": "ask",
+                    "label": "Plan the open items",
+                    "prompt": "Turn the open items in my week checklist into time blocks for next week.",
+                    "primary": True,
+                },
+            ],
+        },
+    ],
+}
+
+_REGION_ROWS = [
+    {"month": "Jul", "region": "CZ", "revenue": 412000, "orders": 1830},
+    {"month": "Jul", "region": "DE", "revenue": 298000, "orders": 1120},
+    {"month": "Jul", "region": "US", "revenue": 187000, "orders": 640},
+    {"month": "Aug", "region": "CZ", "revenue": 389000, "orders": 1714},
+    {"month": "Aug", "region": "DE", "revenue": 305000, "orders": 1167},
+    {"month": "Aug", "region": "US", "revenue": 201000, "orders": 702},
+    {"month": "Sep", "region": "CZ", "revenue": 455000, "orders": 1968},
+    {"month": "Sep", "region": "DE", "revenue": 321000, "orders": 1205},
+    {"month": "Sep", "region": "US", "revenue": 226000, "orders": 771},
+    {"month": "Oct", "region": "CZ", "revenue": 471000, "orders": 2012},
+    {"month": "Oct", "region": "DE", "revenue": 318000, "orders": 1189},
+    {"month": "Oct", "region": "US", "revenue": 248000, "orders": 815},
+]
+
+_VIEW_KPI = {
+    "title": "Revenue, July to October",
+    "summary": "October revenue was 1.04M CZK, up 3.4% on September; the US grew fastest.",
+    "blocks": [
+        {
+            "type": "metrics",
+            "items": [
+                {
+                    "label": "Revenue in October",
+                    "value": 1037000,
+                    "unit": "CZK",
+                    "change": "+3.4% vs Sep",
+                    "trend": "up",
+                    "good": "up",
+                },
+                {"label": "Orders in October", "value": 4016, "change": "+1.6% vs Sep", "trend": "up", "good": "up"},
+                {
+                    "label": "Average order",
+                    "value": 258,
+                    "unit": "CZK",
+                    "change": "+1.8% vs Sep",
+                    "trend": "up",
+                    "good": "up",
+                    "basis": "calculated",
+                },
+                {
+                    "label": "November forecast",
+                    "value": 1090000,
+                    "unit": "CZK",
+                    "basis": "estimate",
+                    "note": "Straight-line from the last 4 months",
+                },
+            ],
+        },
+        {
+            "type": "control",
+            "id": "region",
+            "label": "Region",
+            "kind": "segmented",
+            "field": "region",
+            "options": [
+                {"label": "All", "value": None},
+                {"label": "CZ", "value": "CZ"},
+                {"label": "DE", "value": "DE"},
+                {"label": "US", "value": "US"},
+            ],
+        },
+        {
+            "type": "tabs",
+            "id": "show",
+            "tabs": [
+                {
+                    "label": "Trend",
+                    "blocks": [
+                        {
+                            "type": "chart",
+                            "title": "Revenue by month",
+                            "kind": "stacked",
+                            "x": "month",
+                            "series": ["revenue"],
+                            "split": "region",
+                            "data": _REGION_ROWS,
+                            "unit": "amount",
+                            "filters": ["region"],
+                        }
+                    ],
+                },
+                {
+                    "label": "Rows",
+                    "blocks": [
+                        {
+                            "type": "table",
+                            "title": "Revenue by month and region",
+                            "columns": [
+                                {"key": "month", "label": "Month"},
+                                {"key": "region", "label": "Region"},
+                                {"key": "revenue", "label": "Revenue (CZK)", "kind": "number"},
+                                {"key": "orders", "label": "Orders", "kind": "number"},
+                            ],
+                            "rows": _REGION_ROWS,
+                            "filters": ["region"],
+                        }
+                    ],
+                },
+            ],
+        },
+        {
+            "type": "section",
+            "title": "How these were calculated",
+            "summary": "orders table, paid orders only",
+            "blocks": [
+                {
+                    "type": "text",
+                    "text": "Revenue is the sum of `amount_czk` for paid orders in `orders`, grouped by the month of `paid_at`. Average order is revenue divided by orders. The November forecast is a straight line through the last four months, not a model.",
+                }
+            ],
+        },
+    ],
+}
+
+_VIEW_COMPARE = {
+    "title": "Where to host the churn dashboard",
+    "blocks": [
+        {
+            "type": "compare",
+            "id": "host",
+            "criteria": [
+                {"key": "setup", "label": "Setup time"},
+                {"key": "refresh", "label": "Data refresh"},
+                {"key": "access", "label": "Who can open it"},
+                {"key": "cost", "label": "Monthly cost"},
+            ],
+            "options": [
+                {
+                    "id": "artifact",
+                    "name": "Agnes artifact",
+                    "summary": "A shared page in Agnes, refreshed by an agent.",
+                    "recommended": True,
+                    "values": {
+                        "setup": "About 10 minutes",
+                        "refresh": "Daily, by a scheduled agent",
+                        "access": "Anyone you share it with",
+                        "cost": "Included",
+                    },
+                    "pros": ["Lives next to the data and the chat", "Comments and versions built in"],
+                    "cons": ["Charts are simpler than a BI tool"],
+                },
+                {
+                    "id": "app",
+                    "name": "Data app",
+                    "summary": "A small Streamlit app with filters.",
+                    "values": {
+                        "setup": "Half a day",
+                        "refresh": "Live queries",
+                        "access": "Signed-in members",
+                        "cost": "Compute time",
+                    },
+                    "pros": ["Live data", "Any interaction you can code"],
+                    "cons": ["Someone has to maintain it"],
+                },
+                {
+                    "id": "bi",
+                    "name": "Existing BI tool",
+                    "summary": "Add a page to the current BI workspace.",
+                    "values": {
+                        "setup": "1 to 2 days",
+                        "refresh": "Hourly extract",
+                        "access": "BI licence holders",
+                        "cost": "Per seat",
+                    },
+                    "pros": ["Finance already uses it"],
+                    "cons": ["Needs a licence for every viewer", "Separate from Agnes"],
+                },
+            ],
+            "choose": {
+                "label": "Go with {choice}",
+                "prompt": "Let's go with {choice} for the churn dashboard. What do you need from me to set it up?",
+            },
+        }
+    ],
+}
+
+_VIEW_AGENTS = {
+    "title": "Weekly revenue digest, recent runs",
+    "blocks": [
+        {
+            "type": "progress",
+            "title": "This month",
+            "items": [
+                {"label": "Runs finished", "value": 17, "total": 20, "status": "on_track"},
+                {
+                    "label": "Answers people opened",
+                    "value": 54,
+                    "status": "at_risk",
+                    "note": "Down from 71% last month",
+                },
+            ],
+        },
+        {
+            "type": "timeline",
+            "title": "Recent runs",
+            "items": [
+                {"when": "Today 07:00", "title": "Running: reading October orders", "status": "current"},
+                {
+                    "when": "Thu 07:00",
+                    "title": "Sent the digest to #revenue",
+                    "status": "done",
+                    "detail": "4 numbers, 1 chart. Opened by 9 people.",
+                },
+                {
+                    "when": "Wed 07:00",
+                    "title": "Failed: BigQuery quota reached",
+                    "status": "failed",
+                    "detail": "The scan cap of 5 GiB was hit on the sessions table. Retried at 07:20 and failed again.",
+                },
+                {"when": "Tue 07:00", "title": "Sent the digest to #revenue", "status": "done"},
+                {"when": "Mon 07:00", "title": "Skipped: public holiday", "status": "skipped"},
+            ],
+        },
+        {
+            "type": "actions",
+            "items": [
+                {
+                    "kind": "ask",
+                    "label": "Stop it failing again",
+                    "prompt": "How do I stop the weekly revenue digest from hitting the BigQuery scan cap again?",
+                },
+                {"kind": "open", "label": "Open the agent", "href": "/agents"},
+            ],
+        },
+    ],
+}
+
+_VIEW_RECORDS = {
+    "title": "Open renewals in Q1",
+    "blocks": [
+        {
+            "type": "control",
+            "id": "owner",
+            "label": "Owner",
+            "kind": "select",
+            "field": "owner",
+            "options": [
+                {"label": "Jana", "value": "Jana"},
+                {"label": "Tomas", "value": "Tomas"},
+                {"label": "Petra", "value": "Petra"},
+            ],
+        },
+        {
+            "type": "table",
+            "search": True,
+            "sort": {"key": "arr", "dir": "desc"},
+            "columns": [
+                {"key": "account", "label": "Account"},
+                {"key": "owner", "label": "Owner"},
+                {"key": "renews", "label": "Renews", "kind": "date"},
+                {"key": "arr", "label": "ARR (EUR)", "kind": "number"},
+                {"key": "health", "label": "Health", "kind": "status"},
+            ],
+            "rows": [
+                {
+                    "account": "Northwind Foods",
+                    "owner": "Jana",
+                    "renews": "2027-01-14",
+                    "arr": 48000,
+                    "health": "At risk",
+                },
+                {
+                    "account": "Blue Harbor Logistics",
+                    "owner": "Tomas",
+                    "renews": "2027-01-31",
+                    "arr": 126000,
+                    "health": "Healthy",
+                },
+                {
+                    "account": "Kestrel Bank",
+                    "owner": "Petra",
+                    "renews": "2027-02-03",
+                    "arr": 210000,
+                    "health": "Healthy",
+                },
+                {"account": "Atlas Retail", "owner": "Jana", "renews": "2027-02-11", "arr": 32000, "health": "Unknown"},
+                {
+                    "account": "Vltava Energy",
+                    "owner": "Tomas",
+                    "renews": "2027-02-19",
+                    "arr": 87000,
+                    "health": "At risk",
+                },
+                {
+                    "account": "Orbit Telecom",
+                    "owner": "Petra",
+                    "renews": "2027-02-27",
+                    "arr": 154000,
+                    "health": "Healthy",
+                },
+                {"account": "Lumen Health", "owner": "Jana", "renews": "2027-03-05", "arr": 61000, "health": "Healthy"},
+                {
+                    "account": "Granite Insurance",
+                    "owner": "Tomas",
+                    "renews": "2027-03-12",
+                    "arr": 99000,
+                    "health": "At risk",
+                },
+                {"account": "Pine & Co", "owner": "Petra", "renews": "2027-03-18", "arr": 27000, "health": "Healthy"},
+                {"account": "Corvid Media", "owner": "Jana", "renews": "2027-03-24", "arr": 44000, "health": "Unknown"},
+                {
+                    "account": "Delta Freight",
+                    "owner": "Tomas",
+                    "renews": "2027-03-29",
+                    "arr": 73000,
+                    "health": "Healthy",
+                },
+                {"account": "Sora Travel", "owner": "Petra", "renews": "2027-03-31", "arr": 58000, "health": "At risk"},
+            ],
+        },
+        {
+            "type": "note",
+            "tone": "info",
+            "text": "Health comes from the CRM's last account review. Unknown means nobody reviewed the account this quarter.",
+        },
+    ],
+}
+
+_VIEW_LAUNCH = {
+    "title": "Pricing change launch, January",
+    "blocks": [
+        {
+            "type": "steps",
+            "title": "Rollout",
+            "current": 1,
+            "items": [
+                {"title": "Agree the new price list with Finance", "detail": "Signed off on 14 November."},
+                {
+                    "title": "Update the billing plans",
+                    "detail": "Plans are drafted; switch-over is booked for 5 January.",
+                },
+                {"title": "Email existing customers", "detail": "30 days' notice before the change applies."},
+                {"title": "Publish the new pricing page"},
+            ],
+        },
+        {
+            "type": "list",
+            "title": "Accounts to call first",
+            "items": [
+                {
+                    "title": "Kestrel Bank",
+                    "subtitle": "Biggest plan affected",
+                    "meta": "210K EUR ARR",
+                    "status": {"label": "Renews in Feb", "tone": "warning"},
+                },
+                {
+                    "title": "Orbit Telecom",
+                    "subtitle": "Asked about pricing last quarter",
+                    "meta": "154K EUR ARR",
+                    "status": {"label": "Healthy", "tone": "good"},
+                },
+                {
+                    "title": "Vltava Energy",
+                    "subtitle": "Open support escalation",
+                    "meta": "87K EUR ARR",
+                    "status": {"label": "At risk", "tone": "bad"},
+                },
+            ],
+        },
+        {
+            "type": "note",
+            "tone": "warning",
+            "text": "Three accounts renew within the notice period. Their renewal quotes still use the old prices.",
+        },
+        {
+            "type": "section",
+            "title": "What changes for customers",
+            "summary": "two plans, one add-on",
+            "blocks": [
+                {
+                    "type": "text",
+                    "text": "- **Team** goes from 49 to 59 EUR per seat.\n- **Business** keeps its price but adds audit logs.\n- The **API add-on** becomes part of Business.",
+                }
+            ],
+        },
+        {
+            "type": "actions",
+            "items": [
+                {
+                    "kind": "ask",
+                    "label": "Draft the customer email",
+                    "prompt": "Draft the customer email announcing the January pricing change.",
+                },
+                {"kind": "copy", "label": "Copy the call list", "text": "Kestrel Bank\nOrbit Telecom\nVltava Energy"},
+            ],
+        },
+    ],
+}
+
+
+_VIEW_SCENARIOS: dict[str, list[dict]] = {
+    "viewweek": [
+        _text(
+            "Here's next week. Monday and Thursday are the heavy days, and the board update is the deadline that matters.\n\n"
+        ),
+        *_view_fence(_VIEW_WEEK),
+        _text(
+            "```next_actions\n- Which day has room for the churn deep dive?\n- Show me the previous week the same way\n```\n"
+        ),
+        {"type": "finish"},
+    ],
+    "viewkpi": [
+        _text(
+            "October was the best month since July. CZ still brings in almost half, and the US is growing fastest.\n\n"
+        ),
+        *_view_fence(_VIEW_KPI),
+        _text("```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n"),
+        {"type": "finish"},
+    ],
+    "viewcompare": [
+        _text("All three work. I'd pick the Agnes artifact unless the dashboard needs live data.\n\n"),
+        *_view_fence(_VIEW_COMPARE),
+        {"type": "finish"},
+    ],
+    "viewagents": [
+        _text("The digest ran 4 times this week and failed once, on Wednesday.\n\n"),
+        *_view_fence(_VIEW_AGENTS),
+        {"type": "finish"},
+    ],
+    "viewrecords": [
+        _text("12 accounts renew in Q1, worth **1.02M EUR** in ARR. Four are at risk.\n\n"),
+        *_view_fence(_VIEW_RECORDS),
+        _text(
+            "```next_actions\n- Draft a renewal plan for the at-risk accounts\n- Which renewals have no meeting booked?\n```\n"
+        ),
+        {"type": "finish"},
+    ],
+    "viewbroken": [
+        _text("Here is the summary:\n\n"),
+        _text('```agnes-view\n{"title": "Broken", "blocks": [{"type": "metrics", "items": "not a list"}\n```\n\n'),
+        _text("The rest of the answer still reads fine."),
+        {"type": "finish"},
+    ],
+    "viewlaunch": [
+        _text(
+            "The launch is on track. Billing is the step in progress, and three renewals need a call before customers hear about it.\n\n"
+        ),
+        *_view_fence(_VIEW_LAUNCH),
+        {"type": "finish"},
+    ],
+    "viewsimple": [
+        _text(
+            "Agnes keeps paid orders in the `orders` table. Revenue is the sum of `amount_czk` where `status = 'paid'`."
+        ),
+        {"type": "finish"},
+    ],
+}
+
+SCENARIOS.update(_VIEW_SCENARIOS)
+
+
+def _before_scenarios() -> dict[str, list[dict]]:
+    try:
+        from app.chat.answer_views import view_markdown
+    except ImportError:
+        return {}
+    leads = {
+        "kpi": (
+            "October was the best month since July. CZ still brings in almost half, and the US is growing fastest.\n\n",
+            _VIEW_KPI,
+        ),
+        "week": (
+            "Here's next week. Monday and Thursday are the heavy days, and the board update is the deadline that matters.\n\n",
+            _VIEW_WEEK,
+        ),
+        "compare": (
+            "All three work. I'd pick the Agnes artifact unless the dashboard needs live data.\n\n",
+            _VIEW_COMPARE,
+        ),
+        "agents": ("The digest ran 4 times this week and failed once, on Wednesday.\n\n", _VIEW_AGENTS),
+        "records": ("12 accounts renew in Q1, worth **1.02M EUR** in ARR. Four are at risk.\n\n", _VIEW_RECORDS),
+        "launch": (
+            "The launch is on track. Billing is the step in progress, and three renewals need a call before customers hear about it.\n\n",
+            _VIEW_LAUNCH,
+        ),
+    }
+    return {
+        f"before{key}": [_text(lead + view_markdown(json.dumps(view)) + "\n"), {"type": "finish"}]
+        for key, (lead, view) in leads.items()
+    }
+
+
+SCENARIOS.update(_before_scenarios())
 
 
 def _assign_part_ids(events: list[dict]) -> list[dict]:
