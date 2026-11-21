@@ -365,8 +365,8 @@ function SecureCards() {
       />
       <FactCard
         icon={<Building2Icon />}
-        title="Your data stays with your organization"
-        text="This workspace runs on infrastructure your organization operates."
+        title="Your organization decides who gets in"
+        text="Administrators choose the sign-in methods and which groups can use this workspace."
       />
     </>
   )
@@ -377,13 +377,15 @@ function AwayCards() {
     <>
       <div className="sign-in-showcase__card sign-in-showcase__away-head">
         <span className="sign-in-showcase__agent-name">While you’re away</span>
-        <span className="sign-in-showcase__agent-what">Your agents keep to their schedules.</span>
+        <span className="sign-in-showcase__agent-what">
+          Agents can keep working on a schedule. For example:
+        </span>
       </div>
       <AgentCard
         seed="pipeline-digest"
         colour="cobalt"
         shape="egg"
-        eyebrow="Mondays at 8:00"
+        eyebrow="Example · Mondays at 8:00"
         name="Pipeline digest"
         text="Sends the week’s deals at risk to #sales."
       />
@@ -391,7 +393,7 @@ function AwayCards() {
         seed="finance-analyst"
         colour="emerald"
         shape="loaf"
-        eyebrow="1st of each month"
+        eyebrow="Example · 1st of each month"
         name="Finance close"
         text="Checks the books and flags anything that doesn’t add up."
       />
@@ -399,7 +401,7 @@ function AwayCards() {
         seed="support-triage"
         colour="teal"
         shape="pebble"
-        eyebrow="Every hour"
+        eyebrow="Example · Every hour"
         name="Support triage"
         text="Sorts new tickets and routes the urgent ones."
         state="working"
