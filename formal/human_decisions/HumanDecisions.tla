@@ -58,6 +58,10 @@
 (*                    approval_timeout_seconds = 300 (question 1800);      *)
 (*                    workflow: WorkflowApprovalsRepo.expire_due, 72 h     *)
 (*                    (src/workflows/approvals.py DEFAULT_APPROVAL_TTL_HOURS)*)
+(*                    ; a decide after the deadline is refused even before *)
+(*                    Expire runs (WorkflowApprovalsRepo.decide checks     *)
+(*                    expires_at; the chat gate's own timeout), so Ok needs*)
+(*                    clock < deadline                                     *)
 (*   AskAgainStep     app/chat/approval_timeout.py (switch                 *)
 (*                    approval_ask_again): the timed-out card is kept with *)
 (*                    "Try again"; the retry is a NEW request              *)
@@ -83,7 +87,8 @@
 (*   LoseReq/LoseResp network loss of a request or of its response         *)
 (*   PassOn           v3 "Pass on": hand one workflow approval to the      *)
 (*                    owner's active deputy (workflow_deputies, _eligible) *)
-(*   Extend           v3 D3: the phone asks for more time                  *)
+(*   Extend           v3 D3: the phone asks for more time, only before the *)
+(*                    deadline                                             *)
 (*   Consume          the agent / engine receives the outcome (chat: the   *)
 (*                    tool call continues or is refused; workflow:         *)
 (*                    consume_in)                                          *)
@@ -193,9 +198,6 @@ CloseQ(r) == retractQ \/ (RetractOnResolve /\ lockN = r)
 
 Reply(s, res, copy) == resp' = resp \cup {[s |-> s, res |-> res, copy |-> copy]}
 
------------------------------------------------------------------------------
-(* Time, expiry, re-ask, revision *)
-
 Tick ==
   /\ clock < MaxClock
   /\ clock' = clock + 1
@@ -244,6 +246,7 @@ Extend ==
   /\ tok
   /\ ext < 1
   /\ st[cur] = "pending"
+  /\ clock < deadline[cur]
   /\ ext' = ext + 1
   /\ shown' = [shown EXCEPT ![cur] = @ + 1]
   /\ deadline' = IF ExtendInDecider \/ Kind = "workflow"
@@ -265,9 +268,6 @@ Consume(r) ==
   /\ consumed' = [consumed EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<st, cur, view, deadline, shown, ext, assignee, passed,
                  envv, clientv, netv, dec>>
-
------------------------------------------------------------------------------
-(* Push, retract, sign-out *)
 
 PushDeliver ==
   /\ "lock" \in Surfaces
@@ -291,9 +291,6 @@ SignOut ==
   /\ tok
   /\ tok' = FALSE
   /\ UNCHANGED <<reqv, clock, lockN, retractQ, clientv, netv, dec>>
-
------------------------------------------------------------------------------
-(* Clients *)
 
 View(s) ==
   /\ s # "lock"
@@ -347,9 +344,6 @@ LoseResp(y) ==
   /\ resp' = resp \ {y} /\ losses' = losses + 1
   /\ UNCHANGED <<reqv, envv, clientv, net, proc, chk, retries, dec>>
 
------------------------------------------------------------------------------
-(* Server *)
-
 IngressRefuse(x) ==
   /\ x \in net
   /\ x.s \in TokSurf /\ ~tok
@@ -375,7 +369,7 @@ Checks(p) ==
                   THEN m.elig ELSE Eligible(m.s, t)
   IN TokOK(p) /\ eligOK /\ SurfacePolicy(m.s, m.out, t)
 
-Ok(p) == Checks(p) /\ st[Target(p.m)] = "pending"
+Ok(p) == Checks(p) /\ st[Target(p.m)] = "pending" /\ clock < deadline[Target(p.m)]
 
 FakeAck(p) ==
   /\ Kind = "chat" /\ ~AckIsResolution
@@ -430,8 +424,6 @@ Write(c) ==
   /\ UNCHANGED <<cur, view, deadline, shown, ext, assignee, passed, consumed,
                  tok, clock, lockN, clientv, net, proc, losses, retries>>
 
------------------------------------------------------------------------------
-
 Next ==
   \/ Tick \/ AskAgainStep \/ Revise \/ Extend \/ PassOn
   \/ PushDeliver \/ Retract \/ SignOut
@@ -445,9 +437,6 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 FairSpec == Spec /\ \A r \in Reqs : WF_vars(Consume(r))
-
------------------------------------------------------------------------------
-(* Properties *)
 
 TypeOK ==
   /\ st \in [Reqs -> {"none", "pending", "decided", "expired", "cancelled"}]

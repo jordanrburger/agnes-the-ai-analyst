@@ -1119,7 +1119,7 @@ def decide_by_person(
         replay = replayed_decision(repo.get(approval_id), user_id, idempotency_key, fingerprint, "decided_by_user_id")
         if replay is None:
             raise
-        return {**replay, "state": "approved" if replay["state"] == "consumed" else replay["state"]}
+        return {**replay, "state": "approved" if approve else "denied"}
     resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
     _wake(str(decided["root_run_id"]))
     if deputy and events:

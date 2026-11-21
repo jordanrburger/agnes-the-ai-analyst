@@ -1600,12 +1600,18 @@ _ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
 )
 
 
+def _bounded_change(decision: str, change: str) -> str:
+    return change.strip()[: runner.PLAN_CHANGE_MAX_CHARS] if decision == "deny" else ""
+
+
 def _approval_fingerprint(decision: str, change: str) -> str:
-    return json.dumps([decision, change.strip()])
+    canonical = json.dumps([decision, _bounded_change(decision, change)])
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _question_fingerprint(clean: dict | None, dismissed: bool) -> str:
-    return json.dumps([None if dismissed or clean is None else clean, dismissed or clean is None], sort_keys=True)
+    canonical = json.dumps([None if dismissed or clean is None else clean, dismissed or clean is None], sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
@@ -10782,7 +10788,8 @@ class ChatManager:
             return await self._route_approval_decision(
                 chat_id, request_id, decision, sender_email=sender_email, action_run=action_run, by_agent=True
             )
-        fingerprint = _approval_fingerprint(decision, change)
+        change = _bounded_change(decision if decision in APPROVAL_DECISIONS else "deny", change)
+        fingerprint = _approval_fingerprint(decision, change) if idempotency_key else ""
 
         def route() -> Awaitable[Delivery]:
             return self._route_approval_decision(
@@ -10813,6 +10820,14 @@ class ChatManager:
             deliver=route,
         )
         return self._answered_delivery(chat_id, request_id, "approval", answered)
+
+    def _retire_open_cards(self, live: LiveSession) -> None:
+        cards = [("approval_resolved", rid) for rid in live.pending_approvals] + [
+            ("question_resolved", rid) for rid in live.pending_questions
+        ]
+        for frame_type, request_id in cards:
+            self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
+            self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:
         live = self._live.get(chat_id)
@@ -12092,7 +12107,7 @@ class ChatManager:
         route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
-        fingerprint = _question_fingerprint(clean, dismissed)
+        fingerprint = _question_fingerprint(clean, dismissed) if idempotency_key else ""
 
         def route() -> Awaitable[Delivery]:
             return self._route_question_answer(
@@ -12936,7 +12951,9 @@ class ChatManager:
                                         chat_id,
                                         "approval",
                                         entry,
-                                        _approval_fingerprint(fwd_decision, str(entry.get("change") or "")),
+                                        _approval_fingerprint(fwd_decision, str(entry.get("change") or ""))
+                                        if entry.get("idempotency_key")
+                                        else "",
                                         functools.partial(self._consume_forwarded_approval, live, entry, fwd_decision),
                                     )
                                 except Exception:
@@ -12959,7 +12976,9 @@ class ChatManager:
                                         entry,
                                         _question_fingerprint(
                                             entry_answers if isinstance(entry_answers, dict) else None, fwd_dismissed
-                                        ),
+                                        )
+                                        if entry.get("idempotency_key")
+                                        else "",
                                         functools.partial(self._consume_forwarded_question, live, entry, fwd_dismissed),
                                     )
                                 except Exception:
@@ -14599,6 +14618,7 @@ class ChatManager:
         self._harvest_closed.discard(chat_id)
         if live is None:
             return
+        self._retire_open_cards(live)
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         await self._partial_save(live, reason=reason)

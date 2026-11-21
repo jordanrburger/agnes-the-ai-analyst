@@ -168,6 +168,17 @@ def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc
     with pytest.raises(TaskClosed):
         human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert _task(root)["answer"] == {"verdict": "disagree"}
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_human_tasks SET state = 'cancelled', answered_at = NULL WHERE id = :id"),
+            {"id": task["id"]},
+        )
+    later = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    assert later["state"] == "answered"
 
 
 def test_two_answers_at_once_let_exactly_one_win(svc, pg_engine):

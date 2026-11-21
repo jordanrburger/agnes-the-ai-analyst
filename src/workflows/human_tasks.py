@@ -288,7 +288,7 @@ def answer_task(*, task_id: str, user_id: str, answer: Any, idempotency_key: str
         replay = replayed_decision(repo.get(task_id), user_id, idempotency_key, fingerprint, "answered_by_user_id")
         if replay is None:
             raise
-        return replay
+        return {**replay, "state": "answered"}
     wake_run(row["root_run_id"])
     resolve_notices([row["id"]], "Answered")
     return row

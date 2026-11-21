@@ -326,6 +326,14 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
     assert open_notices() == []
     assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") is None
     assert open_notices() == []
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_approvals SET state = 'cancelled' WHERE id = :id"), {"id": row["id"]})
+    later = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"], idempotency_key="k-1"
+    )
+    assert later["state"] == "approved"
 
 
 def test_a_write_whose_reply_is_lost_is_unknown_and_a_missing_credential_is_rejected(running, monkeypatch):
