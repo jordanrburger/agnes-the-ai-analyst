@@ -1143,7 +1143,12 @@ describe('Numbers from a followed check', () => {
     const indicator = (id: string) => ({
       indicators: [{ id, name: 'Net retention rate', source: source('revenue/nrr') }],
     })
-    const empty = { ...followedSet([]), ...indicator('i-empty'), id: 'empty', name: 'Old' }
+    const empty = {
+      ...followedSet([], [{ indicator_id: 'i-empty', status: 'attention', headline: 'No value' }]),
+      ...indicator('i-empty'),
+      id: 'empty',
+      name: 'Old',
+    }
     const pulse = {
       ...followedSet(
         [
