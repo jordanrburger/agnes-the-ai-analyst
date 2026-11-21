@@ -52,8 +52,8 @@ way.
    an open starts in the default language unless the link names one:
    `?lang=<code>` on any artifact link (the readable `/a/` link or the
    reader `/p/` link) reaches the document's own `location.search`. Read it
-   with `new URLSearchParams(location.search).get("lang")`, accept only the
-   document's two codes and fall back to the default otherwise. Make the
+   with `new URLSearchParams(location.search).getAll("lang")`, accept only
+   a single value that is one of the document's two codes and fall back to the default otherwise. Make the
    default the language most readers need, share a link with `?lang=` for
    readers of the other language, or say in the message that shares the
    link that the other language is one click away.
@@ -122,7 +122,8 @@ leaves the translation wrong.
   document.querySelectorAll("[data-set-lang]").forEach(function (b) {
     b.addEventListener("click", function () { setLang(b.getAttribute("data-set-lang")); });
   });
-  var asked = new URLSearchParams(location.search).get("lang");
+  var asked = new URLSearchParams(location.search).getAll("lang");
+  asked = asked.length === 1 ? asked[0] : "";
   setLang(asked === "en" || asked === "cs" ? asked : "cs");
 })();
 </script>

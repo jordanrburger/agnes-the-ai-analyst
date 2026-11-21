@@ -145,6 +145,13 @@ export function validLanguage(value: string | null | undefined): value is string
   return typeof value === 'string' && LANG_RE.test(value)
 }
 
+export function withLanguage(href: string, lang: string | null): string {
+  if (!validLanguage(lang)) return href
+  const url = new URL(href, window.location.origin)
+  url.searchParams.set('lang', lang)
+  return url.toString()
+}
+
 export function linkLanguage(search: string): string | null {
   const values = new URLSearchParams(search).getAll('lang')
   const value = values.length === 1 ? values[0] : null

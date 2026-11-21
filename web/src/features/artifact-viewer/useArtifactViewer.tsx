@@ -75,6 +75,7 @@ import {
   readArrival,
   utmTags,
   linkLanguage,
+  withLanguage,
   withVersion,
   withoutArrival,
 } from './arrival'
@@ -1696,7 +1697,10 @@ export function useArtifactViewer(
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
-            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
+            openHref={withLanguage(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+              lang,
+            )}
             loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang)}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
@@ -1779,7 +1783,7 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
-          openHref={a.url}
+          openHref={a.url ? withLanguage(a.url, lang) : a.url}
           loadKey={readingFrameKey(
             showing,
             highlight ? (changes?.compare?.from ?? null) : null,

@@ -4,6 +4,7 @@ import {
   documentHash,
   hasArrival,
   linkLanguage,
+  withLanguage,
   passageLink,
   readArrival,
   reviewHref,
@@ -166,5 +167,19 @@ describe('linkLanguage', () => {
     expect(linkLanguage('?lang=1en')).toBeNull()
     expect(linkLanguage('?lang=en-a-b-c-d')).toBeNull()
     expect(linkLanguage('?lang=abcdefghi')).toBeNull()
+  })
+})
+
+describe('withLanguage', () => {
+  it('adds a valid language to the reader link the password prompt opens', () => {
+    expect(withLanguage('https://reader.example/p/abc', 'en')).toBe('https://reader.example/p/abc?lang=en')
+    expect(withLanguage('https://reader.example/p/abc/pages/x?v=2', 'cs')).toBe(
+      'https://reader.example/p/abc/pages/x?v=2&lang=cs',
+    )
+  })
+
+  it('leaves the link alone without a valid language', () => {
+    expect(withLanguage('https://reader.example/p/abc', null)).toBe('https://reader.example/p/abc')
+    expect(withLanguage('https://reader.example/p/abc', '<x>')).toBe('https://reader.example/p/abc')
   })
 })
