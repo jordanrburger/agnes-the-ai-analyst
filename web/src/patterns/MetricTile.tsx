@@ -448,7 +448,11 @@ export function MetricTile(props: MetricTileProps) {
       onOpen={onOpen}
       state={state.kind}
       stale={stale}
-      foot={fresh ? <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} /> : undefined}
+      foot={
+        fresh ? (
+          <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} />
+        ) : undefined
+      }
       actions={
         select ? (
           picked.actions

@@ -220,15 +220,32 @@ def same_source_access(old: dict | None, new: dict | None) -> bool:
     return old == new
 
 
+def _artifact_bound_crossed(revision: dict, query_name: str | None, principal: Any, moment: datetime) -> bool:
+    from src.monitoring.sources import _artifact, _live
+
+    if revision.get("kind") != "artifact":
+        return False
+    live = _live()
+    artifact = _artifact(revision["id"], principal)
+    queries = [query for query in live.manifest(artifact).queries if query.name == query_name]
+    if not queries:
+        return True
+    tables = live._tables_of(queries[0])
+    if tables is None:
+        tables = [str(table.get("id") or "") for table in live.catalog.list_all()]
+    return bool(live._time_bound_passed(tables, moment))
+
+
 def unchanged_access_indicators(row: dict, proof: dict, resolved: tuple[Any, dict] | None = None) -> set[str]:
     from src.access_policy_time import bound_crossed
-    from src.repositories import table_registry_repo
+    from src.repositories import monitoring_repo, table_registry_repo
 
     try:
         old = proof.get("base") or {}
         if not old:
             return set()
-        new = (resolved if resolved is not None else resolve_authority(row)[:2])[1]["base"]
+        principal, current = resolved if resolved is not None else resolve_authority(row)[:2]
+        new = current["base"]
         if old.get("members") != new.get("members"):
             return set()
         reach = new.get("scope") or {}
@@ -244,12 +261,21 @@ def unchanged_access_indicators(row: dict, proof: dict, resolved: tuple[Any, dic
         ):
             return set()
         now = {item["indicator_id"]: item for item in new.get("sources", []) if item.get("indicator_id")}
-        return {
+        kept = {
             item["indicator_id"]
             for item in old.get("sources", [])
             if item.get("indicator_id") in now
             and now[item["indicator_id"]].get("source") == item.get("source")
             and same_source_access(item.get("revision"), now[item["indicator_id"]].get("revision"))
+        }
+        queries = {
+            indicator["id"]: (indicator.get("source") or {}).get("query_name")
+            for indicator in monitoring_repo().list_indicators(row["id"])
+        }
+        return {
+            indicator_id
+            for indicator_id in kept
+            if not _artifact_bound_crossed(now[indicator_id]["revision"], queries.get(indicator_id), principal, moment)
         }
     except Exception:
         return set()
