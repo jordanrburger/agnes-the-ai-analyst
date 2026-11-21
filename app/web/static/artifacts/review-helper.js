@@ -449,34 +449,51 @@
 
   function counterpart(holder) {
     var parent = holder.parentElement;
-    var siblings = parent ? parent.children : [];
-    return pairIn(siblings, holder) || pairIn(document.querySelectorAll("[lang]"), holder);
+    return parent ? pairIn(parent.children, holder) : null;
   }
 
   function markTranslation(tid) {
     var marks = marksOf(tid);
     if (!marks.length) { return false; }
-    var holder = langHolder(marks[0]);
-    if (!holder) { return false; }
-    for (var i = 1; i < marks.length; i++) {
-      if (!holder.contains(marks[i])) { return false; }
+    var holders = [];
+    for (var i = 0; i < marks.length; i++) {
+      var holder = langHolder(marks[i]);
+      if (!holder) { return false; }
+      if (holders.indexOf(holder) < 0) { holders.push(holder); }
     }
-    var twin = counterpart(holder);
-    if (!twin) { return false; }
+    var twins = [];
+    for (var h = 0; h < holders.length; h++) {
+      var twin = counterpart(holders[h]);
+      if (!twin) { return false; }
+      twins.push(twin);
+    }
     var flat = flatten();
-    var start = -1;
-    var end = -1;
-    for (var j = 0; j < flat.parts.length; j++) {
-      if (!twin.contains(flat.parts[j].node)) { continue; }
-      if (start < 0) { start = flat.parts[j].start; }
-      end = flat.parts[j].end;
+    var ranges = [];
+    var total = 0;
+    for (var t = 0; t < twins.length; t++) {
+      var start = -1;
+      var end = -1;
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (!twins[t].contains(flat.parts[j].node)) { continue; }
+        if (start < 0) { start = flat.parts[j].start; }
+        end = flat.parts[j].end;
+      }
+      if (start < 0 || end <= start) { return false; }
+      total += end - start;
+      ranges.push([start, end]);
     }
-    if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
-    if (!wrap(flat, start, end, tid)) { return false; }
-    var lang = holder.getAttribute("lang");
-    var made = marksOf(tid);
-    for (var k = 0; k < made.length; k++) {
-      if (twin.contains(made[k])) { made[k].setAttribute(TWIN_ATTR, lang); }
+    if (total > MAX_TWIN) { return false; }
+    var made = false;
+    for (var r = ranges.length - 1; r >= 0; r--) {
+      if (wrap(flat, ranges[r][0], ranges[r][1], tid)) { made = true; }
+    }
+    if (!made) { return false; }
+    var lang = holders[0].getAttribute("lang");
+    var all = marksOf(tid);
+    for (var k = 0; k < all.length; k++) {
+      for (var w = 0; w < twins.length; w++) {
+        if (twins[w].contains(all[k])) { all[k].setAttribute(TWIN_ATTR, lang); break; }
+      }
     }
     return true;
   }
@@ -505,21 +522,34 @@
     post({ type: "pub-anchored", tids: anchoredTids.slice(), translated: twins });
   }
 
-  if (window.MutationObserver) {
-    new window.MutationObserver(function () {
-      var added = false;
-      for (var i = 0; i < anchoredTids.length; i++) {
-        var marks = marksOf(anchoredTids[i]);
-        var twinned = false;
-        for (var j = 0; j < marks.length; j++) {
-          if (marks[j].hasAttribute(TWIN_ATTR)) { twinned = true; break; }
-        }
-        if (!twinned && marks.length && markTranslation(anchoredTids[i])) { added = true; }
+  var retryTimer = null;
+  function retryTranslations() {
+    retryTimer = null;
+    var added = false;
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var marks = marksOf(anchoredTids[i]);
+      var twinned = false;
+      for (var j = 0; j < marks.length; j++) {
+        if (marks[j].hasAttribute(TWIN_ATTR)) { twinned = true; break; }
       }
-      if (added && activeTid) { markActive(activeTid); }
-      reportAnchored();
-    })
-      .observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "class"] });
+      if (!twinned && marks.length && markTranslation(anchoredTids[i])) { added = true; }
+    }
+    if (added && activeTid) { markActive(activeTid); }
+    reportAnchored();
+  }
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function (records) {
+      var outside = false;
+      for (var i = 0; i < records.length; i++) {
+        var target = records[i].target;
+        if (!(target.nodeName === "MARK" && target.hasAttribute(ATTR))) { outside = true; break; }
+      }
+      if (!outside || retryTimer !== null) { return; }
+      retryTimer = window.setTimeout(retryTranslations, 0);
+    }).observe(document.documentElement, {
+      attributes: true, subtree: true, attributeFilter: ["lang", "class", "hidden", "style"]
+    });
   }
 
   function readQuote() {
@@ -744,13 +774,15 @@
       link.setAttribute("rel", "noopener noreferrer");
     }
     var node = event.target;
+    var first = null;
     while (node && node !== document) {
       if (node.nodeType === 1 && node.hasAttribute && node.hasAttribute(ATTR)) {
-        post({ type: "pub-open", tid: node.getAttribute(ATTR) });
-        return;
+        if (!node.hasAttribute(TWIN_ATTR)) { first = node; break; }
+        if (!first) { first = node; }
       }
       node = node.parentNode;
     }
+    if (first) { post({ type: "pub-open", tid: first.getAttribute(ATTR) }); }
   });
 
   /* Scroll position, throttled. The parent has no other way to learn it (no
