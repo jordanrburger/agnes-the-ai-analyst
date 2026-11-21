@@ -765,7 +765,10 @@ def test_a_view_over_a_table_that_requires_a_partition_filter_is_probed_with_tha
     statement = "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries WHERE booked_on > '2026-01-01'"
 
     unreported = False
-    assert bq_references.assert_service_statement(None, mixed.service, statement).passthrough == ()
+    with bq_references.statement_scope():
+        for _ in range(2):
+            assert bq_references.assert_service_statement(None, mixed.service, statement).passthrough == ()
+    assert seen.count(SVC_VIEW_PROBE) == 1
     assert f"{SVC_VIEW_PROBE} WHERE `booked_on` IS NOT NULL" in seen
 
     unreported = True

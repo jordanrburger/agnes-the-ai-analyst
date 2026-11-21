@@ -658,7 +658,11 @@ def _object_dry_run(run: Callable[[str], DryRun], ref: Iterable[str | None]) -> 
         column = plain_partition_filter_column(exc)
         if column is None:
             raise
-    return run(_object_probe_sql(ref, filter_column=column))
+    result = run(_object_probe_sql(ref, filter_column=column))
+    memo = _DRY_RUNS.get()
+    if memo is not None:
+        memo[_object_probe_sql(ref)] = result
+    return result
 
 
 def _names_information_schema(refs: Iterable[Reference] | None) -> bool:
