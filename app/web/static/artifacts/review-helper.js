@@ -553,12 +553,32 @@
     return out;
   }
 
+  function shownOrder() {
+    var own = {};
+    var twin = {};
+    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    for (var j = 0; j < marks.length; j++) {
+      var tid = marks[j].getAttribute(ATTR);
+      var bucket = marks[j].hasAttribute(TWIN_ATTR) ? twin : own;
+      if (bucket[tid] === undefined && rendered(marks[j])) { bucket[tid] = j; }
+    }
+    var keyed = [];
+    for (var i = 0; i < anchoredTids.length; i++) {
+      var id = anchoredTids[i];
+      var at = own[id] !== undefined ? own[id] : twin[id] !== undefined ? twin[id] : marks.length + i;
+      keyed.push({ tid: id, at: at });
+    }
+    keyed.sort(function (a, b) { return a.at - b.at; });
+    return keyed.map(function (entry) { return entry.tid; });
+  }
+
   function reportAnchored() {
     var twins = translations();
-    var key = anchoredTids.join(",") + "|" + JSON.stringify(twins);
+    var order = shownOrder();
+    var key = order.join(",") + "|" + JSON.stringify(twins);
     if (key === lastReport) { return; }
     lastReport = key;
-    post({ type: "pub-anchored", tids: anchoredTids.slice(), translated: twins });
+    post({ type: "pub-anchored", tids: order, translated: twins });
   }
 
   var retryTimer = null;

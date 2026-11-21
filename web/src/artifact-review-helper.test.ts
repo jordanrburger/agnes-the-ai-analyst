@@ -537,6 +537,35 @@ describe('artifact review helper bilingual documents', () => {
     document.documentElement.classList.remove('cs-chosen')
   })
 
+  it('lists comments in the order the reader sees them, translations included', () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    expect(anchoredMessages().at(-1)!.tids).toEqual(['first', 'later'])
+  })
+
+  it('keeps the original order when both languages are shown again', async () => {
+    showOnly('cs')
+    loadWithAnchors(
+      '<div><p lang="en">One.</p><p lang="en">Two.</p>' +
+        '<p lang="cs">Jedna.</p><p lang="cs">Dvě.</p></div>',
+      [
+        { tid: 'later', exact: 'Two.' },
+        { tid: 'first', exact: 'Jedna.' },
+      ],
+    )
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    document.documentElement.classList.add('both-shown')
+    await waitFor(() => expect(anchoredMessages().at(-1)!.tids).toEqual(['later', 'first']))
+    document.documentElement.classList.remove('both-shown')
+  })
+
   it('highlights the translation of every paragraph a comment spans', () => {
     showOnly('cs')
     loadWithAnchors(
