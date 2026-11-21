@@ -82,7 +82,7 @@ describe('CopyFromLiveNote', () => {
       </QueryClientProvider>,
     )
     expect(
-      await screen.findByText("The live app has 1 variables and 1 secrets this draft doesn't."),
+      await screen.findByText("The live app has 1 variable and 1 secret this draft doesn't."),
     ).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Copy from live' }))
     expect(await screen.findByText(SECRETS_WARNING)).toBeTruthy()

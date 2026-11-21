@@ -278,7 +278,7 @@ function CodePane({
           <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
         </div>
         {tab !== 'preview' ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-auto">
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-x-hidden tw:overflow-y-auto">
             {turnInFlight && app.can_edit ? (
               <Note tone="neutral">
                 Agnes is working on the app. You can edit again when she finishes.

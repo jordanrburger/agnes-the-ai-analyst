@@ -1449,16 +1449,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
-    if (!app.is_draft) {
-      sections.push({
-        id: 'environment',
-        icon: <KeyRound aria-hidden size={16} />,
-        title: 'Variables & secrets',
-        meta: 'Values the app reads; secrets are encrypted and write-only',
-        collapsible: 'closed',
-        body: <EnvironmentSection api={ctx.api} app={app} />,
-      })
-    }
+    sections.push({
+      id: 'environment',
+      icon: <KeyRound aria-hidden size={16} />,
+      title: 'Variables & secrets',
+      meta: 'Values the app reads; secrets are encrypted and write-only',
+      collapsible: 'closed',
+      body: <EnvironmentSection api={ctx.api} app={app} />,
+    })
     sections.push({
       id: 'deployments',
       icon: <History aria-hidden size={16} />,

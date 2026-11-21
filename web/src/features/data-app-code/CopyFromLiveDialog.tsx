@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
-import { DialogShell, Note, Timestamp } from '../../patterns'
+import { DialogShell, Note, Timestamp, pluralize } from '../../patterns'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY, SECRETS_QUERY_KEY } from '../data-app-detail/keys'
 import type { DataAppDetail } from '../data-app-detail/types'
@@ -215,7 +215,7 @@ export function CopyFromLiveNote({
     <>
       {missing && lacking > 0 ? (
         <Note tone="neutral" actions={[{ label: 'Copy from live', onClick: () => setOpen(true) }]}>
-          {`The live app has ${missing.variables.length} variables and ${missing.secrets.length} secrets this draft doesn't.`}
+          {`The live app has ${pluralize(missing.variables.length, 'variable')} and ${pluralize(missing.secrets.length, 'secret')} this draft doesn't.`}
         </Note>
       ) : null}
       {open && missing ? (
