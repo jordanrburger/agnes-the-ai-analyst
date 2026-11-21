@@ -64,16 +64,6 @@ struct ExchangeResult: Equatable, Sendable {
   let tokenID: String
 }
 
-struct PushRegistration: Equatable, Sendable {
-  let id: String
-  let generation: Int
-}
-
-protocol PushBackend: Sendable {
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration
-  func deletePushDevice(id: String) async throws
-}
-
 protocol ConversationBackend: Sendable {
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage
   func ticket(sessionID: String) async throws -> ChatTicket
@@ -81,7 +71,7 @@ protocol ConversationBackend: Sendable {
   func openSocket(url: URL) -> ChatSocket
 }
 
-struct AgnesAPI: ConversationBackend, PushBackend {
+struct AgnesAPI: ConversationBackend {
   let origin: URL
   let token: String?
   let session: URLSession
@@ -183,20 +173,6 @@ struct AgnesAPI: ConversationBackend, PushBackend {
 
   func revokeToken(id: String) async throws {
     _ = try await send("DELETE", "/auth/tokens/\(Self.segment(id))")
-  }
-
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
-    let value = try await send(
-      "PUT", "/api/v1/me/push-devices",
-      body: .object(["device_token": .string(token), "environment": .string(environment)]))
-    guard let id = value["id"]?.stringValue, !id.isEmpty,
-      let generation = value["registration_generation"]?.intValue
-    else { throw APIError.invalidResponse }
-    return PushRegistration(id: id, generation: generation)
-  }
-
-  func deletePushDevice(id: String) async throws {
-    _ = try await send("DELETE", "/api/v1/me/push-devices/\(Self.segment(id))")
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {

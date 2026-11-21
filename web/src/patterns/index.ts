@@ -13,6 +13,7 @@ export const ARCHETYPES = [
   'LandingPage',
   'ViewerPage',
   'ListPanePage',
+  'SignInPage',
 ] as const
 
 export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'

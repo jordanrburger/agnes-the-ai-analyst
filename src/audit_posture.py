@@ -4147,6 +4147,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "workflow_deputy_set": "workflow.deputy.set",
     "workflow_deputy_remove": "workflow.deputy.remove",
     "workflow_handover": "workflow.handover",
+    "workflow_grant_job": "workflow.job_grant",
+    "workflow_revoke_job": "workflow.job_revoke",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",

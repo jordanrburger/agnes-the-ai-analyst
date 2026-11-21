@@ -503,6 +503,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
 
     assert c.post("/api/workflows", json=body, headers=user).status_code == 404
     assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
+    uncapped = {"yaml": _INSTANCE_YAML.replace("  usd: 1\n", ""), "instance": True}
+    warned = c.post("/api/workflows/validate", json=uncapped, headers=admin).json()
+    assert warned["valid"] and "budget_cap_missing" in {w["code"] for w in warned["warnings"]}, warned
     assert users_repo().get_by_email("agnes@system.local") is None
     refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
     assert refused.status_code == 422, refused.text
@@ -514,6 +517,15 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
     assert {"activate", "pause", "resume", "deactivate", "start_run", "test_run"} <= set(shown["instance_operations"])
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+    stack = _auth(_stack_pat("admin1"))
+    for refused in (
+        c.post("/api/workflows/validate", json=body, headers=stack),
+        c.get(f"/api/workflows/{wf}", headers=stack),
+    ):
+        detail = refused.json()["detail"]
+        assert (refused.status_code, detail.get("reason")) == (403, "stack_surface_credential"), refused.text
+        assert "agnes init --as-admin" in detail["message"]
+    assert "Instance workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
 
     account_id = str(uuid.uuid4())
     users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
@@ -565,6 +577,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert check_job_start(wf, app_id, "sync") == "service_account_changed"
     assert c.delete(grant_path, headers=admin).status_code == 204
     assert check_job_start(wf, app_id, "sync") == "job_not_granted"
+    ungranted = c.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+    assert (ungranted.status_code, ungranted.json()["detail"]["error"]) == (409, "job_not_granted"), ungranted.text
+    assert "agnes workflow grant-job" in ungranted.json()["detail"]["message"]
 
     switch["on"] = True
     from src.db_pg import get_engine
@@ -591,6 +606,100 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
     stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
     assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text
+
+
+@pytest.mark.pg_only
+def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    import asyncio
+    import json
+    import uuid
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from app.api import mcp_http
+    from app.api.mcp import foundation_tools
+    from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
+
+    c = seeded_app_both["client"]
+    switch["engine"] = True
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def _call(self, method, url, json=None, params=None, headers=None, **_):
+            answer = c.request(method, urlsplit(url).path, json=json, params=params, headers=headers)
+            body = answer.json() if answer.content else None
+            return httpx.Response(answer.status_code, json=body, request=httpx.Request(method, url))
+
+        async def get(self, url, **kw):
+            return await self._call("GET", url, **kw)
+
+        async def post(self, url, **kw):
+            return await self._call("POST", url, **kw)
+
+        async def put(self, url, **kw):
+            return await self._call("PUT", url, **kw)
+
+        async def delete(self, url, **kw):
+            return await self._call("DELETE", url, **kw)
+
+    def call(name, arguments):
+        result = asyncio.run(mcp_http.mcp.call_tool(name, arguments))
+        return json.loads(result.content[0].text)
+
+    account_id = str(uuid.uuid4())
+    users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
+    app_id = data_apps_repo().create(slug="data-sync", name="data-sync", owner_user_id="admin1")
+    data_apps_repo().set_data_identity("data-sync", f"service_account:{account_id}")
+    job = {"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}
+    data_app_jobs_repo().replace_jobs(app_id, [job], deployment_id=None, sha="abc")
+
+    monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
+    reset = mcp_http._current_token.set(seeded_app_both["admin_token"])
+    try:
+        assert "app.run_job" in {item["name"] for item in call("workflow_dsl", {"instance": True})["contracts"]}
+        assert call("workflow_validate", {"yaml": _INSTANCE_YAML, "instance": True})["valid"] is True
+        wf = call("workflow_create", {"yaml": _INSTANCE_YAML, "instance": True})["artifact_id"]
+        granted = call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+        assert (granted["job_name"], granted["service_account_id"]) == ("sync", account_id)
+        assert call("workflow_revoke_job", {"artifact_id": wf}) == {"ok": True}
+        assert c.get(f"/api/workflows/{wf}", headers=_auth(seeded_app_both["admin_token"])).json()["job_grant"] is None
+    finally:
+        mcp_http._current_token.reset(reset)
+    reset = mcp_http._current_token.set(seeded_app_both["analyst_token"])
+    try:
+        with pytest.raises(Exception, match="403|404"):
+            call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+    finally:
+        mcp_http._current_token.reset(reset)
+
+
+def _stack_pat(user_id: str) -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, users_repo
+
+    token_id = str(uuid.uuid4())
+    email = users_repo().get_by_id(user_id)["email"]
+    token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
 
 
 _ROOT = {"owner": None, "part": "do"}
@@ -691,6 +800,8 @@ def test_an_edit_preview_starts_from_a_version_or_a_text_and_bounds_its_input(st
         ({"ops": [], "scope_for": ["Read me"]}, 422, None),
         ({"ops": [{"op": "delete", "step": "../x"}]}, 422, None),
         ({"ops": [{"op": "rename", "step": "read"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd", "vaule": 2}]}, 422, None),
     ):
         r = c.post(path, json=body, headers=tok)
         assert r.status_code == status, (body if len(str(body)) < 200 else status, r.text[:300])

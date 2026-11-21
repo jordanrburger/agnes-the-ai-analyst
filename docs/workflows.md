@@ -24,14 +24,14 @@ makes it run or activates it.
 
 | Surface | What it does |
 |---|---|
-| `GET /api/workflows/dsl`, `agnes workflow dsl`, `workflow_dsl` | The JSON Schema, the action contracts and the diagram editor's field catalogue (`editor`) |
-| `POST /api/workflows/{id}/edits/preview`, `agnes workflow edit-preview`, `workflow_edit_preview` | Applies edit operations to a version (an Editor) and checks the result as saving would; saves nothing (see [Editing in the diagram](#editing-in-the-diagram)) |
+| `GET /api/workflows/dsl`, `agnes workflow dsl`, `workflow_dsl` | The JSON Schema, the action contracts and the diagram editor's field catalogue (`editor`), which also describes every edit operation (`editor.operations`, `editor.slot`) |
+| `POST /api/workflows/{id}/edits/preview`, `agnes workflow edit-preview`, `workflow_edit_preview` | Applies edit operations to a version (an Editor) and checks the result as saving would; saves nothing (see [Editing in the diagram](#editing-in-the-diagram)). `agnes workflow update --ops` previews and then saves the previewed definition against `--base-version`, only when every operation applied and the result is valid |
 | `POST /api/workflows/validate`, `agnes workflow validate`, `workflow_validate` | Every problem of a definition, each with a code and a path; saves nothing |
 | `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore` | Saves version k's definition as a new version (an Editor), after checking it again under today's rules; a stale `base_version` is `409`, a definition that no longer passes is `422` and nothing is saved |
-| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open; a workflow in the trash is left out for everyone, its owner and deputies included |
+| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open; a workflow in the trash is left out for everyone, its owner and deputies included. `q` (every word of the title, any case), `active` (true or false) and `mine` narrow it (`--query`, `--active`/`--not-active`, `--mine`) |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
 The `workflow-designer` built-in plugin (skill and a Linear-watch example in
@@ -1014,7 +1014,11 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
 - **Before the start.** The job grant and the service account's current rights are checked on every plan and again
   right before the start (`check_job_start`): `not_instance_workflow`, `job_not_granted`, `service_account_changed`,
   `service_account_inactive`; the app must be deployed and running (`app_not_runnable`) and declare the job
-  (`job_not_found`). A refused start fails the step with the code; it never blocks the run.
+  (`job_not_found`). A refused start fails the step with the code and a sentence (`job_grants.refusal_message`); it
+  never blocks the run. A live run started by a person (`POST /api/workflows/{id}/runs`) is refused up front with `409`
+  and the same code and sentence when the grant is missing or no longer fits (`job_grants.start_refusal`, the readiness
+  rule), so revoking a grant does not leave a started run to fail; a request that repeats an existing run's
+  idempotency key still gets that run.
 - **Start-or-get by step key.** `workflow_job_links` keys a job run by `(root_run_id, invocation_key)`, so a new run
   gets a new key. The link row and the job run row are inserted in one transaction that also checks the workflow
   fence, the link first: a second start for the same step meets the link and returns the job run it already started.
@@ -1325,7 +1329,18 @@ until they expire, since their routes answer `404`.
 ## Instance workflows
 
 Decided by the workflows owner as request T1 (TEAG-411; amends D3 for instance
-workflows only), built behind `agent_workflows_engine`. An Instance Workflow
+workflows only), built behind `agent_workflows_engine`. On 21 Nov 2026 (TEAG-2416)
+the owner amended TEAG-1344 decision Q114: an admin with a full-surface credential
+creates, grants, operates and runs an instance workflow through MCP exactly as
+through the CLI (`workflow_dsl`, `workflow_validate` and `workflow_create` take
+`instance`; `workflow_grant_job` and `workflow_revoke_job`), and a caller without
+one, an agent included, still does nothing with instance workflows. The MCP tools
+call the same REST routes with the caller's own credential, so the routes'
+gates decide: an OAuth connector token and a chat token are `stack`-surface and
+are refused, a full-surface personal access token is accepted. With only
+`agent_workflows_engine` on, `tools/list` keeps hiding the workflow MCP tools,
+as that switch and the matrix above say; an admin there uses the CLI, or calls
+a tool by name (a hidden tool stays callable and keeps its route's gate). An Instance Workflow
 keeps the instance working, such as a sync a service app runs every few
 minutes.
 
@@ -1341,20 +1356,31 @@ minutes.
   (`instance_definition_refused`). The authority check refuses any other
   action at run time (`instance_action_refused`).
 - **Who operates it.** An admin acting as a person (own session or personal
-  token, not an agent, a chat credential or a system account, and with reach
-  to private content in super admin mode) may activate, deactivate, pause,
+  token, not an agent, a chat credential or a system account, with the full
+  `all` credential surface, and with reach to private content in super admin
+  mode) may activate, deactivate, pause,
   resume, start or test-run it, cancel its runs, settle an action whose result is unknown and save versions. The role is
   `instance_admin` (`src/workflows/operators.py`, decided once in
   `resolve_operator`); the database re-checks under the workflow lock that the
   owner is the Agnes identity and the actor is still an admin. Pause and
   deactivate work also with the switch off; the rest need it on, and the
-  schedules of Instance Workflows are skipped while it is off.
+  schedules of Instance Workflows are skipped while it is off. An admin whose
+  credential is narrower is told why with `403 not_eligible` and a `reason`
+  (`exposure.instance_admin_refusal`) instead of "only an admin": on dsl,
+  validate and create for both `stack_surface_credential` (a `stack` personal
+  access token) and `super_admin_required` (no reach in super admin mode); on a
+  route that names an instance workflow, and in the list's `note`, only for
+  `stack_surface_credential`, since that admin can give themself a full-surface
+  token, while super admin mode keeps answering `404` like any other private
+  content. Anyone else still gets `404`. `validate` with `instance: true` warns with
+  `budget_cap_missing` when `budget.usd` is missing, since readiness refuses it.
 - **Records.** Runs carry `owner_user_id` = Agnes; the activation carries
   `activated_by` = the admin who activated it; audit entries carry the admin
   as the actor and `by: instance_admin`. Nothing reads whether `activated_by`
   is still active, so the workflow keeps running when that admin leaves.
 - **Job Grant.** `PUT /api/workflows/{id}/job-grant {app, job}` and `DELETE`
-  (admins; `agnes workflow grant-job` / `revoke-job`; audit
+  (admins with a full-surface credential; `agnes workflow grant-job` / `revoke-job`,
+  MCP `workflow_grant_job` / `workflow_revoke_job`; audit
   `workflow.job_grant`, `workflow.job_revoke`), one per workflow, stored in
   `workflow_job_grants` with the service account the app was bound to.
   `src/workflows/job_grants.py` `check_job_start(artifact_id, app_id, job)`
@@ -1396,7 +1422,7 @@ same switch.
 
 Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
 
-**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite can never be paid for: the rewrite of the block's first agent step (the first one before an approval-bearing step) needs that step's whole bound free on top of what the run has already spent, the first round has always spent something, so the rewrite cannot start when `budget.usd` is not above that bound; it proves the rewrite impossible, not the loop affordable, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker` (`provider_cannot_confine`), an apps-runner sidecar that does not answer or cannot create a step's own network (`step_network_unavailable`), or an unmapped sandbox template are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner, except for an agent step that reads from it, with a named read contract in `tools:` or with `$bindings.<connection>.<tool>`: an agent step always reads with the owner's own login, so readiness checks the owner's access to that connection (a `connection_*` check at `do.<step>.tools`), and `consent_operation_uncovered` counts only the operations of call steps. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current, the active activation's connected-tool pins equal the ones the check computed now, and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite can never be paid for: the rewrite of the block's first agent step (the first one before an approval-bearing step) needs that step's whole bound free on top of what the run has already spent, the first round has always spent something, so the rewrite cannot start when `budget.usd` is not above that bound; it proves the rewrite impossible, not the loop affordable, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker` (`provider_cannot_confine`), an apps-runner sidecar that does not answer or cannot create a step's own network (`step_network_unavailable`), or an unmapped sandbox template are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner, except for an agent step that reads from it, with a named read contract in `tools:` or with `$bindings.<connection>.<tool>`: an agent step always reads with the owner's own login, so readiness checks the owner's access to that connection (a `connection_*` check at `do.<step>.tools`), and `consent_operation_uncovered` counts only the operations of call steps. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; `fix_in_definition`, true when the fix shown to the caller is a change to the definition (the designer in the web app, `agnes workflow edit-preview` and `update --ops` in a terminal, `workflow_edit_preview` and `workflow_update` over MCP); and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current, the active activation's connected-tool pins equal the ones the check computed now, and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
 
 **Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
 

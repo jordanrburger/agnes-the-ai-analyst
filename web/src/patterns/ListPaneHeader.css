@@ -145,6 +145,10 @@
   padding: 0 var(--lph-edge) 8px;
 }
 
+.list-pane-header__bar + .list-pane-header__search {
+  padding-top: 12px;
+}
+
 .list-pane-header__search input[type='search']::-webkit-search-cancel-button {
   appearance: none;
 }
