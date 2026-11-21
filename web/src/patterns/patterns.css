@@ -593,7 +593,14 @@ tr.is-checked:hover,
 }
 
 .page-header--plain .page-header__subtitle {
-  margin-top: 8px;
+  margin-top: 12px;
+}
+
+.confirm-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
 }
 
 .index-page .page-header--plain .page-header__subtitle {
@@ -766,7 +773,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 }
 
 .pattern-section__meta {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: var(--fs-12-5, 12.5px);
   line-height: var(--lhr-12-5, 1.45);
   color: var(--ds-text-secondary);
