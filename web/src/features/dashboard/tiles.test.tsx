@@ -1102,8 +1102,8 @@ describe('Numbers from a followed check', () => {
   })
 
   it('checks every failed, running check behind one shared number again', async () => {
-    const nrr = (value: number) => ({
-      indicator_id: 'i-nrr',
+    const nrr = (id: string, value: number) => ({
+      indicator_id: id,
       name: 'Net retention rate',
       source: source('revenue/nrr'),
       status: 'ready',
@@ -1111,15 +1111,20 @@ describe('Numbers from a followed check', () => {
       unit: '%',
       refreshed_at: new Date().toISOString(),
     })
-    const failed = {
+    const failed = (id: string) => ({
       latest_evaluation: { id: 'e-failed', status: 'failed' },
-      indicators: [{ id: 'i-nrr', name: 'Net retention rate', source: source('revenue/nrr') }],
+      indicators: [{ id, name: 'Net retention rate', source: source('revenue/nrr') }],
+    })
+    const pulse = { ...followedSet([nrr('i-pulse', 106.9)]), ...failed('i-pulse') }
+    const finance = {
+      ...followedSet([nrr('i-finance', 107.1)]),
+      ...failed('i-finance'),
+      id: 'finance',
+      name: 'Finance',
     }
-    const pulse = { ...followedSet([nrr(106.9)]), ...failed }
-    const finance = { ...followedSet([nrr(107.1)]), ...failed, id: 'finance', name: 'Finance' }
     const paused = {
-      ...followedSet([nrr(105)]),
-      ...failed,
+      ...followedSet([nrr('i-paused', 105)]),
+      ...failed('i-paused'),
       id: 'paused',
       name: 'Old pulse',
       enabled: false,

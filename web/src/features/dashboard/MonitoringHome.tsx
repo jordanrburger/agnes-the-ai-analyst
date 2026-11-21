@@ -685,7 +685,12 @@ export function MonitoringHome({
   const openHeadline = (entries: Entry[]) => {
     const finding = (brief.data?.findings ?? []).find(
       (row) =>
-        entries.some((entry) => entry.indicator.id === row.indicator_id) &&
+        entries.some(
+          (entry) =>
+            entry.indicator.id === row.indicator_id &&
+            hasNumericObservation(entry) &&
+            needsAttention([entry]),
+        ) &&
         row.status === 'open' &&
         !row.acknowledged &&
         !row.snoozed,
