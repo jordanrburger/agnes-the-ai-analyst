@@ -20,6 +20,7 @@ import {
   reportHeadline,
   recentArtifacts,
   sameQuestion,
+  staleReason,
   staleSince,
   seesNoData,
   shortAction,
@@ -256,6 +257,10 @@ describe('suggestedNumbers', () => {
         at: '2026-10-21T06:00:00Z',
         change: undefined,
         stale: false,
+        agentId: 'agent-1',
+        headline: expect.any(String),
+        before: undefined,
+        summary: expect.any(String),
       },
     ])
     expect(suggestedNumbers(results, 0)).toEqual([])
@@ -652,6 +657,23 @@ describe('staleSince', () => {
   const success = { id: 'ok', finished_at: '2026-10-15T06:00:00Z' } as ScheduleRun
   const withRun = (run: Partial<ScheduleRun>) =>
     schedule({ last_success: success, last_run: { id: 'later', ...run } as ScheduleRun })
+
+  it('says whether a newer run failed or is still running past its grace time', () => {
+    expect(
+      staleReason(
+        withRun({ status: 'running', started_at: '2026-10-20T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe('running')
+    expect(
+      staleReason(
+        withRun({ status: 'failed', finished_at: '2026-10-16T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe('failed')
+  })
 
   it('marks a report stale when a later run failed, expired, waits for input or runs too long', () => {
     expect(
