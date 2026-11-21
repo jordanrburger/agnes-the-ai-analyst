@@ -1329,7 +1329,7 @@ class _Walk:
         from src.workflows.definition_view import resolve_value
 
         resolve = self.ctx.resolve_job_params
-        if resolve is None:
+        if resolve is None or not self.ctx.instance_only:
             return
         app = resolve_value(self.definition, input_value.get("app"))
         job = resolve_value(self.definition, input_value.get("job"))
@@ -1338,12 +1338,13 @@ class _Walk:
         found, schema = resolve(app, job)
         if not found:
             return
-        for name, message in param_schema.literal_problems(schema, input_value.get("params")):
-            self.error(
-                "job_params_invalid",
-                f"{path}.input.params" + (f".{name}" if name else ""),
-                f"job {job!r} of app {app!r}: {message}",
-            )
+        for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
+            where = f"{path}.input.params" + (f".{name}" if name else "")
+            text = f"job {job!r} of app {app!r}: {message}"
+            if kind == param_schema.MISSING:
+                self.warn("job_param_missing", where, f"{text}; readiness refuses to activate until it is set")
+            else:
+                self.error("job_params_invalid", where, text)
 
     def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
         agent = input_value.get("agent")

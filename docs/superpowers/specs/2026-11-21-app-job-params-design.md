@@ -35,13 +35,16 @@ required param (`job_params_required_on_schedule`), because a scheduled run pass
 
 ## Where it is checked
 
-- **Deploy.** `parse_job` compiles `params`; a bad declaration fails the deploy like any other jobs file error
-  (`job_params_invalid`). The compiled schema is stored in `data_app_jobs.params` (`JSON`, not `JSONB`, so the declared order of the params survives for the forms; migration).
+- **Deploy.** `parse_job` compiles `params`; a bad declaration is reported in the deploy answer like any other jobs
+  file error (`job_params_invalid`), and the app has no jobs until a deploy fixes it; the deploy itself goes ahead. The compiled schema is stored in `data_app_jobs.params` (`JSON`, not `JSONB`, so the declared order of the params survives for the forms; migration).
 - **Save** of a workflow. The validator looks the job's schema up (a resolver in `ValidationContext`, as for agent
-  profiles) and checks literal values: unknown name, missing required, wrong type. A value that is a reference
-  (`$...`) is checked at run time only. A job the validator cannot find is readiness's `job_not_found`.
+  profiles) and checks literal values: an unknown name or a wrong type is an error, a missing required param a
+  warning (so the Run an app job wizard can save version 1 first). Only an instance workflow is checked, so a
+  person's workflow never learns another app's params. A value that is a reference (`$...`) is checked at run time
+  only. A job the validator cannot find is readiness's `job_not_found`.
 - **Readiness** re-validates the saved definition, so a redeploy that changed the schema turns it red
-  (`definition_invalid`, with the param's path); `job_grants.start_refusal` refuses a person's live run up front.
+  (`definition_invalid`, with the param's path), and a missing required param is red (`job_params_invalid`);
+  `job_grants.start_refusal` refuses a person's live run up front.
 - **Run time.** `app.run_job` checks the rendered params against the job's current schema before the start;
   a mismatch fails the step with `job_params_invalid` (lasting, so the instance workflow pauses and admins
   are told).

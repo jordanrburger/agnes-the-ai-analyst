@@ -184,10 +184,11 @@ class AppRunJob:
             if payload_digest(fresh.payload) != payload_digest(plan.payload):
                 raise ActionRefused("the job changed between planning and starting", code=JOB_PARAMS_CHANGED)
             app, job = _app_and_job(str(plan.payload["input"]["app"]), str(plan.payload["input"]["job"]))
+            params = _checked_params(dict(fresh.payload["input"]), job).get("params") or {}
             remaining = remaining_seconds(ctx)
             if remaining is not None and remaining <= 0:
                 raise ActionRefused("the run has no time left to start the job", code=RUN_TIME_LIMIT)
-            return self._start(ctx, app, job, remaining, dict(fresh.payload["input"].get("params") or {}))
+            return self._start(ctx, app, job, remaining, dict(params))
         except (ActionBlocked, LeaseLost):
             raise
         except ActionRefused as exc:

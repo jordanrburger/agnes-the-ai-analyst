@@ -103,12 +103,9 @@ export function paramHelp(field: ParamField): string {
 
 function scalar(kind: ParamKind, text: string): unknown {
   const trimmed = text.trim()
-  if (
-    (kind === 'number' || kind === 'integer') &&
-    trimmed !== '' &&
-    Number.isFinite(Number(trimmed))
-  )
-    return Number(trimmed)
+  const parsed = Number(trimmed)
+  if (kind === 'integer' && trimmed !== '' && Number.isSafeInteger(parsed)) return parsed
+  if (kind === 'number' && trimmed !== '' && Number.isFinite(parsed)) return parsed
   if (kind === 'yesno') return trimmed === 'true' ? true : trimmed === 'false' ? false : text
   return text
 }

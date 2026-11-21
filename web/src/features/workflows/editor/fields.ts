@@ -66,7 +66,7 @@ export interface ControlContext {
 }
 
 const OWN_SCHEDULE = 'Runs on its own schedule; set it to manual first'
-const PARAM_UNSET = '-'
+const PARAM_UNSET = ' not set'
 
 function appJobControl(
   key: string,
@@ -278,6 +278,15 @@ function paramFormField(
   })
 }
 
+function unsetSelect(field: ParamField): boolean {
+  return !field.required && (field.kind === 'yesno' || field.kind === 'choice')
+}
+
+function shownText(field: ParamField, value: unknown): string {
+  const text = paramText(field, value)
+  return text === '' && unsetSelect(field) ? PARAM_UNSET : text
+}
+
 function jobParamsControl(
   key: string,
   base: { label: string; help: string; required: boolean },
@@ -307,12 +316,7 @@ function jobParamsControl(
       const value = valueAt(from, key)
       const held = isObj(value) ? value : {}
       return Object.fromEntries(
-        fields.map((field) => {
-          const text = paramText(field, held[field.name])
-          const optionalSelect =
-            !field.required && (field.kind === 'yesno' || field.kind === 'choice')
-          return [nameOf(field), text === '' && optionalSelect ? PARAM_UNSET : text]
-        }),
+        fields.map((field) => [nameOf(field), shownText(field, held[field.name])]),
       )
     },
     write: (values, from) => {
@@ -328,7 +332,12 @@ function jobParamsControl(
           continue
         }
         const text = textOf(raw)
-        const value = text === PARAM_UNSET ? undefined : paramValue(field, text)
+        if (field.name in held && text === shownText(field, held[field.name])) {
+          out[field.name] = held[field.name]
+          continue
+        }
+        const value =
+          unsetSelect(field) && text === PARAM_UNSET ? undefined : paramValue(field, text)
         if (value !== undefined) out[field.name] = value
       }
       return Object.keys(out).length > 0 ? out : null

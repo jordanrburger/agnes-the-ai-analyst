@@ -155,7 +155,7 @@ def check_values(schema: Mapping[str, Any] | None, raw: Any) -> tuple[dict[str, 
     if len(canonical_json(values).encode("utf-8")) > MAX_VALUES_BYTES:
         return None, [f"the params are larger than {MAX_VALUES_BYTES // 1024} KB"]
     known = declared(schema)
-    unknown = sorted(name for name in values if name not in known)
+    unknown = sorted(str(name) for name in raw if str(name) not in known)
     if unknown:
         offered = ", ".join(sorted(known)) or "none"
         return None, [f"{name}: the job declares no such param (it takes: {offered})" for name in unknown]
@@ -165,28 +165,33 @@ def check_values(schema: Mapping[str, Any] | None, raw: Any) -> tuple[dict[str, 
     return (values, []) if not problems else (None, problems)
 
 
-def literal_problems(schema: Mapping[str, Any] | None, raw: Any) -> list[tuple[str, str]]:
+MISSING = "missing"
+UNKNOWN = "unknown"
+WRONG = "wrong"
+
+
+def literal_problems(schema: Mapping[str, Any] | None, raw: Any) -> list[tuple[str, str, str]]:
     if isinstance(raw, str) and references_in(raw):
         return []
     if raw is not None and not isinstance(raw, Mapping):
-        return [("", "params is a map of param name to value")]
+        return [("", "params is a map of param name to value", WRONG)]
     values = {str(k): v for k, v in (raw or {}).items()}
     known = declared(schema)
     offered = ", ".join(sorted(known)) or "none"
     found = [
-        (name, f"the job declares no param {name!r} (it takes: {offered})")
+        (name, f"the job declares no param {name!r} (it takes: {offered})", UNKNOWN)
         for name in sorted(values)
         if name not in known
     ]
     for name in (schema or {}).get("required") or []:
-        if name not in values:
-            found.append(("", f"the job needs the param {name!r}"))
+        if values.get(name) is None:
+            found.append(("", f"the job needs the param {name!r}", MISSING))
     literal = {k: v for k, v in values.items() if k in known and not references_in(v) and v is not None}
     if schema is not None and literal:
         trimmed = {**dict(schema), "required": []}
         for text in _schema_problems(trimmed, literal):
             name, _, message = text.partition(": ")
-            found.append((name.split(".")[0], f"{name}: {message}"))
+            found.append((name.split(".")[0], f"{name}: {message}", WRONG))
     return found
 
 

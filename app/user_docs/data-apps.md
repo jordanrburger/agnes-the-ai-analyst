@@ -493,7 +493,8 @@ run <app> <job> --param mode=full --param dry_run=true` passes them from the
 command line, and an [instance workflow](/documentation/admin-instance-workflows)
 passes them in its `app.run_job` step. A name the job does not declare, a
 missing required param or a value of the wrong type is refused before the run
-starts, and a workflow that passes one is refused when it is saved.
+starts, and a workflow that passes an undeclared name or a wrong type is
+refused when it is saved.
 
 The job reads them in two ways:
 

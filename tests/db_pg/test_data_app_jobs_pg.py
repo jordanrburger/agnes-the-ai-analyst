@@ -616,6 +616,8 @@ def test_a_job_gets_its_declared_params_from_a_run_by_hand_and_from_a_workflow(e
     saved = client.post("/api/workflows", json={"yaml": wrong, "instance": True}, headers=admin)
     assert saved.status_code == 422, saved.text
     assert "job_params_invalid" in saved.text and "weekly" in saved.text
+    bare = client.post("/api/workflows", json={"yaml": _RUN_JOB, "instance": True}, headers=admin)
+    assert bare.status_code == 201 and "job_param_missing" in bare.text, bare.text
 
     for body in ({}, {"params": {"mode": "full", "extra": 1}}, {"params": {"mode": "full", "dry_run": "yes"}}):
         bad = client.post("/api/data-apps/sync/jobs/sync/runs", json=body, headers=owner)

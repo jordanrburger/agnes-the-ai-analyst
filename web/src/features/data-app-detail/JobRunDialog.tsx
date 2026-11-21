@@ -4,7 +4,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { paramFields, paramHelp, paramValues, type ParamField } from '../job-params/jobParams'
 import type { DataAppJob } from './types'
 
-const UNSET = 'unset'
+const UNSET = ' not set'
 
 function choices(field: ParamField): { value: string; label: string }[] {
   const listed =

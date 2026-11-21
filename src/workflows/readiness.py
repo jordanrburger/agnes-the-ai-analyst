@@ -1527,8 +1527,23 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
                 subject=name,
             )
             continue
-        if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+        job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+        if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
+            continue
+        from src.workflows.param_schema import MISSING, literal_problems
+
+        missing = [
+            message
+            for _param, message, kind in literal_problems(job_row.get("params"), (call_input or {}).get("params"))
+            if kind == MISSING
+        ]
+        if missing:
+            run.red(
+                "job_params_invalid",
+                f"the step does not set every param the {granted} needs: {missing[0]}",
+                subject=name,
+            )
             continue
         problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
         if problem == job_grants.JOB_HAS_SCHEDULE:
