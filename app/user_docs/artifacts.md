@@ -819,6 +819,8 @@ know, `https://<reader address>/p/<share id>`, keeps working.
 - A link opened very often from one address or one account slows down: after
   100 opens, one more every two seconds, and a burst beyond that gets "Try again
   in a moment".
+- Add `?lang=en` (any language code) to the readable link or the reader link to
+  open a document written in two languages in that language.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
