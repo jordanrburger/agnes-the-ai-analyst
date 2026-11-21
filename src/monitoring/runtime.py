@@ -128,7 +128,7 @@ def _inherit_previous_context(row: dict, bundle: dict, proof: dict, repo: Any) -
 
 def run_evaluation(payload: dict, claim: Any) -> dict:
     from app.chat.types import Surface
-    from src.monitoring.sources import build_inputs
+    from src.monitoring.sources import build_inputs, refresh_shared_sources
     from src.repositories import chat_session_repo, jobs_repo, monitoring_repo, users_repo
 
     _require_enabled()
@@ -151,6 +151,8 @@ def run_evaluation(payload: dict, claim: Any) -> dict:
         row = repo.get_set(evaluation["set_id"])
         if not row:
             raise MonitoringRefused("monitoring_set_not_found", status=404)
+        principal, _proof, _agent = resolve_authority(row, evaluation_id=eid, attempt_token=claim.lease_token)
+        refresh_shared_sources(row, principal)
         for _attempt in range(2):
             principal, proof, agent = resolve_authority(row, evaluation_id=eid, attempt_token=claim.lease_token)
             bundle = build_inputs(row, principal, proof)
