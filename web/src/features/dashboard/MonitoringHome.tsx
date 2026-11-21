@@ -681,11 +681,7 @@ export function MonitoringHome({
     attention: (pin) =>
       forPin(pin).some((entry) => {
         if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
-        if (assessmentFor(entry)?.status !== 'attention') return false
-        const open = (brief.data?.findings ?? []).filter(
-          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
-        )
-        return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
+        return assessmentFor(entry)?.status === 'attention'
       }),
     confirmUnpin: (pin) =>
       setRemoving({
@@ -728,13 +724,10 @@ export function MonitoringHome({
     },
     findingFor: (pin) => {
       for (const entry of forPin(pin)) {
-        const open = (brief.data?.findings ?? []).find(
-          (row) =>
-            row.indicator_id === entry.indicator.id &&
-            row.status === 'open' &&
-            !row.acknowledged &&
-            !row.snoozed,
+        const candidates = (brief.data?.findings ?? []).filter(
+          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
         )
+        const open = candidates.find((row) => !row.acknowledged && !row.snoozed) ?? candidates[0]
         const described = open && surface.describeFinding(open.id)
         if (open && described) return { ...described, id: open.id }
       }

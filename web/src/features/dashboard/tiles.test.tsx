@@ -574,13 +574,13 @@ describe('Monitoring line on a pinned number', () => {
       throw new Error(`Unexpected ${path}`)
     })
   }
-  function show(onQuery: (patch: { finding?: string }) => void = () => undefined) {
+  function show(onQuery: (patch: { finding?: string }) => void = () => undefined, shaped = false) {
     const api = createApiClient('csrf', 'http://localhost')
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={queries}>
         <MonitoringHome api={api} enabled query={{}} onQuery={onQuery}>
-          <Tiles client={homeDashboardApi(api)} />
+          <Tiles client={homeDashboardApi(api)} byAttention={shaped} />
         </MonitoringHome>
       </QueryClientProvider>,
     )
@@ -599,6 +599,20 @@ describe('Monitoring line on a pinned number', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Churn is above its usual range' }))
     expect(patches.at(-1)?.finding).toBe('new')
     expect(screen.queryByText('Monitoring setup pending')).not.toBeInTheDocument()
+  })
+
+  it('keeps a seen number flagged and wide while it still needs attention', async () => {
+    serve({
+      data: [set],
+      findings: [finding('seen', 'open', true)],
+      selected_count: 1,
+      has_more: false,
+    })
+    show(undefined, true)
+    expect(await screen.findByText('Needs attention')).toBeInTheDocument()
+    expect(
+      screen.getByText('Churn is above its usual range').closest('.metric-tile'),
+    ).toHaveAttribute('data-wide')
   })
 
   it('offers Mark as seen until the finding itself says it was seen', async () => {
