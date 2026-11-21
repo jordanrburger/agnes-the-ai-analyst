@@ -10,6 +10,7 @@ SERVICE_ACCOUNT_INACTIVE = "service_account_inactive"
 SERVICE_ACCOUNT_CHANGED = "service_account_changed"
 JOB_HAS_SCHEDULE = "job_has_schedule"
 JOB_NOT_FOUND = "job_not_found"
+APP_NOT_RUNNABLE = "app_not_runnable"
 
 
 REFUSAL_MESSAGES = {
@@ -22,6 +23,7 @@ REFUSAL_MESSAGES = {
     "admin grants the job again",
     SERVICE_ACCOUNT_INACTIVE: "the service account the job runs as is not active",
     JOB_NOT_FOUND: "the app no longer declares the granted job; deploy it again or grant another job",
+    APP_NOT_RUNNABLE: "the app is not deployed and running; start or deploy it first",
 }
 
 
@@ -72,8 +74,12 @@ def start_refusal(artifact_id: str, definition: dict[str, Any]) -> str | None:
         job = view.resolve_value(definition, call_input.get("job"))
         if isinstance(app, str) and isinstance(job, str) and (app, job) != (grant["app_slug"], grant["job_name"]):
             return JOB_NOT_GRANTED
-    from src.repositories import data_app_jobs_repo
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
 
+    app_row = data_apps_repo().get(grant["app_id"])
+    if app_row is None or not schedulable(app_row):
+        return APP_NOT_RUNNABLE
     if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
         return JOB_NOT_FOUND
     return check_job_start(artifact_id, grant["app_id"], grant["job_name"])

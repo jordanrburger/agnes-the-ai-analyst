@@ -727,6 +727,8 @@ def test_an_edit_preview_starts_from_a_version_or_a_text_and_bounds_its_input(st
         ({"ops": [], "scope_for": ["Read me"]}, 422, None),
         ({"ops": [{"op": "delete", "step": "../x"}]}, 422, None),
         ({"ops": [{"op": "rename", "step": "read"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd", "vaule": 2}]}, 422, None),
     ):
         r = c.post(path, json=body, headers=tok)
         assert r.status_code == status, (body if len(str(body)) < 200 else status, r.text[:300])

@@ -57,6 +57,11 @@ def _fail(resp) -> None:
             typer.echo(f"  {issue['path']}: {issue['message']} [{issue['code']}]", err=True)
         if detail.get("hint"):
             typer.echo(f"  hint: {detail['hint']}", err=True)
+    elif isinstance(detail, list) and all(isinstance(item, dict) for item in detail):
+        typer.echo(f"Error: the request was refused (HTTP {resp.status_code}):", err=True)
+        for item in detail:
+            where = ".".join(str(part) for part in item.get("loc") or [] if part != "body")
+            typer.echo(f"  {where or 'request'}: {item.get('msg')}", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {detail or resp.text or ''}", err=True)
     raise typer.Exit(1)
@@ -356,7 +361,11 @@ def workflow_list(
     mine: bool = typer.Option(False, "--mine", help="Only the workflows you own."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the workflows you can open."""
+    """List the workflows you can open.
+
+    Server-only: workflows are kept on the server and never pulled locally, so there is no --scope; the
+    output ends with source: server.
+    """
     params: dict[str, Any] = {"limit": limit}
     if query:
         params["q"] = query
@@ -384,6 +393,7 @@ def workflow_list(
         typer.echo(f"The list may be incomplete (newest {limit} shown); raise --limit or look a workflow up by id.")
     if body.get("note"):
         typer.echo(body["note"])
+    typer.echo("source: server")
 
 
 @workflow_app.command("show", rich_help_panel="Read")

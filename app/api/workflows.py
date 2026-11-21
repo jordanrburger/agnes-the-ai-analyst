@@ -33,7 +33,7 @@ def require_workflows_surface(request: Request, user: Any = Depends(get_current_
 
         workflow = workflows_repo().get(artifact_id)
         if not exposure.can_see(user, workflow):
-            refusal = exposure.instance_admin_refusal(user) if exposure.is_instance_workflow(workflow) else None
+            refusal = _own_credential_refusal(user) if exposure.is_instance_workflow(workflow) else None
             if refusal is not None:
                 raise HTTPException(status_code=403, detail=refusal)
             raise _feature_disabled()
@@ -46,10 +46,15 @@ def hide_instance_workflow_unless_admin(user: Any, artifact_id: str) -> None:
 
     workflow = workflows_repo().get(artifact_id)
     if exposure.is_instance_workflow(workflow) and not exposure.is_instance_admin(user, stopping=True):
-        refusal = exposure.instance_admin_refusal(user)
+        refusal = _own_credential_refusal(user)
         if refusal is not None:
             raise HTTPException(status_code=403, detail=refusal)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+
+
+def _own_credential_refusal(user: Any) -> dict[str, str] | None:
+    refusal = exposure.instance_admin_refusal(user)
+    return refusal if refusal is not None and refusal["reason"] == "stack_surface_credential" else None
 
 
 def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
@@ -546,7 +551,7 @@ def list_workflows(
         user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
     )
     people = people_info([row["owner_user_id"] for row in rows])
-    refusal = exposure.instance_admin_refusal(user) if exposure.instance_owner_id() is not None else None
+    refusal = _own_credential_refusal(user) if exposure.instance_owner_id() is not None else None
     return {
         "truncated": truncated,
         "note": f"Instance workflows are left out. {refusal['message']}" if refusal else None,
@@ -710,6 +715,8 @@ _StepKind = Literal["agent", "call", "human", "workflow", "by", "switch", "fork"
 
 
 class WorkflowEditList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     owner: str | None = Field(
         default=None, pattern=NAME_PATTERN, description="The step that holds the list; null for the workflow's steps."
     )
@@ -722,7 +729,7 @@ class WorkflowEditList(BaseModel):
 
 
 class WorkflowEditSlot(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     list_: WorkflowEditList = Field(alias="list")
     after: str | None = Field(
@@ -731,16 +738,20 @@ class WorkflowEditSlot(BaseModel):
 
 
 class WorkflowEditSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["set"]
     step: str | None = Field(default=None, pattern=NAME_PATTERN, description="The step; null for the workflow itself.")
     field: str = Field(
         pattern=workflow_edits.FIELD_PATTERN,
         description="A dotted path in the step or the workflow, such as title, input.channel or budget.usd.",
     )
-    value: Any = Field(default=None, description="The new value; null clears the field.")
+    value: Any = Field(description="The new value; null clears the field. Required, so a left-out value is refused.")
 
 
 class WorkflowEditSetBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["set_binding"]
     name: _Name
     value: dict[str, Any] = Field(
@@ -750,11 +761,15 @@ class WorkflowEditSetBinding(BaseModel):
 
 
 class WorkflowEditRemoveBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["remove_binding"]
     name: _Name
 
 
 class WorkflowEditInsert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["insert"]
     slot: WorkflowEditSlot
     kind: _StepKind
@@ -767,17 +782,23 @@ class WorkflowEditInsert(BaseModel):
 
 
 class WorkflowEditMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["move"]
     step: _Name
     slot: WorkflowEditSlot
 
 
 class WorkflowEditDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["delete"]
     step: _Name
 
 
 class WorkflowEditAddCase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["add_case"]
     step: _Name
     when: str | bool | None = Field(default=None, description="The case's condition; empty when omitted.")
@@ -785,12 +806,16 @@ class WorkflowEditAddCase(BaseModel):
 
 
 class WorkflowEditRemoveCase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["remove_case"]
     step: _Name
     index: int = Field(ge=0)
 
 
 class WorkflowEditAddBranch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["add_branch"]
     step: _Name
     branch: _Name
@@ -798,6 +823,8 @@ class WorkflowEditAddBranch(BaseModel):
 
 
 class WorkflowEditRemoveBranch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     op: Literal["remove_branch"]
     step: _Name
     branch: _Name

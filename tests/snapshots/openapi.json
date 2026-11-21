@@ -172121,6 +172121,7 @@
         "type": "object"
       },
       "WorkflowEditAddBranch": {
+        "additionalProperties": false,
         "properties": {
           "branch": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -172171,6 +172172,7 @@
         "type": "object"
       },
       "WorkflowEditAddCase": {
+        "additionalProperties": false,
         "properties": {
           "at": {
             "anyOf": [
@@ -172244,6 +172246,7 @@
         "type": "object"
       },
       "WorkflowEditDelete": {
+        "additionalProperties": false,
         "properties": {
           "op": {
             "const": "delete",
@@ -172264,6 +172267,7 @@
         "type": "object"
       },
       "WorkflowEditInsert": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "enum": [
@@ -172325,6 +172329,7 @@
         "type": "object"
       },
       "WorkflowEditList": {
+        "additionalProperties": false,
         "properties": {
           "owner": {
             "anyOf": [
@@ -172372,6 +172377,7 @@
         "type": "object"
       },
       "WorkflowEditMove": {
+        "additionalProperties": false,
         "properties": {
           "op": {
             "const": "move",
@@ -172665,6 +172671,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveBinding": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -172685,6 +172692,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveBranch": {
+        "additionalProperties": false,
         "properties": {
           "branch": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -172711,6 +172719,7 @@
         "type": "object"
       },
       "WorkflowEditRemoveCase": {
+        "additionalProperties": false,
         "properties": {
           "index": {
             "minimum": 0.0,
@@ -172825,6 +172834,7 @@
         "type": "object"
       },
       "WorkflowEditSet": {
+        "additionalProperties": false,
         "properties": {
           "field": {
             "description": "A dotted path in the step or the workflow, such as title, input.channel or budget.usd.",
@@ -172851,18 +172861,20 @@
             "title": "Step"
           },
           "value": {
-            "description": "The new value; null clears the field.",
+            "description": "The new value; null clears the field. Required, so a left-out value is refused.",
             "title": "Value"
           }
         },
         "required": [
           "op",
-          "field"
+          "field",
+          "value"
         ],
         "title": "WorkflowEditSet",
         "type": "object"
       },
       "WorkflowEditSetBinding": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -172890,6 +172902,7 @@
         "type": "object"
       },
       "WorkflowEditSlot": {
+        "additionalProperties": false,
         "properties": {
           "after": {
             "anyOf": [

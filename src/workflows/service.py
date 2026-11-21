@@ -611,9 +611,9 @@ def list_visible_workflows(
             artifact = artifacts.get(row["artifact_id"])
             if artifact is None or artifact.get("status") == "trashed" or not shown(row):
                 continue
-            if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
-                continue
             if not wanted(row, artifact.get("title")):
+                continue
+            if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
                 continue
             if len(out) >= cap:
                 return out, True

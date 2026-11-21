@@ -53123,7 +53123,7 @@ export interface components {
             field: string;
             op: "set";
             step?: string | null;
-            value?: unknown;
+            value: unknown;
         };
         WorkflowEditSetBinding: {
             name: string;

@@ -1354,12 +1354,14 @@ minutes.
   owner is the Agnes identity and the actor is still an admin. Pause and
   deactivate work also with the switch off; the rest need it on, and the
   schedules of Instance Workflows are skipped while it is off. An admin whose
-  credential is narrower (a `stack` personal access token, or no reach in super
-  admin mode) is told why with `403 not_eligible` and a `reason`
-  (`stack_surface_credential`, `super_admin_required`) by
-  `exposure.instance_admin_refusal`, on the routes that create, read and
-  operate an instance workflow, instead of a `404` or "only an admin"; anyone
-  else still gets `404`. `validate` with `instance: true` warns with
+  credential is narrower is told why with `403 not_eligible` and a `reason`
+  (`exposure.instance_admin_refusal`) instead of "only an admin": on dsl,
+  validate and create for both `stack_surface_credential` (a `stack` personal
+  access token) and `super_admin_required` (no reach in super admin mode); on a
+  route that names an instance workflow, and in the list's `note`, only for
+  `stack_surface_credential`, since that admin can give themself a full-surface
+  token, while super admin mode keeps answering `404` like any other private
+  content. Anyone else still gets `404`. `validate` with `instance: true` warns with
   `budget_cap_missing` when `budget.usd` is missing, since readiness refuses it.
 - **Records.** Runs carry `owner_user_id` = Agnes; the activation carries
   `activated_by` = the admin who activated it; audit entries carry the admin
