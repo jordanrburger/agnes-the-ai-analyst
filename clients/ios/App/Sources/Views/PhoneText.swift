@@ -46,13 +46,65 @@ enum PhoneText {
   static let oneAtATime = "Wait for the previous message to be confirmed."
   static let account = "Account"
   static let retry = Vocabulary.retryButton
-  static let pushExplainerTitle = "Stay in the loop"
-  static let pushExplainerBody = "Get notified when an agent answers or needs your approval."
-  static let pushExplainerAllow = "Turn on notifications"
-  static let enableNotifications = "Turn on notifications"
-  static let pushExplainerLater = "Not now"
-  static let pushUnavailable = "Notifications are not set up on this instance."
-  static let notificationUnavailable = "That conversation is no longer available."
+
+  static let artifactsTitle = Vocabulary.railArtifacts
+  static let appsTitle = "Apps"
+  static let searchArtifacts = "Search artifacts"
+  static let searchApps = "Search apps"
+  static let scopeAll = "All"
+  static let scopeMine = "Mine"
+  static let scopeShared = "Shared with me"
+  static let scopePicker = "Show"
+  static let untitled = "Untitled"
+  static let artifactsEmptyTitle = "No artifacts yet"
+  static let artifactsEmptyBody =
+    "Artifacts you make or that others share with you appear here. Ask an agent to make one, or publish one on the web."
+  static let appsEmptyTitle = "No apps yet"
+  static let appsEmptyBody = "Apps you deploy or that others share with you appear here. Apps are set up on the web."
+  static let noArtifactMatches = "No artifacts match your search."
+  static let noAppMatches = "No apps match your search."
+  static let clearSearch = "Clear search"
+  static let searching = Vocabulary.searchSearching
+  static let loadFailed = "Could not load the list."
+  static let tryAgain = "Try again"
+  static let contents = "Contents"
+  static let homePage = "Home Page"
+  static let openInSafari = "Open in Safari"
+  static let share = "Share"
+  static let artifactFailed = "Could not open this artifact."
+  static let artifactNoVersion = "This artifact has no published version yet."
+  static let artifactNoReader = "This instance does not show artifacts outside the web yet."
+  static let appOpensInSafari = "Opens in Safari."
+  static let appNotHttps = "This app's address does not use https, so it cannot be opened from the iPhone."
+  static let artifactProtected =
+    "This artifact is protected with a password. Open it in Safari to unlock and read it."
+  static let artifactSignInAgain = "The reader did not accept this sign-in. Try again, or open it in Safari."
+  static let justNow = "just now"
+  static let yesterday = "yesterday"
+  static let space = "Space"
+  static let moreTitle = "More"
+  static let openAgnesInSafari = "Open \(brand) in Safari"
+  static let onTheWeb = "On the web"
+  static let pagesOpenInSafari = "Pages open in Safari. Safari may ask you to sign in to this instance once."
+  static let webSettings = "Settings"
+  static let webKnowledge = "Knowledge"
+  static let webWorkflows = "Workflows"
+  static let webDocumentation = "Documentation"
+  static let webWhatsNew = "What's new"
+  static let settingsPath = "/settings"
+  static let libraryPath = "/library"
+  static let knowledgePath = "/knowledge"
+  static let workflowsPath = "/workflows"
+
+  static func appUnavailable(_ state: String?) -> String {
+    state.map { "This app cannot be opened right now: it is \($0.lowercased())." }
+      ?? "This app cannot be opened right now."
+  }
+
+  static func minutesAgo(_ minutes: Int) -> String { "\(max(1, minutes)) min ago" }
+  static func hoursAgo(_ hours: Int) -> String { "\(max(1, hours)) h ago" }
+
+  static func inSection(_ heading: String) -> String { "In \(heading)" }
 
   static func steps(_ count: Int) -> String {
     count == 1 ? Vocabulary.chatStepsOne : Vocabulary.chatStepsCount(count: count)

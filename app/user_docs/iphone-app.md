@@ -1,6 +1,6 @@
 ---
 title: The {{ brand }} app for iPhone
-summary: Talk to your agents from your iPhone - sign in to this instance, open a conversation or a topic, answer approvals and stop an answer.
+summary: Talk to your agents from your iPhone, read artifacts and open apps - sign in to this instance, open a conversation or a topic, answer approvals and stop an answer.
 section: Using Agnes in your tools
 order: 26
 requires: agent_conversations
@@ -17,10 +17,13 @@ when you are away from your computer. It does a few things well:
   tool steps folded under **Steps**;
 - shows approval and question cards in the conversation, so you can answer
   them with a tap;
-- stops an answer that is still running.
+- stops an answer that is still running;
+- lists the artifacts you can open and shows them in the app, read only;
+- lists the apps you can open and opens them in Safari.
 
-Everything else - your Library, artifacts, team channels, your Inbox and
-settings - stays on the web. The app needs iOS 17 or later.
+Everything else - your Library, editing or sharing artifacts, managing apps,
+team channels, your Inbox and settings - stays on the web. The app gives no push notifications; open it
+to see what is new. It needs iOS 17 or later.
 
 ## Installing the app
 
@@ -43,21 +46,6 @@ Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
-
-## Notifications
-
-After your first sign-in the app explains what notifications are for and then
-asks iOS for permission. Allow them to be told when an agent answers or needs
-your approval or answer, even when the app is closed. If you refuse, the app
-works the same, you just do not get notifications; you can change your mind
-later: choose **Turn on notifications** in the account menu of the agents list
-(it opens the iPhone's Settings when iOS has already been told no).
-
-Tapping a notification opens that conversation or topic. While you are looking
-at the same conversation the app does not show a banner for it. Notifications
-only arrive from an instance whose administrator has set them up; see
-[Push notifications on your iPhone](/documentation/push-notifications). When
-you sign out, the app stops receiving them and clears the ones on screen.
 
 ## Talking to an agent
 
@@ -85,6 +73,47 @@ list down to refresh it.
 
 Opening a conversation marks what you have read, the same way as on the web.
 
+## Reading artifacts
+
+The **Artifacts** tab lists the artifacts you can open, newest first. Pick
+**All**, **Mine** or **Shared with me** above the list, and pull the list down
+to refresh it. Type in **Search artifacts** to search titles, owners and
+text; while you search, the best matches come first and each row shows the
+passage that matched, with the matched words in bold.
+
+Choose an artifact to read it in the app. The menu with the list icon switches
+between its **Home Page** and its other Pages, the share button shares its
+reader link, and the Safari button opens it in Safari. Reading in the app is
+read only: comments, Ask Agnes, editing and sharing settings stay on the web.
+A link in an artifact that leads to another site opens in Safari. If an
+artifact does not load, press **Try again**. An artifact protected with a
+password opens in the app only for its owner and its Editors; anyone else sees a
+note with **Open in Safari**, where they unlock it with the password.
+
+## Opening apps
+
+The **Apps** tab lists the apps you can open, with the same **All**, **Mine**
+and **Shared with me** choice and a **Search apps** box. Choosing an app opens
+it in Safari. The first time, Safari may ask you to sign in to this instance:
+the app's sign-in is not shared with Safari, so you sign in there once, the
+same way as on your computer. An app
+that is stopped, failed or not deployed yet is shown greyed out with its
+state and cannot be opened until its owner deploys it again. A linked app
+whose address does not start with `https` is also shown greyed out: the
+iPhone app opens only `https` addresses, so open that app from your computer.
+
+The **Artifacts** and **Apps** tabs appear only when artifacts or apps are on
+for this instance.
+
+## More
+
+The **More** tab shows the account you are signed in with and this
+instance's address. **Open {{ brand }} in Safari** opens the instance's home
+page; the rows under **On the web** open Settings, your Inbox, your Library,
+Knowledge, Workflows, Channels, the Documentation and What's new in Safari
+with one tap. Safari may ask you to sign in to this instance once, because the
+app's sign-in is not shared with Safari. **Sign out** is at the bottom.
+
 ## When the connection drops
 
 The app keeps a live connection only while it is open on screen. When you
@@ -95,7 +124,9 @@ keeps trying.
 
 ## Signing out
 
-Open the account menu on the agents list and choose **Sign out**. The app
+Choose **Sign out** in the **More** tab, or open the account menu (your
+profile icon) on the agents, artifacts or apps list and choose
+**Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal

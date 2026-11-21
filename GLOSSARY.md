@@ -916,6 +916,10 @@ _Avoid_: Cron job, task, scheduled task, worker job, background job
 One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When a Job run of a Service app's Job does not succeed, every Admin gets a Service problem notification once, when that run ends, and it stays open until the Job's next good run; a later run of another Job never announces an older failure again. A run started by an Instance Workflow shares that workflow's failure notification.
 _Avoid_: Execution, build, deployment, job (alone)
 
+**Job param**:
+A value a Job run gets that the Job declares under `params` in `agnes-config/jobs.json`: text, a number, yes or no, one of a few words, a date, a list or an object, required or optional, with an optional line of help. A run by hand, from the CLI or MCP, or from an Instance Workflow's step passes them; the run gets them in `/data/params.json` and as `AGNES_JOB_PARAM_<NAME>` variables, and keeps them in its record. A name the Job does not declare, a missing required one or a wrong type is refused before the run starts. Job params are not secret; credentials stay in the App's secrets. Not an App setting, which every run of every Job shares, and not a Workflow binding.
+_Avoid_: Argument, option, input, job variable, job setting
+
 **Job right**:
 Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, report service problems to every Admin, or write access policies for allowed tables. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
 _Avoid_: Job permission, job scope, job role
@@ -1585,7 +1589,7 @@ The Notification each admin gets for one item waiting in an admin queue, such as
 _Avoid_: Admin alert, digest, admin task, queue notification
 
 **Service problem notification**:
-The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. Newly opened problems in one report share one post to the instance alert webhook, when one is set, even if earlier problems remain open. Repeating or handling a problem sends no further post.
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. Agnes's own background jobs, such as knowledge packaging or the memory loop, report a failed run the same way, one notification per job until its next good run. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. Newly opened problems in one report share one post to the instance alert webhook, when one is set, even if earlier problems remain open. Repeating or handling a problem sends no further post.
 An App job started by an Instance Workflow shares the workflow's failure notification; the same failed run is not a second problem. Independent problems reported by the job keep their own notifications, and the workflow's freshness escalation remains a separate problem.
 _Avoid_: Admin alert, job alert, sync alert
 
@@ -1636,6 +1640,10 @@ _Avoid_: Sync mode
 **Owned group**:
 A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
+
+**Service-managed group**:
+An Owned group whose owner is a Service account. Access lists these groups under Service-managed.
+_Avoid_: Synced group, system group
 
 **Unit group**:
 A Group made from a unit of the directory: its members are the accounts of the people whose directory record gives the full path of that unit, and by default of every unit below it, and they follow the directory as it changes. A person who has left is not a member from that moment; a person without an account becomes one when their account pairs. Members are never added or removed by hand. Shown on Access as "Directory · <unit> and below".

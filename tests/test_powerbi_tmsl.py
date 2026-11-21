@@ -193,3 +193,12 @@ def test_metric_detail_carries_its_format(result):
     detail = _context(result.document, "metric", ["Total Sales"])["objects"][0]
     assert detail["format"] == "#,0"
     assert "cannot run it anywhere" in detail["local_expression"]["reason"]
+
+
+def test_import_notes_name_the_relationships_left_out(result):
+    from src.semantic.powerbi_context import import_notes
+
+    notes = import_notes(result.document)
+    assert len(notes) == 2
+    assert any("Sales.OrderDate" in n for n in notes)
+    assert any("Sales.SalesKey" in n for n in notes)

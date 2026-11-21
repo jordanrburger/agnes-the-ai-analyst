@@ -15,7 +15,8 @@ work procedure).
   (a list), `DetailPage` (one record), `FormPage` (settings or edit,
   `patterns/FormPage`), `ProseView` (one Markdown document,
   `patterns/ProseView`), `SettingsOverview`/`SettingsArea` (a large settings
-  surface, their own files). Never hand-built layout and never a
+  surface, their own files), `SignInPage` (a page of the way in on the bare
+  chrome, `patterns/SignInPage`). Never hand-built layout and never a
   `@keboola/design` component imported into the route
   (`.claude/rules/frontend-patterns.md`, enforced by
   `web/src/patterns/archetype-guard.test.ts`).

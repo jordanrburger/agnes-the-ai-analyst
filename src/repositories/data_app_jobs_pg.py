@@ -9,14 +9,16 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-_JOB_COLUMNS = "app_id, name, command, schedule, timeout_s, position, deployment_id, sha, defined_at, updated_at"
+_JOB_COLUMNS = (
+    "app_id, name, command, schedule, timeout_s, params, position, deployment_id, sha, defined_at, updated_at"
+)
 _RUN_COLUMNS = (
     "id, app_id, app_slug, job_name, deployment_id, created_at, started_at, finished_at, status, exit_code, summary, "
-    "triggered_by, container_name, timeout_s, credential_ids"
+    "triggered_by, container_name, timeout_s, credential_ids, params"
 )
 _RUN_DETAIL_COLUMNS = f"{_RUN_COLUMNS}, log_tail"
 _ONE_RUNNING = "uq_data_app_job_runs_one_running"
-_COMPARED = ("command", "schedule", "timeout_s")
+_COMPARED = ("command", "schedule", "timeout_s", "params")
 
 
 def _in(sql: str, name: str) -> sa.TextClause:
@@ -58,7 +60,7 @@ class DataAppJobsPgRepository:
                 before = current.get(job["name"])
                 if before is None:
                     added.append(job["name"])
-                elif all(before[key] == job[key] for key in _COMPARED):
+                elif all(before[key] == job.get(key) for key in _COMPARED):
                     unchanged.append(job["name"])
                 else:
                     changed.append(job["name"])
@@ -66,13 +68,15 @@ class DataAppJobsPgRepository:
                     sa.text(
                         """
                         INSERT INTO data_app_jobs
-                          (app_id, name, command, schedule, timeout_s, position, deployment_id, sha)
+                          (app_id, name, command, schedule, timeout_s, params, position, deployment_id, sha)
                         VALUES
-                          (:app_id, :name, :command, :schedule, :timeout_s, :position, :deployment_id, :sha)
+                          (:app_id, :name, :command, :schedule, :timeout_s, CAST(:params AS JSON), :position,
+                           :deployment_id, :sha)
                         ON CONFLICT (app_id, name) DO UPDATE SET
                           command = EXCLUDED.command,
                           schedule = EXCLUDED.schedule,
                           timeout_s = EXCLUDED.timeout_s,
+                          params = EXCLUDED.params,
                           position = EXCLUDED.position,
                           deployment_id = EXCLUDED.deployment_id,
                           sha = EXCLUDED.sha,
@@ -87,6 +91,7 @@ class DataAppJobsPgRepository:
                         "command": job["command"],
                         "schedule": job["schedule"],
                         "timeout_s": job["timeout_s"],
+                        "params": None if job.get("params") is None else json.dumps(job["params"]),
                         "position": position,
                         "deployment_id": deployment_id,
                         "sha": sha,
@@ -199,6 +204,7 @@ class DataAppJobsPgRepository:
         timeout_s: int,
         keep: int,
         sha: str | None = None,
+        params: dict[str, Any] | None = None,
         before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         try:
@@ -210,10 +216,11 @@ class DataAppJobsPgRepository:
                         sa.text(
                             f"""
                             INSERT INTO data_app_job_runs
-                              (id, app_id, app_slug, job_name, deployment_id, sha, triggered_by, container_name, timeout_s)
+                              (id, app_id, app_slug, job_name, deployment_id, sha, triggered_by, container_name, timeout_s,
+                               params)
                             VALUES
                               (:id, :app_id, :app_slug, :job_name, :deployment_id, :sha, :triggered_by, :container_name,
-                               :timeout_s)
+                               :timeout_s, CAST(:params AS JSONB))
                             RETURNING {_RUN_COLUMNS}
                             """
                         ),
@@ -227,6 +234,7 @@ class DataAppJobsPgRepository:
                             "triggered_by": triggered_by,
                             "container_name": container_name,
                             "timeout_s": timeout_s,
+                            "params": json.dumps(params or {}),
                         },
                     )
                     .mappings()

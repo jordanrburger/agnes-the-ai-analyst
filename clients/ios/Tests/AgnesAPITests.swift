@@ -26,4 +26,15 @@ final class AgnesAPITests: XCTestCase {
       XCTAssertNil(AgnesAPI.socketURL(raw, origin: origin), raw)
     }
   }
+
+  func testARedirectToAnotherHostDropsTheTokenAndARedirectOffHttpsIsRefused() {
+    var request = URLRequest(url: URL(string: "https://storage.example.com/cover.png")!)
+    request.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+    let origin = URL(string: "https://agnes.example.com/api/artifacts/a1/cover")!
+    XCTAssertNil(RedirectGuard.redirected(request, from: origin)?.value(forHTTPHeaderField: "Authorization"))
+    var same = URLRequest(url: URL(string: "https://agnes.example.com:443/other")!)
+    same.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+    XCTAssertEqual(RedirectGuard.redirected(same, from: origin)?.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+    XCTAssertNil(RedirectGuard.redirected(URLRequest(url: URL(string: "http://agnes.example.com/x")!), from: origin))
+  }
 }

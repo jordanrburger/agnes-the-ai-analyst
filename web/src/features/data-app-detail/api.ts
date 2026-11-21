@@ -257,9 +257,16 @@ export function dataAppDetailApi(api: ApiClient) {
       unwrap(api.GET('/api/data-apps/{slug}/files', { params: { path: { slug } } })),
     jobs: (slug: string): Promise<DataAppJobsList> =>
       unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } })),
-    runJob: (slug: string, name: string): Promise<DataAppJobRun> =>
+    runJob: (
+      slug: string,
+      name: string,
+      params?: Record<string, unknown>,
+    ): Promise<DataAppJobRun> =>
       unwrap(
-        api.POST('/api/data-apps/{slug}/jobs/{name}/runs', { params: { path: { slug, name } } }),
+        api.POST('/api/data-apps/{slug}/jobs/{name}/runs', {
+          params: { path: { slug, name } },
+          body: params && Object.keys(params).length > 0 ? { params } : {},
+        }),
       ),
     jobRuns: (slug: string, name: string): Promise<DataAppJobRunsList> =>
       unwrap(

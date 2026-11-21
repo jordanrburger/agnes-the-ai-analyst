@@ -27769,6 +27769,7 @@ export interface components {
             origin?: unknown;
             owner?: string | null;
             owner_id?: string | null;
+            service_managed: boolean;
             super_admin_only: boolean;
         };
         AccessOverviewResource: {
@@ -34741,6 +34742,7 @@ export interface components {
             tools_hidden_unavailable?: number | null;
             tools_label?: string | null;
             tools_limited?: components["schemas"]["ToolsetLimitedTool"][] | null;
+            tools_scope?: ("all" | "selected") | null;
             tools_unavailable?: components["schemas"]["ToolsetUnavailableTool"][] | null;
             ws_ticket: string;
             ws_url: string;
@@ -35044,6 +35046,9 @@ export interface components {
             last_run?: components["schemas"]["DataAppJobRunOut"] | null;
             name: string;
             next_run_at?: string | null;
+            params?: {
+                [key: string]: unknown;
+            } | null;
             schedule: string;
             schedule_words: string;
             timeout_s: number;
@@ -35056,6 +35061,9 @@ export interface components {
             id: string;
             job: string;
             log_tail: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -35063,12 +35071,20 @@ export interface components {
             triggered_by: string;
             triggered_by_email?: string | null;
         };
+        DataAppJobRunIn: {
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
         DataAppJobRunOut: {
             deployment_id?: string | null;
             exit_code?: number | null;
             finished_at?: string | null;
             id: string;
             job: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -40809,7 +40825,6 @@ export interface components {
             allowed_domains: string[];
             error: string | null;
             google_url: string | null;
-            hidden_features: string[];
             logo_svg: string;
             next: string;
             operator: string;
@@ -47666,6 +47681,7 @@ export interface components {
             detach_available: boolean;
             detached_at?: string | null;
             glossary: components["schemas"]["SemanticOverviewGlossaryTerm"][];
+            import_notes: string[];
             is_imported: boolean;
             metrics: components["schemas"]["SemanticOverviewMetric"][];
             model_id?: string | null;
@@ -52916,6 +52932,7 @@ export interface components {
         WorkflowCheckOut: {
             code: string;
             fix_actor?: string | null;
+            fix_in_definition?: boolean;
             fix_link?: string | null;
             fix_text?: string | null;
             fix_url: string;
@@ -53061,6 +53078,11 @@ export interface components {
             name?: string | null;
             reason?: string | null;
         };
+        WorkflowEditOperationOut: {
+            description: string;
+            fields: string[];
+            op: string;
+        };
         WorkflowEditPreviewIn: {
             base_version?: number | null;
             definition?: {
@@ -53120,7 +53142,7 @@ export interface components {
             field: string;
             op: "set";
             step?: string | null;
-            value?: unknown;
+            value: unknown;
         };
         WorkflowEditSetBinding: {
             name: string;
@@ -53149,12 +53171,14 @@ export interface components {
             kinds: {
                 [key: string]: components["schemas"]["WorkflowEditorKind"];
             };
+            operations?: components["schemas"]["WorkflowEditOperationOut"][];
+            slot?: string;
             unavailable_actions?: components["schemas"]["WorkflowEditorUnavailableAction"][];
             workflow: components["schemas"]["WorkflowEditorPart"];
         };
         WorkflowEditorField: {
             binding_kinds?: string[] | null;
-            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job";
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job" | "job_params";
             help: string;
             key: string;
             label: string;
@@ -53264,6 +53288,7 @@ export interface components {
         };
         WorkflowListResponse: {
             data: components["schemas"]["WorkflowListItem"][];
+            note?: string | null;
             truncated: boolean;
         };
         WorkflowPauseOut: {
@@ -98640,7 +98665,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DataAppJobRunIn"] | null;
+            };
+        };
         responses: {
             202: {
                 headers: {
@@ -140499,6 +140528,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                q?: string | null;
+                active?: boolean | null;
+                mine?: boolean;
             };
             header?: {
                 authorization?: string | null;

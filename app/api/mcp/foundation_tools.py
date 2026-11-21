@@ -1816,6 +1816,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_deputy_set",
     "workflow_deputy_remove",
     "workflow_handover",
+    "workflow_grant_job",
+    "workflow_revoke_job",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -2219,6 +2221,8 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "semantic_source_remove",
         "semantic_source_sync",
         "wallet_catalog_status",
+        "workflow_grant_job",
+        "workflow_revoke_job",
     }
 )
 
@@ -2306,6 +2310,8 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_deputy_set",
         "workflow_deputy_remove",
         "workflow_handover",
+        "workflow_grant_job",
+        "workflow_revoke_job",
         "workflow_runs_summary",
     }
 )
@@ -14817,7 +14823,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, open_world=True)
-    async def data_app_job_run(slug: str, job: str) -> dict:
+    async def data_app_job_run(slug: str, job: str, params: dict[str, Any] | None = None) -> dict:
         """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 
         Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's
@@ -14827,6 +14833,10 @@ def register_foundation_tools(
         Args:
             slug: The app's slug.
             job:  The job's name from ``data_app_jobs_list``.
+            params: Values for the params the job declares (``params`` in ``data_app_jobs_list``), by name.
+                A name the job does not declare, a missing required param or a wrong type is refused with
+                ``422 data_app_job_params_invalid``. The job reads them from ``/data/params.json`` and
+                ``AGNES_JOB_PARAM_<NAME>``. Params are not secret.
 
         Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
         ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
@@ -14836,6 +14846,7 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
                 headers=headers_fn(),
+                json={"params": params} if params else {},
                 timeout=120,
             )
             _raise_for_status_with_detail(r)
@@ -21464,7 +21475,7 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/me/artifact-ownership-transfers?{urlencode(query)}")
 
     @tool(read_only=True, title="Read The Workflow Language")
-    async def workflow_dsl() -> dict:
+    async def workflow_dsl(instance: bool = False) -> dict:
         """Read the workflow language before writing a workflow: its JSON Schema and the action contracts.
 
         A workflow is a process written as data: a goal, a trigger, bindings, and steps (agent, call, human,
@@ -21473,10 +21484,14 @@ def register_foundation_tools(
         are always bound, never taken from a step's output) and how it may be retried. How references work in
         text (``"Customer count: $count.output.rows.0.0"``) is in ``json_schema.description``.
 
+        Args:
+            instance: Read it for an instance workflow, which only starts its granted app job (an admin
+                      with a full-surface credential).
+
         Returns ``{"dsl_version", "json_schema", "contracts": [{"name", "effect", "retry", "destinations",
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
         """
-        return await _artifact_call("get", "/api/workflows/dsl")
+        return await _artifact_call("get", "/api/workflows/dsl", params={"instance": "true"} if instance else None)
 
     @tool(read_only=True, title="List Workflow Templates")
     async def workflow_templates(department: str | None = None) -> dict:
@@ -21536,7 +21551,9 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True, title="Check A Workflow Definition")
-    async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:
+    async def workflow_validate(
+        definition: dict[str, Any] | None = None, yaml: str | None = None, instance: bool = False
+    ) -> dict:
         """Check a workflow definition without saving it; every problem comes back with a code and a path.
 
         Send the definition as an object or as YAML text, not both. Nothing is stored and nothing runs.
@@ -21544,12 +21561,15 @@ def register_foundation_tools(
         Args:
             definition: The workflow as an object.
             yaml:       The workflow as YAML text.
+            instance:   Check it as an instance workflow (an admin with a full-surface credential).
 
         Returns ``{"valid", "errors": [{"code", "path", "message"}], "warnings", "digest", "contracts",
         "nested", "disclosure", "normalized"}``. Mirrors ``POST /api/workflows/validate`` and
         ``agnes workflow validate``.
         """
-        payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
+        payload: dict[str, Any] = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
+        if instance:
+            payload["instance"] = True
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
 
     @tool(read_only=True, title="Preview Edits To A Workflow")
@@ -21625,17 +21645,31 @@ def register_foundation_tools(
         return await _artifact_call("post", "/api/workflows/bpmn-drafts", json=payload)
 
     @tool(read_only=True, title="List Workflows")
-    async def workflow_list(limit: int = 100) -> dict:
+    async def workflow_list(
+        limit: int = 100, query: str | None = None, active: bool | None = None, mine: bool = False
+    ) -> dict:
         """List the workflows you can open, newest change first.
 
         Args:
-            limit: At most this many (1 to 10000).
+            limit:  At most this many (1 to 10000).
+            query:  Only workflows whose title holds every word, any case.
+            active: true for only the workflows with an active version, false for only those without one.
+            mine:   Only the workflows you own.
 
-        Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "latest_version", "active_version",
-        "paused_reason", "updated_at"}], "truncated": bool}``; ``truncated`` is true when the list may be
-        incomplete (the limit or the scan budget was reached). Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
+        Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "owner_name", "owner_email",
+        "latest_version", "active_version", "paused_reason", "updated_at"}], "truncated": bool, "note"}``;
+        ``truncated`` is true when the list may be incomplete (the limit or the scan budget was reached), and
+        ``note`` says when your credential leaves workflows out and why; pass it on. Mirrors
+        ``GET /api/workflows`` and ``agnes workflow list``.
         """
-        return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
+        params: dict[str, Any] = {"limit": int(limit)}
+        if query:
+            params["q"] = query
+        if active is not None:
+            params["active"] = "true" if active else "false"
+        if mine:
+            params["mine"] = "true"
+        return await _artifact_call("get", "/api/workflows", params=params)
 
     @tool(read_only=True, title="Show A Workflow")
     async def workflow_show(artifact_id: str, version: int | None = None, versions_before: int | None = None) -> dict:
@@ -21692,7 +21726,10 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Create A Workflow")
     async def workflow_create(
-        definition: dict[str, Any] | None = None, yaml: str | None = None, title: str | None = None
+        definition: dict[str, Any] | None = None,
+        yaml: str | None = None,
+        title: str | None = None,
+        instance: bool = False,
     ) -> dict:
         """Save a new workflow as an Artifact. The definition is validated first; nothing is activated or run.
 
@@ -21702,12 +21739,60 @@ def register_foundation_tools(
             definition: The workflow as an object.
             yaml:       The workflow as YAML text.
             title:      The artifact's title; the workflow's name when omitted.
+            instance:   Create an instance workflow: owned by Agnes, operated by admins, it may only start the
+                        one app job ``workflow_grant_job`` grants it. Needs an admin with a full-surface
+                        credential; the token ``agnes auth login`` stores is not one.
 
         Returns ``{"artifact_id", "version_number", "digest", "warnings"}``. Mirrors ``POST /api/workflows``
         and ``agnes workflow create``.
         """
-        payload = {k: v for k, v in {"definition": definition, "yaml": yaml, "title": title}.items() if v is not None}
+        payload: dict[str, Any] = {
+            k: v for k, v in {"definition": definition, "yaml": yaml, "title": title}.items() if v is not None
+        }
+        if instance:
+            payload["instance"] = True
         return await _artifact_call("post", "/api/workflows", json=payload)
+
+    @tool(read_only=False, title="Grant A Workflow Its App Job")
+    async def workflow_grant_job(artifact_id: str, app: str, job: str) -> dict:
+        """Grant an instance workflow the one app job it may start — admins with a full-surface credential only.
+
+        The app must be a service app bound to its service account, and the job must run by hand only
+        (``"schedule": "manual"`` in the app's jobs.json); a job with its own schedule is refused, since it
+        would run twice. Granting again replaces the grant and records a new grant time. Readiness then checks
+        that every ``app.run_job`` step starts this job.
+
+        Args:
+            artifact_id: The instance workflow's artifact id, share id, or reader link.
+            app:         The service app's slug.
+            job:         The job's name in the app's jobs.json.
+
+        Returns ``{"artifact_id", "app_id", "app_slug", "job_name", "service_account_id", "granted_by",
+        "granted_at"}``; ``workflow_show`` adds the app's, the account's and the granting admin's names. Mirrors
+        ``PUT /api/workflows/{id}/job-grant`` and ``agnes workflow grant-job``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "put", f"/api/workflows/{_path_segment(artifact_id)}/job-grant", json={"app": app, "job": job}
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow's App Job")
+    async def workflow_revoke_job(artifact_id: str) -> dict:
+        """Revoke an instance workflow's job grant — admins with a full-surface credential only.
+
+        A live run started by a person afterwards is refused with the reason, a scheduled live run's step refuses
+        to start the job, and readiness turns red until a job is granted again. A test run still starts and starts
+        no job, but its job step fails with job_not_granted, because the step checks the grant before it is
+        simulated.
+
+        Args:
+            artifact_id: The instance workflow's artifact id, share id, or reader link.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/workflows/{id}/job-grant`` and
+        ``agnes workflow revoke-job``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/workflows/{_path_segment(artifact_id)}/job-grant")
 
     @tool(read_only=False, title="Update A Workflow")
     async def workflow_update(
@@ -22014,7 +22099,9 @@ def register_foundation_tools(
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/rerun", json={})
 
     @tool(read_only=False, title="Set A Workflow Action Outcome")
-    async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
+    async def workflow_reconcile(
+        run_id: str, invocation_id: str, outcome: Literal["accepted", "not_sent"], note: str | None = None
+    ) -> dict:
         """Say whether a workflow action whose outcome is unknown was sent. Only the workflow's owner, an active deputy, or the person whose connection made the send may; check the outside service first.
 
         Args:
@@ -22062,8 +22149,10 @@ def register_foundation_tools(
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
-        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url"}],
-        "disclosure", "duration_ms", "probed_connections"}``. When a check has a ``fix_url``, give the user that
+        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url",
+        "fix_in_definition"}], "disclosure", "duration_ms", "probed_connections"}``. When ``fix_in_definition``
+        is true the fix is a change to the definition: you can make it with ``workflow_edit_preview`` and
+        ``workflow_update`` instead of sending the user to the designer. When a check has a ``fix_url``, give the user that
         address; when it is empty give the ``fix_link`` path and where to find it in the menu, never a host you
         see from inside your sandbox. ``changes`` lists the steps added, removed or changed against the active
         version (every step is "added" on a first activation). Mirrors ``GET /api/workflows/{id}/readiness``

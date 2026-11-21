@@ -230,6 +230,19 @@ def _start_version_test(
     return {**run, "created": created}
 
 
+def _refuse_ungranted_job(workflow: dict[str, Any], activation: dict[str, Any], trigger_key: str | None) -> None:
+    from src.repositories import workflow_runs_repo
+    from src.workflows import exposure, job_grants
+
+    if not exposure.is_instance_workflow(workflow):
+        return
+    if trigger_key is not None and workflow_runs_repo().find_by_trigger(activation["id"], "manual", trigger_key):
+        return
+    refusal = job_grants.start_refusal(str(activation["artifact_id"]), _active_definition(activation))
+    if refusal is not None:
+        raise RunRefused(refusal, f"The job cannot start: {job_grants.refusal_message(refusal)}.")
+
+
 def start_run(
     *,
     caller_user_id: str,
@@ -247,12 +260,14 @@ def start_run(
         raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     if form_rules.declares_form(_active_definition(activation)):
         raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
+    trigger_key = f"live:{idempotency_key}" if idempotency_key else None
+    _refuse_ungranted_job(workflow, activation, trigger_key)
     try:
         run, created = workflow_runs_repo().create_root_run(
             activation_id=activation["id"],
             initiator_user_id=caller_user_id,
             trigger_kind="manual",
-            trigger_key=f"live:{idempotency_key}" if idempotency_key else None,
+            trigger_key=trigger_key,
             mode="live",
             budget_cap_usd=_budget_cap(activation),
         )

@@ -10,7 +10,8 @@
     "0622_sp_label_observations",
     "0623_artifact_previews_4x3",
     "0624_unit_groups",
-    "0625_watch_google_chat"
+    "0625_watch_google_chat",
+    "0626_data_app_job_params"
   ],
-  "stamp": "0626_computer_held_profile"
+  "stamp": "0627_computer_held_profile"
 }
