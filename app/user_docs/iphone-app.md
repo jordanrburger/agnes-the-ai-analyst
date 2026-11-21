@@ -20,7 +20,8 @@ when you are away from your computer. It does a few things well:
 - stops an answer that is still running.
 
 Everything else - your Library, artifacts, team channels, your Inbox and
-settings - stays on the web. The app needs iOS 17 or later.
+settings - stays on the web. The app gives no push notifications; open it
+to see what is new. It needs iOS 17 or later.
 
 ## Installing the app
 
@@ -43,21 +44,6 @@ Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
-
-## Notifications
-
-After your first sign-in the app explains what notifications are for and then
-asks iOS for permission. Allow them to be told when an agent answers or needs
-your approval or answer, even when the app is closed. If you refuse, the app
-works the same, you just do not get notifications; you can change your mind
-later: choose **Turn on notifications** in the account menu of the agents list
-(it opens the iPhone's Settings when iOS has already been told no).
-
-Tapping a notification opens that conversation or topic. While you are looking
-at the same conversation the app does not show a banner for it. Notifications
-only arrive from an instance whose administrator has set them up; see
-[Push notifications on your iPhone](/documentation/push-notifications). When
-you sign out, the app stops receiving them and clears the ones on screen.
 
 ## Talking to an agent
 
