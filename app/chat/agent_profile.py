@@ -126,6 +126,21 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
+CHECKED_FACTS_RAILS = """
+
+---
+
+## Say what you checked, and never save a guess
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- Never save a value you inferred or guessed: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
 RESPONSE_STYLE_RAILS = """
 
 ---
@@ -1102,6 +1117,7 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
+    claude_md += CHECKED_FACTS_RAILS
     claude_md += _response_style_rails()
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
@@ -1169,7 +1185,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
         description = (agent_row.get("description") or "").strip()
         persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
     prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
-    prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
+    prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()

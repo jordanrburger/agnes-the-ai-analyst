@@ -1,17 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError } from '../../api/errors'
 import {
+  askAbout,
+  askedStep,
   canDesign,
-  DESIGNER_POLL_MS,
+  designerHref,
   designerRequested,
-  withDesigner,
+  withoutDesigner,
 } from '../../features/workflows/designer'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
 import { grantProblem } from '../../features/workflows/instanceJob'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
-import { useDesignerShell } from '../../features/workflows/useDesignerShell'
 import { SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
@@ -21,7 +21,7 @@ import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
 import { TasksSection } from '../../features/workflows/TasksSection'
 import { DefinitionTab } from '../../features/workflows/DefinitionTab'
-import { DiagramTab } from '../../features/workflows/DiagramTab'
+import { DiagramTab, type DesignerRequest } from '../../features/workflows/DiagramTab'
 import { ownerOf } from '../../features/workflows/columns'
 import { workflowState } from '../../features/workflows/present'
 import { ReadinessTab } from '../../features/workflows/ReadinessTab'
@@ -39,7 +39,6 @@ import {
   roleOf,
   useWorkflowControls,
 } from '../../features/workflows/useControls'
-import { BuilderShell } from '../../patterns/BuilderShell'
 import {
   DetailPage,
   byUrgency,
@@ -67,10 +66,6 @@ function scheduleFactOf(schedule: NextSchedule) {
   }
 }
 
-function isGone(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 404 || error.status === 403)
-}
-
 export const Route = createFileRoute('/workflows/$artifact_id')({
   component: WorkflowRoute,
 })
@@ -90,28 +85,24 @@ function WorkflowRoute() {
   const router = useRouter()
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
   const wantsDesigner = designerRequested(searchStr)
+  const askedFor = askedStep(searchStr)
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr])
-  const activateRaw = wantsDesigner ? null : params.get('activate')
+  const activateRaw = params.get('activate')
   const readinessVersion = positiveInteger(params.get('version'))
   const [activateProblem, setActivateProblem] = useState<string | null>(null)
+  const [designerRequest, setDesignerRequest] = useState<DesignerRequest | null>(null)
   const consumed = useRef<string | null>(null)
   const query = useQuery({
     queryKey: SHOW_KEY(id),
     queryFn: () => client.show(id),
-    refetchInterval: (current) =>
-      wantsDesigner && canDesign(current.state.data) && !isGone(current.state.error)
-        ? DESIGNER_POLL_MS
-        : false,
   })
   const show = query.data
+  const designable = canDesign(show, viewer.isAdmin)
   const openDesigner = useCallback(() => {
     const { pathname, searchStr: current } = router.state.location
-    void router.navigate({ href: withDesigner(pathname, current, true) })
+    void router.navigate({ href: designerHref(pathname, current) })
   }, [router])
-  const closeDesigner = useCallback(() => {
-    const { pathname, searchStr: current } = router.state.location
-    void router.navigate({ href: withDesigner(pathname, current, false) })
-  }, [router])
+  const takeDesignerRequest = useCallback(() => setDesignerRequest(null), [])
   const role = roleOf(show, viewer.id)
   const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
   const runNow = useRunNow(api, id)
@@ -168,38 +159,12 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
-  const strayDesigner = wantsDesigner && show !== undefined && !canDesign(show)
   useEffect(() => {
-    if (!strayDesigner) return
+    if (!wantsDesigner || !show || activateRaw !== null) return
     const { pathname, searchStr: current } = router.state.location
-    void router.navigate({ href: withDesigner(pathname, current, false), replace: true })
-  }, [strayDesigner, router])
-  const designerOpen =
-    wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
-  const designer = useDesignerShell({
-    show,
-    api,
-    enabled: designerOpen,
-    status: { label: state.label, tone: state.tone },
-    role,
-    roleKnown: show !== undefined,
-    paused: state.kind === 'paused',
-    onDone: closeDesigner,
-  })
-
-  useEffect(() => {
-    if (!wantsDesigner || params.get('activate') === null) return
-    const rest = new URLSearchParams(searchStr)
-    rest.delete('activate')
-    const { pathname } = router.state.location
-    void router.navigate({
-      href: withDesigner(pathname, rest.toString(), false),
-      replace: true,
-    })
-    setActivateProblem(
-      'The designer was closed and the activation link was not used. Press Activate when you are ready.',
-    )
-  }, [wantsDesigner, params, searchStr, router])
+    void router.navigate({ href: withoutDesigner(pathname, current, designable), replace: true })
+    if (designable) setDesignerRequest({ text: askedFor ? askAbout(show, askedFor) : null })
+  }, [wantsDesigner, show, activateRaw, askedFor, designable, router])
 
   const showFetching = query.isFetching
   const { activate: openActivation, versionBlockedReason } = controls
@@ -244,10 +209,6 @@ function WorkflowRoute() {
       }
     }
   }, [activateRaw, show, showFetching, id, role, router, openActivation, versionBlockedReason])
-
-  if (designer) return <BuilderShell {...designer} />
-
-  const canOpenDesigner = canDesign(show)
 
   return (
     <DetailPage<WorkflowShow>
@@ -303,7 +264,7 @@ function WorkflowRoute() {
           runNowButton
         ) : undefined,
         menu: [
-          ...(canOpenDesigner ? [{ label: 'Edit with designer', onSelect: openDesigner }] : []),
+          ...(designable ? [{ label: 'Ask the designer', onSelect: openDesigner }] : []),
           ...(controls.canPause
             ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
             : []),
@@ -410,7 +371,14 @@ function WorkflowRoute() {
                         show={show}
                         api={api}
                         viewerId={bootstrap.user.id ?? undefined}
-                        onDesign={canOpenDesigner ? openDesigner : undefined}
+                        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+                        designable={designable}
+                        designerRequest={designerRequest}
+                        onDesignerRequestTaken={takeDesignerRequest}
+                        onActivate={
+                          mayOperate(show, role, 'activate') ? controls.activate : undefined
+                        }
+                        blockedReason={controls.versionBlockedReason}
                       />
                     ),
                   },

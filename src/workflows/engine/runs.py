@@ -8,6 +8,7 @@ from typing import Any
 from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import form as form_rules
+from src.workflows import jira_events
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
@@ -230,13 +231,20 @@ def _start_version_test(
 
 
 def start_run(
-    *, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None, principal: Any = None
+    *,
+    caller_user_id: str,
+    artifact_id: str,
+    idempotency_key: str | None = None,
+    principal: Any = None,
+    expected_activation_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
     workflow = _workflow(artifact_id)
     _require_owner(workflow, caller_user_id, principal, "start_run")
     activation = _active(artifact_id)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
+        raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     if form_rules.declares_form(_active_definition(activation)):
         raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
     try:
@@ -280,6 +288,8 @@ def start_test_run(
         raise RunRefused(
             "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
         )
+    if expected_activation_id is not None and version_number is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with version", 422)
     tester = _require_tester(workflow, caller_user_id, user, editors=plain)
     if tester == "editor" and version_number is not None:
         _require_editor_may_test(workflow, version_number)
@@ -299,9 +309,9 @@ def start_test_run(
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
     if replay_run_id is not None and seed_run_id is not None:
         raise RunRefused("invalid_request", "replay_run_id cannot be combined with from_step or seed_run_id", 422)
-    if expected_activation_id is not None and replay_run_id is None:
-        raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
-    if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
+    if expected_activation_id is not None and seed_run_id is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with from_step", 422)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
         raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     test_input = _test_input(
         _active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None
@@ -525,7 +535,8 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "finished_at",
         "definition_version",
     )
-    return {k: run.get(k) for k in keys}
+    started_from = "jira" if jira_events.started_by_jira(run.get("trigger_kind"), run.get("trigger_key")) else None
+    return {k: run.get(k) for k in keys} | {"started_from": started_from}
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:

@@ -1,3 +1,4 @@
+import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { fn } from 'storybook/test'
@@ -126,5 +127,97 @@ export const GenericTooltip: Story = {
     label: 'More for Sales Watch',
     tooltip: 'More actions',
     items: [{ label: 'Rename', onSelect: () => {} }],
+  },
+}
+
+export const GroupedWithDescriptions: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A menu of things to add: `heading` starts a labelled group, `icon` leads the item and `description` is one muted line under its label. A disabled item shows its `disabledReason` in that line instead. A menu with descriptions has a fixed width, so the lines wrap.',
+      },
+    },
+  },
+  args: {
+    label: 'Add a step after Draft summary',
+    items: [
+      {
+        label: 'Agent step',
+        heading: 'An agent does a task',
+        icon: <SparklesIcon aria-hidden />,
+        description: 'An agent works on a task with what you let it read.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Person step',
+        heading: 'A person answers or approves',
+        separator: true,
+        icon: <UserIcon aria-hidden />,
+        description: 'Asks one person a question; the run waits for the answer.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Decision',
+        heading: 'Control the flow',
+        separator: true,
+        icon: <SplitIcon aria-hidden />,
+        description: 'Runs different steps depending on a condition.',
+        onSelect: fn(),
+      },
+      {
+        label: 'Repeat',
+        icon: <RepeatIcon aria-hidden />,
+        description: 'Runs steps for each item of a list.',
+        disabled: true,
+        disabledReason: 'A loop cannot sit inside two other loops.',
+      },
+    ],
+  },
+}
+
+export const FindInASubmenu: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A submenu of groups with `find`: the groups open their own submenu, and typing in the field lists the matching items under their group, across every group. Escape clears the search first and closes the submenu after. A group whose items are all unavailable sits last with the reason.',
+      },
+    },
+  },
+  args: {
+    label: 'Add a step',
+    items: [
+      {
+        label: 'Action',
+        icon: <SparklesIcon aria-hidden />,
+        description: 'Reads or changes something in another system.',
+        find: 'Find an action',
+        items: [
+          {
+            label: 'Jira',
+            description: 'Create an issue',
+            items: [
+              { label: 'Create a Jira issue', description: 'Creates an issue.', onSelect: fn() },
+            ],
+          },
+          {
+            label: 'Linear',
+            description: 'Read issues and comments, comment',
+            items: [
+              { label: 'Read Linear issues', description: 'Lists issues.', onSelect: fn() },
+              { label: 'Comment on an issue', description: 'Adds a comment.', onSelect: fn() },
+            ],
+          },
+          {
+            label: 'Apps',
+            description: 'Run a job of an app',
+            disabled: true,
+            disabledReason: 'Only an instance workflow runs a job of an app.',
+            items: [{ label: 'Run a job of an app', disabled: true }],
+          },
+        ],
+      },
+    ],
   },
 }

@@ -63511,6 +63511,9 @@
             "title": "Dsl Version",
             "type": "integer"
           },
+          "editor": {
+            "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+          },
           "json_schema": {
             "additionalProperties": true,
             "title": "Json Schema",
@@ -63520,7 +63523,8 @@
         "required": [
           "dsl_version",
           "json_schema",
-          "contracts"
+          "contracts",
+          "editor"
         ],
         "title": "DslOut",
         "type": "object"
@@ -103487,6 +103491,21 @@
             "title": "Evidence",
             "type": "array"
           },
+          "good": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Good"
+          },
           "indicator_id": {
             "title": "Indicator Id",
             "type": "string"
@@ -127015,6 +127034,19 @@
             ],
             "title": "Started At"
           },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -129790,6 +129822,86 @@
         "title": "RunCardListResponse",
         "type": "object"
       },
+      "RunCardRefusal": {
+        "properties": {
+          "code": {
+            "enum": [
+              "instance_admin_only",
+              "not_activated",
+              "workflow_paused",
+              "needs_reactivation",
+              "deputy_cannot_start",
+              "not_owner"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "RunCardRefusal",
+        "type": "object"
+      },
+      "RunCardRight": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the person may not, in plain words; null when they may.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "RunCardRight",
+        "type": "object"
+      },
+      "RunCardRun": {
+        "properties": {
+          "href": {
+            "description": "Where the person sees the run: its run detail, or the form's receipts.",
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "state",
+          "href"
+        ],
+        "title": "RunCardRun",
+        "type": "object"
+      },
       "RunCardTask": {
         "properties": {
           "outcome": {
@@ -130132,6 +130244,19 @@
               }
             ],
             "title": "Started At"
+          },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
           },
           "state": {
             "title": "State",
@@ -130658,6 +130783,19 @@
               }
             ],
             "title": "Started At"
+          },
+          "started_from": {
+            "anyOf": [
+              {
+                "const": "jira",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run a webhook started: jira when a new Jira issue started it.",
+            "title": "Started From"
           },
           "state": {
             "title": "State",
@@ -131220,6 +131358,19 @@
       },
       "RunStart": {
         "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -157449,7 +157600,7 @@
                 "type": "null"
               }
             ],
-            "description": "With replay_run_id: refuse with version_changed if the active activation is another one.",
+            "description": "Refuse with version_changed if the active activation is another one. Not combined with from_step, seed_run_id or version.",
             "title": "Expected Activation Id"
           },
           "from_step": {
@@ -172495,6 +172646,1370 @@
         "title": "WorkflowDeputyOut",
         "type": "object"
       },
+      "WorkflowEditAddBranch": {
+        "properties": {
+          "branch": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Branch",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "call",
+                  "human",
+                  "workflow",
+                  "by",
+                  "switch",
+                  "fork",
+                  "for",
+                  "rework",
+                  "do"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch's kind; a group of steps (do) when omitted.",
+            "title": "Kind"
+          },
+          "op": {
+            "const": "add_branch",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "step",
+          "branch"
+        ],
+        "title": "WorkflowEditAddBranch",
+        "type": "object"
+      },
+      "WorkflowEditAddCase": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its position; just before the default when omitted.",
+            "title": "At"
+          },
+          "op": {
+            "const": "add_case",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          },
+          "when": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The case's condition; empty when omitted.",
+            "title": "When"
+          }
+        },
+        "required": [
+          "op",
+          "step"
+        ],
+        "title": "WorkflowEditAddCase",
+        "type": "object"
+      },
+      "WorkflowEditChanges": {
+        "properties": {
+          "other": {
+            "description": "The workflow's own keys that changed; do when its steps were reordered.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Other",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditStepChange"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "other"
+        ],
+        "title": "WorkflowEditChanges",
+        "type": "object"
+      },
+      "WorkflowEditDelete": {
+        "properties": {
+          "op": {
+            "const": "delete",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "step"
+        ],
+        "title": "WorkflowEditDelete",
+        "type": "object"
+      },
+      "WorkflowEditInsert": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "agent",
+              "call",
+              "human",
+              "workflow",
+              "by",
+              "switch",
+              "fork",
+              "for",
+              "rework",
+              "do"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new step's name; made from the title, or from the kind, when omitted.",
+            "title": "Name"
+          },
+          "op": {
+            "const": "insert",
+            "title": "Op",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/WorkflowEditSlot"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new step's title.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "op",
+          "slot",
+          "kind"
+        ],
+        "title": "WorkflowEditInsert",
+        "type": "object"
+      },
+      "WorkflowEditList": {
+        "properties": {
+          "owner": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step that holds the list; null for the workflow's steps.",
+            "title": "Owner"
+          },
+          "part": {
+            "default": "do",
+            "description": "do: the owner's own steps (a do group, a for loop or a rework block; the workflow's steps when owner is null); case:<N>: the steps of case N of a decision; default: the decision's default steps.",
+            "pattern": "^(do|default|case:(0|[1-9][0-9]?))$",
+            "title": "Part",
+            "type": "string"
+          }
+        },
+        "title": "WorkflowEditList",
+        "type": "object"
+      },
+      "WorkflowEditMadeOn": {
+        "properties": {
+          "count": {
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "count"
+        ],
+        "title": "WorkflowEditMadeOn",
+        "type": "object"
+      },
+      "WorkflowEditMove": {
+        "properties": {
+          "op": {
+            "const": "move",
+            "title": "Op",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/WorkflowEditSlot"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "step",
+          "slot"
+        ],
+        "title": "WorkflowEditMove",
+        "type": "object"
+      },
+      "WorkflowEditOpResult": {
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name an insert gave the new step.",
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the operation did not apply.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "index",
+          "applied"
+        ],
+        "title": "WorkflowEditOpResult",
+        "type": "object"
+      },
+      "WorkflowEditPreviewIn": {
+        "properties": {
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the operations start from and the changes compare with; the newest when omitted.",
+            "title": "Base Version"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from this definition instead of the version's. Send this, yaml or neither.",
+            "title": "Definition"
+          },
+          "made_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditMadeOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the first `count` operations were made on, when the base moved since; an operation on a decision's case is skipped when that decision's cases differ between the two versions."
+          },
+          "ops": {
+            "description": "The operations, applied in order; one that cannot apply is reported and skipped.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_branch": "#/components/schemas/WorkflowEditAddBranch",
+                  "add_case": "#/components/schemas/WorkflowEditAddCase",
+                  "delete": "#/components/schemas/WorkflowEditDelete",
+                  "insert": "#/components/schemas/WorkflowEditInsert",
+                  "move": "#/components/schemas/WorkflowEditMove",
+                  "remove_binding": "#/components/schemas/WorkflowEditRemoveBinding",
+                  "remove_branch": "#/components/schemas/WorkflowEditRemoveBranch",
+                  "remove_case": "#/components/schemas/WorkflowEditRemoveCase",
+                  "set": "#/components/schemas/WorkflowEditSet",
+                  "set_binding": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSet"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditInsert"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditMove"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditDelete"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddBranch"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBranch"
+                }
+              ]
+            },
+            "maxItems": 500,
+            "title": "Ops",
+            "type": "array"
+          },
+          "scope_for": {
+            "description": "The steps whose references in scope to return.",
+            "items": {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Scope For",
+            "type": "array"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from this YAML text instead of the version's.",
+            "title": "Yaml"
+          }
+        },
+        "title": "WorkflowEditPreviewIn",
+        "type": "object"
+      },
+      "WorkflowEditPreviewOut": {
+        "properties": {
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/WorkflowEditChanges",
+            "description": "The step changes against base_version."
+          },
+          "definition": {
+            "additionalProperties": true,
+            "description": "The result, normalized when it is valid, as edited when not.",
+            "title": "Definition",
+            "type": "object"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "head_version": {
+            "title": "Head Version",
+            "type": "integer"
+          },
+          "ops": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditOpResult"
+            },
+            "title": "Ops",
+            "type": "array"
+          },
+          "scope": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/WorkflowEditScope"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "For each step in scope_for, what its references may name; null when there is no such step.",
+            "title": "Scope",
+            "type": "object"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "yaml": {
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_version",
+          "head_version",
+          "definition",
+          "valid",
+          "errors",
+          "warnings",
+          "yaml",
+          "changes",
+          "ops",
+          "scope"
+        ],
+        "title": "WorkflowEditPreviewOut",
+        "type": "object"
+      },
+      "WorkflowEditRemoveBinding": {
+        "properties": {
+          "name": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "op": {
+            "const": "remove_binding",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "name"
+        ],
+        "title": "WorkflowEditRemoveBinding",
+        "type": "object"
+      },
+      "WorkflowEditRemoveBranch": {
+        "properties": {
+          "branch": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Branch",
+            "type": "string"
+          },
+          "op": {
+            "const": "remove_branch",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "step",
+          "branch"
+        ],
+        "title": "WorkflowEditRemoveBranch",
+        "type": "object"
+      },
+      "WorkflowEditRemoveCase": {
+        "properties": {
+          "index": {
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "op": {
+            "const": "remove_case",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "step",
+          "index"
+        ],
+        "title": "WorkflowEditRemoveCase",
+        "type": "object"
+      },
+      "WorkflowEditScope": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditScopeBinding"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
+          "loop": {
+            "description": "The loop variables of the loops around this step.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditScopeEntry"
+            },
+            "title": "Loop",
+            "type": "array"
+          },
+          "rework": {
+            "description": "True inside a rework block.",
+            "title": "Rework",
+            "type": "boolean"
+          },
+          "run": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditScopeEntry"
+            },
+            "title": "Run",
+            "type": "array"
+          },
+          "steps": {
+            "description": "The steps that run before this one, in order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditScopeEntry"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bindings",
+          "run",
+          "steps",
+          "loop",
+          "rework"
+        ],
+        "title": "WorkflowEditScope",
+        "type": "object"
+      },
+      "WorkflowEditScopeBinding": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "WorkflowEditScopeBinding",
+        "type": "object"
+      },
+      "WorkflowEditScopeEntry": {
+        "properties": {
+          "fields": {
+            "description": "The output fields it is known to have.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "fields"
+        ],
+        "title": "WorkflowEditScopeEntry",
+        "type": "object"
+      },
+      "WorkflowEditSet": {
+        "properties": {
+          "field": {
+            "description": "A dotted path in the step or the workflow, such as title, input.channel or budget.usd.",
+            "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,15}$",
+            "title": "Field",
+            "type": "string"
+          },
+          "op": {
+            "const": "set",
+            "title": "Op",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step; null for the workflow itself.",
+            "title": "Step"
+          },
+          "value": {
+            "description": "The new value; null clears the field.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "op",
+          "field"
+        ],
+        "title": "WorkflowEditSet",
+        "type": "object"
+      },
+      "WorkflowEditSetBinding": {
+        "properties": {
+          "name": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "op": {
+            "const": "set_binding",
+            "title": "Op",
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": true,
+            "description": "The binding as the language writes it, such as {person: name@example.com} or {agent: slug, owner: $bindings.lead}.",
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "op",
+          "name",
+          "value"
+        ],
+        "title": "WorkflowEditSetBinding",
+        "type": "object"
+      },
+      "WorkflowEditSlot": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step it goes after; null puts it first in the list.",
+            "title": "After"
+          },
+          "list": {
+            "$ref": "#/components/schemas/WorkflowEditList"
+          }
+        },
+        "required": [
+          "list"
+        ],
+        "title": "WorkflowEditSlot",
+        "type": "object"
+      },
+      "WorkflowEditStepChange": {
+        "properties": {
+          "change": {
+            "enum": [
+              "added",
+              "removed",
+              "changed"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "change"
+        ],
+        "title": "WorkflowEditStepChange",
+        "type": "object"
+      },
+      "WorkflowEditorActionGroup": {
+        "properties": {
+          "actions": {
+            "description": "The action contracts in the group, in menu order.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "description": {
+            "description": "One line on what the group's actions do.",
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "icon",
+          "description",
+          "actions"
+        ],
+        "title": "WorkflowEditorActionGroup",
+        "type": "object"
+      },
+      "WorkflowEditorCatalogue": {
+        "properties": {
+          "action_groups": {
+            "description": "The add-a-step menu's action groups, in order; every action it lists is in exactly one.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorActionGroup"
+            },
+            "title": "Action Groups",
+            "type": "array"
+          },
+          "insertable": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorInsertable"
+            },
+            "title": "Insertable",
+            "type": "array"
+          },
+          "kinds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowEditorKind"
+            },
+            "title": "Kinds",
+            "type": "object"
+          },
+          "unavailable_actions": {
+            "description": "Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorUnavailableAction"
+            },
+            "title": "Unavailable Actions",
+            "type": "array"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowEditorPart"
+          }
+        },
+        "required": [
+          "workflow",
+          "kinds",
+          "insertable"
+        ],
+        "title": "WorkflowEditorCatalogue",
+        "type": "object"
+      },
+      "WorkflowEditorField": {
+        "properties": {
+          "binding_kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Kinds"
+          },
+          "control": {
+            "enum": [
+              "text",
+              "multiline",
+              "number",
+              "select",
+              "toggle",
+              "binding",
+              "text_with_refs",
+              "condition",
+              "output_fields",
+              "approval",
+              "code",
+              "trigger",
+              "inputs",
+              "service_app",
+              "service_job"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "description": "A dotted path in the step body or the workflow, `*` for each item of a list or map; the field a `set` edit names.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkflowEditorOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "help",
+          "control",
+          "required"
+        ],
+        "title": "WorkflowEditorField",
+        "type": "object"
+      },
+      "WorkflowEditorInsertable": {
+        "properties": {
+          "category": {
+            "description": "The heading the kind is listed under in the add-a-step menu.",
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "description": "One line on what a step of this kind does.",
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "category",
+          "icon",
+          "description"
+        ],
+        "title": "WorkflowEditorInsertable",
+        "type": "object"
+      },
+      "WorkflowEditorKey": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "WorkflowEditorKey",
+        "type": "object"
+      },
+      "WorkflowEditorKind": {
+        "properties": {
+          "fields": {
+            "description": "What the side panel edits, in panel order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "structure": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorStructure"
+            },
+            "title": "Structure",
+            "type": "array"
+          },
+          "yaml_only": {
+            "description": "Shown read-only; changed in YAML or by the designer.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorKey"
+            },
+            "title": "Yaml Only",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "structure",
+          "yaml_only",
+          "label"
+        ],
+        "title": "WorkflowEditorKind",
+        "type": "object"
+      },
+      "WorkflowEditorLimits": {
+        "properties": {
+          "exclusive_minimum": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclusive Minimum"
+          },
+          "integer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integer"
+          },
+          "max_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Items"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "min_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Items"
+          },
+          "min_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Length"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          }
+        },
+        "title": "WorkflowEditorLimits",
+        "type": "object"
+      },
+      "WorkflowEditorOption": {
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The heading the option is listed under, for an action its group.",
+            "title": "Group"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the option cannot be picked here; it is shown but disabled.",
+            "title": "Unavailable"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "WorkflowEditorOption",
+        "type": "object"
+      },
+      "WorkflowEditorPart": {
+        "properties": {
+          "fields": {
+            "description": "What the side panel edits, in panel order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "structure": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorStructure"
+            },
+            "title": "Structure",
+            "type": "array"
+          },
+          "yaml_only": {
+            "description": "Shown read-only; changed in YAML or by the designer.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorKey"
+            },
+            "title": "Yaml Only",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "structure",
+          "yaml_only"
+        ],
+        "title": "WorkflowEditorPart",
+        "type": "object"
+      },
+      "WorkflowEditorStructure": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operations": {
+            "description": "The edit operations that change this part on the diagram.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "operations"
+        ],
+        "title": "WorkflowEditorStructure",
+        "type": "object"
+      },
+      "WorkflowEditorUnavailableAction": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "The action contract's name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the action cannot be added here, and what makes it available.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "service_icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Service Icon",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "service",
+          "service_icon",
+          "description",
+          "reason"
+        ],
+        "title": "WorkflowEditorUnavailableAction",
+        "type": "object"
+      },
       "WorkflowHandoverBody": {
         "properties": {
           "new_owner_user_id": {
@@ -173036,6 +174551,195 @@
           "restored_from"
         ],
         "title": "WorkflowRestored",
+        "type": "object"
+      },
+      "WorkflowRunCardOut": {
+        "properties": {
+          "activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activation Id"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's budget cap in USD; null when it has none.",
+            "title": "Budget Usd"
+          },
+          "delivery": {
+            "description": "`card` only for a web chat session of the person; `link` everywhere else (Slack, Teams, Telegram, an outside MCP client, the API), where the agent gives the person `link` instead.",
+            "enum": [
+              "card",
+              "link"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a workflow that starts from a form: the form as a JSON Schema object.",
+            "title": "Fields"
+          },
+          "href": {
+            "description": "The workflow page, or its form page, where the person can start it by hand.",
+            "title": "Href",
+            "type": "string"
+          },
+          "instance": {
+            "default": false,
+            "title": "Instance",
+            "type": "boolean"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `delivery: link`: the absolute address of `href`.",
+            "title": "Link"
+          },
+          "live": {
+            "$ref": "#/components/schemas/RunCardRight",
+            "description": "Whether the person may start a live run."
+          },
+          "offer_id": {
+            "description": "Identifies this card. Its runs start with the idempotency key `run-card:<offer_id>`, so a second click returns the same run.",
+            "title": "Offer Id",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's name; null for an instance workflow or your own.",
+            "title": "Owner Name"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the person may start neither: the reason, in plain words."
+          },
+          "started_live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live run this card started, if any."
+          },
+          "started_test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The test run this card started, if any."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the workflow does, in one line (its goal).",
+            "title": "Summary"
+          },
+          "test": {
+            "$ref": "#/components/schemas/RunCardRight",
+            "description": "Whether the person may start a test run."
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The active version a click runs.",
+            "title": "Version"
+          },
+          "yours": {
+            "default": false,
+            "description": "True when the person behind the chat owns the workflow.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offer_id",
+          "artifact_id",
+          "title",
+          "live",
+          "test",
+          "href",
+          "expires_at",
+          "expired",
+          "delivery"
+        ],
+        "title": "WorkflowRunCardOut",
         "type": "object"
       },
       "WorkflowSaved": {
@@ -242254,7 +243958,7 @@
             }
           },
           {
-            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
+            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned; for profile=workflow-designer the workflow \u2014 the newest conversation is returned, then the latest earlier one with messages",
             "in": "query",
             "name": "subject",
             "required": false,
@@ -242267,7 +243971,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
+              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned; for profile=workflow-designer the workflow \u2014 the newest conversation is returned, then the latest earlier one with messages",
               "title": "Subject"
             }
           },
@@ -318186,7 +319890,7 @@
     },
     "/api/workflows/dsl": {
       "get": {
-        "description": "The workflow language: its JSON Schema and the action contracts a call step may use.",
+        "description": "The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue.",
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
@@ -319237,6 +320941,81 @@
           }
         },
         "summary": "Set Deputy",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/edits/preview": {
+      "post": {
+        "description": "Apply edit operations to a workflow and check the result without saving it. Editors only.",
+        "operationId": "preview_workflow_edits_api_workflows__artifact_id__edits_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowEditPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowEditPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Workflow Edits",
         "tags": [
           "workflows"
         ]
@@ -320313,6 +322092,109 @@
           }
         },
         "summary": "Resume",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/run-card": {
+      "get": {
+        "description": "The Run card a chat shows for one workflow: its active version, what it does, its form fields and budget cap, and whether the person behind the chat may start a live run or a test run, with the reason when not. Nothing starts here: the person's own click calls `POST /api/workflows/{id}/runs`, `/test-runs` or `/form-runs` with the key `run-card:<offer_id>`. With `offer` (and `activation`) it also returns the runs that card started. Called by the `workflow_run_offer` tool and by the card in the browser; `404 artifact_not_found` for a workflow neither the chat nor the person may open.",
+        "operationId": "workflow_run_card_api_workflows__artifact_id__run_card_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An earlier card's `offer_id`.",
+            "in": "query",
+            "name": "offer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An earlier card's `offer_id`.",
+              "title": "Offer"
+            }
+          },
+          {
+            "description": "With `offer`: the card's `activation_id`, to find its runs.",
+            "in": "query",
+            "name": "activation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `offer`: the card's `activation_id`, to find its runs.",
+              "title": "Activation"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunCardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workflow Run Card",
         "tags": [
           "workflows"
         ]

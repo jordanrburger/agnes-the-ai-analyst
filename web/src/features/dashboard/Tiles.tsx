@@ -63,6 +63,7 @@ import { NUMBERS_ID, suggestedNumbers } from './model'
 import { useSettledHeight } from './lastShape'
 import { keepAcronyms } from '../../patterns/titleText'
 import {
+  calm,
   failureFix,
   reviewHref,
   tileBlocked,
@@ -77,15 +78,6 @@ import {
 type Client = ReturnType<typeof homeDashboardApi>
 
 const reportTag = (agent?: string) => (agent ? `From ${keepAcronyms(agent)}` : 'From a report')
-
-const calm = (state: MetricTileState, toned = false): MetricTileState =>
-  state.kind === 'ready'
-    ? {
-        ...state,
-        count: undefined,
-        change: state.change && (toned ? state.change : { ...state.change, tone: 'neutral' }),
-      }
-    : state
 
 const CANDIDATES_KEY = ['home-dashboard', 'tile-candidates'] as const
 
@@ -157,13 +149,17 @@ function pinHref(pin: HomePin): string | undefined {
   return `/artifacts/${encodeURIComponent(pin.artifact_id)}`
 }
 
+function ReviewButton({ href }: { href: string }) {
+  return (
+    <Button variant="secondary" size="small" asChild>
+      <AppLink href={href}>Review and approve</AppLink>
+    </Button>
+  )
+}
+
 function ReviewLink({ href, isAdmin }: { href: string; isAdmin: boolean }) {
   if (!isAdmin) return null
-  return (
-    <AppLink href={href} className="landing-card__link">
-      Review and approve
-    </AppLink>
-  )
+  return <ReviewButton href={href} />
 }
 
 function RetryButton({ onRetry }: { onRetry: () => void }) {
@@ -237,6 +233,7 @@ function PinnedTile({
     const why = unavailableOf(pin)
     return (
       <MetricTile
+        shaped={shaped}
         after={after}
         status={flagged}
         label={label}
@@ -256,6 +253,7 @@ function PinnedTile({
   if (data.isPending)
     return (
       <MetricTile
+        shaped={shaped}
         after={after}
         status={flagged}
         label={label}
@@ -274,6 +272,7 @@ function PinnedTile({
     if (known)
       return (
         <MetricTile
+          shaped={shaped}
           after={after}
           status={flagged}
           label={label}
@@ -295,6 +294,7 @@ function PinnedTile({
     const reason = failure(data.error)
     return (
       <MetricTile
+        shaped={shaped}
         after={after}
         status={flagged}
         label={label}
@@ -316,6 +316,7 @@ function PinnedTile({
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
+        shaped={shaped}
         after={after}
         status={flagged}
         label={label}
@@ -360,14 +361,7 @@ function PinnedTile({
       updated={value.refreshed_at}
       problem={
         data.isError
-          ? {
-              text: 'Couldn’t refresh',
-              action: (
-                <ButtonInline color="link" onClick={retry}>
-                  Retry
-                </ButtonInline>
-              ),
-            }
+          ? { text: 'Couldn’t refresh', action: <RetryButton onRetry={retry} /> }
           : undefined
       }
     />
@@ -1090,7 +1084,7 @@ export function Tiles({
   const limit = pins.data?.limit ?? 8
   const [report, setReport] = useState<string | null>(null)
   const suggested = suggestedNumbers(results, ROW - list.length)
-  const monitoredExtras = monitoring?.extras(list) ?? []
+  const monitoredExtras = monitoring?.extras(list, byAttention) ?? []
   const numberSearch = monitoring?.search ?? ''
   const filled = list.length + suggested.length + monitoredExtras.length
   const canAdd = list.length < limit
@@ -1204,17 +1198,12 @@ export function Tiles({
               title={waitingTitle(waiting.length)}
               hint={
                 isAdmin
-                  ? undefined
+                  ? 'Their numbers show once you approve each artifact’s live data.'
                   : 'An admin approves each artifact’s live data before its numbers show.'
               }
               action={
                 isAdmin ? (
-                  <AppLink
-                    href={reviewHref(waiting.map((p) => p.artifact_id))}
-                    className="landing-card__link"
-                  >
-                    Review and approve
-                  </AppLink>
+                  <ReviewButton href={reviewHref(waiting.map((p) => p.artifact_id))} />
                 ) : undefined
               }
             />

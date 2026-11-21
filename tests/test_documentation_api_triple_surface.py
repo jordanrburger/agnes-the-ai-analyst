@@ -156,6 +156,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/templates/{template_id}": ("workflow template", "workflow_template_get"),
     "/api/workflows/{artifact_id}/recipients-preview": ("workflow recipients", "workflow_recipients_preview"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
+    "/api/workflows/{artifact_id}/edits/preview": ("workflow edit-preview", "workflow_edit_preview"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
     "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
@@ -1052,6 +1053,11 @@ _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfath
 
 # Endpoints consciously REST-only (admin mutations, internal, webhooks). Reason
 # required. New endpoints go here OR in _COHORT — never silently.
+_WORKFLOW_RUN_CARD_REASON = (
+    "a Run card in a person's chat: the agent shows it through the `workflow_run_offer` MCP tool and the "
+    "person's own click starts the run; from a terminal the person starts it directly with `agnes workflow "
+    "run`, `test-run` or `form submit`, so a CLI copy of the card would offer nothing a command does not"
+)
 _CHAT_CONNECTION_REASON = (
     "a card in a person's chat: the agent reads and shows it through the `connections_list` and "
     "`connection_offer` MCP tools, and the person's own click in the browser connects, attaches or asks an "
@@ -3942,6 +3948,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks": _AGENT_TASK_SESSION_REASON,
     "/api/v1/chat-connections": _CHAT_CONNECTION_REASON,
     "/api/v1/chat-connections/card": _CHAT_CONNECTION_REASON,
+    "/api/workflows/{artifact_id}/run-card": _WORKFLOW_RUN_CARD_REASON,
     "/api/v1/chat-connections/{source_id}/agent": _CHAT_CONNECTION_REASON,
     "/api/v1/connection-access-requests": _CHAT_CONNECTION_REASON,
     "/api/admin/connection-access-requests/{request_id}": (

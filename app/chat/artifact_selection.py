@@ -369,12 +369,15 @@ def question_of(text: str) -> str:
     on a companion turn), or the text itself. What the session title is
     derived from: a title cut from the block read "Selection from the
     document — verified: …" on every companion."""
-    from app.chat import day_context
+    from app.chat import day_context, working_copy
     from app.chat.artifact_attachments import split_attached
 
     attached = split_attached(text)
     if attached is not None:
         text = attached[1]
+    copy = working_copy.split(text)
+    if copy is not None:
+        text = copy[1]
     about = day_context.split(text)
     if about is not None:
         text = about[1]

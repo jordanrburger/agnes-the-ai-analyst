@@ -66,6 +66,7 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 - With more than six numbers, a search icon sits next to **Follow number sets**: select it, or tab to it, and type to narrow your numbers. Esc clears the search, and a second Esc closes the field.
 - **Ask why it changed** and **Remove from Home** sit in the number's **⋯** menu. If two or more numbers fail to load at once, one line with **Retry** replaces the cards. Removing a number {{ brand }} checks asks you first, because it also stops the checks. On a phone, numbers show two across.
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
+- Numbers from a check you follow show on Home as the same cards as pinned numbers, with the check's name under the value. Their **⋯** menu has **Stop following this check** when you follow the whole check, or **Stop following this number** when you follow only that number, instead of **Remove from Home**. When the last check of one of these numbers failed, its card offers **Check again** if you can run the check.
 - A pinned number that fails offers **Retry**. One that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
 

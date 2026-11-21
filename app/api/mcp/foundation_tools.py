@@ -1785,6 +1785,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_template_get",
     "workflow_recipients_preview",
     "workflow_validate",
+    "workflow_edit_preview",
     "workflow_import_bpmn",
     "workflow_list",
     "workflow_show",
@@ -1794,6 +1795,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_approvals",
     "workflow_tasks",
     "workflow_run",
+    "workflow_run_offer",
     "workflow_test_run",
     "workflow_form",
     "workflow_form_submit",
@@ -2285,6 +2287,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_template_get",
         "workflow_recipients_preview",
         "workflow_validate",
+        "workflow_edit_preview",
         "workflow_import_bpmn",
         "workflow_list",
         "workflow_show",
@@ -2296,6 +2299,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_form",
         "workflow_form_submit",
         "workflow_form_runs",
+        "workflow_run_offer",
         "workflow_readiness",
         "workflow_activate",
         "workflow_deactivate",
@@ -21634,6 +21638,58 @@ def register_foundation_tools(
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
 
+    @tool(read_only=True, title="Preview Edits To A Workflow")
+    async def workflow_edit_preview(
+        artifact_id: str,
+        ops: list[dict[str, Any]],
+        base_version: int | None = None,
+        definition: dict[str, Any] | None = None,
+        yaml: str | None = None,
+        scope_for: list[str] | None = None,
+        made_on_version: int | None = None,
+    ) -> dict:
+        """Apply edit operations to a workflow and check the result without saving it — Editors only.
+
+        Operations name steps by their names and run in order; one that cannot apply (its step or slot is
+        gone, a name is taken) is reported and skipped. ``set`` {step, field, value}: field is a dotted path
+        such as ``title``, ``input.channel``, ``budget.usd`` or ``switch.0.when``, step null for the
+        workflow itself, value null clears it. ``set_binding`` {name, value}, ``remove_binding`` {name},
+        ``insert`` {slot, kind, title, name}, ``move`` {step, slot}, ``delete`` {step}, ``add_case``
+        {step, when, at}, ``remove_case`` {step, index}, ``add_branch`` {step, branch, kind},
+        ``remove_branch`` {step, branch}. A slot is ``{"list": {"owner": <step or null>, "part": "do" |
+        "case:<N>" | "default"}, "after": <step or null>}``. A step is renamed by setting its ``title``;
+        its name never changes. In an ordinary chat you may then save the returned ``definition`` with
+        ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
+        operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
+        preview and do not save: the page applies the operations and the person saves.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            ops:          The operations, at most 500.
+            base_version: The version to start from and compare with; the newest when omitted.
+            definition:   Start from this definition instead of the version's.
+            yaml:         Start from this YAML text instead of the version's.
+            scope_for:    Up to 5 step names whose references in scope to return.
+            made_on_version: When replaying operations written against an older version on a newer one, that
+                          older version: a case edit whose decision's cases changed in between is skipped.
+
+        Returns ``{"base_version", "head_version", "definition", "valid", "errors", "warnings", "yaml",
+        "changes": {"steps": [{"name", "change"}], "other"}, "ops": [{"index", "applied", "reason",
+        "name"}], "scope": {<step>: {"bindings", "run", "steps", "loop", "rework"}}}``. Nothing is saved.
+        Mirrors ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        made_on = None if made_on_version is None else {"version": made_on_version, "count": len(ops)}
+        optional = {
+            "base_version": base_version,
+            "definition": definition,
+            "yaml": yaml,
+            "scope_for": scope_for,
+            "made_on": made_on,
+        }
+        payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
+
     @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
         """Convert a BPMN 2.0 file into a workflow draft plus a report of what every element became. Saves nothing.
@@ -21787,18 +21843,72 @@ def register_foundation_tools(
         )
 
     @tool(read_only=False, title="Run A Workflow")
-    async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:
-        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority.
+    async def workflow_run(
+        artifact_id: str, idempotency_key: str | None = None, expected_activation_id: str | None = None
+    ) -> dict:
+        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority. It needs the person's own credential, so in a chat call ``workflow_run_offer`` instead: the person starts the run with one click.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
             idempotency_key: Send the same key again to get the same run instead of starting another.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another one.
 
         Returns the run (``id``, ``state``, ``mode``). Mirrors ``POST /api/workflows/{id}/runs`` and ``agnes workflow run``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        payload: dict[str, Any] = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        if expected_activation_id is not None:
+            payload["expected_activation_id"] = expected_activation_id
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
+
+    @tool(read_only=True)
+    async def workflow_run_offer(artifact_id: str) -> dict:
+        """Show the person a Run card in this chat for one workflow, so they start the run themselves with one click.
+
+        Call it when the person asks you to run, start or test a workflow (find its id with ``workflow_list``
+        first). You never start the run: the card shows the workflow's title, its active version, what it does,
+        its form fields when it starts from a form and its budget cap, with **Run** and **Test run**; the person's
+        click starts it with their own rights. In your reply say in one short sentence what the card does and do
+        not repeat its contents. Afterwards, when the person asks how it went, find the run with ``workflow_runs``
+        (newest first) and read it with ``workflow_run_show``; that works for the owner and Editors. Someone who
+        only submits the form sees their receipt on the card and on the form page, not through you. Calling this
+        again shows a new card.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+
+        Returns ``{"status": "shown", "run_card": ...}``. ``{"status": "refused", "reason", "message"}`` when the
+        person may start neither a live nor a test run (not activated, paused, activated again needed, not
+        theirs, a deputy, an instance workflow and they are not an admin): tell them the ``message``.
+        ``{"status": "link", "link", "message"}`` where no card can show (Slack, Teams, Telegram, an outside MCP
+        client): give them the ``link`` to the workflow's page, where they start it. Free and read-only. Mirrors
+        ``GET /api/workflows/{id}/run-card``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        status, data = await _wallet_call("GET", f"/api/workflows/{_path_segment(artifact_id)}/run-card")
+        if status != 200:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            reason = detail.get("error") if isinstance(detail, dict) else data.get("error")
+            message = detail.get("message") if isinstance(detail, dict) else None
+            return {"status": "denied", "reason": reason or f"http_{status}", "message": message}
+        refusal = data.get("refusal")
+        if isinstance(refusal, dict):
+            return {"status": "refused", "reason": refusal.get("code"), "message": refusal.get("message")}
+        if data.get("delivery") == "link":
+            return {
+                "status": "link",
+                "link": data.get("link") or data.get("href"),
+                "title": data.get("title"),
+                "message": "No Run card can show here. Give the person this link to the workflow's page, where "
+                "they start the run themselves"
+                + ("." if data.get("link") else "; it is a path on this Agnes, which has no public address set."),
+            }
+        return {
+            "status": "shown",
+            "run_card": data,
+            "next_step": "The card shows under your reply. Say in one short sentence that the person starts the run "
+            "with Run or Test run on the card; do not repeat what the card shows.",
+        }
 
     @tool(read_only=False, title="Run A Workflow Test")
     async def workflow_test_run(
@@ -21822,8 +21932,8 @@ def register_foundation_tools(
                              then, and refused together with ``seed_run_id`` or ``replay_run_id``.
             replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
-            expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
-                             activation is another one.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another
+                             one. Not combined with ``from_step``, ``seed_run_id`` or ``version``.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
                              combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with

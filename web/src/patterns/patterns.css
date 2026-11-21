@@ -688,6 +688,14 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   color: var(--ds-text-muted);
 }
 
+.pattern-menu--described {
+  width: min(22rem, calc(100vw - 2rem));
+}
+
+.pattern-menu__sub {
+  overflow-y: auto;
+}
+
 .index-page .data-table tbody td {
   vertical-align: middle;
 }
@@ -8000,7 +8008,10 @@ button.resource-chip:active {
   gap: var(--space-3);
 }
 
-.side-panel--docked__body > .side-panel-section + .side-panel-section {
+.side-panel--docked__body > .side-panel-section + .side-panel-section,
+.side-panel--docked__body > form + .side-panel-section,
+.side-panel__body > .side-panel-section + .side-panel-section,
+.side-panel__body > form + .side-panel-section {
   margin-top: var(--space-6);
 }
 

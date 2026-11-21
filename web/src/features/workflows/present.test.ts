@@ -6,6 +6,7 @@ import {
   countSteps,
   fieldOriginFacts,
   originText,
+  stepTitles,
   scheduleText,
   summarizeSteps,
   triggerText,
@@ -26,6 +27,19 @@ describe('summarizeSteps', () => {
 
   it('counts by kind', () => {
     expect(countSteps(steps)).toEqual({ steps: 4, agents: 1, actions: 1, people: 1 })
+  })
+})
+
+describe('a step title', () => {
+  it('replaces the humanized name in the step path, and a blank title does not', () => {
+    const found = summarizeSteps({
+      do: [
+        { draft_note: { agent: 'writer', title: 'Draft summary' } },
+        { send_note: { agent: 'writer', title: '  ' } },
+      ],
+    } as never)
+    expect(found.map((s) => s.path)).toEqual(['Draft summary', 'Send note'])
+    expect(found.map((s) => s.name)).toEqual(['draft_note', 'send_note'])
   })
 })
 
@@ -245,6 +259,38 @@ describe('canResume', () => {
     expect(canResume(paused, 'failure_threshold', 'deputy')).toBe(true)
     expect(canResume(paused, 'owner_request', 'none')).toBe(false)
     expect(canResume(workflowState({ active_version: 1 }), null, 'owner')).toBe(false)
+  })
+})
+
+describe('step titles', () => {
+  const titles = new Map([['draft', 'First draft']])
+
+  it('collects titles of nested steps and skips untitled ones', () => {
+    const definition = {
+      do: [
+        { draft: { title: 'First draft', task: 'x' } },
+        { plain: { task: 'y' } },
+        { group: { do: [{ inner: { title: 'Inner step', task: 'z' } }] } },
+      ],
+    } as never
+    expect([...stepTitles(definition)]).toEqual([
+      ['draft', 'First draft'],
+      ['inner', 'Inner step'],
+    ])
+  })
+
+  it('shows the title where a value comes from', () => {
+    const source = {
+      kind: 'step',
+      step: 'draft',
+      path: ['output', 'text'],
+      producer: 'agent',
+    } as never
+    expect(originText(source, true, titles)).toBe('written by the agent in step First draft')
+    expect(originText(source, true)).toBe('written by the agent in step Draft')
+    expect(
+      originText({ kind: 'step', step: 'draft', path: ['state'] } as never, false, titles),
+    ).toBe('from the state of step First draft')
   })
 })
 

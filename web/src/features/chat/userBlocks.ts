@@ -10,6 +10,7 @@ const SELECTION_LEAD = 'Selection from the document'
 const ATTACHED_LEAD = 'Attached artifacts'
 const RUN_LEAD = 'About a scheduled run'
 const DAY_LEAD = "About an item from the person's day"
+const WORKING_COPY_LEAD = "From the workflow's diagram editor"
 const UPLOAD_LINE =
   /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/
 
@@ -63,6 +64,14 @@ const splitAttached = (text: string) => {
     )
   }
   return { titles, question: parsed.question }
+}
+
+const splitWorkingCopy = (text: string) => {
+  const parsed = fenced(text, WORKING_COPY_LEAD)
+  const { payload } = parsed ?? {}
+  if (!parsed || !payload) return null
+  if (typeof payload.artifact_id !== 'string' || typeof payload.yaml !== 'string') return null
+  return parsed.question
 }
 
 const splitRun = (text: string) => {
@@ -120,8 +129,10 @@ const splitUploads = (text: string) => {
 export const userBlocks = (text: string): UserBlocks => {
   const attached = splitAttached(text)
   const afterAttached = attached?.question ?? text
-  const run = splitRun(afterAttached)
-  const afterRun = run?.question ?? afterAttached
+  const copied = splitWorkingCopy(afterAttached)
+  const afterCopy = copied ?? afterAttached
+  const run = splitRun(afterCopy)
+  const afterRun = run?.question ?? afterCopy
   const day = run ? null : splitDay(afterRun)
   const afterDay = day?.question ?? afterRun
   const viewFirst = splitViewContext(afterDay)

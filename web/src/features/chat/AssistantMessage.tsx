@@ -43,6 +43,9 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
+import type { WorkflowRunCardClient } from '../workflow-run-card/api'
+import { WorkflowRunCard } from '../workflow-run-card/RunCard'
+import { runCardOf } from '../workflow-run-card/runCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -57,7 +60,7 @@ import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
-import { messageText, segmentsOf } from './segments'
+import { messageText, resultSegments, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
@@ -111,6 +114,7 @@ export const AssistantMessage = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  workflowRunCards,
   chatId,
   fileChips,
   citations,
@@ -120,6 +124,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  resultOnly = false,
   viewAsk,
 }: {
   message: ChatMessage
@@ -137,6 +142,7 @@ export const AssistantMessage = ({
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  workflowRunCards?: WorkflowRunCardClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -146,6 +152,7 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  resultOnly?: boolean
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
@@ -164,16 +171,17 @@ export const AssistantMessage = ({
     [chatId, message.id, viewSend, viewFocus, viewBlocked],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts).filter(
+  const all = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
+  const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
-    const all = segmentsOf(message.parts)
+    const parsed = segmentsOf(message.parts)
     return live
-      ? settledExtras(all)
+      ? settledExtras(parsed)
       : answerExtras(
-          all.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
+          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
           messageText(message.parts),
         )
   }, [next, live, message.id, message.parts])
@@ -507,6 +515,13 @@ export const AssistantMessage = ({
                       client={chatConnections}
                     />,
                   ]
+                : []
+            })}
+          {workflowRunCards &&
+            steps.flatMap((part) => {
+              const card = runCardOf(part)
+              return card
+                ? [<WorkflowRunCard key={part.tool_use_id} card={card} client={workflowRunCards} />]
                 : []
             })}
           {scheduleProposals &&

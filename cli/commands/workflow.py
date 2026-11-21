@@ -188,6 +188,74 @@ def workflow_validate(
         raise typer.Exit(1)
 
 
+@workflow_app.command("edit-preview", rich_help_panel="Write")
+def workflow_edit_preview(
+    artifact_id: str = typer.Argument(
+        ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+    ),
+    ops_file: str = typer.Option(
+        ..., "--ops", metavar="FILE", help="The edit operations as a JSON list; - reads standard input."
+    ),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version the edits start from; the newest by default."
+    ),
+    made_on: int | None = typer.Option(
+        None,
+        "--made-on",
+        min=1,
+        help="The older version the operations were written against; a case edit whose decision's cases "
+        "changed since is skipped.",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Preview edits to a workflow without saving them.
+
+    Applies the operations to a saved version and checks the result as saving would. Editors only.
+    """
+    try:
+        ops = json.loads(_read(ops_file))
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {ops_file} is not JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    if not isinstance(ops, list):
+        typer.echo(f"Error: {ops_file} holds a JSON list of edit operations.", err=True)
+        raise typer.Exit(1)
+    payload: dict[str, Any] = {"ops": ops, **({"base_version": version} if version else {})}
+    if made_on:
+        payload["made_on"] = {"version": made_on, "count": len(ops)}
+    resp = api_post(f"/api/workflows/{artifact_id}/edits/preview", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        applied = [o for o in body["ops"] if o["applied"]]
+        typer.echo(
+            f"Edits to v{body['base_version']} (newest v{body['head_version']}): "
+            f"{len(applied)} of {len(body['ops'])} applied. Nothing is saved."
+        )
+        for result in body["ops"]:
+            if not result["applied"]:
+                typer.echo(f"  #{result['index']} not applied: {result['reason']}")
+            elif result.get("name"):
+                typer.echo(f"  #{result['index']} added the step {result['name']}")
+        for change in body["changes"]["steps"]:
+            typer.echo(f"  {change['change']}: {change['name']}")
+        if body["changes"]["other"]:
+            typer.echo(f"  workflow keys changed: {', '.join(body['changes']['other'])}")
+        if body["valid"]:
+            typer.echo("Valid.")
+        else:
+            typer.echo(f"{len(body['errors'])} problem(s):")
+            _issues("error", body["errors"])
+        _issues("warning", body["warnings"])
+        typer.echo("")
+        typer.echo(body["yaml"].rstrip())
+    if not body["valid"]:
+        raise typer.Exit(1)
+
+
 @workflow_app.command("import-bpmn", rich_help_panel="Write")
 def workflow_import_bpmn(
     file: str = typer.Argument(..., metavar="FILE", help="A BPMN 2.0 file (.bpmn or .xml); - reads standard input."),
