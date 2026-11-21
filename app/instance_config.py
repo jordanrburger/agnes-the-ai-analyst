@@ -2009,6 +2009,13 @@ def get_instance_name() -> str:
     return _GENERIC_INSTANCE_NAME
 
 
+def instance_name_is_generic() -> bool:
+    """True when :func:`get_instance_name` would answer the vendor placeholder,
+    because neither ``instance.name`` nor a customized brand is set. The
+    signed-out pages then name the product instead of a deployment nobody named."""
+    return get_instance_name() == _GENERIC_INSTANCE_NAME
+
+
 def _configured_instance_name() -> str:
     """``instance.name`` as a stripped string, or ``""`` when unset.
 

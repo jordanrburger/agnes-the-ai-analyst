@@ -90263,6 +90263,10 @@
             ],
             "title": "Google Url"
           },
+          "instance_name": {
+            "title": "Instance Name",
+            "type": "string"
+          },
           "logo_svg": {
             "title": "Logo Svg",
             "type": "string"
@@ -90284,6 +90288,7 @@
           }
         },
         "required": [
+          "instance_name",
           "operator",
           "logo_svg",
           "providers",
