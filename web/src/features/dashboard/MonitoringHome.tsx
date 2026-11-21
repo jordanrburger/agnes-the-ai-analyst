@@ -905,6 +905,7 @@ export function MonitoringHome({
   ) : undefined
   const snapshotChanges = comparisons(observation)
   const ownPin = opened?.indicator?.source.home_pin_id
+  const numberLinked = !!(observation && checkedAt && sourceHref(observation.source))
   const panelMenu: OverflowMenuItem[] = opened
     ? (
         [
@@ -921,7 +922,7 @@ export function MonitoringHome({
                 : undefined,
             onSelect: () => mutation.mutate({ kind: 'evaluate', id: opened.set.id }),
           },
-          opened.indicator && sourceHref(opened.indicator.source)
+          opened.indicator && !numberLinked && sourceHref(opened.indicator.source)
             ? {
                 label: opened.indicator.source.kind === 'metric' ? 'Open metric' : 'Open artifact',
                 href: sourceHref(opened.indicator.source)!,

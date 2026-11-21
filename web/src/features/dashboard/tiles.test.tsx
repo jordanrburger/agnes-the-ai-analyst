@@ -943,7 +943,9 @@ describe('Monitoring review regressions', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('42')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Open metric' })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: /^More for / }))
+    expect(screen.queryByRole('menuitem', { name: 'Open metric' })).not.toBeInTheDocument()
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Check now' }))
     await waitFor(() => expect(queuedReads).toBeGreaterThan(0))
     completed = true
