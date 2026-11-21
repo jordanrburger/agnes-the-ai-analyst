@@ -2,6 +2,7 @@ import { Alert, Button, Separator } from '@keboola/design'
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
+import { luminance, useLogoInk, useLogoPlate } from './logoPlate'
 import { MetricTile, type MetricTileState } from './MetricTile'
 import { Iridescence } from './motion'
 import { useMotionEnv } from './motion/motionEnv'
@@ -42,6 +43,11 @@ export function SignInPage({
     titleRef.current?.focus()
   }, [view])
   const wide = useWide()
+  const logoSrc = logoSvg ? `data:image/svg+xml;utf8,${encodeURIComponent(logoSvg)}` : null
+  const { plate, onLoad } = useLogoPlate(logoSrc)
+  const ink = useLogoInk(logoSrc)
+  const { dark } = useMotionEnv()
+  const logoPlate = dark ? (ink && luminance(ink) > 0.6 ? null : 'light') : plate
   return (
     <div className={wide ? 'sign-in-page sign-in-page--split' : 'sign-in-page'}>
       {wide ? null : (
@@ -63,11 +69,13 @@ export function SignInPage({
         ) : (
           <>
             <div className="sign-in-page__head">
-              {logoSvg ? (
+              {logoSrc ? (
                 <img
                   className="sign-in-page__logo"
-                  src={`data:image/svg+xml;utf8,${encodeURIComponent(logoSvg)}`}
+                  src={logoSrc}
                   alt=""
+                  data-logo-plate={logoPlate ?? undefined}
+                  onLoad={onLoad}
                 />
               ) : (
                 <img

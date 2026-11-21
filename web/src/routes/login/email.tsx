@@ -36,7 +36,9 @@ function EmailLoginRoute() {
       error={
         options.isError
           ? 'Sign-in options could not be loaded. Reload the page to try again.'
-          : (options.data?.error ?? null)
+          : done
+            ? null
+            : (options.data?.error ?? null)
       }
     >
       {done ? (
