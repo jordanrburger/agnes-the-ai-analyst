@@ -5,6 +5,7 @@ import WebKit
 
 struct ArtifactScreen: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.pushArtifact) private var push
   let route: ArtifactRoute
   let api: AgnesAPI
 
@@ -17,6 +18,14 @@ struct ArtifactScreen: View {
   @State private var protected = false
   @State private var fragment: String?
   @State private var attempt = 0
+  @State private var opener = ArtifactLinkOpener()
+
+  init(route: ArtifactRoute, api: AgnesAPI) {
+    self.route = route
+    self.api = api
+    _pageID = State(initialValue: route.pageID)
+    _fragment = State(initialValue: route.fragment)
+  }
 
   var body: some View {
     ZStack {
@@ -32,20 +41,26 @@ struct ArtifactScreen: View {
       } else {
         if let embedURL, ArtifactReading.readerHost(info?.readerURL) != nil {
           ReaderWebView(
-            url: embedURL, policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL),
+            url: embedURL,
+            policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL, origin: api.origin),
             onFinish: { webLoaded = true },
             onFail: {
               webLoaded = false
               failure = PhoneText.artifactFailed
             },
             onRefused: refused,
-            onPage: showPage
+            onPage: showPage,
+            onArtifact: openArtifact
           )
           .opacity(webLoaded ? 1 : 0)
         }
         if !webLoaded { ReaderSkeleton() }
       }
     }
+    .overlay(alignment: .top) {
+      if opener.resolving { ResolvingBadge() }
+    }
+    .onDisappear { opener.cancel() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -79,6 +94,14 @@ struct ArtifactScreen: View {
     } else {
       pageID = id
     }
+  }
+
+  private func openArtifact(_ link: ArtifactLink, url: URL) {
+    guard let push else {
+      UIApplication.shared.open(url)
+      return
+    }
+    opener.open(link, url: url, app: app, push: push)
   }
 
   private func refused(status: Int, signIn: Bool) {
@@ -189,9 +212,12 @@ struct ReaderWebView: UIViewRepresentable {
   let onFail: () -> Void
   let onRefused: (Int, Bool) -> Void
   let onPage: (String?, String?, URL) -> Void
+  let onArtifact: (ArtifactLink, URL) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage)
+    Coordinator(
+      policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage,
+      onArtifact: onArtifact)
   }
 
   func makeUIView(context: Context) -> WKWebView {
@@ -211,6 +237,7 @@ struct ReaderWebView: UIViewRepresentable {
     context.coordinator.onFail = onFail
     context.coordinator.onRefused = onRefused
     context.coordinator.onPage = onPage
+    context.coordinator.onArtifact = onArtifact
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     context.coordinator.refusing = false
@@ -229,18 +256,21 @@ struct ReaderWebView: UIViewRepresentable {
     var onFail: () -> Void
     var onRefused: (Int, Bool) -> Void
     var onPage: (String?, String?, URL) -> Void
+    var onArtifact: (ArtifactLink, URL) -> Void
     var loaded: URL?
     var refusing = false
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
-      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, URL) -> Void
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, URL) -> Void,
+      onArtifact: @escaping (ArtifactLink, URL) -> Void
     ) {
       self.policy = policy
       self.onFinish = onFinish
       self.onFail = onFail
       self.onRefused = onRefused
       self.onPage = onPage
+      self.onArtifact = onArtifact
     }
 
     func webView(
@@ -269,6 +299,9 @@ struct ReaderWebView: UIViewRepresentable {
         return .cancel
       case .showPage(let id, let fragment):
         onPage(id, fragment, url)
+        return .cancel
+      case .openArtifact(let link):
+        onArtifact(link, url)
         return .cancel
       case .openOutside(let target):
         UIApplication.shared.open(target, options: [:], completionHandler: nil)

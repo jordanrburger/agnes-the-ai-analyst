@@ -230,6 +230,18 @@ struct AgnesAPI: ConversationBackend {
     return info
   }
 
+  func artifactByShare(_ shareID: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-share/\(Self.segment(shareID))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactByWords(_ words: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-code/\(Self.segment(words))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
   func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }

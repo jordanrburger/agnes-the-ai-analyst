@@ -51,6 +51,7 @@ enum ReaderNavigation: Equatable {
   case allow
   case cancel
   case showPage(String?, fragment: String?)
+  case openArtifact(ArtifactLink)
   case openOutside(URL)
 }
 
@@ -64,11 +65,13 @@ struct ReaderPolicy: Equatable {
   let readerHost: String
   let shareID: String?
   let initial: URL?
+  let origin: URL?
 
-  init(readerURL: String?, initial: URL?) {
+  init(readerURL: String?, initial: URL?, origin: URL? = nil) {
     readerHost = ArtifactReading.readerHost(readerURL) ?? ""
     shareID = readerURL.flatMap(Self.shareID(in:))
     self.initial = initial
+    self.origin = origin
   }
 
   static func shareID(in readerURL: String) -> String? {
@@ -89,7 +92,7 @@ struct ReaderPolicy: Equatable {
     let onHost = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
     if !request.mainFrame {
       if request.userActivated && !onHost {
-        return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+        return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
       }
       return .allow
     }
@@ -107,7 +110,17 @@ struct ReaderPolicy: Equatable {
         }
       }
     }
-    return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+    return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
+  }
+
+  private func otherArtifact(_ url: URL) -> ReaderNavigation? {
+    guard let link = ArtifactLink.classify(url, origin: origin) else { return nil }
+    if case .share(let share) = link.ref {
+      let fromReader = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
+      let fromOrigin = origin.map { RedirectGuard.sameOrigin(url, $0) } ?? false
+      guard fromReader || fromOrigin, share != shareID else { return nil }
+    }
+    return .openArtifact(link)
   }
 
   private static func withoutFragment(_ url: URL) -> String {

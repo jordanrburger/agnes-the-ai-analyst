@@ -102,7 +102,13 @@ struct AgentListView: View {
           }
         }
       }
+      .navigationDestination(for: ArtifactRoute.self) { route in
+        if let api = app.api {
+          ArtifactScreen(route: route, api: api)
+        }
+      }
     }
+    .environment(\.pushArtifact) { route in app.path.append(route) }
     .tint(Paper.action)
     .onChange(of: app.path) { _, path in
       if path.isEmpty { Task { await reload() } }

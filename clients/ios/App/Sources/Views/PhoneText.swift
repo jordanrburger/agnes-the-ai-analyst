@@ -70,6 +70,7 @@ enum PhoneText {
   static let contents = "Contents"
   static let homePage = "Home Page"
   static let openInSafari = "Open in Safari"
+  static let openingArtifact = "Opening the artifact"
   static let share = "Share"
   static let artifactFailed = "Could not open this artifact."
   static let artifactNoVersion = "This artifact has no published version yet."

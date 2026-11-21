@@ -58,10 +58,32 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(decide("https://artifacts.example.com/p/s1"), .showPage(nil, fragment: nil))
     let versions = URL(string: "https://artifacts.example.com/p/s1/versions")!
     XCTAssertEqual(decide(versions.absoluteString), .openOutside(versions))
-    XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openOutside(URL(string: "https://artifacts.example.com/p/other")!))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/other"), .openArtifact(ArtifactLink(ref: .share("other"))))
+    XCTAssertEqual(decide("https://elsewhere.example.com/p/other"), .openOutside(URL(string: "https://elsewhere.example.com/p/other")!))
     XCTAssertEqual(decide("https://evil.example.com/x", user: false), .cancel)
     XCTAssertEqual(decide("tel:123", user: false), .cancel)
     XCTAssertEqual(decide("https://cdn.example.com/chart", main: false, user: false), .allow)
     XCTAssertEqual(decide("https://evil.example.com/x", main: false), .openOutside(URL(string: "https://evil.example.com/x")!))
+  }
+
+  func testArtifactLinksAreRecognisedByShapeAndOnlyOnTheInstanceForMainOriginLinks() {
+    let origin = URL(string: "https://agnes.example.com")!
+    func classify(_ raw: String) -> ArtifactLink? { ArtifactLink.classify(URL(string: raw)!, origin: origin) }
+    XCTAssertEqual(classify("https://artifacts.example.com/p/s1"), ArtifactLink(ref: .share("s1")))
+    XCTAssertEqual(
+      classify("https://artifacts.example.com/p/s1/pages/pg_2/v/3#costs"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", fragment: "costs"))
+    XCTAssertEqual(classify("https://artifacts.example.com/p/s1/v/4"), ArtifactLink(ref: .share("s1")))
+    XCTAssertNil(classify("https://artifacts.example.com/p/s1/versions"))
+    XCTAssertEqual(classify("https://agnes.example.com/a/Red-Fox-Blue-Sky"), ArtifactLink(ref: .words("red-fox-blue-sky")))
+    XCTAssertNil(classify("https://other.example.com/a/red-fox-blue-sky"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/art_1?page=pg_9#top"),
+      ArtifactLink(ref: .id("art_1"), pageID: "pg_9", fragment: "top"))
+    XCTAssertEqual(classify("https://agnes.example.com/artifacts/open?share=s2"), ArtifactLink(ref: .share("s2")))
+    XCTAssertNil(classify("https://agnes.example.com/artifacts/handoff"))
+    XCTAssertNil(classify("https://other.example.com/artifacts/art_1"))
+    XCTAssertNil(classify("http://artifacts.example.com/p/s1"))
+    XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
 }
