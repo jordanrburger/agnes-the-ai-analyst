@@ -19,11 +19,21 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { pluralize } from '../../patterns/pluralize'
 
 function kindBadge(row: DataAppRow) {
-  return row.kind === 'linked' ? (
-    <Badge color="gray-inverse">Linked</Badge>
-  ) : (
-    <Badge color="blue-inverse">Hosted</Badge>
+  return (
+    <span className="tw:inline-flex tw:flex-wrap tw:gap-1">
+      {row.kind === 'linked' ? (
+        <Badge color="gray-inverse">Linked</Badge>
+      ) : (
+        <Badge color="blue-inverse">Hosted</Badge>
+      )}
+      {row.service_account && <Badge color="teal-inverse">Service app</Badge>}
+    </span>
   )
+}
+
+function runsAs(row: DataAppRow): string | null {
+  if (!row.service_account) return null
+  return `Runs as ${row.service_account.name ?? 'a service account'}`
 }
 
 export function stateBadge(row: DataAppRow) {
@@ -116,7 +126,9 @@ export function dataAppCard(
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
   const owner = ownerOf(row)
+  const account = runsAs(row)
   const meta: ReactNode[] = [
+    ...(account ? [account] : []),
     ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
@@ -138,7 +150,7 @@ export function dataAppCard(
           ) : (
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
-          <span className="tw:absolute tw:left-2 tw:bottom-2">
+          <span className="tw:absolute tw:left-2 tw:bottom-2 tw:inline-flex tw:gap-1">
             <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
               <span className="tw:inline-flex tw:items-center tw:gap-1">
                 {row.kind === 'linked' ? (
@@ -149,6 +161,7 @@ export function dataAppCard(
                 {row.kind === 'linked' ? 'Linked' : 'Hosted'}
               </span>
             </Badge>
+            {row.service_account && <Badge color="teal-inverse">Service app</Badge>}
           </span>
         </div>
       }

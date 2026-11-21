@@ -791,7 +791,7 @@ One optional request header (Authorization or an X- name) an owner attaches to a
 _Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a different thing)
 
 **Follow**:
-A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel. The app shows both under one bell labelled Follow: Every change, Comments only and Off set the person's Watch on that Artifact, and Daily digest is this Follow.
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
 _Avoid_: Subscribe, bookmark
 
 **App alert**:
@@ -799,7 +799,7 @@ A message to the owner of a hosted app, and only the owner, that a production de
 _Avoid_: App notification, deploy notification
 
 **Watch channel**:
-A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their What you follow page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
+A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram, Slack or Google Chat, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
@@ -879,6 +879,14 @@ _Avoid_: Valid until, expiry, expiration, revoke date
 **App**:
 A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
+
+**App secret**:
+A value an App needs from another system, such as an API token, stored encrypted with the App and handed to it as an environment variable on its next deploy; nobody can read it back. The owner, a Collaborator or an Admin sets, replaces or removes one on the App's page, with `agnes app secrets set`, or in the secure form the web chat offers, so the value never passes through the chat. It belongs to the App: it moves with the App to a new owner and is deleted with it. The audit log records who set or replaced it and, for a token, whether it is a Service token or a personal access token and who owns it, never the value.
+_Avoid_: App credential, env secret, vault entry
+
+**Service token**:
+A token of another system, kept as an App secret, that belongs to a team or a technical account there rather than to one person, so the App keeps working when people leave. The secret form recommends it over a personal access token, which makes the App act as that person and stops working when they leave or lose access. Not a token of an Agnes Service account.
+_Avoid_: Bot token, system token, team token
 
 **Push address**:
 A git address of one App's repository with a credential in it, for pushing the App's code. The owner, a Collaborator or an Admin gets one in the Code section of the App's page or with `agnes app git-credential`; it works for 24 hours and only for that App's repository, and each one is a new credential. Not the App's address, which opens the App.
@@ -1271,7 +1279,7 @@ An account a program uses instead of a person, such as a nightly sync or a CI jo
 _Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service app**:
-An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data.
+An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
 _Avoid_: Bot app, system app, headless app, app account
 
 **Service Discovery**:
@@ -1597,7 +1605,7 @@ The Notification each admin gets for one item waiting in an admin queue, such as
 _Avoid_: Admin alert, digest, admin task, queue notification
 
 **Service problem notification**:
-The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. Newly opened problems in one report share one post to the instance alert webhook, when one is set, even if earlier problems remain open. Repeating or handling a problem sends no further post.
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. Agnes's own background jobs, such as knowledge packaging or the memory loop, report a failed run the same way, one notification per job until its next good run. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. Newly opened problems in one report share one post to the instance alert webhook, when one is set, even if earlier problems remain open. Repeating or handling a problem sends no further post.
 An App job started by an Instance Workflow shares the workflow's failure notification; the same failed run is not a second problem. Independent problems reported by the job keep their own notifications, and the workflow's freshness escalation remains a separate problem.
 _Avoid_: Admin alert, job alert, sync alert
 
@@ -1648,6 +1656,10 @@ _Avoid_: Sync mode
 **Owned group**:
 A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
+
+**Service-managed group**:
+An Owned group whose owner is a Service account. Access lists these groups under Service-managed.
+_Avoid_: Synced group, system group
 
 **Unit group**:
 A Group made from a unit of the directory: its members are the accounts of the people whose directory record gives the full path of that unit, and by default of every unit below it, and they follow the directory as it changes. A person who has left is not a member from that moment; a person without an account becomes one when their account pairs. Members are never added or removed by hand. Shown on Access as "Directory · <unit> and below".
@@ -2310,6 +2322,10 @@ _Avoid_: Blueprint, preset, recipe, workflow example (the designer's worked exam
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
 _Avoid_: Revision, draft, release
 
+**Workflow Binding**:
+A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows.
+_Avoid_: Variable, parameter, placeholder, input
+
 **Workflow Activation**:
 The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
 _Avoid_: Publish, deploy, enable
@@ -2386,6 +2402,10 @@ _Avoid_: Lint, preflight
 **Readiness Check**:
 The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate. Its `readiness_state` summarises the result as needs attention (a check blocks activation), ready to activate (nothing blocks it) or active and all performed checks pass (the checked version is the active one, its authority is current and every disclosure was acknowledged at activation).
 _Avoid_: Health check, preflight
+
+**Run Card**:
+A card the agent shows in the web chat that offers to start one Workflow Run: the workflow's title, the active Workflow Version, its goal in one line, its form fields and its budget cap, with Run and Test run. The person's own click starts the run with their own rights; the agent never starts it. One card starts one live run, and it expires after a day. In Slack, Teams or Telegram the agent gives a link to the workflow's page instead.
+_Avoid_: Run button, run approval, run proposal
 
 **Test Run**:
 A Workflow Run that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where. It runs the active Workflow Version or any other saved Workflow Version; testing a version activates nothing and confirms none of its disclosures.

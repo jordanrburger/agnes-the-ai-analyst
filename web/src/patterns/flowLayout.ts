@@ -3,7 +3,7 @@ import type { StatusTone } from './statusWords'
 
 export type FlowTone = 'trigger' | 'agent' | 'action' | 'person' | 'flow'
 
-export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group'
+export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group' | 'slot'
 
 export type FlowGlyph =
   | 'agent'
@@ -22,6 +22,16 @@ export type FlowGlyph =
   | 'artifact'
   | 'page'
   | 'locked'
+  | 'add'
+  | 'app'
+  | 'database'
+  | 'plug'
+  | 'globe'
+  | 'mail'
+  | 'phone'
+  | 'message'
+  | 'ticket'
+  | 'tasks'
 
 export interface FlowNodeSpec {
   id: string
@@ -57,6 +67,11 @@ export interface FlowStatus {
   label: string
   finished?: boolean
   skipped?: boolean
+}
+
+export interface FlowProblem {
+  count: number
+  label: string
 }
 
 export interface Point {
@@ -126,6 +141,7 @@ export const GROW_BACK_TO_ROW = 0.9
 export const MAX_FLOW_NODES = 402
 export const LANES_STACK_AT = 3
 export const LANES_STACK_BACK = 2.7
+export const SLOT_SIZE = 32
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
@@ -136,6 +152,8 @@ export function nodeSize(spec: Pick<FlowNodeSpec, 'shape'>, narrow: boolean): [n
       return [narrow ? 150 : 176, 38]
     case 'end':
       return [96, 38]
+    case 'slot':
+      return [SLOT_SIZE, SLOT_SIZE]
     default:
       return [narrow ? 200 : 212, 74]
   }
@@ -434,6 +452,57 @@ export function marksStatus(status: FlowStatus): boolean {
   return !status.finished && !status.skipped
 }
 
+export function slotLanes(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+): Map<string, string | undefined> {
+  const specs = new Map(nodes.map((spec) => [spec.id, spec]))
+  const outs = new Map<string, string[]>()
+  const ins = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.reference) continue
+    outs.set(edge.from, [...(outs.get(edge.from) ?? []), edge.to])
+    ins.set(edge.to, [...(ins.get(edge.to) ?? []), edge.from])
+  }
+  const reach = (start: string, links: ReadonlyMap<string, string[]>): string | undefined => {
+    const seen = new Set([start])
+    const queue = [...(links.get(start) ?? [])]
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      const spec = specs.get(id)
+      if (spec?.shape === 'slot') queue.push(...(links.get(id) ?? []))
+      else if (spec && spec.shape !== 'group' && spec.lane !== undefined) return spec.lane
+    }
+    return undefined
+  }
+  const out = new Map<string, string | undefined>()
+  for (const spec of nodes) {
+    if (spec.shape === 'slot')
+      out.set(spec.id, spec.lane ?? reach(spec.id, outs) ?? reach(spec.id, ins))
+  }
+  return out
+}
+
+export function readingOrder(nodes: readonly FlowNodeSpec[]): Map<string, number> {
+  const ids = new Set(nodes.map((spec) => spec.id))
+  const kids = new Map<string, FlowNodeSpec[]>()
+  for (const spec of nodes) {
+    const key = spec.parent !== undefined && ids.has(spec.parent) ? spec.parent : ''
+    kids.set(key, [...(kids.get(key) ?? []), spec])
+  }
+  const out = new Map<string, number>()
+  const visit = (key: string) => {
+    for (const spec of kids.get(key) ?? []) {
+      if (out.has(spec.id)) continue
+      out.set(spec.id, out.size)
+      visit(spec.id)
+    }
+  }
+  visit('')
+  return out
+}
+
 export function roundedPath(points: readonly Point[], radius = 10): string {
   const first = points[0]
   if (!first) return ''
@@ -482,7 +551,7 @@ const LANE_GAP = 26
 const LANE_MIN_BAND = 92
 const LANE_PAD_TOP = 20
 const LANE_PAD_BOTTOM = 14
-const BRACKET_HEADER = 40
+export const BRACKET_HEADER = 40
 const BRACKET_FOOT = 10
 const ROW_TRACK = 10
 const LABEL_MAX = 34
@@ -580,7 +649,7 @@ export function occupiedLanes(
   const laneIndex = new Map(lanes.map((lane, i) => [lane.id, i]))
   for (const spec of nodes) {
     const i = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
-    if (i !== undefined && spec.shape !== 'group') used.add(i)
+    if (i !== undefined && spec.shape !== 'group' && spec.shape !== 'slot') used.add(i)
   }
   return used
 }
@@ -599,6 +668,7 @@ export function placeLanes(
   const occIndex = new Map(occ.map((laneDef, i) => [laneDef, i]))
   const laneCount = occ.length
   const mid = Math.floor((laneCount - 1) / 2)
+  const slotLane = slotLanes(nodes, edges)
 
   const kids = new Map<string, string[]>()
   for (const spec of nodes) {
@@ -635,13 +705,14 @@ export function placeLanes(
     }
     const placed = abs.get(spec.id)
     const [dw, dh] = nodeSize(spec, false)
-    const laneDef = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
+    const own = spec.shape === 'slot' ? slotLane.get(spec.id) : spec.lane
+    const laneDef = own === undefined ? undefined : laneIndex.get(own)
     push({
       ...blank,
       id: spec.id,
       kind: 'card',
       w: placed?.width || dw,
-      h: placed?.height || dh,
+      h: spec.shape === 'slot' ? nodeSize({ shape: 'card' }, false)[1] : placed?.height || dh,
       oy: (placed?.y ?? 0) + (placed?.height ?? dh) / 2,
       lane: laneDef === undefined ? -1 : (occIndex.get(laneDef) ?? -1),
     })

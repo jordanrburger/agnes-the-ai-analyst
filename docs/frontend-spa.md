@@ -580,7 +580,7 @@ feature or route file: the next page copies the patch, not the fix. The
 evidence of how often that has happened is `tw:m-0` in 31 files.
 
 `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) renders every
-`spa: true` page and fails on three defects, each measured in the browser
+`spa: true` page and fails on four defects, each measured in the browser
 rather than read from the source:
 
 - **`ua-link`** — a visible link inside `#agnes-spa` painted in the browser's
@@ -590,6 +590,12 @@ rather than read from the source:
 - **`stacked-padding`** — the first line of text in a bordered box, in
   reading order, sits more than 40 px from its top or left edge, the
   signature of two padded layers.
+- **`heading-gap`** — the first line of text, image or control under an
+  `h1`, `h2` or `h3` starts less than 0.4 × the heading's font size below
+  the heading's last line (11 px under a 28 px title), the
+  [`heading-typography`](ux-principles/heading-typography.md) principle. It
+  reads the rendered lines, so an inline `style={{ margin: 0 }}` that beats a
+  `tw:mt-*` class fails like a missing margin.
 
 It runs as part of `pnpm gates` in CI (`frontend-gates.yml`). It has no
 allowlist: a finding is fixed in the pattern, or the pattern grows the

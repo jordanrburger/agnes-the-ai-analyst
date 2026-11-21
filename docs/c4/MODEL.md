@@ -99,7 +99,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
   - ← `administrator` Administrator — /admin console [HTTPS]
   - ← `spa` Web SPA — Same-origin JSON REST [HTTPS]
   - ← `cli` agnes CLI — Manifest, downloads, queries, push [HTTPS + bearer PAT]
-  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat, push device registration [HTTPS + bearer PAT]
+  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat [HTTPS + bearer PAT]
   - ← `claudeCode` Claude Code workspace — OTLP session telemetry [HTTPS]
   - ← `codex` Codex workspace — MCP and OTLP telemetry [HTTPS]
   - ← `clientApp` Client application — Agent API and trigger webhooks [HTTPS]
@@ -2738,13 +2738,13 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
   - → `slack` Slack — Artifact watch digests [HTTPS]
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
-  - → `googleChat` Google Chat — Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
+  - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
   - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
@@ -4354,7 +4354,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google Chat** — `googleChat`: Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only. Linked to: `agnes`, `apiVaultSecrets`, `wkDeliveries`, `wkPersonalAgent`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
-- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
+- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsReader`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
@@ -4367,6 +4367,6 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

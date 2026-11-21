@@ -393,6 +393,7 @@ def shape_number(result: dict, *, stale_after_s: int = 172800, decimal_strings: 
         "period": str(latest.get("period")) if latest.get("period") is not None else None,
         "previous": previous,
         "target": _number(latest.get("target"), decimal_strings=decimal_strings),
+        "good": latest.get("good") if latest.get("good") in ("up", "down") else None,
         "series": [
             {"period": str(v.get("period")), "value": _number(v.get("value"), decimal_strings=decimal_strings)}
             for v in values[-12:]

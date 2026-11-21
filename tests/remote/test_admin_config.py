@@ -59,6 +59,7 @@ EXCLUDED_FROM_SWEEP = {
     "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
     "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_site_link": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -301,6 +302,7 @@ SWEEP: dict[str, SweptFlag] = {
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
+    "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -610,6 +612,7 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
+    "chat_views": SweptFlag(("features", "chat_views")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),

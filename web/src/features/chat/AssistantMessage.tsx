@@ -43,6 +43,9 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
+import type { WorkflowRunCardClient } from '../workflow-run-card/api'
+import { WorkflowRunCard } from '../workflow-run-card/RunCard'
+import { runCardOf } from '../workflow-run-card/runCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -57,11 +60,12 @@ import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
-import { messageText, segmentsOf } from './segments'
+import { messageText, resultSegments, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
+import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -83,6 +87,13 @@ export interface Suggest {
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
+  onFocus?: () => void
+}
+
+export interface ViewAsk {
+  send: (text: string) => void
+  focus: () => void
+  blockedReason?: string
 }
 
 const QUESTION_TOOL = /(^|__)AskUserQuestion$/
@@ -103,6 +114,7 @@ export const AssistantMessage = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  workflowRunCards,
   chatId,
   fileChips,
   citations,
@@ -112,6 +124,8 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  resultOnly = false,
+  viewAsk,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -128,6 +142,7 @@ export const AssistantMessage = ({
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  workflowRunCards?: WorkflowRunCardClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -137,20 +152,36 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  resultOnly?: boolean
+  viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
+  const viewSend = viewAsk?.send
+  const viewFocus = viewAsk?.focus
+  const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
+  const viewHost = useMemo<ViewHost>(
+    () => ({
+      chatId: chatId ?? null,
+      messageId: message.id,
+      onAsk: viewSend,
+      onFocusComposer: viewFocus,
+      askBlockedReason: viewBlocked,
+    }),
+    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+  )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts).filter(
+  const all = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
+  const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
-    const all = segmentsOf(message.parts)
+    const parsed = segmentsOf(message.parts)
     return live
-      ? settledExtras(all)
+      ? settledExtras(parsed)
       : answerExtras(
-          all.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
+          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
           messageText(message.parts),
         )
   }, [next, live, message.id, message.parts])
@@ -339,29 +370,32 @@ export const AssistantMessage = ({
     }
     if (card && index === cardSegment) {
       return (
-        <AnswerCardBody
-          key={segment.key}
-          card={card}
-          text={linkArtifactIds(segment.text, claims)}
-          chooser={identity.name}
-          claims={claims}
-          citations={citations}
-          anchor={message.id}
-        />
+        <ViewHostProvider key={segment.key} host={viewHost}>
+          <AnswerCardBody
+            card={card}
+            text={linkArtifactIds(segment.text, claims)}
+            chooser={identity.name}
+            claims={claims}
+            citations={citations}
+            anchor={message.id}
+          />
+        </ViewHostProvider>
       )
     }
     return (
-      <div key={segment.key} data-answer-text>
-        <AnswerMarkdown
-          text={
-            linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-              .markdown
-          }
-          streaming={live && index === segments.length - 1}
-          rawSvg
-          components={ANSWER_COMPONENTS}
-        />
-      </div>
+      <ViewHostProvider key={segment.key} host={viewHost}>
+        <div data-answer-text>
+          <AnswerMarkdown
+            text={
+              linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
+                .markdown
+            }
+            streaming={live && index === segments.length - 1}
+            rawSvg
+            components={ANSWER_COMPONENTS}
+          />
+        </div>
+      </ViewHostProvider>
     )
   }
   if (!shows && apps.length === 0) return null
@@ -481,6 +515,13 @@ export const AssistantMessage = ({
                       client={chatConnections}
                     />,
                   ]
+                : []
+            })}
+          {workflowRunCards &&
+            steps.flatMap((part) => {
+              const card = runCardOf(part)
+              return card
+                ? [<WorkflowRunCard key={part.tool_use_id} card={card} client={workflowRunCards} />]
                 : []
             })}
           {scheduleProposals &&

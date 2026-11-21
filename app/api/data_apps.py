@@ -57,6 +57,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -116,6 +117,7 @@ from src.data_apps.packages import (
     declared_package_ids_of,
 )
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.service_sharing import bind_confirmation_detail
 from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
@@ -424,6 +426,38 @@ def require_op_lease(slug: str) -> str:
         if attempt < _OP_LEASE_RETRIES - 1:
             time.sleep(_OP_LEASE_RETRY_DELAY_S)
     raise HTTPException(status_code=409, detail="operation_in_progress")
+
+
+def _audience_lease_name(slug: str) -> str:
+    return f"dataapp:audience:{slug}"
+
+
+@contextlib.contextmanager
+def audience_lease(slug: str) -> Iterator[None]:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    holder = default_holder_id()
+    name = _audience_lease_name(slug)
+    acquired = False
+    try:
+        for attempt in range(_OP_LEASE_RETRIES):
+            acquired = coordination().lease_acquire(name, holder, ttl_s=op_lease_ttl_s())
+            if acquired:
+                break
+            if attempt < _OP_LEASE_RETRIES - 1:
+                time.sleep(_OP_LEASE_RETRY_DELAY_S)
+        else:
+            raise HTTPException(status_code=409, detail="operation_in_progress")
+    except CoordinationUnavailable:
+        logger.warning("data app %s: audience lease unavailable, proceeding unserialized", slug, exc_info=True)
+    try:
+        yield
+    finally:
+        if acquired:
+            with contextlib.suppress(CoordinationUnavailable):
+                coordination().lease_release(name, holder)
 
 
 def _effective_config() -> dict:
@@ -2852,7 +2886,10 @@ async def patch_data_app(
     set on the parent and propagated to every draft (their outcomes are
     under ``redeploy.drafts``), and a direct PATCH on a draft is refused
     (400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the
-    distinct code never leaks an app's kind to a caller who'd get 403).
+    distinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is
+    already shared with a group to a service account answers 409
+    ``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because
+    everyone it is shared with then sees what the account may see.
 
     **data_package_ids** (**linked and external-hosted apps only**, issue
     #2554): an **internal-hosted** app sources this declarative claim from
@@ -2928,7 +2965,11 @@ async def patch_data_app(
         op_lease_holder = require_op_lease(slug)
         row = repo.get_by_slug(slug) or row
 
+    audience = contextlib.ExitStack()
     try:
+        if payload.data_identity is not None:
+            audience.enter_context(audience_lease(slug))
+            row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
             runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
 
@@ -3012,6 +3053,22 @@ async def patch_data_app(
                         "hint": "Only the app's owner or an Admin can change whose data the app reads.",
                     },
                 )
+            newly_bound_account = (
+                identity_change.target_account
+                if identity_change is not None
+                and identity_changes
+                and identity_change.target_account != identity_change.previous_account
+                else None
+            )
+            if newly_bound_account is not None and share_group_ids:
+                if not payload.confirm_broad_share:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=bind_confirmation_detail(newly_bound_account, sorted(share_group_ids)),
+                    )
+                confirmed_risks.setdefault("data_package_ids", effective_package_ids)
+                confirmed_risks["group_ids"] = share_group_ids
+                confirmed_risks["service_account_id"] = newly_bound_account
             if (
                 payload.data_package_ids is not None
                 and sorted(payload.data_package_ids) != sorted(previous_package_ids)
@@ -3153,9 +3210,15 @@ async def patch_data_app(
                     "group_ids": confirmed_risks["group_ids"],
                     "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
                     "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                    **(
+                        {"service_account_id": confirmed_risks["service_account_id"]}
+                        if "service_account_id" in confirmed_risks
+                        else {}
+                    ),
                 },
             )
     finally:
+        audience.close()
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 

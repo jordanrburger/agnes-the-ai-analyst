@@ -1513,7 +1513,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled
+    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
 
     if not browser_enabled():
         return {}
@@ -1521,6 +1521,14 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
+    if sites and site_link_enabled():
+        from urllib.parse import quote
+
+        from app.auth.public_url import shareable_origin
+
+        env["AGNES_COMPUTER_SITES_LINK"] = (
+            f"{shareable_origin() or ''}/computers?computer={quote(str(computer['id']), safe='')}"
+        )
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))

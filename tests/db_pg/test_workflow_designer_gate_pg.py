@@ -63,6 +63,7 @@ def test_only_an_editor_of_a_live_workflow_gets_a_designer_while_the_switch_is_o
     state_backend, seeded_app_both, switch
 ):
     from app.chat.workflow_designer import require_designer_access
+
     c, owner, wf = _world(seeded_app_both)
     me = _user("analyst@test.com")
     assert require_designer_access(wf, me)["id"] == wf
@@ -153,6 +154,53 @@ def test_each_editor_resumes_only_their_own_session_for_this_workflow(state_back
     assert repo.find_profile_session("analyst@test.com", "workflow-designer", "nope") is None
 
 
+def _started(repo, session_id: str, *, minutes: int) -> None:
+    import sqlalchemy as sa
+
+    with repo._sessions_pg._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET started_at = :at WHERE id = :id"),
+            {"at": datetime.now(UTC) + timedelta(minutes=minutes), "id": session_id},
+        )
+
+
+@pytest.mark.pg_only
+def test_the_newest_designer_session_is_current_and_the_last_one_with_messages_is_earlier(
+    state_backend, seeded_app_both, switch
+):
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    c, owner, wf = _world(seeded_app_both)
+    repo = ChatRepository(None)
+
+    def designer(email: str, minutes: int, said: bool = False):
+        made = repo.create_session(
+            user_email=email, surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+        )
+        if said:
+            repo.append_message(session_id=made.id, role="user", content="Add a step")
+        _started(repo, made.id, minutes=minutes)
+        return made
+
+    talked = designer("analyst@test.com", -30, said=True)
+    empty = designer("analyst@test.com", -20)
+    fresh = designer("analyst@test.com", -10)
+    theirs = designer("other@test.com", 0, said=True)
+
+    def ids(email: str, subject: str = wf) -> list[str]:
+        return [s.id for s in repo.find_profile_sessions(email, "workflow-designer", subject)]
+
+    assert ids("analyst@test.com") == [fresh.id, talked.id]
+    assert empty.id not in ids("analyst@test.com")
+    assert ids("other@test.com") == [theirs.id]
+    assert ids("analyst@test.com", "wf-other") == []
+    assert repo.find_profile_session("analyst@test.com", "workflow-designer", wf).id == talked.id
+
+    repo.append_message(session_id=fresh.id, role="user", content="What does it do?")
+    assert ids("analyst@test.com") == [fresh.id, talked.id]
+
+
 @pytest.mark.pg_only
 def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backend, seeded_app_both, switch):
     from unittest.mock import AsyncMock, MagicMock
@@ -197,6 +245,14 @@ def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backen
         found = c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").json()
         assert [row["id"] for row in found] == [made.json()["id"]]
         assert theirs.id not in {row["id"] for row in found}
+
+        repo.append_message(session_id=made.json()["id"], role="user", content="Add a step")
+        _started(repo, made.json()["id"], minutes=-5)
+        again = c.post("/api/chat/sessions", json=body)
+        assert again.status_code == 201, again.text
+        found = c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").json()
+        assert [row["id"] for row in found] == [again.json()["id"], made.json()["id"]]
+        assert repo.get_session(made.json()["id"]).archived is False
 
         switch["on"] = False
         invite = c.post(f"/api/chat/{made.json()['id']}/invite", json={"invitee_email": "other@test.com"})

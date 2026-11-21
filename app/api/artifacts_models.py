@@ -1441,12 +1441,18 @@ class WatchSurfaces(_Out):
     agnes: bool
     telegram: bool
     slack: bool
+    google_chat: bool | None = Field(default=None, description="Present only while Google Chat is on for the instance.")
 
 
 class WatchSurfaceStatus(_Out):
     agnes: str
     telegram: str
     slack: str
+    google_chat: str | None = Field(
+        default=None,
+        description="ready, not_linked, not_reachable or not_configured; "
+        "present only while Google Chat is on for the instance.",
+    )
 
 
 class WatchChannelsResponse(_Out):

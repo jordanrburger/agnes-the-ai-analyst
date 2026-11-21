@@ -12368,6 +12368,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next page load."
             ),
         },
+        "chat_views": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_views", False),
+            "hint": (
+                "Interactive chat answers: the chat prompt teaches the model to draw work-with answers as interactive "
+                "views. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "answer_card": {
             "kind": "bool",
             "default": _flag_default("features", "answer_card", False),
@@ -25133,8 +25141,12 @@ def run_knowledge_digests(
         params=audit_params,
     )
 
+    from app.services.internal_job_problems import report_outcome
+
     if job_error is not None:
+        report_outcome("knowledge-digests", error=audit_params["unhandled_error"])
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
+    report_outcome("knowledge-digests", result=summary)
 
     return {"ok": not summary.get("errors"), "details": summary}
 

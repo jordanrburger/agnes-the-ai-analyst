@@ -3,6 +3,7 @@ export const APPROVALS_CAP = 200
 export const TASKS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
 export const TEMPLATES_KEY = ['workflows', 'templates'] as const
+export const DSL_KEY = (instance: boolean) => ['workflows', 'dsl', instance] as const
 export const TEMPLATE_KEY = (id: string) => ['workflows', 'templates', id] as const
 export const RECIPIENTS_PREVIEW_KEY = (id: string, step: string, version: number | null) =>
   ['workflows', id, 'recipients-preview', step, version] as const

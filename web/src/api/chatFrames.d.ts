@@ -477,6 +477,7 @@ export interface components {
             } | null;
             text?: string;
             type: "user_msg";
+            working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
         VoiceCallFrame: {
             agent_id?: string | null;
@@ -491,6 +492,11 @@ export interface components {
             type: "voice_call";
         } & {
             [key: string]: unknown;
+        };
+        WorkingCopy: {
+            artifact_id: string;
+            base_version: number;
+            yaml: string;
         };
     };
     responses: never;
@@ -563,5 +569,6 @@ export type UserMessageAckFrame = components['schemas']['UserMessageAckFrame'];
 export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame'];
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
+export type WorkingCopy = components['schemas']['WorkingCopy'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;
