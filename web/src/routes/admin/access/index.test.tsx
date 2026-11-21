@@ -265,10 +265,18 @@ describe('/admin/access by group', () => {
   })
 
   it('leaves the detail closed when no group matches with the owned groups switch off', async () => {
-    mount('/admin/access?q=No-match')
-    expect(await screen.findByText('No group matches your search.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Grant access' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Everyone' })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    mount('/admin/access?q=Finance')
+    expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Finance/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grant access' })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search groups' }), ' no-match')
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: /^Finance/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Finance' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Grant access' })).not.toBeInTheDocument()
+    })
   })
 
   it('restores the managed view and a literal quoted search on mobile Back', async () => {
