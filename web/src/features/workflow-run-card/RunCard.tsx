@@ -98,7 +98,10 @@ export function WorkflowRunCard({
       if (run) setLastTest(run)
       void query.refetch()
     },
-    onError: (failure: unknown) => setError(workflowError(failure)),
+    onError: (failure: unknown) => {
+      setError(workflowError(failure))
+      void query.refetch()
+    },
   })
 
   const used = current.started_live ?? null

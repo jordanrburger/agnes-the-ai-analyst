@@ -21675,8 +21675,9 @@ def register_foundation_tools(
         its form fields when it starts from a form and its budget cap, with **Run** and **Test run**; the person's
         click starts it with their own rights. In your reply say in one short sentence what the card does and do
         not repeat its contents. Afterwards, when the person asks how it went, find the run with ``workflow_runs``
-        (newest first; ``workflow_form_runs`` for a form they only submit) and read it with ``workflow_run_show``;
-        calling this again shows a new card.
+        (newest first) and read it with ``workflow_run_show``; that works for the owner and Editors. Someone who
+        only submits the form sees their receipt on the card and on the form page, not through you. Calling this
+        again shows a new card.
 
         Args:
             artifact_id: The workflow's artifact id, share id, or reader link.

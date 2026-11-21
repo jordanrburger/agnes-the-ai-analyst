@@ -45,7 +45,11 @@ def test_the_owner_runs_from_the_card_once_and_the_card_names_the_run(svc, seede
     assert (card["budget_usd"], card["fields"], card["refusal"], card["delivery"]) == ("1", None, None, "link")
     assert card["live"] == {"allowed": True, "reason": None} and card["test"]["allowed"] is True
 
-    key = {"idempotency_key": f"run-card:{card['offer_id']}"}
+    stale = {"idempotency_key": f"run-card:{card['offer_id']}", "expected_activation_id": "wfa_older"}
+    refused = client.post(f"/api/workflows/{aid}/runs", json=stale, headers=_token(OWNER))
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "version_changed"
+
+    key = {"idempotency_key": f"run-card:{card['offer_id']}", "expected_activation_id": activation["id"]}
     first = client.post(f"/api/workflows/{aid}/runs", json=key, headers=_token(OWNER))
     again = client.post(f"/api/workflows/{aid}/runs", json=key, headers=_token(OWNER))
     assert first.status_code == 201, first.text
@@ -55,6 +59,11 @@ def test_the_owner_runs_from_the_card_once_and_the_card_names_the_run(svc, seede
     assert reloaded["started_live"]["id"] == first.json()["id"]
     assert reloaded["started_live"]["href"].endswith(f"?tab=runs&run={first.json()['id']}")
     assert reloaded["started_test"] is None and reloaded["offer_id"] == card["offer_id"]
+
+    test_key = {"idempotency_key": f"run-card:{card['offer_id']}:answers", "expected_activation_id": activation["id"]}
+    tested = client.post(f"/api/workflows/{aid}/test-runs", json=test_key, headers=_token(OWNER))
+    assert tested.status_code == 201, tested.text
+    assert _card(client, aid, OWNER, card).json()["started_test"]["id"] == tested.json()["id"]
 
 
 def test_a_named_submitter_sends_the_form_but_may_not_test_and_a_stranger_sees_nothing(svc, seeded_app_both, switch):

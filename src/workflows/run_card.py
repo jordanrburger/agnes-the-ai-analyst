@@ -170,7 +170,7 @@ def _started(
             opens,
         )
         test = test or _run_ref(
-            repo.find_by_trigger(activation_id, "manual", f"test:{key}"), person_id, artifact_id, opens
+            repo.find_latest_by_trigger_family(activation_id, "manual", f"test:{key}"), person_id, artifact_id, opens
         )
     return live, test
 

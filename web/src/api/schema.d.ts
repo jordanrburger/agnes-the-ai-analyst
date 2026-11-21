@@ -46773,6 +46773,7 @@ export interface components {
             source?: string | null;
         };
         RunStart: {
+            expected_activation_id?: string | null;
             idempotency_key?: string | null;
         };
         RunTranscriptMessageOut: {

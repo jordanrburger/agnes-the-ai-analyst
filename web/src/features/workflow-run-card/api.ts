@@ -24,19 +24,18 @@ const canonical = (value: unknown): string =>
           .join(',')}}`
       : JSON.stringify(value)
 
-const digest = (text: string): string => {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  return hash.toString(16).padStart(8, '0')
+const digest = async (text: string): Promise<string> => {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export const testIdempotencyKey = (offerId: string, input: Record<string, unknown> | null) =>
+export const testIdempotencyKey = async (
+  offerId: string,
+  input: Record<string, unknown> | null,
+): Promise<string> =>
   input === null
     ? runCardIdempotencyKey(offerId)
-    : `${runCardIdempotencyKey(offerId)}:${digest(canonical(input))}`
+    : `${runCardIdempotencyKey(offerId)}:${await digest(canonical(input))}`
 
 const runPath = (artifactId: string, runId: string) =>
   `/workflows/${encodeURIComponent(artifactId)}?tab=runs&run=${encodeURIComponent(runId)}`
@@ -63,14 +62,15 @@ export function workflowRunCardApi(api: ApiClient) {
         })
         return
       }
-      await workflows.startRun(card.artifact_id, key)
+      await workflows.startRun(card.artifact_id, key, card.activation_id ?? undefined)
     },
     test: async (card: RunCard, input: Record<string, unknown> | null): Promise<RunCardRun> => {
       const run = await workflows.startTestRun(
         card.artifact_id,
         undefined,
         input ?? undefined,
-        testIdempotencyKey(card.offer_id, input),
+        await testIdempotencyKey(card.offer_id, input),
+        card.activation_id ?? undefined,
       )
       return {
         id: run.id,

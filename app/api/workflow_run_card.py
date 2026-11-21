@@ -145,9 +145,10 @@ def workflow_run_card(
     delivery = _delivery(session_id, person)
     link = None
     if delivery == "link":
+        from app.auth.public_url import public_base_url
         from src.workflows.readiness_fix import absolute_url
 
-        link = absolute_url(out["href"]) or None
+        link = absolute_url(out["href"]) or f"{public_base_url(request=request)}{out['href']}"
     return {**out, "delivery": delivery, "link": link}
 
 

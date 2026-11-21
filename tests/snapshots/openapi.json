@@ -130713,6 +130713,19 @@
       },
       "RunStart": {
         "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -156942,7 +156955,7 @@
                 "type": "null"
               }
             ],
-            "description": "With replay_run_id: refuse with version_changed if the active activation is another one.",
+            "description": "Refuse with version_changed if the active activation is another one. Not combined with from_step or seed_run_id.",
             "title": "Expected Activation Id"
           },
           "from_step": {

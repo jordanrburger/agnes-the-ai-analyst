@@ -356,11 +356,18 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id }, query: filter },
         }),
       ),
-    startRun: (id: string, idempotencyKey: string): Promise<WorkflowRun> =>
+    startRun: (
+      id: string,
+      idempotencyKey: string,
+      expectedActivationId?: string,
+    ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/runs', {
           params: { path: { artifact_id: id } as never },
-          body: { idempotency_key: idempotencyKey },
+          body: {
+            idempotency_key: idempotencyKey,
+            ...(expectedActivationId ? { expected_activation_id: expectedActivationId } : {}),
+          },
         }),
       ),
     form: (id: string): Promise<WorkflowForm> =>
@@ -413,6 +420,7 @@ export function workflowsApi(api: ApiClient) {
       from?: { fromStep: string; seedRunId: string },
       input?: Record<string, unknown>,
       idempotencyKey?: string,
+      expectedActivationId?: string,
     ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/test-runs', {
@@ -421,6 +429,7 @@ export function workflowsApi(api: ApiClient) {
             ...(from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {}),
             ...(input ? { input } : {}),
             ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+            ...(expectedActivationId ? { expected_activation_id: expectedActivationId } : {}),
           },
         }),
       ),
