@@ -1306,7 +1306,7 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     import httpx
 
     import app.artifacts.watch_delivery as d
-    from src.repositories import artifact_watches_repo, user_preferences_repo
+    from src.repositories import artifact_watches_repo, google_chat_bindings_repo, user_preferences_repo
 
     google_chat.key["switch"] = True
     google_chat.key["current"] = google_chat.ready_key
@@ -1328,6 +1328,15 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     assert "Google Chat" in row["last_error"] and "notification settings" in row["last_error"]
 
     user_preferences_repo().set_google_chat_notifications(READER, True)
+    posted = len(google_chat.posts)
+    d.relay_agent_result({**payload, "attempt": 1})
+    assert len(google_chat.posts) == posted
+
+    def resume():
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("UPDATE artifact_watch_channels SET active = TRUE WHERE id = :id"), {"id": ch["id"]})
+
+    resume()
     google_chat.post_error = httpx.ConnectError("down")
     assert d.relay_agent_result_outcome(payload) == d.RELAY_RETRY
 
@@ -1342,6 +1351,14 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     assert again["payload"] == {**payload, "attempt": 1}
     d.relay_agent_result({**payload, "attempt": d.GOOGLE_CHAT_RELAY_RETRIES})
     assert len(_jobs(pg_engine, "artifact-watch-relay")) == 1
+
+    google_chat_bindings_repo().delete(READER)
+    google_chat.post_status = google_chat.dm_status = 200
+    resume()
+    d.relay_agent_result({**payload, "attempt": 1})
+    row = artifact_watches_repo().get_channel(ch["id"])
+    assert len(google_chat.posts) > posted
+    assert row["failure_count"] == 0 and row["last_error"] is None
 
 
 def test_a_redirecting_receiver_is_a_failure_that_names_its_status(env, monkeypatch):

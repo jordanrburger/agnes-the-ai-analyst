@@ -9,9 +9,7 @@ Two job kinds (registered in ``app/worker/kinds.py``):
   in ONE go: a signed ``artifacts.changed`` POST for a URL channel, or ONE
   run of the user's agent for an agent channel.
 - ``artifact-watch-relay`` — when that agent run finishes, hands its answer
-  to where the channel says: an in-app notification (the answer itself is in
-  the user's session history either way), or the user's linked Telegram or
-  Slack, through the senders those bots already use.
+  to where the channel says.
 
 An agent run is dispatched exactly like a scheduled one
 (``app/api/agent_schedules.py``): an ``agent_response`` job whose
@@ -509,11 +507,18 @@ def notify_in_app(user_id: str, payload: dict) -> bool:
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
+    if payload.get("attempt") and not _active(payload):
+        return
     if relay_agent_result_outcome(payload) != RELAY_RETRY:
         return
     channel = _repo().get_channel(payload.get("channel_id") or "")
     attempt = int(payload.get("attempt") or 0) + 1
-    if channel is None or channel.get("deliver_to") != "google_chat" or attempt > GOOGLE_CHAT_RELAY_RETRIES:
+    if (
+        channel is None
+        or not channel.get("active")
+        or channel.get("deliver_to") != "google_chat"
+        or attempt > GOOGLE_CHAT_RELAY_RETRIES
+    ):
         return
     from src.repositories import jobs_repo
 
@@ -523,6 +528,11 @@ def relay_agent_result(payload: dict) -> None:
         run_after=datetime.now(UTC) + timedelta(seconds=60 * 2**attempt),
         idempotency_key=f"{w.RELAY_JOB_KIND}:{payload.get('job_id')}:{attempt}",
     )
+
+
+def _active(payload: dict) -> bool:
+    channel = _repo().get_channel(payload.get("channel_id") or "")
+    return bool(channel and channel.get("active"))
 
 
 RELAY_SOURCES_READABLE = "readable"
@@ -610,6 +620,8 @@ def relay_agent_result_outcome(payload: dict) -> str:
         _fail(channel["id"], f"could not deliver your agent's answer to {name}" + (f": {why}" if why else ""))
         if outcome == RELAY_PERMANENT:
             _repo().disable_channel(channel["id"])
+    elif deliver_to == "google_chat" and channel.get("failure_count"):
+        _repo().record_success(channel["id"], "delivered")
     return outcome
 
 
