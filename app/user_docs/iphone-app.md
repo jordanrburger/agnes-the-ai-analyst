@@ -1,6 +1,6 @@
 ---
 title: The {{ brand }} app for iPhone
-summary: Talk to your agents from your iPhone, read artifacts and open apps - sign in to this instance, open a conversation or a topic, answer approvals and stop an answer.
+summary: Talk to your agents from your iPhone, see what needs you, get notified, read artifacts and open apps - sign in to this instance, open a conversation or a topic, answer approvals and stop an answer.
 section: Using Agnes in your tools
 order: 26
 requires: agent_conversations
@@ -9,6 +9,9 @@ requires: agent_conversations
 The {{ brand }} app for iPhone is a small, native way to talk to your agents
 when you are away from your computer. It does a few things well:
 
+- lists what needs you - questions from agents, approvals and other work
+  waiting on you - and opens each item where you handle it;
+- notifies you when an agent answers or needs your approval or answer;
 - shows the agents you can talk to, with a dot on those that have something
   new for you;
 - opens an agent's main conversation, lets you switch to one of its topics or
@@ -22,8 +25,8 @@ when you are away from your computer. It does a few things well:
 - lists the apps you can open and opens them in Safari.
 
 Everything else - your Library, editing or sharing artifacts, managing apps,
-team channels, your Inbox and settings - stays on the web. The app gives no push notifications; open it
-to see what is new. It needs iOS 17 or later.
+team channels, the rest of your Inbox and settings - stays on the web. It
+needs iOS 17 or later.
 
 ## Installing the app
 
@@ -40,12 +43,50 @@ iPhone, install Apple's TestFlight app if you do not have it, and install
 2. Press **Sign in**. A browser sheet opens on this instance. Sign in there if
    you are asked to, and approve the request **Authorize the {{ brand }} iPhone
    app**. Only approve it if you just pressed **Sign in** in the app.
-3. The sheet closes and the app shows your agents.
+3. The sheet closes and the app opens on **Needs you**.
 
 Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
+
+## Notifications
+
+After your first sign-in the app explains what notifications are for and then
+asks iOS for permission. Allow them to be told when an agent answers or needs
+your approval or answer, even when the app is closed. If you refuse, the app
+works the same, you just do not get notifications; you can change your mind
+later: choose **Turn on notifications** in the account menu (your profile
+icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
+already been told no).
+
+Tapping a notification opens the **Agents** tab on that conversation or topic,
+where its card is waiting; you answer there, never from the lock screen. While
+you are looking at the same conversation the app does not show a banner for
+it. Notifications only arrive from an instance whose administrator has set
+them up; see [Push notifications on your iPhone](/documentation/push-notifications).
+When you sign out, the app stops receiving them and clears the ones on screen.
+
+When an approval or question is answered somewhere else - on the web, on
+another phone - or times out, the app removes its notification. This is best
+effort: iOS may hold back the silent message that does it, so a notification
+can stay until you next open the app, which then clears the ones that are no
+longer waiting.
+
+## Needs you
+
+The **Needs you** tab is the first one. It lists the work still waiting on
+you, the same as the **Needs you** section of your Inbox on the web, newest
+first; pull it down to refresh it. The number on the tab and on the app icon
+is how many items wait on you.
+
+- A question from an agent opens that conversation in the app.
+- An item about an artifact opens the artifact in the app.
+- Everything else, including workflow approvals and tasks, opens in Safari.
+
+Opening or reading an item does not clear it: it leaves the list once the work
+is handled, by you or by someone else. When nothing waits on you the tab says
+**Nothing needs you right now**.
 
 ## Talking to an agent
 
@@ -133,7 +174,7 @@ keeps trying.
 ## Signing out
 
 Choose **Sign out** in the **More** tab, or open the account menu (your
-profile icon) on the agents, artifacts or apps list and choose
+profile icon) on the Needs you, agents, artifacts or apps list and choose
 **Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
 If the server could not confirm the revocation, the app tells you; revoke the

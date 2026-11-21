@@ -43,7 +43,13 @@ final class AppModelSignOutTests: XCTestCase {
     expiresAt: nil)
 
   private func makeModel(teardown: HangingTeardown, store: FakeSessionStore) -> AppModel {
-    AppModel(sessions: store, teardown: { _ in await teardown.run() })
+    let push = PushRegistrar(
+      system: FakePushSystem(status: .authorized), makeBackend: { _ in FakePushBackend() },
+      store: FakePushStore(), environment: "sandbox",
+      defaults: UserDefaults(suiteName: "AppModelSignOutTests-\(UUID().uuidString)")!)
+    return AppModel(
+      push: push, reconciler: NotificationReconciler(tray: FakeTray()), sessions: store,
+      teardown: { _, _ in await teardown.run() })
   }
 
   func testSigningOutCompletesLocallyWhileTheServerHangs() async {
@@ -57,6 +63,7 @@ final class AppModelSignOutTests: XCTestCase {
     XCTAssertNil(model.session)
     XCTAssertEqual(model.phase, .signedOut(notice: nil))
     XCTAssertNil(store.session)
+    XCTAssertNil(model.push.binding)
 
     while hang.calls == 0 { await Task.yield() }
     hang.finish(false)

@@ -1,0 +1,144 @@
+import AgnesCore
+import SwiftUI
+import UIKit
+
+struct NeedsYouView: View {
+  @Environment(AppModel.self) private var app
+  let session: AuthSession
+  @State private var path: [ArtifactRoute] = []
+  @State private var opener = ArtifactLinkOpener()
+  @State private var confirmingSignOut = false
+  @State private var signingOut = false
+
+  var body: some View {
+    let model = app.needsYou
+    NavigationStack(path: $path) {
+      List {
+        content(model)
+      }
+      .scrollContentBackground(.hidden)
+      .background(Paper.canvas)
+      .navigationTitle(PhoneText.needsYouTitle)
+      .refreshable { await app.refreshNeedsYou() }
+      .task { await app.refreshNeedsYou() }
+      .toolbar {
+        AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
+      }
+      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+      .overlay(alignment: .top) {
+        if opener.resolving { ResolvingBadge() }
+      }
+      .navigationDestination(for: ArtifactRoute.self) { route in
+        if let api = app.api {
+          ArtifactScreen(route: route, api: api)
+        }
+      }
+    }
+    .environment(\.pushArtifact) { route in path.append(route) }
+    .tint(Paper.action)
+    .onDisappear { opener.cancel() }
+  }
+
+  @ViewBuilder
+  private func content(_ model: NeedsYouModel) -> some View {
+    switch model.phase {
+    case .loading:
+      ForEach(0..<4, id: \.self) { _ in
+        SkeletonRow().listRowBackground(Paper.surface)
+      }
+    case .failed(let message):
+      ListMessage(
+        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
+        actionTitle: PhoneText.tryAgain
+      ) { Task { await app.refreshNeedsYou() } }
+      .listRowBackground(Color.clear)
+    case .loaded:
+      if model.items.isEmpty {
+        ListMessage(title: PhoneText.needsYouEmptyTitle, message: PhoneText.needsYouEmptyBody)
+          .listRowBackground(Color.clear)
+      } else {
+        ForEach(model.items) { item in
+          Button {
+            act(on: item)
+          } label: {
+            NeedsYouRowView(item: item, external: opensInSafari(item))
+          }
+          .listRowBackground(Paper.surface)
+        }
+      }
+    }
+  }
+
+  private func opensInSafari(_ item: NeedsYouItem) -> Bool {
+    guard let api = app.api else { return true }
+    if case .web = NeedsYouAction.of(item, api: api) { return true }
+    return false
+  }
+
+  private func act(on item: NeedsYouItem) {
+    guard let api = app.api else { return }
+    switch NeedsYouAction.of(item, api: api) {
+    case .conversation(let sessionID):
+      Task { await app.openConversation(sessionID: sessionID) }
+    case .artifact(let link, let url):
+      opener.open(link, url: url, app: app) { route in path.append(route) }
+    case .web(let url):
+      UIApplication.shared.open(url)
+    case .unavailable:
+      return
+    }
+  }
+}
+
+struct NeedsYouRowView: View {
+  let item: NeedsYouItem
+  let external: Bool
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: symbol)
+        .font(.system(size: 17, weight: .regular))
+        .foregroundStyle(Paper.warnInk)
+        .frame(width: 36, height: 36)
+        .background(Circle().fill(Paper.warnBackground))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(item.title)
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Paper.text)
+          .lineLimit(2)
+        if let body = item.body {
+          Text(body)
+            .font(.footnote)
+            .foregroundStyle(Paper.textSecondary)
+            .lineLimit(3)
+        }
+        Text(metaLine([item.reason, RelativeStamp.text(item.createdAt)]))
+          .font(.system(size: 13))
+          .foregroundStyle(Paper.textMuted)
+          .lineLimit(1)
+      }
+      Spacer(minLength: 0)
+      if external {
+        Image(systemName: "arrow.up.right")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(Paper.textMuted)
+          .accessibilityHidden(true)
+      }
+    }
+    .padding(.vertical, 4)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
+  }
+
+  private var symbol: String {
+    switch item.kind {
+    case NeedsYouItem.questionKind: "questionmark.bubble"
+    case "workflow_approval": "checkmark.seal"
+    case "workflow_task", "workflow_consent_request": "flowchart"
+    case let kind where kind.hasPrefix("artifact_"): "doc.text"
+    default: "bell"
+    }
+  }
+}

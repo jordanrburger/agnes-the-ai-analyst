@@ -134,7 +134,7 @@ struct ConversationScreen: View {
       mainSessionID = mainID
       await refreshTopics()
       if model == nil {
-        select(sessionID: mainID)
+        select(sessionID: route.threadID ?? mainID)
       }
     } catch APIError.unauthorized {
       app.expire()
@@ -165,6 +165,7 @@ struct ConversationScreen: View {
     let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
     let expire = app.expire
     let onRead = onRead
+    let setVisible = app.setSessionVisible
     model = ConversationModel(
       sessionID: sessionID, readTarget: target, api: api,
       onUnauthorized: { expire() },
@@ -175,7 +176,8 @@ struct ConversationScreen: View {
             topics[index].unread = false
           }
         }
-      })
+      },
+      onVisibilityChange: { session, visible in setVisible(session, visible) })
   }
 
   private func createTopic() async {
