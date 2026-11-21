@@ -842,12 +842,14 @@ def test_an_agent_no_longer_runnable_counts_as_a_failure(env, monkeypatch, pg_en
 # ---------------------------------------------------------------------------
 
 
-def _finished_run(pg_engine, channel_id, answer="The policy now allows business class above 6 hours."):
+def _finished_run(pg_engine, channel_id, answer="The policy now allows business class above 6 hours.", test=False):
     from src.artifacts.service import service
     from src.repositories import jobs_repo
 
     source = _artifact(service())["id"]
     metadata = {"trigger": "artifact_watch", "channel_id": channel_id, "artifact_ids": [source]}
+    if test:
+        metadata["test"] = True
     job = jobs_repo().enqueue("agent_response", {"owner_user_id": READER, "metadata": metadata})
     with pg_engine.begin() as conn:
         conn.execute(
@@ -1355,6 +1357,9 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     google_chat_bindings_repo().delete(READER)
     google_chat.post_status = google_chat.dm_status = 200
     resume()
+    tried = _finished_run(pg_engine, ch["id"], test=True)
+    assert d.relay_agent_result_outcome({**payload, "job_id": tried["id"]}) == d.RELAY_DELIVERED
+    assert artifact_watches_repo().get_channel(ch["id"])["failure_count"] == 5
     d.relay_agent_result({**payload, "attempt": 1})
     row = artifact_watches_repo().get_channel(ch["id"])
     assert len(google_chat.posts) > posted
