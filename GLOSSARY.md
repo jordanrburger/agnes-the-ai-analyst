@@ -1789,8 +1789,16 @@ _Avoid_: Operations, workload, activity, load, queue
 The People Highlight that marks the gaps in who covers whom: an agent without a backup or whose owner is no longer active, a person whose Responsibilities have no backup, and a person who is the only one holding a topic. Each match says which gap on its card. It reports gaps and assigns nothing.
 _Avoid_: Coverage, Cover gaps, bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
 
+**Absence**:
+One approved period a person is away, as an admin imports it per source from the HR or leave system: the person, the first and last day, and whether it starts or ends at midday. Agnes keeps only the absences in a window from 30 days ago to 30 days ahead, and never a reason, a type of leave, a comment or an approval status. An absence is the record; what People shows from it is Away.
+_Avoid_: leave, vacation, holiday, time off, out of office (each names a kind of absence Agnes does not store)
+
+**Away**:
+What People shows from a person's Absences: a small Away mark on their card in the Org chart while they are away today, one line on their panel and profile ("Away until Fri 28 Nov", their last day away, or "Away 1–5 Dec" for an absence that starts within 14 days), and the People Highlight that lights up who is away today. It says that someone is away and until when, never why.
+_Avoid_: out of office, OOO, unavailable, on leave, Absent
+
 **Highlight**:
-The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps or, for an admin with admin rights active, Needs fixing. One switch each and at most one on; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
+The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps, Away or, for an admin with admin rights active, Needs fixing. One switch each and at most one on; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
 _Avoid_: view, lens, filter (for the Highlight itself)
 
 **People**:

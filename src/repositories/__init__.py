@@ -456,6 +456,7 @@ __all__ = [
     "directory_corrections_repo",
     "directory_changes_repo",
     "unit_groups_repo",
+    "directory_absences_repo",
     "agent_place_repo",
     "agent_units_repo",
     "agent_responsibilities_repo",
@@ -1697,6 +1698,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
     "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
     "unit_groups": {PG: ("src.repositories.unit_groups_pg", "UnitGroupsPgRepository")},
+    "directory_absences": {PG: ("src.repositories.directory_absences_pg", "DirectoryAbsencesPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
@@ -3163,6 +3165,10 @@ def directory_changes_repo() -> Any:
 
 def unit_groups_repo() -> Any:
     return _build("unit_groups")
+
+
+def directory_absences_repo() -> Any:
+    return _build("directory_absences")
 
 
 def directory_corrections_repo() -> Any:

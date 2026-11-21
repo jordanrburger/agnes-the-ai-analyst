@@ -464,6 +464,61 @@ marks the source **Stale** when its last import is older:
 `agnes admin directory sources` shows when each source's export was generated
 and when it was imported, so an admin can tell how old the directory is.
 
+## Absences
+
+With the People section on, People shows who is **Away**: a small Away mark on
+a person's card in the org chart while they are away today, one line on their
+panel and profile ("Away until Fri 28 Nov", or "Away 1–5 Dec" for an absence
+that starts within the next 14 days) and an **Away** highlight under Display.
+The absences come from your HR or leave system, imported per source like the
+directory. People without imported absences simply show nothing.
+
+**Export approved absences only.** {{ brand }} keeps only who is away and on
+which days: the person, the source, the first and last day and whether the
+absence starts or ends at midday. It never stores a reason, a type of leave, a
+comment or an approval status, so leave those out of the export.
+
+The file is JSON (a list of rows, or an object with `rows`) or CSV with a
+header. Each row has:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `email` | yes | The person's email, matched case-insensitively against the emails and aliases the directory holds. |
+| `start_date` | yes | The first day away, as `YYYY-MM-DD`. |
+| `end_date` | yes | The last day away, as `YYYY-MM-DD`; not before `start_date`. |
+| `start_half_day` | no | `true` when the absence starts at midday: they work that morning. |
+| `end_half_day` | no | `true` when the absence ends at midday: they are back that afternoon. |
+
+```csv
+email,start_date,end_date,end_half_day
+jana.novak@example.com,2026-11-24,2026-11-28,false
+petr.svoboda@example.com,2026-12-01,2026-12-05,true
+```
+
+Import it, with `--dry-run` first to see the counts:
+
+```bash
+agnes admin directory absences import absences.csv --source hr --dry-run
+agnes admin directory absences import absences.csv --source hr
+```
+
+{{ brand }} keeps a **window** from 30 days ago to 30 days ahead. An import
+of a source replaces that source's absences inside the window; rows wholly
+outside it are dropped, and absences that ended before the window are deleted
+for every source on every import. A row with a `status` other than `approved`
+is skipped, and the CLI never sends any other column of the file. The answer
+says how many absences were stored, how many rows fell outside the window,
+were not approved or name an email the directory does not know (listed, so you
+can add an alias or import the person first), and how many absences were
+removed and expired. An empty file clears the source's absences. Import again
+at least weekly, so the window keeps moving; a daily job is best.
+
+The source is a name for where the absences come from, such as `hr`; it does
+not need to be a source that imports people. Over the API it is
+`PUT /api/admin/directory/sources/{source}/absences` with `rows` and an
+optional `dry_run`, and over MCP the tool is `admin_directory_absences_import`.
+Only an admin imports absences, and each import is recorded in the audit log.
+
 ## Unit groups
 
 A unit group is an access group made from a unit of the directory. Its members

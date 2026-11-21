@@ -5499,6 +5499,30 @@ unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL AL
 `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
 directory is off and refused for anyone who is not an admin.
 
+Absences (who is away, shown in People while the `people` switch is on). `PUT
+/sources/{source}/absences` (`require_admin`, audited as `directory.absences_import`) replaces the
+approved absences of `source` inside the window from today minus 30 days to today plus 30 days. The body
+is `rows` (each `email`, `start_date` and `end_date` as ISO dates, the first and last day away, optional
+`start_half_day` and `end_half_day`) and an optional `dry_run`. Emails are matched case-insensitively
+against the emails and aliases of the directory; a row with a `status` other than `approved` is skipped
+(`not_approved`), any other field is ignored, and only the person, the source, the days and the half-day
+marks are stored, never a reason, a type of leave, a comment or an approval status. Rows wholly outside
+the window are dropped (`outside_window`), unknown emails are skipped (`unmatched`, listed sorted in
+`unmatched_emails`, at most 100), the source's absences in the window that the rows no longer list are
+deleted (`removed`), and every import deletes the absences of every source that ended before the window
+(`expired`); `stored` is what the source holds in the window afterwards. `dry_run: true` answers the same
+counts and writes nothing. `source` need not be a source that imports people; `admin` and `sync:…` are
+reserved (`422 directory_source_reserved`), and the directory switched off answers `409
+directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--dry-run] [--json]`
+(FILE is JSON or CSV; the CLI sends only the six known columns). MCP: `admin_directory_absences_import`.
+A person card (`GET /api/directory/person`), a search row (`GET /api/directory/people`) and a
+reporting-lines node carry `away`: `start_date`, `end_date`, `start_half_day`, `end_half_day` and
+`today` for the absence the person is away for today, else the first one that starts within the next 14
+days (overlapping and back-to-back absences joined), or null; `view=away` and `highlight=away` pick the
+people away today.
+
+- /api/admin/directory/sources/{source}/absences
+
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
 label and the Teams panel come from their `unit` and people the directory does not know are
@@ -5721,7 +5745,7 @@ Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
-directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `unit` (a path with
+directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `view=away` keeps the people who are away today (`view_counts.away` counts them; every person row carries `away`), `unit` (a path with
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
@@ -5829,12 +5853,12 @@ Audited as `directory.people_read`, `directory.units_read`, `directory.reporting
 directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `agnes directory group GROUP [QUERY]`, `agnes directory reporting-lines [--focus EMAIL] [--root
 ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID]... [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
 job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
-`highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group` marks one view on the tree (`highlight_match`,
+`highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group|away` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
 days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
-what the caller may see. `access_group` (with `access_group=<group id>`, found through `GET
+what the caller may see. `away` marks the people who are away today, from the imported absences; every person node carries `away`. `access_group` (with `access_group=<group id>`, found through `GET
 /api/directory/groups`; repeat the parameter for up to 8 groups, whose members are marked together and counted once) marks the people of the group or groups; it answers `422 reporting_lines_access_group_required`
 without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
 group page's `404 people_group_not_found` when any of the groups is one the caller may not see.

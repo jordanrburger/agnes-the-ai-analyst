@@ -41,6 +41,10 @@ const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, HighlightOption> = {
     label: 'Coverage gaps',
     help: 'Where nobody can step in: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds.',
   },
+  away: {
+    label: 'Away',
+    help: 'People who are away today, from the absences the directory imports.',
+  },
   fixing: {
     label: 'Needs fixing',
     help: 'People whose place in the directory needs fixing: no manager, a manager the directory does not list, a loop of managers, or an account that is deactivated or no longer reported.',

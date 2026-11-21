@@ -1334,6 +1334,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_import_revert",
     "admin_directory_sources",
     "admin_directory_source_remove",
+    "admin_directory_absences_import",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -2441,6 +2442,7 @@ DIRECTORY_TOOL_NAMES = frozenset(
         "admin_directory_import_revert",
         "admin_directory_sources",
         "admin_directory_source_remove",
+        "admin_directory_absences_import",
     }
 )
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
@@ -10556,6 +10558,29 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_absences_import(
+        source: str, rows: list[dict[str, Any]] | None = None, dry_run: bool = False
+    ) -> dict:
+        """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row has ``email``, ``start_date`` and ``end_date`` (ISO dates, the first and last day) and optionally ``start_half_day`` and ``end_half_day`` (the absence starts or ends at midday). Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, other fields are ignored, and Agnes stores only the person, the source and the days. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first and apply it only when the admin you work for says so.
+
+        Args:
+            source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
+            rows: The absence rows; an empty list clears the source's absences.
+            dry_run: Count what the import would do and write nothing.
+
+        Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json={"rows": rows or [], "dry_run": dry_run},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
@@ -10565,11 +10590,11 @@ def register_foundation_tools(
         limit: int = 20,
         cursor: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person row's ``away`` is the absence they are away for today (``today`` true) or the next one within 14 days, from the approved absences the directory imports: say when they are back before you suggest asking them.
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) or ``coverage`` (people and agents with a gap, each with ``coverage_reason``).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10679,7 +10704,7 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.

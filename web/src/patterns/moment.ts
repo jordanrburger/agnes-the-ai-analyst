@@ -41,6 +41,33 @@ export function shortDate(at: Date, now: Date = new Date()): string {
   )
 }
 
+export function calendarDay(value: string | null | undefined): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
+  if (!match) return null
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+}
+
+const sameYear = (at: Date, now: Date) => at.getFullYear() === now.getFullYear()
+
+export function dayDate(at: Date, now: Date = new Date()): string {
+  return at.toLocaleDateString(
+    undefined,
+    sameYear(at, now)
+      ? { weekday: 'short', month: 'short', day: 'numeric' }
+      : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' },
+  )
+}
+
+export function dayRange(start: Date, end: Date, now: Date = new Date()): string {
+  if (daysFrom(end, start) <= 0) return dayDate(start, now)
+  return new Intl.DateTimeFormat(
+    undefined,
+    sameYear(start, now) && sameYear(end, now)
+      ? { month: 'short', day: 'numeric' }
+      : { month: 'short', day: 'numeric', year: 'numeric' },
+  ).formatRange(start, end)
+}
+
 export function dateTime(input: MomentInput, now: Date = new Date()): string {
   const at = toDate(input)
   return at ? `${shortDate(at, now)}, ${clock(at)}` : ''

@@ -346,7 +346,9 @@ class DirectoryChange(Base):
 class UnitGroup(Base):
     __tablename__ = "unit_groups"
     __table_args__ = (
-        CheckConstraint("jsonb_typeof(unit_path) = 'array' AND jsonb_array_length(unit_path) > 0", name="ck_unit_groups_unit_path"),
+        CheckConstraint(
+            "jsonb_typeof(unit_path) = 'array' AND jsonb_array_length(unit_path) > 0", name="ck_unit_groups_unit_path"
+        ),
     )
 
     group_id: Mapped[str] = mapped_column(String, ForeignKey("user_groups.id", ondelete="CASCADE"), primary_key=True)
@@ -354,3 +356,23 @@ class UnitGroup(Base):
     include_below: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class DirectoryAbsence(Base):
+    __tablename__ = "directory_absences"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_directory_absences_dates"),
+        Index("ix_directory_absences_person_id", "person_id"),
+        Index("ix_directory_absences_end_date", "end_date"),
+    )
+
+    source: Mapped[str] = mapped_column(String, primary_key=True)
+    person_id: Mapped[str] = mapped_column(
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), primary_key=True
+    )
+    start_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    end_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    start_half_day: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    end_half_day: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
