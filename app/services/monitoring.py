@@ -318,6 +318,33 @@ def update_selection(user: Any, payload: dict) -> dict:
     return get_selection(user)
 
 
+def _last_known(target: dict, row: dict) -> dict | None:
+    from src.monitoring.authority import access_unchanged, digest
+
+    stored = row.get("result") or {}
+    proof = row.get("authority_proof") or {}
+    if not stored.get("observations") or not access_unchanged(target, proof):
+        return None
+    checked = {
+        item["indicator_id"]: item.get("source")
+        for item in (proof.get("base") or {}).get("sources", [])
+        if item.get("indicator_id")
+    }
+    same = {
+        indicator["id"]
+        for indicator in monitoring_repo().list_indicators(target["id"])
+        if checked.get(indicator["id"]) == digest(indicator["source"])
+    }
+    observations = [
+        {**observation, "status": "stale"}
+        for observation in deepcopy(stored["observations"])
+        if observation.get("indicator_id") in same and observation.get("status") != "unavailable"
+    ]
+    if not observations:
+        return None
+    return {"evaluated_at": stored.get("evaluated_at"), "observations": observations}
+
+
 def get_evaluation(evaluation_id: str, user: Any) -> dict:
     from src.monitoring.authority import proof_is_current
 
@@ -335,6 +362,7 @@ def get_evaluation(evaluation_id: str, user: Any) -> dict:
     )
     result["result"] = row.get("result") if current else None
     result["outdated"] = bool(row.get("result")) and not current
+    result["last_known"] = _last_known(target, row) if result["outdated"] else None
     result["data_stale"] = False
     if result["result"]:
         projected = deepcopy(result["result"])

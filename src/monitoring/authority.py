@@ -212,6 +212,38 @@ def resolve_authority(
     )
 
 
+def access_unchanged(row: dict, proof: dict) -> bool:
+    from src.access_policy_time import bound_crossed
+    from src.repositories import table_registry_repo
+
+    try:
+        old = proof.get("base") or {}
+        if not old:
+            return False
+        _principal, current, _agent = resolve_authority(row)
+        new = current["base"]
+        if old.get("members") != new.get("members"):
+            return False
+        reach = new.get("scope") or {}
+        if any(not set(ids) <= set(reach.get(kind, [])) for kind, ids in (old.get("scope") or {}).items()):
+            return False
+        now_sources = {item["indicator_id"]: item for item in new.get("sources", []) if item.get("indicator_id")}
+        for item in old.get("sources", []):
+            present = now_sources.get(item.get("indicator_id"))
+            if present and (present.get("revision") or {}).get("unavailable"):
+                return False
+        moment = datetime.fromisoformat(proof["observed_at"])
+        table_ids = {
+            table["id"] for source in old.get("sources", []) for table in source.get("revision", {}).get("tables", [])
+        }
+        return not any(
+            bound_crossed(table.get("access_policy_sql"), moment)
+            for table in table_registry_repo().get_many(list(table_ids))
+        )
+    except Exception:
+        return False
+
+
 def proof_is_current(row: dict, proof: dict) -> bool:
     from src.access_policy_time import bound_crossed
     from src.monitoring.sources import dependencies_current

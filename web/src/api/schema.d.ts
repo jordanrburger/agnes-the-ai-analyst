@@ -42590,6 +42590,7 @@ export interface components {
             error_code?: string | null;
             finished_at?: string | null;
             id: string;
+            last_known?: components["schemas"]["MonitoringLastKnownOut"] | null;
             outdated: boolean;
             result?: components["schemas"]["MonitoringResultOut"] | null;
             set_id: string;
@@ -42647,6 +42648,10 @@ export interface components {
             set_id: string;
             source: components["schemas"]["MonitoringSourceOut"];
             updated_at: string;
+        };
+        MonitoringLastKnownOut: {
+            evaluated_at?: string | null;
+            observations: components["schemas"]["MonitoringObservationOut"][];
         };
         MonitoringObservationOut: {
             error?: string | null;

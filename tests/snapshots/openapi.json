@@ -102539,6 +102539,16 @@
             "title": "Id",
             "type": "string"
           },
+          "last_known": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonitoringLastKnownOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "outdated": {
             "title": "Outdated",
             "type": "boolean"
@@ -102931,6 +102941,34 @@
           "updated_at"
         ],
         "title": "MonitoringIndicatorOut",
+        "type": "object"
+      },
+      "MonitoringLastKnownOut": {
+        "properties": {
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/MonitoringObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "observations"
+        ],
+        "title": "MonitoringLastKnownOut",
         "type": "object"
       },
       "MonitoringObservationOut": {

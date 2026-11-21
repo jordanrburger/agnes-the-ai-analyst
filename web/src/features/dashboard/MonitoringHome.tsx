@@ -111,7 +111,8 @@ function verification(observation?: Observation) {
 }
 
 function observationFor(entry: Entry) {
-  return entry.set.evaluation?.result?.observations.find(
+  const evaluation = entry.set.evaluation
+  return (evaluation?.result ?? evaluation?.last_known)?.observations.find(
     (row) => row.indicator_id === entry.indicator.id,
   )
 }
@@ -747,10 +748,10 @@ export function MonitoringHome({
         : ''
     const state = paused
       ? 'Checks paused'
-      : observation?.status === 'stale' || evaluation?.data_stale
-        ? 'Last check used stale data'
-        : evaluation?.outdated
-          ? 'Last check is out of date'
+      : evaluation?.outdated
+        ? 'Out of date'
+        : observation?.status === 'stale' || evaluation?.data_stale
+          ? 'Last check used stale data'
           : observation?.status === 'unavailable'
             ? 'Couldn’t read this number at the last check'
             : null
@@ -767,11 +768,13 @@ export function MonitoringHome({
     const text = `${alias}${named || entry.set.scope === 'shared' ? `${entry.set.name}: ` : ''}${[lead, ...notes].join(' · ')}`
     const problem = paused
       ? 'Checks paused'
-      : failed && !checking
-        ? 'Last check failed'
-        : observation?.status === 'unavailable'
-          ? 'Couldn’t read this number at the last check'
-          : null
+      : evaluation?.outdated && observation
+        ? 'Out of date'
+        : failed && !checking
+          ? 'Last check failed'
+          : observation?.status === 'unavailable'
+            ? 'Couldn’t read this number at the last check'
+            : null
     return (
       <p
         className="metric-tile__why"
@@ -973,7 +976,9 @@ export function MonitoringHome({
         const label = readable(entry.indicator.name)
         const result = observation && observationResult(observation)
         const view = result ? tileView(result) : undefined
-        const status = tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
+        const status = entry.set.evaluation?.outdated
+          ? undefined
+          : tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
         const headline =
           status?.tone === 'bad' && finding?.entry === entry ? finding.headline : undefined
         const moved =
@@ -1075,7 +1080,7 @@ export function MonitoringHome({
     !!opened?.set.indicators?.length &&
     opened.set.indicators.every((row) => !!row.source.home_pin_id)
   const details = opened?.evaluation ?? opened?.set.evaluation
-  const observation = details?.result?.observations.find(
+  const observation = (details?.result ?? details?.last_known)?.observations.find(
     (row) => row.indicator_id === (opened?.indicator?.id ?? opened?.finding?.indicator_id),
   )
   const assessment = details?.result?.assessments.find(
@@ -1134,7 +1139,9 @@ export function MonitoringHome({
     opened?.finding?.explanation ??
     assessment?.explanation ??
     (details?.outdated
-      ? `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
+      ? observation
+        ? `This is the number from ${brand}’s last check. Its data or access changed since, so ${brand} needs to check it again before saying anything about it.`
+        : `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
       : wholeSet
         ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
         : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
@@ -1144,7 +1151,7 @@ export function MonitoringHome({
       : panelExplanationRaw
   const checkedAt =
     opened?.finding || assessment || observation || (wholeSet && setResult)
-      ? setResult?.evaluated_at
+      ? (setResult?.evaluated_at ?? details?.last_known?.evaluated_at ?? undefined)
       : undefined
   const setNeedsAttention = !!setResult?.assessments.some((row) => row.status === 'attention')
   const panelTone: { tone: StatusTone; label: string } = resolvedFinding
@@ -1427,7 +1434,6 @@ export function MonitoringHome({
                     ) : checkedAt ? (
                       <>
                         Checked <Timestamp value={checkedAt} mode="relative" />
-                        {behindData && ', before the newest numbers came in'}
                         {oldData && ', on data older than usual'}
                       </>
                     ) : null,
