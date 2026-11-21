@@ -138,7 +138,7 @@ final class ArtifactLinkOpener {
       case .success(let route):
         push(route)
       case .failure(APIError.unauthorized):
-        app.expire()
+        app.expire(rejecting: api)
       case .failure:
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
       }

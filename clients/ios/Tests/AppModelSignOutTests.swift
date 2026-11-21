@@ -91,11 +91,31 @@ final class AppModelSignOutTests: XCTestCase {
     await model.teardownTask?.value
   }
 
+  func testALateUnauthorizedAnswerForTheOldTokenKeepsTheNewAccount() async {
+    let hang = HangingTeardown()
+    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
+    let oldAPI = model.api!
+    await model.signOut()
+    let next = AuthSession(
+      origin: "https://agnes.example.com", token: "other", tokenID: "tok-2", email: "b@example.com",
+      expiresAt: nil)
+    model.adopt(next)
+
+    model.expire(rejecting: oldAPI)
+    XCTAssertEqual(model.session, next)
+
+    model.expire(rejecting: model.api!)
+    XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.sessionExpired))
+    while hang.calls == 0 { await Task.yield() }
+    hang.finish(true)
+    await model.teardownTask?.value
+  }
+
   func testAnExpiredLoginDoesNotCallTheServer() {
     let hang = HangingTeardown()
     let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
 
-    model.expire()
+    model.expire(rejecting: model.api!)
 
     XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.sessionExpired))
     XCTAssertEqual(hang.calls, 0)

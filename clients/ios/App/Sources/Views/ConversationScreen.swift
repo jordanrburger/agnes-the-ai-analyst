@@ -137,7 +137,7 @@ struct ConversationScreen: View {
         select(sessionID: route.threadID ?? mainID)
       }
     } catch APIError.unauthorized {
-      app.expire()
+      app.expire(rejecting: api)
     } catch let apiError as APIError {
       error = apiError.userMessage
     } catch {
@@ -153,7 +153,7 @@ struct ConversationScreen: View {
       topics = []
       topicsAvailable = false
     } catch APIError.unauthorized {
-      app.expire()
+      app.expire(rejecting: api)
     } catch {
       topics = topics
     }
@@ -163,7 +163,7 @@ struct ConversationScreen: View {
     guard let sessionID, sessionID != model?.sessionID else { return }
     model?.suspend()
     let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
-    let expire = app.expire
+    let expire = { [app, api] in app.expire(rejecting: api) }
     let onRead = onRead
     let setVisible = app.setSessionVisible
     model = ConversationModel(
@@ -190,7 +190,7 @@ struct ConversationScreen: View {
       if !topics.contains(where: { $0.sessionID == topic.sessionID }) { topics.insert(topic, at: 0) }
       select(sessionID: topic.sessionID)
     } catch APIError.unauthorized {
-      app.expire()
+      app.expire(rejecting: api)
     } catch APIError.topicsDisabled {
       topicsAvailable = false
       topicError = APIError.topicsDisabled.userMessage

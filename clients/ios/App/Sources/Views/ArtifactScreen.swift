@@ -157,7 +157,7 @@ struct ArtifactScreen: View {
         if let refreshed { pages = refreshed }
         switchTo(id, fragment: fragment, version: version)
       case .failure(APIError.unauthorized):
-        app.expire()
+        app.expire(rejecting: api)
       case .failure:
         UIApplication.shared.open(link, options: [:], completionHandler: nil)
       }
@@ -272,7 +272,7 @@ struct ArtifactScreen: View {
       embedURL = url
       return true
     } catch APIError.unauthorized {
-      app.expire()
+      app.expire(rejecting: api)
       return false
     } catch {
       guard !Task.isCancelled else { return false }

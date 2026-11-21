@@ -52,7 +52,7 @@ final class AppModel {
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
 
-  static let teardownTimeout: TimeInterval = 10
+  nonisolated static let teardownTimeout: TimeInterval = 10
 
   init(
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
@@ -165,7 +165,12 @@ final class AppModel {
     expire()
   }
 
-  func expire() {
+  func expire(rejecting api: AgnesAPI) {
+    guard let token = api.token, token == session?.token else { return }
+    expire()
+  }
+
+  private func expire() {
     guard session != nil else { return }
     _ = invalidatePushRouting()
     sessions.wipe()
