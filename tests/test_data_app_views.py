@@ -824,6 +824,7 @@ class TestAgentAccessRoutes:
             woken.append(row["slug"])
 
         monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
         h = _auth("u1", "owner@test.com")
         _open(api, h)
         r = api.post(
@@ -834,6 +835,38 @@ class TestAgentAccessRoutes:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
+
+    def test_a_woken_app_that_is_ready_answers_the_same_call(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "sleeping")
+        api.manifest[0] = _actions_file()
+
+        async def wake(row):
+            data_apps_repo().set_state(row["id"], "deploying")
+
+        def settle(row):
+            data_apps_repo().set_state(row["id"], "running")
+            return "running", True
+
+        monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", settle)
+        monkeypatch.setattr(
+            views_service,
+            "_action_client",
+            lambda: httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": 1}))),
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        assert r.status_code == 200 and r.json()["body"] == {"ok": 1}
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
         _switch(monkeypatch, True)

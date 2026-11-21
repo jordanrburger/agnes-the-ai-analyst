@@ -332,25 +332,37 @@ async def call_data_app_action(
     }
     try:
         declaration = await run_in_threadpool(views_service.require_agent_ready, row)
-        result, identity = await run_in_threadpool(
-            lambda: views_service.run_action(row, action, payload.parameters, user, declaration=declaration)
-        )
-    except ViewsError as exc:
-        raise _views_error(exc) from exc
-    except views_service.ViewAccessError as exc:
-        if exc.code == "app_not_running" and exc.detail.get("state") in ("sleeping", "deploying"):
+        try:
+            result, identity = await run_in_threadpool(
+                lambda: views_service.run_action(row, action, payload.parameters, user, declaration=declaration)
+            )
+        except views_service.ViewAccessError as exc:
+            if exc.code != "app_not_running" or exc.detail.get("state") not in ("sleeping", "deploying"):
+                raise
             if exc.detail.get("state") == "sleeping":
                 from app.api.data_apps_proxy import _trigger_wake
 
                 await _trigger_wake(row)
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "app_waking",
-                    "message": "The app was asleep and is starting. Call the action again in about 30 seconds.",
-                },
-                headers={"Retry-After": "30"},
-            ) from exc
+            from app.api.data_apps import settle_readiness
+
+            fresh = _get_row_or_404(slug, user=user)
+            state, ready = await run_in_threadpool(settle_readiness, fresh)
+            if not (ready and state == "running"):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "app_waking",
+                        "message": "The app was asleep and is starting. Call the action again in about 30 seconds.",
+                    },
+                    headers={"Retry-After": "30"},
+                ) from exc
+            row = _get_row_or_404(slug, user=user)
+            result, identity = await run_in_threadpool(
+                lambda: views_service.run_action(row, action, payload.parameters, user, declaration=declaration)
+            )
+    except ViewsError as exc:
+        raise _views_error(exc) from exc
+    except views_service.ViewAccessError as exc:
         if exc.status in (403, 409, 502):
             log_safe(
                 user_id=caller_user_id,

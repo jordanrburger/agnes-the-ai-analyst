@@ -1274,9 +1274,18 @@ def _views_fail(resp, slug: str) -> None:
     if (
         resp.status_code == 409
         and isinstance(detail, dict)
-        and str(detail.get("error", "")).startswith("agent_access_")
+        and (str(detail.get("error", "")).startswith("agent_access_") or detail.get("error") == "app_waking")
     ):
         typer.echo(f"Failed: {detail.get('message')}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 409 and isinstance(detail, dict) and detail.get("error") == "app_not_running":
+        typer.echo("Failed: the app is stopped or failed. Its owner starts it again by deploying it.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404 and detail == "action_not_found":
+        typer.echo(f"Failed: no such action. Try: agnes app agent-info {slug}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 403 and detail == "agent_not_allowed":
+        typer.echo("Failed: this agent is not on the app's list of agents that may read it.", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404 and detail == "no_views_declared":
         typer.echo("Failed: this app declares no views (agnes-config/views.json is missing).", err=True)
