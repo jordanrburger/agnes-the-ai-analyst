@@ -347,7 +347,7 @@ async def check_branding(app) -> dict:
     # run of underscores as an identifying "word", passing a name that is
     # really just punctuation.
     _, separator, operator_part = title.partition(" — ")
-    identity = re.sub(r"(?i)\b(?:sign|log)[\s_-]*in\b", " ", operator_part if separator else title)
+    identity = operator_part if separator else title
     remainder = [w for w in re.findall(r"[^\W_]+", identity) if w.lower() not in _BRANDING_FILLER_WORDS]
     if not remainder:
         leaked.append("Agnes")
