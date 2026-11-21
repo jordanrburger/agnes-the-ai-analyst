@@ -36,11 +36,13 @@ def test_reopening_a_prepared_workspace_follows_the_switch(tmp_path, monkeypatch
     claude_md = workspace / "CLAUDE.md"
     assert "## Interactive views" not in claude_md.read_text()
 
+    claude_md.chmod(0o644)
     flags["chat_views"] = True
     assert not manager.needs_reinit(USER), "the flip alone must not force a full re-init"
     manager.ensure_user_workdir(USER, reconcile_marketplace=False)
     manager.ensure_user_workdir(USER, reconcile_marketplace=False)
     assert claude_md.read_text().count("## Interactive views") == 1
+    assert claude_md.stat().st_mode & 0o777 == 0o644, "the rewrite keeps the file's permissions"
 
     flags["chat_views"] = False
     manager.ensure_user_workdir(USER, reconcile_marketplace=False)
