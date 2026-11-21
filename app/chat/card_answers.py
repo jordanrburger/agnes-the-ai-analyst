@@ -35,12 +35,15 @@ class Answered:
     result: Any = None
 
 
-_SENDING: ContextVar[_Answer | None] = ContextVar("card_answer_sending", default=None)
+_SENDING: ContextVar[tuple[Card, _Answer] | None] = ContextVar("card_answer_sending", default=None)
 
 
-def mark_sending() -> None:
-    entry = _SENDING.get()
-    if entry is not None:
+def mark_sending(chat_id: str, request_id: str) -> None:
+    current = _SENDING.get()
+    if current is None:
+        return
+    card, entry = current
+    if card[0] == chat_id and card[2] == request_id:
         entry.sent = True
 
 
@@ -97,7 +100,7 @@ class CardAnswers:
             return Answered(BUSY)
         entry = _Answer(sender=sender, key=key, fingerprint=fingerprint)
         self._pending[card] = entry
-        token = _SENDING.set(entry)
+        token = _SENDING.set((card, entry))
         try:
             result = await deliver()
         except BaseException:

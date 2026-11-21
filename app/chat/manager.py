@@ -9728,6 +9728,14 @@ class ChatManager:
             pass
 
     async def _wait_for_exit_and_respawn(self, live: LiveSession, session_dir: Path) -> None:
+        waited: list[Any] = []
+        try:
+            await self._watch_runner_exit(live, session_dir, waited)
+        finally:
+            if live.handle is None or (waited and live.handle is waited[-1]):
+                self._card_answers.session_closed(live.chat_id)
+
+    async def _watch_runner_exit(self, live: LiveSession, session_dir: Path, waited: list[Any]) -> None:
         """Watch ``live``'s runner subprocess and auto-respawn on crash.
 
         Critical-2 fix (split-brain on cross-gateway takeover): when another
@@ -9770,6 +9778,7 @@ class ChatManager:
         while True:
             assert live.handle is not None
             waited_handle = live.handle
+            waited.append(waited_handle)
             rc = await waited_handle.wait()
             if live.handle is not waited_handle:
                 return
@@ -10907,7 +10916,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
-                mark_sending()
+                mark_sending(chat_id, request_id)
                 await inbound.publish_control(
                     chat_id,
                     "approval",
@@ -11800,6 +11809,8 @@ class ChatManager:
             live.sharing_approvals.add(request_id)
 
     async def _consume_forwarded_approval(self, live: LiveSession, entry: dict, decision: str) -> Delivery:
+        if not self._card_is_open(live, str(entry.get("request_id", "")), kind="approval"):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
         if decision != "deny" and not await self._companion_continuation_allowed(
             live, str(entry.get("sender") or "") or None
         ):
@@ -11814,6 +11825,8 @@ class ChatManager:
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
     async def _consume_forwarded_question(self, live: LiveSession, entry: dict, dismissed: bool) -> Delivery:
+        if not self._card_is_open(live, str(entry.get("request_id", "")), kind="question"):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
         if not dismissed and not await self._companion_continuation_allowed(
             live, str(entry.get("sender") or "") or None
         ):
@@ -12001,7 +12014,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
-                mark_sending()
+                mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 
@@ -12173,7 +12186,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
-                mark_sending()
+                mark_sending(chat_id, request_id)
                 await inbound.publish_control(
                     chat_id,
                     "question",
@@ -12229,7 +12242,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
-                mark_sending()
+                mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 

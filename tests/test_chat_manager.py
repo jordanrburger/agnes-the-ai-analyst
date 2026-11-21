@@ -7896,7 +7896,7 @@ def test_answers_beyond_the_in_flight_bound_are_refused_and_an_open_hold_is_neve
             return accepted
 
         async def sent_unconfirmed():
-            mark_sending()
+            mark_sending("c", "h")
             return unconfirmed
 
         async def ok():
@@ -7926,6 +7926,105 @@ def test_answers_beyond_the_in_flight_bound_are_refused_and_an_open_hold_is_neve
         book.card_closed("c", "h")
         assert (
             await book.answer(("c", "approval", "h"), sender="v", key=None, fingerprint="2", deliver=ok)
+        ).verdict == FIRST
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatManager, monkeypatch, kind):
+    async def _run():
+        import functools
+
+        import app.chat.manager as manager_mod
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.3)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        rid = "appr-1" if kind == "approval" else "ques-1"
+        _open_card(live, kind, rid)
+        written: list[bytes] = []
+
+        class _StalledStdin:
+            def write(self, b):
+                written.append(b)
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(stdin=_StalledStdin())
+
+        def forwarded(key: str):
+            entry = {"request_id": rid, "sender": "u@x", "idempotency_key": key, "decision": "deny", "dismissed": True}
+            consume = (
+                functools.partial(manager._consume_forwarded_approval, live, entry, "deny")
+                if kind == "approval"
+                else functools.partial(manager._consume_forwarded_question, live, entry, True)
+            )
+            return manager._answer_forwarded(s.id, kind, entry, key, consume)
+
+        first = asyncio.create_task(forwarded("a"))
+        assert await _wait_until(lambda: len(written) == 1, timeout=2)
+        (live.pending_approvals if kind == "approval" else live.pending_questions).pop(rid)
+        await manager._broadcast(live, {"type": f"{kind}_resolved", "request_id": rid, "decision": "deny"})
+        await first
+        await forwarded("b")
+        assert len(written) == 1
+        assert manager._card_answers._get((s.id, kind, rid)) is None
+
+    asyncio.run(_run())
+
+
+def test_a_runner_that_exits_drops_the_unconfirmed_holds_of_its_session(manager: ChatManager, tmp_path):
+    async def _run():
+        from app.chat.card_answers import mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        async def sent_unconfirmed():
+            mark_sending(s.id, "appr-1")
+            return Delivery(DeliveryOutcome.FAILED)
+
+        card = (s.id, "approval", "appr-1")
+        await manager._card_answers.answer(card, sender="u@x", key=None, fingerprint="1", deliver=sent_unconfirmed)
+        assert manager._card_answers._get(card) is not None
+
+        async def exits_cleanly():
+            return 0
+
+        live.handle = SimpleNamespace(wait=exits_cleanly)
+        await manager._wait_for_exit_and_respawn(live, tmp_path)
+        assert manager._card_answers._get(card) is None
+
+    asyncio.run(_run())
+
+
+def test_a_delivery_can_only_mark_its_own_card_as_sending():
+    async def _run():
+        from app.chat.card_answers import FIRST, CardAnswers, mark_sending
+
+        book = CardAnswers()
+
+        async def marks_another_card():
+            mark_sending("c", "other")
+            mark_sending("elsewhere", "a")
+            raise asyncio.CancelledError
+
+        with contextlib.suppress(asyncio.CancelledError):
+            await book.answer(("c", "approval", "a"), sender="u", key=None, fingerprint="1", deliver=marks_another_card)
+        assert book._get(("c", "approval", "a")) is None
+
+        async def ok():
+            from app.chat.manager import Delivery, DeliveryOutcome
+
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+        assert (
+            await book.answer(("c", "approval", "a"), sender="v", key=None, fingerprint="2", deliver=ok)
         ).verdict == FIRST
 
     asyncio.run(_run())
