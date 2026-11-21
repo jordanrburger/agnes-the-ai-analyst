@@ -44,16 +44,18 @@ service problem (`app/services/service_problems.py::report_problems`, source `in
 - `knowledge-repository-relabel-sweep`, `corpus-chunks-embed`, `graph-record-reconcile`.
 
 **When the worker reports.** A job of one of these kinds reports when it ends:
-- `failed`: the handler raised on its last attempt, during a shutdown drain too, or `reap_exhausted` finalized it
-  after lost leases;
+- `failed`: the handler raised on its last attempt, or `reap_exhausted` finalized it after lost leases;
 - `done`.
 
 `knowledge-digests` reports from `POST /api/admin/run-knowledge-digests`, which runs the pass inline.
 
-**During a shutdown drain.** `_drain_in_flight` first saves every finished job, then reports their outcomes with
-`deliver=False`, whatever is left of the drain budget. The Inbox item is written, and its webhook post is only
-queued: the `service-problem-posts` outbox sends it after its lease. A handler that outlasts the drain therefore
-cannot drop the alert of a job that finished, and no webhook call runs during shutdown.
+**Not during a shutdown drain.** A job that finishes inside `_drain_in_flight` reports nothing, on purpose:
+- the drain is bounded and must only save outcomes, never wait on an Inbox write or a webhook post;
+- a failure caused by the shutdown itself should not alert;
+- a job that keeps failing fails again on its next scheduled run, 15 minutes to an hour later, and that run
+  reports it.
+
+An open item also stays open until a later run succeeds.
 
 **What opens the problem.** Every outcome uses the one problem key `failing`, so a job that alternates between
 raising and returning errors keeps one item and only its title and body change. The key opens when:

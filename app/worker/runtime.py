@@ -132,7 +132,6 @@ from typing import Any
 
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.services.internal_job_problems import report_job as report_internal_job
-from app.services.internal_job_problems import report_outcome as report_internal_outcome
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import otlp_inbox_drain, wakeup
@@ -1233,7 +1232,6 @@ async def _drain_in_flight(
         timeout,
         sorted(in_flight),
     )
-    drained_outcomes: list[tuple[str, dict[str, Any]]] = []
     futures = [entry.handler_future for entry in in_flight.values()]
     _done, pending = await asyncio.wait(futures, timeout=timeout)
     for job_id, entry in in_flight.items():
@@ -1347,7 +1345,6 @@ async def _drain_in_flight(
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=None, error=str(exc))
-                        drained_outcomes.append((entry.kind_name, {"error": str(exc)}))
                 elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
                     pass
                 else:
@@ -1369,7 +1366,6 @@ async def _drain_in_flight(
                         await _maybe_continue_facts_extraction_in_flight(job_id, handler_result)
                     if mutated:
                         _notify_folder_reindex_job(job_id, entry.kind_name, result=handler_result, error=None)
-                        drained_outcomes.append((entry.kind_name, {"result": handler_result}))
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -1385,8 +1381,6 @@ async def _drain_in_flight(
                 await entry.hb_task
         finally:
             obs_metrics.end_job_running(entry.kind_name, entry.lane)
-    for kind_name, outcome in drained_outcomes:
-        await to_thread_drain_on_cancel(report_internal_outcome, kind_name, deliver=False, **outcome)
 
 
 async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:

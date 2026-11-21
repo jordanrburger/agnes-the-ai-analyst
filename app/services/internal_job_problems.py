@@ -127,7 +127,7 @@ def _open_items(source: str) -> bool:
     return bool(notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}{source}:"))
 
 
-def report_outcome(kind: str, *, result: Any = None, error: str | None = None, deliver: bool = True) -> None:
+def report_outcome(kind: str, *, result: Any = None, error: str | None = None) -> None:
     watched = WATCHED.get(kind)
     if watched is None:
         return
@@ -144,7 +144,7 @@ def report_outcome(kind: str, *, result: Any = None, error: str | None = None, d
             return
         from app.services.service_problems import report_problems
 
-        report_problems(source, problems, complete=True, label=watched.label, url=watched.url, deliver=deliver)
+        report_problems(source, problems, complete=True, label=watched.label, url=watched.url)
     except Exception:
         logger.warning("internal job %s: its outcome could not be reported to the admins", kind, exc_info=True)
 

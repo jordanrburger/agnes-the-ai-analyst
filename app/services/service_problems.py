@@ -224,7 +224,6 @@ def report_problems(
     url: str | None = None,
     announce: Collection[str] | None = None,
     retry: Mapping[str, datetime] | None = None,
-    deliver: bool = True,
 ) -> ProblemReport:
     from app.notifications import INBOX_KEY_MAX, admin_recipients
     from app.services.rolling_notify import announce_to_admins
@@ -270,7 +269,7 @@ def report_problems(
         for key in sorted(before - reported - handled):
             inbox.resolve_except(key, admin_ids, "You are no longer an admin")
         queued = _queue_post(source, label, new, url) if new else None
-    if queued is not None and deliver:
+    if queued is not None:
         try:
             deliver_post(*queued)
         except Exception:
