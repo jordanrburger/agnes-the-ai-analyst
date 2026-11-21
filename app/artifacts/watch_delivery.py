@@ -615,13 +615,14 @@ def relay_agent_result_outcome(payload: dict) -> str:
     except Exception:
         logger.warning("artifact-watch: relay to %s failed for channel %s", deliver_to, channel["id"], exc_info=True)
         outcome = RELAY_RETRY
-    test = bool(((job.get("payload_json") or {}).get("metadata") or {}).get("test"))
+    if ((job.get("payload_json") or {}).get("metadata") or {}).get("test"):
+        return outcome
     if outcome != RELAY_DELIVERED:
         name = w.SURFACE_NAMES.get(deliver_to, deliver_to)
         _fail(channel["id"], f"could not deliver your agent's answer to {name}" + (f": {why}" if why else ""))
-        if outcome == RELAY_PERMANENT and not test:
+        if outcome == RELAY_PERMANENT:
             _repo().disable_channel(channel["id"])
-    elif deliver_to == "google_chat" and channel.get("failure_count") and not test:
+    elif deliver_to == "google_chat" and channel.get("failure_count"):
         _repo().record_success(channel["id"], "delivered")
     return outcome
 

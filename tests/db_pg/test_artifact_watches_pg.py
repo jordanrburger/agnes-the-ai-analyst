@@ -1357,8 +1357,11 @@ def test_relay_to_google_chat_sent_unreachable_and_failed(google_chat, pg_engine
     google_chat_bindings_repo().delete(READER)
     google_chat.post_status = google_chat.dm_status = 200
     resume()
-    tried = _finished_run(pg_engine, ch["id"], test=True)
-    assert d.relay_agent_result_outcome({**payload, "job_id": tried["id"]}) == d.RELAY_DELIVERED
+    tried = {**payload, "job_id": _finished_run(pg_engine, ch["id"], test=True)["id"]}
+    google_chat.post_status = 500
+    assert d.relay_agent_result_outcome(tried) == d.RELAY_RETRY
+    google_chat.post_status = 200
+    assert d.relay_agent_result_outcome(tried) == d.RELAY_DELIVERED
     assert artifact_watches_repo().get_channel(ch["id"])["failure_count"] == 5
     d.relay_agent_result({**payload, "attempt": 1})
     row = artifact_watches_repo().get_channel(ch["id"])
