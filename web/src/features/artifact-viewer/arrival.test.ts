@@ -172,7 +172,9 @@ describe('linkLanguage', () => {
 
 describe('withLanguage', () => {
   it('adds a valid language to the reader link the password prompt opens', () => {
-    expect(withLanguage('https://reader.example/p/abc', 'en')).toBe('https://reader.example/p/abc?lang=en')
+    expect(withLanguage('https://reader.example/p/abc', 'en')).toBe(
+      'https://reader.example/p/abc?lang=en',
+    )
     expect(withLanguage('https://reader.example/p/abc/pages/x?v=2', 'cs')).toBe(
       'https://reader.example/p/abc/pages/x?v=2&lang=cs',
     )

@@ -314,12 +314,17 @@ def test_showing_a_new_version_keeps_the_frame_language():
         nodes['rv-frame'].src = 'https://reader.example.com/p/shrA/review/frame?v=2&lang=en';
         nodes['rv-live-go'].fire('click');
         const kept = nodes['rv-frame'].src;
-        nodes['rv-frame'].src = 'https://reader.example.com/p/shrA/review/frame?v=2&lang=%3Cx%3E';
-        nodes['rv-live-go'].fire('click');
-        console.log(JSON.stringify({ kept, dropped: nodes['rv-frame'].src }));
+        const dropped = [];
+        for (const src of ['?v=2&lang=%3Cx%3E', '?v=2&lang=%', '?v=2&lang=en&lang=cs', '?v=2#x?lang=en']) {
+          nodes['rv-frame'].src = 'https://reader.example.com/p/shrA/review/frame' + src;
+          nodes['rv-live-go'].fire('click');
+          dropped.push(nodes['rv-frame'].src);
+        }
+        console.log(JSON.stringify({ kept, dropped }));
         """
     )
-    assert result == {"kept": "/p/shrA/review/frame?v=3&lang=en", "dropped": "/p/shrA/review/frame?v=3"}
+    assert result["kept"] == "/p/shrA/review/frame?v=3&lang=en"
+    assert result["dropped"] == ["/p/shrA/review/frame?v=3"] * 4
 
 
 def test_the_count_button_reflects_the_thread_count():
