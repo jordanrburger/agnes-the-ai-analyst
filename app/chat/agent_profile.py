@@ -173,10 +173,17 @@ def _agent_creation_rails() -> str:
     return AGENT_CREATION_RAILS if available() else ""
 
 
+def _views_rails() -> str:
+    from app.chat.views_rails import views_rails
+
+    return views_rails()
+
+
 def _response_style_rails() -> str:
     from app.switches import switch_value
 
     return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
+
 
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
@@ -764,7 +771,9 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 
 
 def with_workspace_rails(rendered: str) -> str:
-    return ensure_provenance_rails(rendered) + _colleague_rails()
+    from app.chat.views_rails import views_rails
+
+    return ensure_provenance_rails(rendered) + _colleague_rails() + views_rails()
 
 
 def workspace_prompt_override(
@@ -1102,6 +1111,7 @@ def build_profile(
     claude_md += GENERAL_QUESTION_RAILS
     claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
+    claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
@@ -1220,7 +1230,9 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        logger.warning(
+            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
+        )
         return False, None
 
 

@@ -5378,6 +5378,16 @@ FIELDS: dict[str, _Field] = {
         "empty page. Off by default.",
         "control": "toggle",
     },
+    "features.chat_views": {
+        "label": "Interactive chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agnes may answer with an interactive view (key numbers, charts and tables you can filter, "
+        "checklists, a week planner, comparisons, run timelines) when that helps more than text. Short questions "
+        "still get short answers. Off by default.",
+        "control": "toggle",
+    },
     "features.answer_card": {
         "label": "Answer card",
         "area": "chat",

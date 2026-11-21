@@ -1935,6 +1935,10 @@
     "features/agent-panel-compact/HandoffPickerDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
+    },
+    "features/chat/genui/ChatViewBlock.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits inside a table or list an answer drew in the chat; it belongs to that one answer in the transcript, not to a page, and ends when the person leaves the chat."
     }
   },
   "truncated-text-can-be-read": {
