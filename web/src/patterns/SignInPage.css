@@ -75,6 +75,10 @@
   text-wrap: balance;
 }
 
+.sign-in-page__title[tabindex='-1']:focus {
+  outline: none;
+}
+
 .sign-in-page__lead {
   margin: 12px 0 0;
   font-size: var(--fs-15, 15px);

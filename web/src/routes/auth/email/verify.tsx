@@ -20,6 +20,7 @@ function EmailVerifyRoute() {
   const link = useMagicLinkSignIn(api, { email, token: searchString(search, 'token'), next })
   return (
     <SignInPage
+      view={link.unusable ? 'unusable' : 'confirm'}
       title={
         link.unusable
           ? "This sign-in link can't be used"

@@ -40,7 +40,11 @@ function PasswordResetRoute() {
           description: "Enter your email and we'll send you a link to choose a new password.",
         }
   return (
-    <SignInPage title={head.title} description={head.description}>
+    <SignInPage
+      title={head.title}
+      description={head.description}
+      view={done ? 'done' : withLink ? 'choose' : 'request'}
+    >
       {done ? null : withLink ? (
         <NewPasswordForm
           api={api}

@@ -3,7 +3,7 @@
 The Microsoft provider (`app/auth/providers/microsoft.py`) reads
 `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`
 straight from environment variables. If any is empty — or the tenant fails the
-single-tenant check below — `is_available()` returns `False`, the "Sign in with
+single-tenant check below — `is_available()` returns `False`, the "Continue with
 Microsoft" button is not rendered, and `/auth/microsoft/*` answers
 `microsoft_not_configured`. No other sign-in method is affected.
 

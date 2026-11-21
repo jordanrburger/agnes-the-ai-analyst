@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { ApiError, unwrap } from '../../api/errors'
 
 export type PasswordOutcome =
@@ -53,6 +54,14 @@ export function follow(outcome: PasswordOutcome): { title: string; message: stri
     return null
   }
   return outcome
+}
+
+export function outcomeError(error: unknown): string {
+  if (error instanceof ApiError && error.body && typeof error.body === 'object') {
+    const message = (error.body as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) return message
+  }
+  return humanError(error)
 }
 
 export function requireMatch(password: string, confirm: string, message: string) {

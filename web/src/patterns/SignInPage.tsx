@@ -1,5 +1,5 @@
 import { Alert, Button, Separator } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { Iridescence } from './motion'
 import { SkeletonBlock } from './PageSkeleton'
@@ -13,6 +13,7 @@ export interface SignInPageProps {
   error?: ReactNode
   footnote?: ReactNode
   loading?: boolean
+  view?: string
   children?: ReactNode
 }
 
@@ -24,8 +25,16 @@ export function SignInPage({
   error,
   footnote,
   loading,
+  view,
   children,
 }: SignInPageProps) {
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const shownView = useRef(view)
+  useEffect(() => {
+    if (view === shownView.current) return
+    shownView.current = view
+    titleRef.current?.focus()
+  }, [view])
   return (
     <div className="sign-in-page">
       <div className="sign-in-page__backdrop" aria-hidden="true">
@@ -53,7 +62,13 @@ export function SignInPage({
                   alt=""
                 />
               )}
-              <h1 className="sign-in-page__title">{title}</h1>
+              <h1
+                ref={titleRef}
+                className="sign-in-page__title"
+                tabIndex={view === undefined ? undefined : -1}
+              >
+                {title}
+              </h1>
               {description ? <p className="sign-in-page__lead">{description}</p> : null}
               {note ? <p className="sign-in-page__note">{note}</p> : null}
             </div>

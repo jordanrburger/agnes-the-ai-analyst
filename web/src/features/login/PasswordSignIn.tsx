@@ -1,10 +1,9 @@
 import { Button, setSubmitError, useAppForm } from '@keboola/design'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { humanError } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import { SignInDivider } from '../../patterns/SignInPage'
-import { follow, passwordApi } from '../password/api'
+import { follow, outcomeError, passwordApi } from '../password/api'
 import { GoogleIcon } from './GoogleIcon'
 import type { PasswordOutcomeMessage } from './passwordForms'
 import { requiredText, useNativeForm } from './useNativeForm'
@@ -152,7 +151,7 @@ function RequestAccessForm({
       try {
         onRequested(follow(await client.requestSetup(value.email)))
       } catch (err) {
-        setSubmitError(formApi, humanError(err))
+        setSubmitError(formApi, outcomeError(err))
       }
     },
   })

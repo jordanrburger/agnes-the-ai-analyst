@@ -29,6 +29,7 @@ function EmailLoginRoute() {
   return (
     <SignInPage
       loading={options.isPending}
+      view={done ? 'sent' : 'form'}
       title={head.title}
       description={head.description}
       error={

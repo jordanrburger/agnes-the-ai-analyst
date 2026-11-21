@@ -4,7 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { flashToast } from '../../patterns/toast'
-import { follow, passwordApi } from '../password/api'
+import { follow, outcomeError, passwordApi } from '../password/api'
 import { PASSWORD_HELP, checkConfirmation, checkNewPassword } from './passwordChecks'
 import { requiredText } from './useNativeForm'
 
@@ -29,7 +29,7 @@ export function ResetRequestForm({
       try {
         onDone(follow(await client.requestReset(value.email)))
       } catch (err) {
-        setSubmitError(formApi, humanError(err))
+        setSubmitError(formApi, outcomeError(err))
       }
     },
   })
@@ -50,9 +50,6 @@ export function ResetRequestForm({
             />
           )}
         </form.AppField>
-        <form.Subscribe selector={(state) => !state.isDefaultValue && !state.isSubmitting}>
-          {(dirty) => <LeaveGuard dirty={dirty} />}
-        </form.Subscribe>
         <form.SubmitErrorAlert />
         <form.SubmitButton variant="primary" size="large" block>
           Send reset link

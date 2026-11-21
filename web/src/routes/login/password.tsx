@@ -35,6 +35,7 @@ function PasswordLoginRoute() {
   return (
     <SignInPage
       loading={options.isPending}
+      view={requested ? 'requested' : mode}
       title={head.title}
       description={head.description}
       error={

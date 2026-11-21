@@ -30,7 +30,7 @@ function PasswordSetupRoute() {
             'It is missing its address or code. Open the link from your invitation email again, or ask your administrator for a new one.',
         }
   return (
-    <SignInPage title={head.title} description={head.description}>
+    <SignInPage title={head.title} description={head.description} view={done ? 'done' : 'setup'}>
       {!done && email && token ? (
         <PasswordSetupForm api={api} brand={brand} email={email} token={token} onDone={setDone} />
       ) : null}
