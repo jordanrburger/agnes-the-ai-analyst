@@ -4580,7 +4580,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflows work without being visible: the engine, schedules, actions and signed triggers "
             "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
-            "every workflow surface; admins see only instance workflows (owned by the Agnes system "
+            "every workflow surface; admins see only service workflows (owned by the Agnes system "
             "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
             "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
             "artifact access as with the switch off. Off by default. Read on every request."

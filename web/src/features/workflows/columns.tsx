@@ -1,5 +1,6 @@
 import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
 import { personLabel, workflowState } from './present'
+import { ServiceIcon } from './ServiceWorkflows'
 import type { Viewer, WorkflowListItem } from './types'
 
 export const UNTITLED = 'Untitled workflow'
@@ -38,16 +39,22 @@ export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [
   },
 ]
 
-export function workflowColumns(viewer: Viewer): Column<WorkflowListItem>[] {
+export function workflowColumns(viewer: Viewer, service = false): Column<WorkflowListItem>[] {
   return [
     {
       id: 'workflow',
       header: 'Workflow',
       cell: (row) => (
-        <TitleCell href={`/workflows/${row.artifact_id}`} title={workflowTitle(row)} />
+        <TitleCell
+          href={`/workflows/${row.artifact_id}`}
+          title={workflowTitle(row)}
+          badge={row.instance ? <ServiceIcon /> : undefined}
+        />
       ),
     },
-    { id: 'owner', header: 'Owner', cell: (row) => ownerOf(row, viewer) },
+    ...(service
+      ? []
+      : [{ id: 'owner', header: 'Owner', cell: (row: WorkflowListItem) => ownerOf(row, viewer) }]),
     { id: 'state', header: 'State', cell: (row) => <StatusMark {...workflowState(row)} quiet /> },
     { id: 'version', header: 'Version', cell: (row) => versionText(row) },
     { id: 'updated', header: 'Last changed', cell: (row) => <Timestamp value={row.updated_at} /> },

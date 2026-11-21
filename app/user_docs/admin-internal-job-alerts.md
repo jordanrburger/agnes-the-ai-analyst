@@ -1,12 +1,12 @@
 ---
-title: "Admin guide: alerts from internal jobs"
-summary: Which background jobs tell admins in the Inbox when they fail, what the alert says, and when it closes.
+title: "Admin guide: alerts from built-in jobs"
+summary: Which built-in jobs tell admins in the Inbox when they fail, what the alert says, and when it closes.
 section: For admins
 order: 56
 audience: admin
 ---
 
-{{ brand }} runs background jobs that keep its knowledge and memory up to date.
+{{ brand }} runs built-in jobs that keep its knowledge and memory up to date.
 When one of these jobs fails, every admin gets one item in the Inbox. The item
 closes by itself on the job's next successful run.
 

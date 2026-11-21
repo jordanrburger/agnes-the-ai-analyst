@@ -159,3 +159,34 @@ def list_jobs(
             f"{j['id']:<34}  {j['kind']:<20}  {j['status']:<10}  "
             f"{j['attempts']}/{j['max_attempts']:<8}  {j.get('created_at', '')}"
         )
+
+
+@admin_jobs_app.command("scheduled")
+def scheduled_jobs(
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """List Agnes's built-in jobs: each scheduler row's schedule, last run, last result and last failure."""
+    resp = api_get("/api/admin/scheduler/jobs")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body.get("reported"):
+        typer.echo("The scheduler has not reported its jobs yet.")
+        return
+    if body.get("stale"):
+        typer.echo(f"The scheduler last reported at {body.get('seen_at')}; it may be down.")
+    rows = body.get("rows") or []
+    typer.echo(f"Built-in jobs: {len(rows)}")
+    typer.echo(f"{'AREA':<22}  {'JOB':<36}  {'SCHEDULE':<16}  {'LAST RUN':<26}  RESULT")
+    for row in rows:
+        result = row.get("last_result") or {}
+        outcome = result.get("state") or "-"
+        if row.get("problem"):
+            outcome = f"{outcome} (open problem: {row['problem'].get('title')})"
+        typer.echo(
+            f"{row.get('area', ''):<22}  {row.get('label', ''):<36}  {row.get('schedule', ''):<16}  "
+            f"{row.get('last_run_at') or '-':<26}  {outcome}"
+        )

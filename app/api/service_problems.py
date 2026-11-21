@@ -27,7 +27,7 @@ class ServiceProblem(BaseModel):
     body: str | None = Field(None, max_length=problems_service.BODY_MAX, description="Details shown to admins.")
     run_failure: bool = Field(
         False,
-        description="This problem describes this run failing. For a child job of an instance workflow, "
+        description="This problem describes this run failing. For a child job of a service workflow, "
         "it is shown on the workflow's own alert, opened now unless one is already open, and the workflow "
         "reports how the run ended on that same alert; this report closes no earlier problems. "
         "Other problems and jobs keep their own reports.",

@@ -9,6 +9,7 @@ import {
   designerRequested,
   withoutDesigner,
 } from '../../features/workflows/designer'
+import { SERVICE_WORKFLOW, ServiceIcon } from '../../features/workflows/ServiceWorkflows'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
 import { grantProblem } from '../../features/workflows/instanceJob'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
@@ -191,7 +192,7 @@ function WorkflowRoute() {
     } else if (!mayOperate(show, role, 'activate')) {
       setActivateProblem(
         show.instance
-          ? 'Only an admin can activate a version of this instance workflow.'
+          ? 'Only an admin can activate a version of this service workflow.'
           : 'Only the owner can activate a version of this workflow.',
       )
     } else if (
@@ -214,7 +215,8 @@ function WorkflowRoute() {
     <DetailPage<WorkflowShow>
       query={query}
       header={(workflow) => ({
-        eyebrow: 'Workflow',
+        eyebrow: workflow.instance ? SERVICE_WORKFLOW : 'Workflow',
+        ...(workflow.instance ? { mark: <ServiceIcon size={24} /> } : {}),
         title: workflow.title?.trim() || 'Untitled workflow',
         back: { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },

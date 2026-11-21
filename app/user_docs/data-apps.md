@@ -572,7 +572,7 @@ job is removed from the file, when the app is moved off the account, or when
 the app is deleted. Jobs of other apps do not notify admins; check their runs
 on the app's page.
 
-When an instance workflow starts the job, the workflow reports its failure
+When a service workflow starts the job, the workflow reports its failure
 once instead of sending another App job notification. Its first successful
 run closes the workflow's notification, and the workflow still sends its
 separate freshness escalation if success is overdue. Independent problems

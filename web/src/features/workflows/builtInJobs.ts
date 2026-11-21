@@ -1,0 +1,61 @@
+import { clock, pluralize, type IndexGroup } from '../../patterns'
+import { scheduleText } from './present'
+import type { BuiltInJob } from './types'
+
+const EVERY = /^every (\d+)([mh])$/
+const DAILY = /^daily ((?:\d{1,2}:\d{2})(?:,\s*\d{1,2}:\d{2})*)$/
+
+function utcClock(time: string, now: Date): string {
+  const [hours, minutes] = time.split(':').map(Number) as [number, number]
+  const at = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hours, minutes),
+  )
+  return clock(at)
+}
+
+function joined(items: string[]): string {
+  if (items.length < 2) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+export function jobScheduleText(schedule: string, now: Date = new Date()): string {
+  const text = schedule.trim()
+  const every = EVERY.exec(text)
+  if (every) {
+    const count = Number(every[1])
+    if (every[2] === 'm')
+      return count === 1 ? 'Every minute' : `Every ${pluralize(count, 'minute')}`
+    if (count === 1) return 'Every hour'
+    if (count === 24) return 'Every day'
+    return `Every ${pluralize(count, 'hour')}`
+  }
+  const daily = DAILY.exec(text)
+  if (daily) {
+    const times = daily[1]!.split(',').map((t) => utcClock(t.trim(), now))
+    return `Every day at ${joined(times)}`
+  }
+  if (text.startsWith('cron ')) {
+    const words = scheduleText(text)
+    return words.charAt(0).toUpperCase() + words.slice(1)
+  }
+  return text
+}
+
+export function jobFailed(row: BuiltInJob): boolean {
+  return row.last_result?.state === 'failed' || row.problem != null
+}
+
+export function jobSearchText(row: BuiltInJob): string[] {
+  return [row.label, row.name, row.area, row.kind ?? '']
+}
+
+export function jobGroups(rows: BuiltInJob[]): IndexGroup<BuiltInJob>[] {
+  const groups = new Map<string, BuiltInJob[]>()
+  for (const row of rows) groups.set(row.area, [...(groups.get(row.area) ?? []), row])
+  return [...groups.entries()].map(([area, members]) => ({ key: area, label: area, rows: members }))
+}
+
+export function failureText(error: string | null | undefined): string {
+  const text = (error ?? '').trim()
+  return text === '' ? 'No details were recorded.' : text
+}

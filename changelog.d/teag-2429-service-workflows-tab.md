@@ -1,0 +1,16 @@
+### Added
+- **Admins see all automation on the Workflows page.** A **Service workflows**
+  tab lists the service workflows and, read-only, Agnes's built-in jobs: each
+  scheduler row with its schedule, last run, last result and last failure,
+  grouped by area, with a link to the open Inbox alert of a failing job. The
+  scheduler now writes its rows and the outcome of each call to
+  `scheduler_status.json` beside its last-run file. Also on
+  `GET /api/admin/scheduler/jobs`, `agnes admin jobs scheduled` and the MCP
+  tool `admin_scheduled_jobs`. See
+  [Admin guide: service workflows](/documentation/admin-instance-workflows#the-service-workflows-tab).
+
+### Changed
+- **Instance workflows are now called service workflows** in the web, the
+  docs and messages, and carry a new service icon in the list, on their page
+  and on their run cards. CLI commands, flags, MCP tool names and API fields
+  keep `instance`.

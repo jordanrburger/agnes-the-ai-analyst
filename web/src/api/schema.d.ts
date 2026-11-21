@@ -5199,6 +5199,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/scheduler/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_scheduler_jobs_api_admin_scheduler_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/search/api-key": {
         parameters: {
             query?: never;
@@ -47498,6 +47514,35 @@ export interface components {
             schedule_label?: string | null;
             timezone: string;
         };
+        SchedulerJobRow: {
+            area: string;
+            kind?: string | null;
+            label: string;
+            last_failure?: components["schemas"]["SchedulerResult"] | null;
+            last_result?: components["schemas"]["SchedulerResult"] | null;
+            last_run_at?: string | null;
+            name: string;
+            problem?: components["schemas"]["SchedulerProblem"] | null;
+            schedule: string;
+        };
+        SchedulerJobsOut: {
+            reported: boolean;
+            rows: components["schemas"]["SchedulerJobRow"][];
+            seen_at?: string | null;
+            stale: boolean;
+        };
+        SchedulerProblem: {
+            body?: string | null;
+            title: string;
+            url?: string | null;
+        };
+        SchedulerResult: {
+            at: string;
+            error?: string | null;
+            job_id?: string | null;
+            source: "scheduler" | "job";
+            state: "ok" | "failed";
+        };
         ScimTokenIn: {
             expires_in_days: number;
         };
@@ -53802,6 +53847,7 @@ export interface components {
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
+            instance: boolean;
             latest_version?: number | null;
             owner_email?: string | null;
             owner_name?: string | null;
@@ -71908,6 +71954,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scheduler_jobs_api_admin_scheduler_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulerJobsOut"];
                 };
             };
             401: {

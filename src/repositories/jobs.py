@@ -385,6 +385,37 @@ class JobsRepository:
                 out[kind][status] = int(n)
         return out
 
+    def latest_finished_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, Optional[Dict[str, Any]]]]:
+        out: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {kind: {"last": None, "failed": None} for kind in kinds}
+        if not kinds:
+            return out
+        placeholders = ",".join(["?"] * len(kinds))
+        rows = self.conn.execute(
+            f"SELECT id, kind, status, error, started_at, finished_at, last_rank, status_rank FROM ("
+            f"SELECT id, kind, status, error, started_at, finished_at, "
+            f"ROW_NUMBER() OVER (PARTITION BY kind ORDER BY finished_at DESC) AS last_rank, "
+            f"ROW_NUMBER() OVER (PARTITION BY kind, status ORDER BY finished_at DESC) AS status_rank "
+            f"FROM jobs WHERE kind IN ({placeholders}) AND status IN ('done', 'failed') AND finished_at IS NOT NULL"
+            f") ranked WHERE last_rank = 1 OR (status = 'failed' AND status_rank = 1)",
+            list(kinds),
+        ).fetchall()
+        for job_id, kind, status, error, started_at, finished_at, last_rank, status_rank in rows:
+            entry = {
+                "id": job_id,
+                "status": status,
+                "error": error,
+                "started_at": started_at,
+                "finished_at": finished_at,
+            }
+            slot = out.get(kind)
+            if slot is None:
+                continue
+            if last_rank == 1:
+                slot["last"] = entry
+            if status == "failed" and status_rank == 1:
+                slot["failed"] = entry
+        return out
+
     def claim_next(
         self,
         *,
