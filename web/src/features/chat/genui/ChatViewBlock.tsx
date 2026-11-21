@@ -394,10 +394,15 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
       const long = rows.flatMap((row) => {
         const label = labelOf(row[block.x])
         const group = labelOf(row[block.split ?? ''])
-        const amount = amountOf(row[measure])
-        return label === null || group === null || amount === null
+        return label === null || group === null
           ? []
-          : [{ [block.x]: label, [block.split ?? '']: group, [measure]: amount }]
+          : [
+              {
+                [block.x]: label,
+                [block.split ?? '']: group,
+                [measure]: amountOf(row[measure]) ?? '',
+              },
+            ]
       })
       if (data.length === 0 || series.length === 0) return null
       return {
