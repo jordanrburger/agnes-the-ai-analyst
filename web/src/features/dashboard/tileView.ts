@@ -333,9 +333,9 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     : undefined
   const onTarget = plan === 'On target'
   const planTone =
-    goalTarget === null || (good !== 'up' && good !== 'down')
+    goalTarget === null
       ? undefined
-      : onTarget || (good === 'up' ? value >= goalTarget : value <= goalTarget)
+      : onTarget || (good === 'down' ? value <= goalTarget : value >= goalTarget)
         ? ('good' as const)
         : ('bad' as const)
   const planRatio = !planTone || !goalTarget ? undefined : proximity(value, goalTarget)

@@ -368,6 +368,8 @@ describe('Target line on a tile', () => {
     expect(tone(100, 'up')).toBe('bad')
     expect(tone(95, 'up')).toBe('good')
     expect(tone(100, 'down')).toBe('good')
+    expect(tone(100, '')).toBe('bad')
+    expect(tone(95, '')).toBe('good')
   })
 })
 
