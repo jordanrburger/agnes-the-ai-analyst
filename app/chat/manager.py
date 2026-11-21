@@ -9729,11 +9729,9 @@ class ChatManager:
 
     async def _wait_for_exit_and_respawn(self, live: LiveSession, session_dir: Path) -> None:
         waited: list[Any] = []
-        try:
-            await self._watch_runner_exit(live, session_dir, waited)
-        finally:
-            if live.handle is None or (waited and live.handle is waited[-1]):
-                self._card_answers.session_closed(live.chat_id)
+        await self._watch_runner_exit(live, session_dir, waited)
+        if live.handle is None or (waited and live.handle is waited[-1]):
+            self._card_answers.session_closed(live.chat_id)
 
     async def _watch_runner_exit(self, live: LiveSession, session_dir: Path, waited: list[Any]) -> None:
         """Watch ``live``'s runner subprocess and auto-respawn on crash.

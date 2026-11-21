@@ -8003,6 +8003,37 @@ def test_a_runner_that_exits_drops_the_unconfirmed_holds_of_its_session(manager:
     asyncio.run(_run())
 
 
+def test_a_cancelled_runner_watcher_keeps_the_hold_so_a_retry_is_not_written(manager: ChatManager, tmp_path):
+    async def _run():
+        from app.chat.card_answers import mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+
+        async def sent_unconfirmed():
+            mark_sending(s.id, "appr-1")
+            return Delivery(DeliveryOutcome.FAILED)
+
+        card = (s.id, "approval", "appr-1")
+        await manager._card_answers.answer(card, sender="u@x", key=None, fingerprint="1", deliver=sent_unconfirmed)
+        runner = live.handle
+        live.handle = SimpleNamespace(wait=asyncio.Event().wait, stdin=runner.stdin)
+        watcher = asyncio.create_task(manager._wait_for_exit_and_respawn(live, tmp_path))
+        await asyncio.sleep(0.05)
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+        assert manager._card_answers._get(card) is not None
+        retry = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert (retry.outcome, retry.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert _approval_decisions_written(runner) == []
+
+    asyncio.run(_run())
+
+
 def test_a_delivery_can_only_mark_its_own_card_as_sending():
     async def _run():
         from app.chat.card_answers import FIRST, CardAnswers, mark_sending
