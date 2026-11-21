@@ -25,24 +25,13 @@ The push notification shows the agent's name and one of those three lines. It ne
 
 ## On your iPhone
 
-Install the {{ brand }} iPhone app from TestFlight, sign in to this instance
-and allow notifications when the app asks. See
-[The {{ brand }} app for iPhone](/documentation/iphone-app). The app asks once,
-after your first sign-in; if you said no, turn notifications on for the app in
-the iPhone's Settings.
-
-- Tapping a push notification opens that chat, or the topic inside it.
-- While you have that chat open in the app, no banner is shown for it.
-- A push notification that does not belong to your current sign-in on the
-  phone is ignored, so signing out or signing in as someone else never opens a
-  chat of the previous account.
-- If the chat is gone or closed by the time you tap, the app tells you so.
-- If the instance has not set up push, the app works as before and shows no
-  notifications.
+The current {{ brand }} app for iPhone does not register for push
+notifications, so no phone receives them until a later version of the app
+supports them again. See [The {{ brand }} app for iPhone](/documentation/iphone-app).
 
 ## Your phones
 
-A phone is registered by the {{ brand }} iPhone app when you sign in. Each phone is tied to the sign-in that registered it: if you revoke that sign-in's personal access token, or an admin does, the phone stops receiving push notifications at once. You can have a limited number of phones registered at the same time.
+A phone is registered by a version of the {{ brand }} iPhone app that supports push notifications, when you sign in; the current app does not register phones. Each phone is tied to the sign-in that registered it: if you revoke that sign-in's personal access token, or an admin does, the phone stops receiving push notifications at once. You can have a limited number of phones registered at the same time.
 
 List the phones that receive push notifications, or remove one:
 

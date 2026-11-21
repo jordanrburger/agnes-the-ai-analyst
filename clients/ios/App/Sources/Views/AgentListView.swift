@@ -77,7 +77,7 @@ struct AgentListView: View {
             .foregroundStyle(Paper.textMuted)
         }
         ForEach(model.rows) { row in
-          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name, threadID: nil)) {
+          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name)) {
             AgentRowView(row: row)
           }
           .listRowBackground(Paper.surface)
@@ -96,11 +96,6 @@ struct AgentListView: View {
           Menu {
             Section(session.email) {
               Text(session.displayHost)
-            }
-            if app.push.canEnable {
-              Button(PhoneText.enableNotifications) {
-                Task { await app.push.enableNotifications() }
-              }
             }
             Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
           } label: {
@@ -128,27 +123,7 @@ struct AgentListView: View {
         }
       }
     }
-    .overlay(alignment: .top) {
-      if let notice = app.notice {
-        Text(notice)
-          .font(.callout)
-          .foregroundStyle(Paper.infoInk)
-          .padding(12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(RoundedRectangle(cornerRadius: 10).fill(Paper.infoBackground))
-          .padding(.horizontal, 16)
-          .padding(.top, 8)
-          .onTapGesture { app.dismissNotice() }
-          .accessibilityAddTraits(.updatesFrequently)
-          .transition(.move(edge: .top).combined(with: .opacity))
-      }
-    }
-    .animation(.easeOut(duration: 0.2), value: app.notice)
     .tint(Paper.action)
-    .sheet(isPresented: .constant(app.push.explainerVisible)) {
-      PushExplainerView()
-        .interactiveDismissDisabled()
-    }
     .onChange(of: app.path) { _, path in
       if path.isEmpty { Task { await reload() } }
     }
@@ -193,46 +168,5 @@ struct AgentRowView: View {
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
     .accessibilityValue(row.hasUnread ? PhoneText.unread : "")
-  }
-}
-
-struct PushExplainerView: View {
-  @Environment(AppModel.self) private var app
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      Image(systemName: "bell.badge")
-        .font(.largeTitle)
-        .foregroundStyle(Paper.action)
-        .accessibilityHidden(true)
-      Text(PhoneText.pushExplainerTitle)
-        .font(.title2.weight(.semibold))
-        .foregroundStyle(Paper.text)
-        .accessibilityAddTraits(.isHeader)
-      Text(PhoneText.pushExplainerBody)
-        .font(.body)
-        .foregroundStyle(Paper.textSecondary)
-      Spacer(minLength: 0)
-      Button {
-        Task { await app.push.answerExplainer(allow: true) }
-      } label: {
-        Text(PhoneText.pushExplainerAllow)
-          .font(.headline)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 6)
-      }
-      .buttonStyle(.borderedProminent)
-      .tint(Paper.actionFill)
-      .foregroundStyle(Paper.actionInk)
-      Button(PhoneText.pushExplainerLater) {
-        Task { await app.push.answerExplainer(allow: false) }
-      }
-      .frame(maxWidth: .infinity)
-      .foregroundStyle(Paper.textSecondary)
-    }
-    .padding(24)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(Paper.canvas.ignoresSafeArea())
-    .presentationDetents([.medium])
   }
 }
