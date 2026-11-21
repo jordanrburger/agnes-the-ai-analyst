@@ -57,6 +57,7 @@ export type MetricTileState =
       hint?: string
       technical?: string
       last?: string
+      quiet?: boolean
     }
 
 export interface MetricTileProps {
@@ -68,6 +69,7 @@ export interface MetricTileProps {
   stale?: boolean
   onAsk?: () => void
   onRemove?: () => void
+  removeLabel?: string
   problem?: MetricProblem
   select?: MetricTileSelect
   after?: ReactNode
@@ -153,7 +155,7 @@ function Unavailable({ state }: { state: Extract<MetricTileState, { kind: 'unava
     <div className="metric-tile__unavailable">
       {state.last && <p className="metric-tile__value metric-tile__value--last">{state.last}</p>}
       <p className="metric-tile__unavailable-title" title={state.detail}>
-        <CircleAlert size={14} aria-hidden />
+        {!state.quiet && <CircleAlert size={14} aria-hidden />}
         {state.title}
       </p>
       {state.message && <p className="metric-tile__unavailable-line">{state.message}</p>}
@@ -225,10 +227,12 @@ function Actions({
   label,
   onAsk,
   onRemove,
+  removeLabel,
 }: {
   label: string
   onAsk?: () => void
   onRemove?: () => void
+  removeLabel?: string
 }) {
   if (!onAsk && !onRemove) return null
   return (
@@ -247,11 +251,11 @@ function Actions({
       )}
       {onRemove && (
         <TooltipProvider>
-          <Tooltip tooltip="Remove from Home" placement="top" triggerAsChild>
+          <Tooltip tooltip={removeLabel ?? 'Remove from Home'} placement="top" triggerAsChild>
             <Button
               variant="invisible"
               size="icon-sm"
-              aria-label={`Remove ${label} from Home`}
+              aria-label={removeLabel ? `${removeLabel}: ${label}` : `Remove ${label} from Home`}
               onClick={onRemove}
             >
               <PinOff size={14} aria-hidden />
@@ -267,14 +271,16 @@ function CardMenu({
   label,
   onAsk,
   onRemove,
+  removeLabel = 'Remove from Home',
 }: {
   label: string
   onAsk?: () => void
   onRemove?: () => void
+  removeLabel?: string
 }) {
   const items = [
     ...(onAsk ? [{ label: 'Ask why it changed', onSelect: onAsk }] : []),
-    ...(onRemove ? [{ label: 'Remove from Home', onSelect: onRemove, danger: true }] : []),
+    ...(onRemove ? [{ label: removeLabel, onSelect: onRemove, danger: true }] : []),
   ]
   if (items.length === 0) return null
   return <OverflowMenu label={`More for ${label}`} variant="invisible" items={items} />
@@ -347,8 +353,7 @@ function ReadyTile({
   const { wide, finding, shaped } = props
   const alert = status?.tone === 'bad'
   const figure = shaped ? state.figure : undefined
-  const chart =
-    figure && !problem ? <TileFigure data={figure} alert={alert} wide={wide} /> : undefined
+  const chart = figure ? <TileFigure data={figure} alert={alert} wide={wide} /> : undefined
   return (
     <MetricCard
       {...picked}
@@ -362,7 +367,7 @@ function ReadyTile({
       delta={state.change}
       vs={shaped ? state.vs : undefined}
       whole={shaped && !select}
-      spark={problem ? undefined : state.spark}
+      spark={state.spark}
       shape={shaped ? (figure?.shape ?? 'single') : undefined}
       wide={wide}
       figure={
@@ -392,9 +397,19 @@ function ReadyTile({
         select ? (
           picked.actions
         ) : shaped && (onAsk || onRemove) ? (
-          <CardMenu label={label} onAsk={onAsk} onRemove={onRemove} />
+          <CardMenu
+            label={label}
+            onAsk={onAsk}
+            onRemove={onRemove}
+            removeLabel={props.removeLabel}
+          />
         ) : onAsk || onRemove ? (
-          <Actions label={label} onAsk={onAsk} onRemove={onRemove} />
+          <Actions
+            label={label}
+            onAsk={onAsk}
+            onRemove={onRemove}
+            removeLabel={props.removeLabel}
+          />
         ) : undefined
       }
     >
@@ -423,8 +438,10 @@ export function MetricTile(props: MetricTileProps) {
       actions={
         select ? (
           picked.actions
+        ) : onRemove && props.shaped ? (
+          <CardMenu label={label} onRemove={onRemove} removeLabel={props.removeLabel} />
         ) : onRemove ? (
-          <Actions label={label} onRemove={onRemove} />
+          <Actions label={label} onRemove={onRemove} removeLabel={props.removeLabel} />
         ) : undefined
       }
     >
@@ -508,9 +525,13 @@ export function MetricTileNotice({
 }) {
   return (
     <article className="metric-tile metric-tile--notice" data-state="notice">
-      <p className="metric-tile__unavailable-title">{title}</p>
-      {hint && <p className="metric-tile__label">{hint}</p>}
-      {action}
+      <h3 className="metric-tile__label" title={title}>
+        {title}
+      </h3>
+      <div className="metric-tile__unavailable">
+        {hint && <p className="metric-tile__unavailable-line">{hint}</p>}
+        {action && <div className="metric-tile__unavailable-actions">{action}</div>}
+      </div>
     </article>
   )
 }

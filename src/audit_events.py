@@ -5035,6 +5035,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
+    "workflow.run_card.view": AuditEvent(
+        "workflow.run_card.view",
+        "read",
+        "A chat agent showed a person a Run card for a workflow, or the card reloaded; nothing was started.",
+    ),
     "workflow.run.finish": AuditEvent(
         "workflow.run.finish",
         "mutation",

@@ -26319,6 +26319,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/run-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["workflow_run_card_api_workflows__artifact_id__run_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/runs": {
         parameters: {
             query?: never;
@@ -42617,6 +42633,7 @@ export interface components {
         MonitoringObservationOut: {
             error?: string | null;
             evidence?: string[];
+            good?: ("up" | "down") | null;
             indicator_id: string;
             name: string;
             period?: string | null;
@@ -46549,6 +46566,20 @@ export interface components {
             items: components["schemas"]["RunCard"][];
             live: boolean;
         };
+        RunCardRefusal: {
+            code: "instance_admin_only" | "not_activated" | "workflow_paused" | "needs_reactivation" | "deputy_cannot_start" | "not_owner";
+            message: string;
+        };
+        RunCardRight: {
+            allowed: boolean;
+            reason?: string | null;
+        };
+        RunCardRun: {
+            href: string;
+            id: string;
+            mode: string;
+            state: string;
+        };
         RunCardTask: {
             outcome?: string | null;
             state: string;
@@ -46743,6 +46774,7 @@ export interface components {
             source?: string | null;
         };
         RunStart: {
+            expected_activation_id?: string | null;
             idempotency_key?: string | null;
         };
         RunTranscriptMessageOut: {
@@ -53040,6 +53072,31 @@ export interface components {
             restored_from: number;
             version_number: number;
             warnings: components["schemas"]["IssueOut"][];
+        };
+        WorkflowRunCardOut: {
+            activation_id?: string | null;
+            artifact_id: string;
+            budget_usd?: string | null;
+            delivery: "card" | "link";
+            expired: boolean;
+            expires_at: string;
+            fields?: {
+                [key: string]: unknown;
+            } | null;
+            href: string;
+            instance: boolean;
+            link?: string | null;
+            live: components["schemas"]["RunCardRight"];
+            offer_id: string;
+            owner_name?: string | null;
+            refusal?: components["schemas"]["RunCardRefusal"] | null;
+            started_live?: components["schemas"]["RunCardRun"] | null;
+            started_test?: components["schemas"]["RunCardRun"] | null;
+            summary?: string | null;
+            test: components["schemas"]["RunCardRight"];
+            title: string;
+            version?: number | null;
+            yours: boolean;
         };
         WorkflowSaved: {
             artifact_id: string;
@@ -141658,6 +141715,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowPauseOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workflow_run_card_api_workflows__artifact_id__run_card_get: {
+        parameters: {
+            query?: {
+                offer?: string | null;
+                activation?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunCardOut"];
                 };
             };
             401: {

@@ -49,6 +49,11 @@ class RunStart(BaseModel):
         max_length=200,
         description="Send the same key again to get the same run back instead of starting another.",
     )
+    expected_activation_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Refuse with version_changed if the active activation is another one.",
+    )
 
 
 class TestRunStart(RunStart):
@@ -71,7 +76,8 @@ class TestRunStart(RunStart):
     expected_activation_id: str | None = Field(
         default=None,
         max_length=100,
-        description="With replay_run_id: refuse with version_changed if the active activation is another one.",
+        description="Refuse with version_changed if the active activation is another one. Not combined with "
+        "from_step, seed_run_id or version.",
     )
     version: int | None = Field(
         default=None,
@@ -277,6 +283,7 @@ def start_run(
             artifact_id=pub["id"],
             idempotency_key=(body.idempotency_key if body else None),
             principal=user,
+            expected_activation_id=(body.expected_activation_id if body else None),
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
