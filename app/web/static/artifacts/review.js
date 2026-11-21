@@ -1705,9 +1705,9 @@
   }
 
   function frameLanguage(src) {
-    var query = String(src || "").split("#")[0].split("?")[1] || "";
-    var found = query.split("&").filter(function (part) { return part.split("=")[0] === "lang"; });
-    var value = found.length === 1 ? found[0].slice(5) : "";
+    var found = [];
+    try { found = new URL(String(src || ""), location.origin).searchParams.getAll("lang"); } catch (err) { return ""; }
+    var value = found.length === 1 ? found[0] : "";
     return /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(value) ? value : "";
   }
 

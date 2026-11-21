@@ -146,10 +146,14 @@ export function validLanguage(value: string | null | undefined): value is string
 }
 
 export function withLanguage(href: string, lang: string | null): string {
-  if (!validLanguage(lang) || !URL.canParse(href)) return href
-  const url = new URL(href)
-  url.searchParams.set('lang', lang)
-  return url.toString()
+  if (!validLanguage(lang)) return href
+  try {
+    const url = new URL(href)
+    url.searchParams.set('lang', lang)
+    return url.toString()
+  } catch {
+    return href
+  }
 }
 
 export function linkLanguage(search: string): string | null {
