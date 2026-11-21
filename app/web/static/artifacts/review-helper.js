@@ -469,7 +469,6 @@
     }
     var flat = flatten();
     var ranges = [];
-    var total = 0;
     for (var t = 0; t < twins.length; t++) {
       var start = -1;
       var end = -1;
@@ -478,11 +477,9 @@
         if (start < 0) { start = flat.parts[j].start; }
         end = flat.parts[j].end;
       }
-      if (start < 0 || end <= start) { return false; }
-      total += end - start;
+      if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
       ranges.push([start, end]);
     }
-    if (total > MAX_TWIN) { return false; }
     var made = false;
     for (var r = ranges.length - 1; r >= 0; r--) {
       if (wrap(flat, ranges[r][0], ranges[r][1], tid)) { made = true; }
@@ -523,6 +520,7 @@
   }
 
   var retryTimer = null;
+  var RETRY_MS = 100;
   function retryTranslations() {
     retryTimer = null;
     var added = false;
@@ -540,13 +538,16 @@
 
   if (window.MutationObserver) {
     new window.MutationObserver(function (records) {
-      var outside = false;
+      if (retryTimer !== null || !anchoredTids.length) { return; }
+      var relevant = false;
       for (var i = 0; i < records.length; i++) {
         var target = records[i].target;
-        if (!(target.nodeName === "MARK" && target.hasAttribute(ATTR))) { outside = true; break; }
+        if (target.nodeName === "MARK" && target.hasAttribute(ATTR)) { continue; }
+        if (target === document.documentElement || target.hasAttribute("lang") ||
+            (target.querySelector && target.querySelector("[lang]"))) { relevant = true; break; }
       }
-      if (!outside || retryTimer !== null) { return; }
-      retryTimer = window.setTimeout(retryTranslations, 0);
+      if (!relevant) { return; }
+      retryTimer = window.setTimeout(retryTranslations, RETRY_MS);
     }).observe(document.documentElement, {
       attributes: true, subtree: true, attributeFilter: ["lang", "class", "hidden", "style"]
     });

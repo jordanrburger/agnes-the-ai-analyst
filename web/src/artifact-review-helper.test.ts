@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const HELPER = readFileSync(
@@ -20,18 +21,24 @@ function track(target: EventTarget) {
 
 const observers: MutationObserver[] = []
 const NativeObserver = window.MutationObserver
+let observed = false
 
 class TrackedObserver extends NativeObserver {
   constructor(callback: MutationCallback) {
-    super(callback)
+    super((records, observer) => {
+      observed = true
+      callback(records, observer)
+    })
     observers.push(this)
   }
 }
 
 window.MutationObserver = TrackedObserver
 
-afterEach(() => {
+afterEach(async () => {
   for (const observer of observers.splice(0)) observer.disconnect()
+  if (observed) await new Promise((resolve) => setTimeout(resolve, 150))
+  observed = false
   for (const [target, type, listener] of listeners.splice(0)) {
     target.removeEventListener(type, listener)
   }
@@ -409,12 +416,10 @@ describe('artifact review helper bilingual documents', () => {
     expect(document.querySelectorAll('[lang="cs"] mark')).toHaveLength(0)
     showOnly('cs')
     document.documentElement.classList.add('cs-chosen')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await waitFor(() => expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' }))
     expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]').length).toBeGreaterThan(
       0,
     )
-    expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' })
     document.documentElement.classList.remove('cs-chosen')
   })
 
@@ -447,6 +452,28 @@ describe('artifact review helper bilingual documents', () => {
     expect(opened).toEqual(['on-cs'])
   })
 
+  it('ignores style changes on elements that hold no language', async () => {
+    showOnly('')
+    vi.mocked(Element.prototype.getClientRects).mockReturnValue(RECT as unknown as DOMRectList)
+    loadWithAnchors(BILINGUAL + '<div id="spinner"></div>', [{ tid: 't1', exact: 'Acme says yes' }])
+    const before = vi.mocked(Element.prototype.getClientRects).mock.calls.length
+    const spinner = document.querySelector<HTMLElement>('#spinner')!
+    for (let i = 0; i < 5; i++) spinner.style.transform = `rotate(${i}deg)`
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(vi.mocked(Element.prototype.getClientRects).mock.calls).toHaveLength(before)
+  })
+
+  it('highlights the translation of every paragraph a comment spans even when together they are long', () => {
+    showOnly('cs')
+    const long = (word: string) => `${word} `.repeat(500)
+    loadWithAnchors(
+      `<div><p lang="en">One.</p><p lang="en">Two.</p>` +
+        `<p lang="cs">${long('jedna')}</p><p lang="cs">${long('dva')}</p></div>`,
+      [{ tid: 't1', exact: 'One.Two.' }],
+    )
+    expect(document.querySelectorAll('[lang="cs"] mark[data-pub-tid="t1"]')).toHaveLength(2)
+  })
+
   it('highlights the translation of every paragraph a comment spans', () => {
     showOnly('cs')
     loadWithAnchors(
@@ -474,8 +501,7 @@ describe('artifact review helper bilingual documents', () => {
     loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
     showOnly('cs')
     document.querySelector('[lang="en"]')!.setAttribute('hidden', '')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' })
+    await waitFor(() => expect(anchoredMessages().at(-1)!.translated).toEqual({ t1: 'en' }))
   })
 
   it('restores the document when the highlights are cleared', () => {
