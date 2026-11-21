@@ -122,5 +122,38 @@ def test_views_guidance_only_reaches_the_model_with_the_switch_on(monkeypatch):
     assert "## Interactive views" in with_workspace_rails("# Workspace\n")
 
 
-def test_the_bundled_prompt_no_longer_carries_the_views_section():
-    assert "agnes-view" not in WORKSPACE_CLAUDE_MD.read_text()
+def test_the_effective_workspace_prompt_follows_the_switch(monkeypatch):
+    from app import switches
+    from app.chat.agent_profile import with_workspace_rails
+
+    rendered = WORKSPACE_CLAUDE_MD.read_text()
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    assert "agnes-view" not in with_workspace_rails(rendered)
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "chat_views")
+    on = with_workspace_rails(rendered)
+    assert on.count("## Interactive views") == 1
+    assert with_workspace_rails(on).count("## Interactive views") == 1
+
+
+def test_a_prepared_workspace_is_synced_when_the_switch_flips(tmp_path, monkeypatch):
+    from app import switches
+    from app.chat.views_rails import sync_workspace_views_rails
+
+    claude_md = tmp_path / "CLAUDE.md"
+    claude_md.write_text("# Workspace\n\nRules.\n")
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "chat_views")
+    sync_workspace_views_rails(tmp_path)
+    sync_workspace_views_rails(tmp_path)
+    assert claude_md.read_text().count("## Interactive views") == 1
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    sync_workspace_views_rails(tmp_path)
+    assert claude_md.read_text() == "# Workspace\n\nRules.\n"
+
+
+def test_a_workspace_without_views_is_left_alone_while_off(tmp_path, monkeypatch):
+    from app import switches
+    from app.chat.views_rails import sync_views_rails
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    text = "# Operator prompt\n"
+    assert sync_views_rails(text) is text

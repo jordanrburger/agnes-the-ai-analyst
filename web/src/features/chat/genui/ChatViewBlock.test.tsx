@@ -165,4 +165,66 @@ describe('ChatViewBlock', () => {
       state: expect.stringMatching(/^Renews: .+2027, ARR: 48,000$/),
     })
   })
+  it('filters a table by a field it does not show', async () => {
+    show(
+      source([
+        {
+          type: 'control',
+          id: 'owner',
+          label: 'Owner',
+          kind: 'segmented',
+          field: 'owner',
+          options: [
+            { label: 'All', value: null },
+            { label: 'Jana', value: 'Jana' },
+          ],
+        },
+        {
+          type: 'table',
+          columns: [{ key: 'account', label: 'Account' }],
+          rows: [
+            { account: 'Northwind', owner: 'Jana' },
+            { account: 'Kestrel', owner: 'Petra' },
+          ],
+        },
+      ]),
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'Jana' }))
+    expect(screen.getByText('1 of 2 rows')).toBeInTheDocument()
+  })
+
+  it('keeps the expanded view open when switching it to the table', async () => {
+    show(
+      source([
+        {
+          type: 'tabs',
+          id: 'show',
+          tabs: [
+            {
+              label: 'Chart',
+              blocks: [
+                { type: 'chart', kind: 'bar', x: 'm', series: ['v'], data: [{ m: 'Jan', v: 1 }] },
+              ],
+            },
+            {
+              label: 'Table',
+              blocks: [
+                {
+                  type: 'table',
+                  title: 'Rows',
+                  columns: [{ key: 'm' }, { key: 'v' }],
+                  rows: [{ m: 'Jan', v: 1 }],
+                },
+              ],
+            },
+          ],
+        },
+      ]),
+    )
+    await userEvent.click(screen.getAllByRole('button', { name: /^Expand/ })[0]!)
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Table' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByText('Rows')).toBeInTheDocument()
+  })
 })

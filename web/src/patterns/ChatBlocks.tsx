@@ -809,12 +809,14 @@ export function ChatViewTable({
   onSort,
   empty,
   scroll = true,
+  cardSort,
 }: {
   label: string
   caption?: ReactNode
   toolbar?: ReactNode
   footer?: ReactNode
   scroll?: boolean
+  cardSort?: ReactNode
   columns: readonly ChatViewColumn[]
   rows: readonly { key: string; cells: readonly ReactNode[]; action?: ReactNode }[]
   sort: ChatViewSort | null
@@ -881,6 +883,7 @@ export function ChatViewTable({
           </table>
         </div>
       )}
+      {rows.length > 0 && cardSort && <div className="chat-view-table__card-sort">{cardSort}</div>}
       {rows.length > 0 && (
         <div className="chat-view-table__cards" role="list" aria-label={label}>
           {rows.map((row) => (

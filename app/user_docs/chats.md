@@ -486,6 +486,18 @@ backoff, not a fixed delay.
 
 Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
+### An answer you can work with
+
+Where your administrator has turned on interactive chat answers, an answer you will work with can come as a view inside the answer instead of a long list: key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A short question still gets a short answer.
+
+- **Charts and tables** have **Expand** to open them larger, **Copy** and **Download CSV**. A filter and the chart or table switch sit in the card they change. On a phone a table becomes a list of cards with its own **Sort by**.
+- **Ask about this row** puts that row into the message box as a quoted chip and leaves the box empty for your question.
+- **Ticks, picks and filters** are kept in this browser for that chat. They don't change any record, and the view says so.
+- **Your next message carries what you selected.** It shows above the message box as a chip you can remove before sending, and on your sent message, so "compare the second and third" works without repeating yourself. Looking at another day or tab is browsing and is never sent.
+- **Buttons** in a view only send a message, open a link or copy text. **Choose** in a comparison sends your choice as your message. Anything that changes data still goes through {{ brand }}'s usual steps and approvals.
+
+Slack and Microsoft Teams show the same answer as headings, tables and charts.
+
 ### What the answer rests on
 
 When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.

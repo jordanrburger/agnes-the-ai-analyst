@@ -9,6 +9,8 @@ import {
   Tooltip,
 } from '@keboola/design'
 import {
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   ChartColumn,
   Check,
@@ -64,10 +66,10 @@ import { copyText } from '../../../patterns/useCopy'
 import { AnswerChart } from '../AnswerChart'
 import { downloadText } from '../AnswerDataTable'
 import { tableCsv, tableTsv, type AnswerTable } from '../answerTables'
+import { unique } from '../textTables'
 import type { AnswerChartSpec } from '../chartSpec'
 import { viewKeyOf } from './fence'
 import {
-  controlsOf,
   parseView,
   type ActionsBlock,
   type Basis,
@@ -292,7 +294,7 @@ const CHANGE_TONE = (
   return trend === good ? 'good' : 'bad'
 }
 
-function Metrics({ block, ctx }: { block: MetricsBlock; ctx: Ctx }) {
+function Metrics({ block }: { block: MetricsBlock }) {
   return (
     <ChatMetrics
       label={block.title ?? 'Key numbers'}
@@ -353,8 +355,12 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
   )
   const spec = useMemo<AnswerChartSpec | null>(() => {
     const rows = filterRows(block.data, (row) => row, filters)
-    const amountOf = (value: ViewCell | undefined) =>
-      typeof value === 'number' ? value : Number(value ?? 0) || 0
+    const amountOf = (value: ViewCell | undefined): number | null => {
+      if (typeof value === 'number') return Number.isFinite(value) ? value : null
+      if (typeof value !== 'string' || value.trim() === '') return null
+      const parsed = Number(value)
+      return Number.isFinite(parsed) ? parsed : null
+    }
     const labelOf = (value: ViewCell | undefined) =>
       value === null || value === undefined || typeof value === 'boolean' ? null : value
     let series = block.kind === 'pie' ? block.series.slice(0, 1) : block.series
@@ -376,8 +382,9 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
           wide.set(key, { [block.x]: label })
         }
         const entry = wide.get(key)
-        if (entry)
-          entry[name] = (typeof entry[name] === 'number' ? entry[name] : 0) + amountOf(row[measure])
+        const amount = amountOf(row[measure])
+        if (entry && amount !== null)
+          entry[name] = (typeof entry[name] === 'number' ? entry[name] : 0) + amount
       }
       series = groups.slice(0, 8)
       data = order.flatMap((key) => {
@@ -387,9 +394,10 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
       const long = rows.flatMap((row) => {
         const label = labelOf(row[block.x])
         const group = labelOf(row[block.split ?? ''])
-        return label === null || group === null
+        const amount = amountOf(row[measure])
+        return label === null || group === null || amount === null
           ? []
-          : [{ [block.x]: label, [block.split ?? '']: group, [measure]: amountOf(row[measure]) }]
+          : [{ [block.x]: label, [block.split ?? '']: group, [measure]: amount }]
       })
       if (data.length === 0 || series.length === 0) return null
       return {
@@ -408,7 +416,10 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
         const label = labelOf(row[block.x])
         if (label === null) return []
         const entry: Record<string, string | number> = { [block.x]: label }
-        for (const name of series) entry[name] = amountOf(row[name])
+        for (const name of series) {
+          const amount = amountOf(row[name])
+          if (amount !== null) entry[name] = amount
+        }
         return [entry]
       })
     }
@@ -460,6 +471,8 @@ function Chart({ block, ctx, frame }: { block: ChartBlock; ctx: Ctx; frame?: Fra
 
 const PAGE = 25
 
+const NO_SORT = '__listed__'
+
 const SEVERITY: Record<ViewTone, number> = { bad: 0, warning: 1, info: 2, neutral: 3, good: 4 }
 
 const shownText = (column: TableBlock['columns'][number], value: ViewCell | undefined) =>
@@ -508,7 +521,14 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
   const [sort, setSort] = useState<ChatViewSort | null>(block.sort ?? null)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
-  const keys = useMemo(() => new Set(block.columns.map((column) => column.key)), [block.columns])
+  const keys = useMemo(
+    () =>
+      new Set([
+        ...block.columns.map((column) => column.key),
+        ...block.rows.flatMap((row) => Object.keys(row)),
+      ]),
+    [block.columns, block.rows],
+  )
   const numeric = useMemo(
     () =>
       block.columns.map(
@@ -556,7 +576,7 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
   const shown = rows.slice(current * size, current * size + size)
   const narrowed = rows.length !== block.rows.length
   const exportOf = (): AnswerTable => {
-    const labels = block.columns.map((column) => column.label ?? column.key)
+    const labels = unique(block.columns.map((column) => column.label ?? column.key))
     return {
       key: 'view',
       columns: labels,
@@ -679,6 +699,35 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
         ) : undefined,
       }))}
       scroll={false}
+      cardSort={
+        <ChatViewControl label="Sort by">
+          <Select
+            aria-label="Sort rows by"
+            items={[
+              { value: NO_SORT, label: 'As listed' },
+              ...block.columns.map((column) => ({
+                value: column.key,
+                label: column.label ?? column.key,
+              })),
+            ]}
+            value={sort?.key ?? NO_SORT}
+            onValueChange={(next: string | null) => {
+              setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
+              setPage(0)
+            }}
+          />
+          {sort && (
+            <Button
+              variant="invisible"
+              size="icon-xs"
+              aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
+              onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+            >
+              {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
+            </Button>
+          )}
+        </ChatViewControl>
+      }
       sort={sort}
       onSort={(key) => {
         setSort((was) =>
@@ -940,7 +989,6 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
   const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
-  const choice = block.options.find((option) => option.id === picked)
   const choose = block.choose
   const ask = ctx.ask
   const criteria = block.criteria ?? []
@@ -1146,7 +1194,7 @@ function One({ block, ctx }: { block: ViewBlock; ctx: Ctx }): ReactNode {
     case 'text':
       return <Markdown.Block>{block.text}</Markdown.Block>
     case 'metrics':
-      return <Metrics block={block} ctx={ctx} />
+      return <Metrics block={block} />
     case 'chart':
       return <Chart block={block} ctx={ctx} />
     case 'table':
@@ -1219,7 +1267,9 @@ function DataBlock({
 }
 
 function DataSwitch({ block, toolbar, ctx }: { block: TabsBlock; toolbar?: ReactNode; ctx: Ctx }) {
-  const value = tabValue(block, valueOf(block, ctx.values, ctx.now))
+  const stored = tabValue(block, valueOf(block, ctx.values, ctx.now))
+  const [local, setLocal] = useState(stored)
+  const value = ctx.expanded ? local : stored
   const shown = block.tabs[Number(value)]?.blocks[0]
   const switcher = (
     <Segmented
@@ -1228,7 +1278,9 @@ function DataSwitch({ block, toolbar, ctx }: { block: TabsBlock; toolbar?: React
       aria-label="Show as"
       value={value}
       onValueChange={(next: string) => {
-        if (next) ctx.set(block.id, next)
+        if (!next) return
+        if (ctx.expanded) setLocal(next)
+        else ctx.set(block.id, next)
       }}
     >
       {block.tabs.map((tab, index) => {

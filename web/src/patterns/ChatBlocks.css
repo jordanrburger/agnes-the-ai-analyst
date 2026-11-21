@@ -1620,12 +1620,23 @@ thead .chat-compare__cell {
   font-variant-numeric: tabular-nums;
 }
 
+.chat-view-table__card-sort {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--view-inset-end, 16px) 10px var(--view-inset-start, 14px);
+}
+
 @container (max-width: 560px) {
   .chat-view .chat-view-frame .chat-data__body {
     display: none;
   }
 
   .chat-view-table__cards {
+    display: flex;
+  }
+
+  .chat-view-table__card-sort {
     display: flex;
   }
 }

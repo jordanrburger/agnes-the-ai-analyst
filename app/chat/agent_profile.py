@@ -771,9 +771,9 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 
 
 def with_workspace_rails(rendered: str) -> str:
-    from app.chat.views_rails import views_rails
+    from app.chat.views_rails import views_rails, without_views_rails
 
-    return ensure_provenance_rails(rendered) + _colleague_rails() + views_rails()
+    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
 
 
 def workspace_prompt_override(
