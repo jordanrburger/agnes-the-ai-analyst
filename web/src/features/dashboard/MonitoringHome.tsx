@@ -768,13 +768,11 @@ export function MonitoringHome({
     const text = `${alias}${named || entry.set.scope === 'shared' ? `${entry.set.name}: ` : ''}${[lead, ...notes].join(' · ')}`
     const problem = paused
       ? 'Checks paused'
-      : evaluation?.outdated && observation
-        ? 'Out of date'
-        : failed && !checking
-          ? 'Last check failed'
-          : observation?.status === 'unavailable'
-            ? 'Couldn’t read this number at the last check'
-            : null
+      : failed && !checking
+        ? 'Last check failed'
+        : observation?.status === 'unavailable'
+          ? 'Couldn’t read this number at the last check'
+          : null
     return (
       <p
         className="metric-tile__why"
@@ -1002,6 +1000,7 @@ export function MonitoringHome({
               stale={
                 !!view && (observation?.status === 'stale' || !!entry.set.evaluation?.outdated)
               }
+              staleLabel={entry.set.evaluation?.outdated ? 'Out of date' : undefined}
               status={status}
               state={
                 view ? calm(view.state, shaped) : emptyState(entry, observation, recheck([entry]))
@@ -1435,6 +1434,11 @@ export function MonitoringHome({
                       <>
                         Checked <Timestamp value={checkedAt} mode="relative" />
                         {oldData && ', on data older than usual'}
+                      </>
+                    ) : null,
+                    details?.outdated && opened.set.next_due_at ? (
+                      <>
+                        Next check <Timestamp value={opened.set.next_due_at} mode="relative" />
                       </>
                     ) : null,
                   ]}

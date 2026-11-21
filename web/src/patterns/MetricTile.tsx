@@ -68,6 +68,7 @@ export interface MetricTileProps {
   source?: string
   updated?: string | null
   stale?: boolean
+  staleLabel?: string
   onAsk?: () => void
   onRemove?: () => void
   removeLabel?: string
@@ -185,11 +186,19 @@ function Unavailable({ state }: { state: Extract<MetricTileState, { kind: 'unava
   )
 }
 
-function Freshness({ updated, stale }: { updated?: string | null; stale?: boolean }) {
+function Freshness({
+  updated,
+  stale,
+  staleLabel = 'Stale',
+}: {
+  updated?: string | null
+  stale?: boolean
+  staleLabel?: string
+}) {
   if (!updated && !stale) return null
   return (
     <span className="metric-tile__updated">
-      {stale && <span className="metric-tile__stale">Stale</span>}
+      {stale && <span className="metric-tile__stale">{staleLabel}</span>}
       {stale && updated && ' · '}
       {updated && <Timestamp value={updated} mode="relative" focusable={false} />}
     </span>
@@ -200,10 +209,12 @@ function Foot({
   source,
   updated,
   stale,
+  staleLabel,
 }: {
   source?: string
   updated?: string | null
   stale?: boolean
+  staleLabel?: string
 }) {
   const fresh = updated || stale
   if (!source && !fresh) return null
@@ -219,7 +230,7 @@ function Foot({
           ·
         </span>
       )}
-      <Freshness updated={updated} stale={stale} />
+      <Freshness updated={updated} stale={stale} staleLabel={staleLabel} />
     </>
   )
 }
@@ -392,7 +403,7 @@ function ReadyTile({
       }
       foot={
         source || updated || stale ? (
-          <Foot source={source} updated={updated} stale={stale} />
+          <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} />
         ) : undefined
       }
       actions={
@@ -437,7 +448,7 @@ export function MetricTile(props: MetricTileProps) {
       onOpen={onOpen}
       state={state.kind}
       stale={stale}
-      foot={fresh ? <Foot source={source} updated={updated} stale={stale} /> : undefined}
+      foot={fresh ? <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} /> : undefined}
       actions={
         select ? (
           picked.actions
