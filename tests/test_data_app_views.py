@@ -836,6 +836,26 @@ class TestAgentAccessRoutes:
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
 
+    def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "deploying")
+        api.manifest[0] = _actions_file()
+        settled: list[str] = []
+        monkeypatch.setattr("app.api.data_apps.try_acquire_op_lease", lambda slug: (False, "other"))
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: settled.append("x") or ("running", True))
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert settled == []
+
     def test_a_woken_app_that_is_ready_answers_the_same_call(self, api, monkeypatch):
         _switch(monkeypatch, True)
         from src.repositories import data_apps_repo

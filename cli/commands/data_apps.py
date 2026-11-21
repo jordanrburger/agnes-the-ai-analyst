@@ -1264,8 +1264,12 @@ actions_app = typer.Typer(help="Call the actions an app declares for agents.")
 data_apps_app.add_typer(actions_app, name="actions", rich_help_panel=_SECTION_RUN)
 
 
+_PLAIN_CODES = frozenset({"action_not_found", "agent_not_allowed", "view_not_found", "no_views_declared"})
+
+
 def _views_fail(resp, slug: str) -> None:
-    detail = _raw_detail(resp)
+    raw = _raw_detail(resp)
+    detail = raw.get("error") if isinstance(raw, dict) and raw.get("error") in _PLAIN_CODES else raw
     if resp.status_code == 404 and detail == "agent_data_app_access_disabled":
         typer.echo(
             "Agent access to data apps is off on this instance. An admin turns it on in Server settings "
@@ -1405,7 +1409,7 @@ def actions_call(
             typer.echo(f"Error: --param must be name=value, got {item!r}", err=True)
             raise typer.Exit(2)
         parameters[name] = value
-    resp = api_post(f"/api/data-apps/{slug}/actions/{action}/call", json={"parameters": parameters})
+    resp = api_post(f"/api/data-apps/{slug}/actions/{action}/call", json={"parameters": parameters}, timeout=120.0)
     if resp.status_code != 200:
         _views_fail(resp, slug)
     body = resp.json()

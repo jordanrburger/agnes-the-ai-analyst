@@ -306,6 +306,18 @@ async def read_data_app_view(
     return result
 
 
+def _settle_woken_app(slug: str, user: Any) -> tuple[str, bool]:
+    from app.api.data_apps import release_op_lease, settle_readiness, try_acquire_op_lease
+
+    acquired, holder = try_acquire_op_lease(slug)
+    if not acquired:
+        return "deploying", False
+    try:
+        return settle_readiness(_get_row_or_404(slug, user=user))
+    finally:
+        release_op_lease(slug, holder)
+
+
 @router.post(
     "/{slug}/actions/{action}/call",
     response_model=ActionResultOut,
@@ -345,10 +357,7 @@ async def call_data_app_action(
                 from app.api.data_apps_proxy import _trigger_wake
 
                 await _trigger_wake(row)
-            from app.api.data_apps import settle_readiness
-
-            fresh = _get_row_or_404(slug, user=user)
-            state, ready = await run_in_threadpool(settle_readiness, fresh)
+            state, ready = await run_in_threadpool(_settle_woken_app, slug, user)
             if not (ready and state == "running"):
                 log_safe(
                     user_id=caller_user_id,
@@ -366,7 +375,9 @@ async def call_data_app_action(
                     },
                     headers={"Retry-After": "30"},
                 ) from exc
-            row = _get_row_or_404(slug, user=user)
+            row = await run_in_threadpool(_get_row_or_404, slug, user=user)
+            await run_in_threadpool(_authorize, user, row)
+            declaration = await run_in_threadpool(views_service.require_agent_ready, row)
             result, identity = await run_in_threadpool(
                 lambda: views_service.run_action(row, action, payload.parameters, user, declaration=declaration)
             )
