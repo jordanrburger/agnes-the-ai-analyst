@@ -101,7 +101,6 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
-import { NotifyControl } from './notify'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
@@ -1468,28 +1467,18 @@ export function useArtifactViewer(
       ),
       titleMenu: true,
       secondaryAction: <ReadingNow presence={presence} />,
-      assistant: trashed ? undefined : (
-        <>
-          <NotifyControl
-            api={api}
-            artifact={{ id, title: a.title || 'Untitled artifact' }}
-            followsOn={bootstrap.settings?.personal_agent === true}
-            canManage={manage}
-            agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+      assistant:
+        a.viewer?.ask_url && !trashed ? (
+          <AskAgnesButton
+            look="pill"
+            href={
+              showing !== null && showing !== head
+                ? `${a.viewer.ask_url}?v=${showing}`
+                : a.viewer.ask_url
+            }
+            label={`Ask ${brand}`}
           />
-          {a.viewer?.ask_url && (
-            <AskAgnesButton
-              look="pill"
-              href={
-                showing !== null && showing !== head
-                  ? `${a.viewer.ask_url}?v=${showing}`
-                  : a.viewer.ask_url
-              }
-              label={`Ask ${brand}`}
-            />
-          )}
-        </>
-      ),
+        ) : undefined,
       tools: trashed ? undefined : (
         <>
           {a.viewer?.edit && (
@@ -1589,6 +1578,7 @@ export function useArtifactViewer(
           ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
         copy,
+        watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),
         versions: () => setSettings('pd-versions'),
         status:
@@ -2021,18 +2011,16 @@ export function useArtifactViewer(
         />
       )}
 
-      {watching && (
-        <WatchChannelDialog
-          open
-          quick
-          onOpenChange={setWatching}
-          client={api}
-          agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
-          canManage={manage}
-          artifact={{ id, title: data.title || 'Untitled artifact' }}
-          onWatched={() => toast.success('Watching')}
-        />
-      )}
+      <WatchChannelDialog
+        open={watching}
+        quick
+        onOpenChange={setWatching}
+        client={api}
+        agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+        canManage={manage}
+        artifact={{ id, title: data.title || 'Untitled artifact' }}
+        onWatched={() => toast.success('Watching')}
+      />
     </>
   ) : null
 

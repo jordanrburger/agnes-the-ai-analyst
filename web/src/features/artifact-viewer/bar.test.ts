@@ -12,6 +12,7 @@ const handlers = (over: Partial<MenuHandlers> = {}): MenuHandlers => ({
   narrow: false,
   brand: 'Agnes',
   copy: vi.fn(),
+  watch: vi.fn(),
   settings: vi.fn(),
   rename: vi.fn(),
   rotate: vi.fn(),
