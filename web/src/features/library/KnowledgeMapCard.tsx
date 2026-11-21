@@ -115,10 +115,10 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 
 type Knowledge = ReturnType<typeof useKnowledge>
 
-const summary = (overview: KnowledgeOverview) =>
+export const summary = (overview: KnowledgeOverview) =>
   `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the sources you can read.`
 
-const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
+export const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview
     ? `Map of what ${brand} knows: ${overview.groups
         .slice(0, 4)
@@ -131,7 +131,7 @@ const VIEW_AS_MAP =
 const VIEW_AS_SEARCH = "Search isn't available while viewing as someone else."
 const VIEW_AS_CONNECTIONS = "Connections aren't available while viewing as someone else."
 
-function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
+export function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
   if (overview || !error) return {}
   return refusedByViewAs(error)
     ? { blocked: VIEW_AS_MAP }

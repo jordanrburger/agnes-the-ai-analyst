@@ -413,6 +413,10 @@
   overflow-wrap: anywhere;
 }
 
+.knowledge-explorer__panel-title:focus {
+  outline: none;
+}
+
 .knowledge-explorer__panel-sub {
   font-size: var(--fs-13, 13px);
   line-height: var(--lhr-13);
