@@ -75,6 +75,10 @@ enum ArtifactLinkResolver {
     case .share(let share): info = try await api.artifactByShare(share)
     case .words(let words): info = try await api.artifactByWords(words)
     }
+    if let pageID = link.pageID {
+      let pages = try await api.artifactPages(id: info.id)
+      guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }
+    }
     return ArtifactRoute(id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment)
   }
 }
@@ -84,26 +88,37 @@ enum ArtifactLinkResolver {
 final class ArtifactLinkOpener {
   private(set) var resolving = false
   @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var generation = 0
 
   func open(_ link: ArtifactLink, url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void) {
+    task?.cancel()
+    generation += 1
     guard let api = app.api else {
+      resolving = false
       UIApplication.shared.open(url)
       return
     }
-    task?.cancel()
+    let current = generation
+    let revision = app.loginRevision
     resolving = true
     task = Task { @MainActor [weak self] in
+      let outcome: Result<ArtifactRoute, Error>
       do {
-        let route = try await ArtifactLinkResolver.route(for: link, api: api)
-        guard !Task.isCancelled else { return }
-        self?.resolving = false
-        push(route)
-      } catch APIError.unauthorized {
-        self?.resolving = false
-        app.expire()
+        outcome = .success(try await ArtifactLinkResolver.route(for: link, api: api))
       } catch {
-        guard !Task.isCancelled else { return }
-        self?.resolving = false
+        outcome = .failure(error)
+      }
+      guard let self, !Task.isCancelled, self.generation == current,
+        app.loginRevision == revision, app.session != nil
+      else { return }
+      self.resolving = false
+      self.task = nil
+      switch outcome {
+      case .success(let route):
+        push(route)
+      case .failure(APIError.unauthorized):
+        app.expire()
+      case .failure:
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
       }
     }
@@ -112,6 +127,7 @@ final class ArtifactLinkOpener {
   func cancel() {
     task?.cancel()
     task = nil
+    generation += 1
     resolving = false
   }
 }

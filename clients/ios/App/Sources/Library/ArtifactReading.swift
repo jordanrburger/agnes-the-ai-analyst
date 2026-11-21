@@ -91,8 +91,9 @@ struct ReaderPolicy: Equatable {
     }
     let onHost = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
     if !request.mainFrame {
+      if request.userActivated, let artifact = otherArtifact(url) { return artifact }
       if request.userActivated && !onHost {
-        return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
+        return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
       }
       return .allow
     }

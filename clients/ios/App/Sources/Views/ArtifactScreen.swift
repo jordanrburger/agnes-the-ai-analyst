@@ -150,6 +150,13 @@ struct ArtifactScreen: View {
         pages = await listed
       }
       guard let info else { return }
+      if let pageID, !pages.contains(where: { $0.id == pageID }) {
+        pages = try await api.artifactPages(id: route.id)
+        guard pages.contains(where: { $0.id == pageID }) else {
+          failure = PhoneText.artifactPageMissing
+          return
+        }
+      }
       guard let readerURL = info.readerURL, ArtifactReading.readerHost(readerURL) != nil else {
         failure = PhoneText.artifactNoReader
         return

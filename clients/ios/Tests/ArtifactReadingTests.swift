@@ -64,6 +64,11 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(decide("tel:123", user: false), .cancel)
     XCTAssertEqual(decide("https://cdn.example.com/chart", main: false, user: false), .allow)
     XCTAssertEqual(decide("https://evil.example.com/x", main: false), .openOutside(URL(string: "https://evil.example.com/x")!))
+    XCTAssertEqual(
+      decide("https://artifacts.example.com/p/other#costs", main: false),
+      .openArtifact(ArtifactLink(ref: .share("other"), fragment: "costs")))
+    XCTAssertEqual(decide("https://artifacts.example.com/p/other", main: false, user: false), .allow)
+    XCTAssertEqual(decide("https://artifacts.example.com/p/s1/pages/pg_2", main: false), .allow)
   }
 
   func testArtifactLinksAreRecognisedByShapeAndOnlyOnTheInstanceForMainOriginLinks() {
