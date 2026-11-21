@@ -13,6 +13,7 @@ final class SpaceIndexModel {
   }
 
   static let pageSize = 50
+  static let maxSkippedPages = 5
 
   private(set) var groups: [SpaceIndexGroup] = []
   private(set) var phase: Phase = .loading
@@ -23,6 +24,7 @@ final class SpaceIndexModel {
 
   var isEmpty: Bool { groups.allSatisfy { $0.items.isEmpty } }
   var lastItemID: String? { groups.last?.items.last?.id }
+  private var itemCount: Int { groups.reduce(0) { $0 + $1.items.count } }
 
   func reload(api: AgnesAPI, spaceID: String, onUnauthorized: () -> Void) async {
     generation += 1
@@ -48,15 +50,20 @@ final class SpaceIndexModel {
   }
 
   func loadMore(api: AgnesAPI, spaceID: String, onUnauthorized: () -> Void) async {
-    guard phase == .loaded, !refreshing, !loadingMore, let offset = nextOffset else { return }
+    guard phase == .loaded, !refreshing, !loadingMore, nextOffset != nil else { return }
     let current = generation
     loadingMore = true
     defer { if current == generation { loadingMore = false } }
     do {
-      let page = try await api.spaceIndex(id: spaceID, offset: offset, limit: Self.pageSize)
-      guard current == generation, nextOffset == offset, !Task.isCancelled else { return }
-      groups = SpaceIndexPage.appending(page.groups, to: groups)
-      nextOffset = page.nextOffset.flatMap { $0 > offset ? $0 : nil }
+      for _ in 0..<Self.maxSkippedPages {
+        guard let offset = nextOffset else { return }
+        let before = itemCount
+        let page = try await api.spaceIndex(id: spaceID, offset: offset, limit: Self.pageSize)
+        guard current == generation, nextOffset == offset, !Task.isCancelled else { return }
+        groups = SpaceIndexPage.appending(page.groups, to: groups)
+        nextOffset = page.nextOffset.flatMap { $0 > offset ? $0 : nil }
+        if itemCount > before { return }
+      }
     } catch APIError.unauthorized {
       guard current == generation else { return }
       onUnauthorized()
