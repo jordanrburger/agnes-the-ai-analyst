@@ -742,6 +742,38 @@ def test_an_alias_rooted_name_that_is_a_view_reporting_no_tables_is_refused(mixe
     assert exc.value.hint == UNREPORTED_HINT
 
 
+def test_a_view_over_a_table_that_requires_a_partition_filter_is_probed_with_that_filter(mixed, monkeypatch):
+    from google.api_core import exceptions as gax
+
+    from connectors.bigquery.access import BqProjects, translate_bq_error
+    from src.source_access import bq_references
+
+    def _referenced(sql):
+        if sql == SVC_VIEW_PROBE:
+            try:
+                raise gax.BadRequest(
+                    "Cannot query over table 'test-data-prj.raw.events' without a filter over column(s) "
+                    "'booked_on' that can be used for partition elimination"
+                )
+            except gax.BadRequest as exc:
+                raise translate_bq_error(
+                    exc, BqProjects(billing=PROJECT, data=PROJECT), bad_request_status="client_error"
+                )
+        return [] if sql == f"{SVC_VIEW_PROBE} WHERE `booked_on` IS NOT NULL" and unreported else [RAW_BASE_REF]
+
+    seen = fake_service_dry_run(monkeypatch, referenced=_referenced)
+    statement = "SELECT * FROM ops.svc_src CROSS JOIN hr.salaries WHERE booked_on > '2026-01-01'"
+
+    unreported = False
+    assert bq_references.assert_service_statement(None, mixed.service, statement).passthrough == ()
+    assert f"{SVC_VIEW_PROBE} WHERE `booked_on` IS NOT NULL" in seen
+
+    unreported = True
+    with pytest.raises(SourceAccessRefusal) as exc:
+        bq_references.assert_service_statement(None, mixed.service, statement)
+    assert exc.value.hint == UNREPORTED_HINT
+
+
 class _FakeQuota:
     def check_daily_budget(self, user=None):
         pass

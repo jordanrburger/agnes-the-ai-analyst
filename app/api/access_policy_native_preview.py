@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import math
 import random
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -27,7 +26,6 @@ _HISTORY_PROBE_OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
 _MIB = 2**20
 _DAY_WINDOW_TYPES = ("VIEW", "MATERIALIZED_VIEW")
-_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
 
 SAMPLE_SKIPPED_REASONS = (
     "identity_only_policy",
@@ -543,6 +541,8 @@ class NativePolicyPreview:
         self.filter_column = column
 
     def _price_counts(self, first: NativePersona) -> tuple[Any, int | None, int | None]:
+        from connectors.bigquery.access import partition_filter_column
+
         for _attempt in range(2):
             try:
                 probe = self._dry_run(self.probe_sql(), self._query_parameters(first))
@@ -550,7 +550,7 @@ class NativePolicyPreview:
                 total_estimate = _estimate_of(self._dry_run(self.total_sql()))
                 return probe, count_estimate, total_estimate
             except NativePreviewFailed as exc:
-                required = _partition_filter_column(exc.cause)
+                required = partition_filter_column(exc.cause)
                 if required is None:
                     raise
                 if self.filter_column is not None:
@@ -732,11 +732,6 @@ def _estimate_of(job: Any) -> int | None:
         return int(total)
     except (TypeError, ValueError):
         return None
-
-
-def _partition_filter_column(cause: Exception) -> str | None:
-    found = _PARTITION_FILTER_ERROR.search(str(cause))
-    return found.group(1) if found else None
 
 
 def _bytes_of(job: Any) -> int:

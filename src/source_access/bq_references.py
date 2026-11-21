@@ -644,8 +644,21 @@ def _listed(ref: NamedReference, reported: Iterable[Reference]) -> bool:
     )
 
 
-def _object_probe_sql(ref: Iterable[str | None]) -> str:
-    return f"SELECT 1 FROM `{'.'.join(p for p in ref if p)}`"
+def _object_probe_sql(ref: Iterable[str | None], *, filter_column: str | None = None) -> str:
+    where = f" WHERE `{filter_column}` IS NOT NULL" if filter_column else ""
+    return f"SELECT 1 FROM `{'.'.join(p for p in ref if p)}`{where}"
+
+
+def _object_dry_run(run: Callable[[str], DryRun], ref: Iterable[str | None]) -> DryRun:
+    from connectors.bigquery.access import plain_partition_filter_column
+
+    try:
+        return run(_object_probe_sql(ref))
+    except Exception as exc:
+        column = plain_partition_filter_column(exc)
+        if column is None:
+            raise
+    return run(_object_probe_sql(ref, filter_column=column))
 
 
 def _names_information_schema(refs: Iterable[Reference] | None) -> bool:
@@ -827,7 +840,7 @@ def assert_service_statement(
 
     def _probe(ref: NamedReference, loose: bool) -> DryRun | None:
         try:
-            return _run(_object_probe_sql(ref), None)
+            return _object_dry_run(lambda statement: _run(statement, None), ref)
         except Exception as exc:
             if loose and dry_run_rejected_statement(exc):
                 return None
@@ -898,7 +911,7 @@ def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targ
             "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
         )
     try:
-        checked = service_dry_run(bq, _object_probe_sql(target))
+        checked = _object_dry_run(lambda statement: service_dry_run(bq, statement), target)
     except Exception as exc:
         raise _dry_run_refusal(user, exc) from exc
     verdict = targets.classify_referenced(checked, object_type=object_type_lookup(bq, targets.version))

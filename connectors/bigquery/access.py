@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import re
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
@@ -469,6 +470,20 @@ def run_bq_query_to_arrow(
         "bytes_billed": getattr(job, "total_bytes_billed", None),
     }
     return table, job_info
+
+
+_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
+_PLAIN_COLUMN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def partition_filter_column(exc: BaseException) -> str | None:
+    found = _PARTITION_FILTER_ERROR.search(str(exc))
+    return found.group(1) if found else None
+
+
+def plain_partition_filter_column(exc: BaseException) -> str | None:
+    column = partition_filter_column(exc)
+    return column if column is not None and _PLAIN_COLUMN.fullmatch(column) else None
 
 
 def dry_run_rejected_statement(exc: BaseException) -> bool:
