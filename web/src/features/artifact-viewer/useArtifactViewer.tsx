@@ -803,7 +803,7 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setOffer, setActive, showAll } = comments
+  const { setPassage, setOffer, focus, showAll, setPlaces } = comments
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
   const panelNow = useRef(panel)
@@ -816,12 +816,12 @@ export function useArtifactViewer(
     const thread = threadList.find((th) => th.id === tid)
     if (!thread) return
     if (thread.status && thread.status !== 'open') showAll()
-    setActive(thread.id)
+    focus(thread.id)
     if (thread.kind === 'document' || !thread.selector) return
     const elsewhere = !!thread.version_number && thread.version_number !== showing
     if (elsewhere || anchored.current.has(thread.id)) commentsCtxRef.current.onShowPassage(thread)
     else revealOnAnchor.current = thread.id
-  }, [threadList, setActive, showAll, head, showing])
+  }, [threadList, focus, showAll, head, showing])
   useEffect(() => {
     setPassage(null)
     setOffer(null)
@@ -883,20 +883,24 @@ export function useArtifactViewer(
           if (!ok) setDialog({ kind: 'passage-link', url })
         })
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
-        anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
+        const tids = msg.tids.filter((x): x is string => typeof x === 'string')
+        anchored.current = new Set(tids)
+        setPlaces((now) =>
+          now && now.length === tids.length && now.every((id, i) => id === tids[i]) ? now : tids,
+        )
         const waiting = revealOnAnchor.current
         if (waiting && anchored.current.has(waiting)) {
           revealOnAnchor.current = null
           postToFrame({ type: 'pub-reveal', tid: waiting })
         }
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
-        setActive(msg.tid)
+        focus(msg.tid)
         setPanel('comments')
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [setPassage, setActive])
+  }, [setPassage, focus, setPlaces])
   const shownPageRef = useRef<string | null>(null)
   shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
@@ -1078,7 +1082,7 @@ export function useArtifactViewer(
       return
     }
     if (thread) {
-      setActive(thread)
+      focus(thread)
       setPanel('comments')
     }
     const inPlace = () => {

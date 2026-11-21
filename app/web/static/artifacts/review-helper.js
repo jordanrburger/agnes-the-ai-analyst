@@ -26,7 +26,7 @@
  *
  * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
- * actually matched this rendering), `pub-scroll` (offset, so the parent can
+ * actually matched this rendering, in the order they appear on the page), `pub-scroll` (offset, so the parent can
  * tell whether swapping in a new version would yank the reader).
  * Messages in: `pub-anchors` (the quotes to highlight).
  */
@@ -367,6 +367,18 @@
     return made > 0;
   }
 
+  function pageOrder(tids) {
+    var wanted = {};
+    for (var i = 0; i < tids.length; i++) { wanted[tids[i]] = true; }
+    var out = [];
+    var marks = document.querySelectorAll("[" + ATTR + "]");
+    for (var j = 0; j < marks.length; j++) {
+      var tid = marks[j].getAttribute(ATTR);
+      if (wanted[tid]) { out.push(tid); wanted[tid] = false; }
+    }
+    return out;
+  }
+
   /* Highlight every quote we can still find. A quote that no longer matches
      this rendering is skipped silently; the parent learns which ones anchored
      from the pub-anchored reply and labels the rest "detached" rather than
@@ -383,7 +395,7 @@
       if (wrap(flat, span.start, span.end, String(spec.tid))) { done.push(String(spec.tid)); }
     }
     if (activeTid) { markActive(activeTid); }
-    post({ type: "pub-anchored", tids: done });
+    post({ type: "pub-anchored", tids: pageOrder(done) });
   }
 
   function readQuote() {

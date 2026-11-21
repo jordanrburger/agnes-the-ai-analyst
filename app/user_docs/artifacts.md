@@ -2093,8 +2093,12 @@ for a new comment sits at the top. While the tab is open, selecting text in
 the artifact puts it straight into that box; if you have already started
 writing, your comment stays on its passage and **Move it there** moves it to
 the new selection. The filter button narrows comments by status and by the
-people taking part, the display button orders them newest or oldest first,
-and **Reply** works on resolved and dismissed comments too. **Settings…** opens one
+people taking part, and the display button orders them. The default is
+document order: comments on the whole page first, then passage comments in the
+order their highlights appear, then comments whose passage isn't on the version
+you're reading. Newest first and oldest first are the other choices. Clicking a
+highlight in the artifact scrolls the panel to its comment, and **Reply** works
+on resolved and dismissed comments too. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
