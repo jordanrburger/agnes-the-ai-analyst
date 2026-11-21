@@ -73,11 +73,11 @@ def _app_and_job(slug: str, job_name: str) -> tuple[dict[str, Any], dict[str, An
 
 
 def _check_start(ctx: StepContext, app: dict[str, Any], job_name: str) -> None:
-    from src.workflows.job_grants import check_job_start
+    from src.workflows.job_grants import check_job_start, refusal_message
 
     refusal = check_job_start(ctx.artifact_id, str(app["id"]), job_name)
     if refusal is not None:
-        raise ActionRefused(f"the job cannot start: {refusal}", code=refusal)
+        raise ActionRefused(f"the job cannot start: {refusal_message(refusal)}", code=refusal)
 
 
 def _plan_for(ctx: StepContext, content: Mapping[str, Any]) -> EffectPlan:

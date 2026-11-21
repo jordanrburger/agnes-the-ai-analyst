@@ -21674,17 +21674,31 @@ def register_foundation_tools(
         return await _artifact_call("post", "/api/workflows/bpmn-drafts", json=payload)
 
     @tool(read_only=True, title="List Workflows")
-    async def workflow_list(limit: int = 100) -> dict:
+    async def workflow_list(
+        limit: int = 100, query: str | None = None, active: bool | None = None, mine: bool = False
+    ) -> dict:
         """List the workflows you can open, newest change first.
 
         Args:
-            limit: At most this many (1 to 10000).
+            limit:  At most this many (1 to 10000).
+            query:  Only workflows whose title holds every word, any case.
+            active: true for only the workflows with an active version, false for only those without one.
+            mine:   Only the workflows you own.
 
-        Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "latest_version", "active_version",
-        "paused_reason", "updated_at"}], "truncated": bool}``; ``truncated`` is true when the list may be
-        incomplete (the limit or the scan budget was reached). Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
+        Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "owner_name", "owner_email",
+        "latest_version", "active_version", "paused_reason", "updated_at"}], "truncated": bool, "note"}``;
+        ``truncated`` is true when the list may be incomplete (the limit or the scan budget was reached), and
+        ``note`` says when your credential leaves workflows out and why; pass it on. Mirrors
+        ``GET /api/workflows`` and ``agnes workflow list``.
         """
-        return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
+        params: dict[str, Any] = {"limit": int(limit)}
+        if query:
+            params["q"] = query
+        if active is not None:
+            params["active"] = "true" if active else "false"
+        if mine:
+            params["mine"] = "true"
+        return await _artifact_call("get", "/api/workflows", params=params)
 
     @tool(read_only=True, title="Show A Workflow")
     async def workflow_show(artifact_id: str, version: int | None = None, versions_before: int | None = None) -> dict:
@@ -22112,7 +22126,9 @@ def register_foundation_tools(
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/rerun", json={})
 
     @tool(read_only=False, title="Set A Workflow Action Outcome")
-    async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
+    async def workflow_reconcile(
+        run_id: str, invocation_id: str, outcome: Literal["accepted", "not_sent"], note: str | None = None
+    ) -> dict:
         """Say whether a workflow action whose outcome is unknown was sent. Only the workflow's owner, an active deputy, or the person whose connection made the send may; check the outside service first.
 
         Args:
@@ -22160,8 +22176,10 @@ def register_foundation_tools(
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
-        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url"}],
-        "disclosure", "duration_ms", "probed_connections"}``. When a check has a ``fix_url``, give the user that
+        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url",
+        "fix_in_definition"}], "disclosure", "duration_ms", "probed_connections"}``. When ``fix_in_definition``
+        is true the fix is a change to the definition: you can make it with ``workflow_edit_preview`` and
+        ``workflow_update`` instead of sending the user to the designer. When a check has a ``fix_url``, give the user that
         address; when it is empty give the ``fix_link`` path and where to find it in the menu, never a host you
         see from inside your sandbox. ``changes`` lists the steps added, removed or changed against the active
         version (every step is "added" on a first activation). Mirrors ``GET /api/workflows/{id}/readiness``

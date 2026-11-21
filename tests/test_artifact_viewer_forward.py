@@ -574,3 +574,93 @@ def test_an_anonymous_browser_right_after_unlocking_is_checked_on_the_main_origi
     response = reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == f"{MAIN_URL}/artifacts/open?share={SHARE}"
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("?lang=en", ("", {"lang": "en"})),
+        ("/v/1?lang=en", ("", {"version": "1", "lang": "en"})),
+        ("/review?v=1&lang=en", ("", {"version": "1", "comments": "1", "lang": "en"})),
+        ("/pages/research/v/2?lang=en", ("", {"page": "research", "page_version": "2", "lang": "en"})),
+        (f"/pages/research?{SPACE_QUERY}&lang=zh-Hant", ("", {"page": "research", **SPACE_KEPT, "lang": "zh-Hant"})),
+        ("?refresh=auto&lang=en", ("", {"refresh": "auto", "lang": "en"})),
+    ],
+)
+def test_member_forward_keeps_the_link_language_next_to_the_rest(hosts, viewer_switch, link, target):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}{link}", headers=TAB, follow_redirects=False)
+    assert _target(response) == (f"{MAIN_URL}/artifacts/{ID}{target[0]}", target[1])
+
+
+@pytest.mark.parametrize(
+    "query", ["lang=en&lang=cs", "lang=en%22%3E%3Cscript%3E", "lang=e", "lang=en_US", "lang=" + "a" * 9, "lang="]
+)
+def test_member_forward_drops_a_repeated_or_malformed_language(hosts, viewer_switch, query):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}?utm_source=news&{query}", headers=TAB, follow_redirects=False)
+    assert _target(response) == (f"{MAIN_URL}/artifacts/{ID}", {"utm_source": "news"})
+
+
+def test_anonymous_member_probe_carries_the_link_language(hosts, reader_state):
+    reader = _public_reader(hosts, reader_state, member=True)
+    response = reader.get(f"/p/{SHARE}/v/1?lang=en", headers=TAB, follow_redirects=False)
+    assert _target(response) == (f"{MAIN_URL}/artifacts/open", {"share": SHARE, "version": "1", "lang": "en"})
+
+
+def test_open_carries_the_link_language_to_the_viewer_and_back_to_the_reader(hosts, reader_state):
+    reader_state["artifact"]["visibility"] = "public"
+    url = f"/artifacts/open?share={SHARE}&version=1&comments=1&utm_source=news&lang=en"
+    member = hosts["signed_in"].get(url, follow_redirects=False)
+    assert _target(member) == (
+        f"/artifacts/{ID}",
+        {"version": "1", "comments": "1", "utm_source": "news", "lang": "en"},
+    )
+    stranger = hosts["main"].get(url, follow_redirects=False)
+    assert _target(stranger) == (
+        f"{_fx.BASE_URL}/p/{SHARE}/review",
+        {"reader": "1", "v": "1", "lang": "en", "utm_source": "news"},
+    )
+
+
+@pytest.mark.parametrize("query", ["lang=en&lang=cs", "lang=en%0d%0aX:1", "lang=../x"])
+def test_open_drops_a_repeated_or_malformed_language(hosts, query):
+    response = hosts["signed_in"].get(f"/artifacts/open?share={SHARE}&{query}", follow_redirects=False)
+    assert response.headers["location"] == f"/artifacts/{ID}"
+
+
+def test_the_review_chrome_frames_the_document_in_the_link_language(hosts, viewer_switch):
+    import html
+    import re
+
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}/review?v=1&lang=en", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 200
+    match = re.search(r'<iframe[^>]* src="([^"]+)"', response.text)
+    assert match is not None
+    frame = urlsplit(html.unescape(match.group(1)))
+    assert (frame.path, parse_qsl(frame.query)) == (f"/p/{SHARE}/review/frame", [("v", "1"), ("lang", "en")])
+
+
+def test_the_sign_in_round_trip_keeps_the_link_language(hosts, viewer_switch):
+    from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE
+    from src.artifacts.secrets import nonce_hash
+    from tests.test_artifacts_handoff import _path_of
+
+    reader, signed_in = hosts["reader"], hosts["signed_in"]
+    reader.get(f"/p/{SHARE}/signin?lang=en", headers={"Accept": "text/html"}, follow_redirects=False)
+    nonce = reader.cookies[f"__Host-{HANDOFF_NONCE_COOKIE.removeprefix('__Host-')}"]
+    minted = signed_in.get(f"/artifacts/handoff?share={SHARE}&n={nonce_hash(nonce)}", follow_redirects=False)
+    back = reader.get(_path_of(minted.headers["location"]), follow_redirects=False)
+    assert back.headers["location"] == f"/p/{SHARE}/signin?lang=en"
+    landed = reader.get(back.headers["location"], follow_redirects=False)
+    assert landed.headers["location"] == f"{MAIN_URL}/artifacts/{ID}?lang=en"
+
+
+def test_sign_in_without_the_viewer_returns_to_the_reader_in_the_link_language(hosts, viewer_switch, monkeypatch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    monkeypatch.setattr("app.api.artifacts_reader.main_origin", lambda: "")
+    response = reader.get(f"/p/{SHARE}/signin?page=research&lang=en&lang=cs", follow_redirects=False)
+    assert response.headers["location"] == f"/p/{SHARE}/pages/research"
+    response = reader.get(f"/p/{SHARE}/signin?page=research&lang=en", follow_redirects=False)
+    assert response.headers["location"] == f"/p/{SHARE}/pages/research?lang=en"

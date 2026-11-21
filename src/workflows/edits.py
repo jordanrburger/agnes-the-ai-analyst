@@ -581,6 +581,46 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], str | None]] = {
 }
 OPERATIONS = tuple(_HANDLERS)
 
+SLOT_GUIDE = (
+    'A slot is {"list": {"owner": <step name or null for the workflow>, "part": "do", "case:<N>" or "default"}, '
+    '"after": <step name or null>}; after null puts the step first in that list.'
+)
+OPERATION_GUIDE: tuple[dict[str, Any], ...] = (
+    {
+        "op": "set",
+        "fields": ["step", "field", "value"],
+        "description": "Set one field of a step, or of the workflow when step is null. field is a dotted path such as "
+        "title, input.channel, budget.usd or switch.0.when; value null clears it. Setting title renames a step; its "
+        "name never changes.",
+    },
+    {
+        "op": "set_binding",
+        "fields": ["name", "value"],
+        "description": 'Add or replace a binding; value is an object such as {"agent": "default"}.',
+    },
+    {"op": "remove_binding", "fields": ["name"], "description": "Remove a binding."},
+    {
+        "op": "insert",
+        "fields": ["slot", "kind", "title", "name"],
+        "description": "Add an empty step of a kind (agent, call, human, workflow, by, switch, fork, for, rework or do) "
+        "at a slot, then fill it with set. title and name are optional; a name is made from the title otherwise.",
+    },
+    {"op": "move", "fields": ["step", "slot"], "description": "Move a step, with everything inside it, to a slot."},
+    {"op": "delete", "fields": ["step"], "description": "Remove a step and everything inside it."},
+    {
+        "op": "add_case",
+        "fields": ["step", "when", "at"],
+        "description": "Add a case to a decision; at is its position, before the default when omitted.",
+    },
+    {"op": "remove_case", "fields": ["step", "index"], "description": "Remove a decision's case by its position."},
+    {
+        "op": "add_branch",
+        "fields": ["step", "branch", "kind"],
+        "description": "Add a branch to a step that runs branches at the same time; kind is do when omitted.",
+    },
+    {"op": "remove_branch", "fields": ["step", "branch"], "description": "Remove a branch of such a step."},
+)
+
 
 def _apply_one(definition: Any, op: Any) -> str | None:
     if not isinstance(definition, dict):

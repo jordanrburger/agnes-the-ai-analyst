@@ -86,6 +86,15 @@ def test_the_owner_writes_its_groups_and_nobody_else_does(tmp_path, monkeypatch,
 
     group = client.post("/api/own-groups", json={"name": "sales-eu"}, headers=job).json()
     gid = group["id"]
+    human_group = client.post("/api/admin/groups", json={"name": "field-ops", "owned": True}, headers=admin)
+    assert human_group.status_code == 201, human_group.text
+
+    overview = client.get("/api/admin/access-overview", headers=admin)
+    assert overview.status_code == 200, overview.text
+    groups = {row["id"]: row for row in overview.json()["groups"]}
+    assert groups[gid]["service_managed"] is True
+    assert groups[human_group.json()["id"]]["service_managed"] is False
+
     added = client.post(f"/api/own-groups/{gid}/members/add", json={"user_ids": [alice, bob, "nobody"]}, headers=job)
     assert added.json() == {"added": sorted([alice, bob]), "removed": [], "skipped": ["nobody"]}, added.text
     removed = client.post(f"/api/own-groups/{gid}/members/remove", json={"user_ids": [bob]}, headers=job)

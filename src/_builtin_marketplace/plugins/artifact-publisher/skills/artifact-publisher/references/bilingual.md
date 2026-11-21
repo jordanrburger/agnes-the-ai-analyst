@@ -48,11 +48,15 @@ way.
 4. **A switch at the top, and a sensible default.** Two buttons with the
    language's own name (`Čeština`, `English`, or `CZ`/`EN` with an
    `aria-label` naming the language) and `aria-pressed`; the switch also
-   sets `<html lang>`. The document cannot store the reader's choice, and
-   the reader link does not forward a language parameter into the
-   document, so every open starts in the default language: make it the
-   language most readers need, and say in the message that shares the link
-   that the other language is one click away.
+   sets `<html lang>`. The document cannot store the reader's choice, so
+   an open starts in the default language unless the link names one:
+   `?lang=<code>` on any artifact link (the readable `/a/` link or the
+   reader `/p/` link) reaches the document's own `location.search`. Read it
+   with `new URLSearchParams(location.search).getAll("lang")`, accept only
+   a single value that is one of the document's two codes and fall back to the default otherwise. Make the
+   default the language most readers need, share a link with `?lang=` for
+   readers of the other language, or say in the message that shares the
+   link that the other language is one click away.
 5. **Language-neutral content once.** Numbers, charts, tables of data,
    code, names and logos appear once. Give a chart a title and axis labels
    in both languages (`Tržby / Revenue`) instead of drawing it twice.
@@ -118,7 +122,9 @@ leaves the translation wrong.
   document.querySelectorAll("[data-set-lang]").forEach(function (b) {
     b.addEventListener("click", function () { setLang(b.getAttribute("data-set-lang")); });
   });
-  setLang("cs");
+  var asked = new URLSearchParams(location.search).getAll("lang");
+  asked = asked.length === 1 ? asked[0] : "";
+  setLang(asked === "en" || asked === "cs" ? asked : "cs");
 })();
 </script>
 </body>
