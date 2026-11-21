@@ -1159,10 +1159,10 @@ describe('Monitoring review regressions', () => {
     const patches: Array<Record<string, unknown>> = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
-      if (path === '/api/v1/monitoring/brief') return json(brief([set]))
-      if (path === '/api/v1/monitoring/findings')
+      if (path === '/api/v1/monitoring/brief')
         return json({
-          data: [
+          ...brief([set]),
+          findings: [
             {
               id: 'f2',
               set_id: 's1',
@@ -1170,6 +1170,8 @@ describe('Monitoring review regressions', () => {
               evaluation_id: 'e1',
               status: 'open',
               headline: 'Fell',
+              acknowledged: false,
+              snoozed: false,
               attention_revision: 1,
             },
           ],

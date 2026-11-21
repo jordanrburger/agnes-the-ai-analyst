@@ -505,19 +505,6 @@ export function MonitoringHome({
     setExpanded(false)
     setCheckFilter('')
   }, [panelKey, openFindingId])
-  const wholeSetId = query.set && !query.finding ? query.set : null
-  const setFindings = useQuery({
-    queryKey: [...MONITORING_KEY, 'set-findings', wholeSetId],
-    enabled: enabled && !!wholeSetId,
-    queryFn: async () =>
-      (
-        await unwrap(
-          api.GET('/api/v1/monitoring/findings', {
-            params: { query: { set_id: wholeSetId!, limit: 100 } },
-          }),
-        )
-      ).data.filter((row) => row.status === 'open'),
-  })
   const ownerArtifact =
     opened?.indicator?.source.kind === 'artifact' ? opened.indicator.source.artifact_id : undefined
   const owner = useQuery({
@@ -1162,13 +1149,8 @@ export function MonitoringHome({
   const shownRows = checkFilter
     ? setRows.filter((row) => matchesAllTerms(readable(row.indicator.name), checkFilter))
     : setRows
-  const openRow = (indicator: Indicator) => {
-    const open = (setFindings.data ?? []).filter((row) => row.indicator_id === indicator.id)
-    const finding = open.find((row) => !row.acknowledged && !row.snoozed) ?? open[0]
-    if (!finding) return openEntry({ set: opened!.set, indicator }, readable(indicator.name))
-    setShownName(readable(indicator.name))
-    onQuery({ finding: finding.id, set: undefined, number: undefined })
-  }
+  const openRow = (indicator: Indicator) =>
+    openEntry({ set: opened!.set, indicator }, readable(indicator.name))
   const attention = panelTone.tone === 'needs-you'
   const statusMark = numberStatus ? (
     <span className="metric-tile__state" data-tone={numberStatus.tone} data-flush="">
@@ -1559,6 +1541,12 @@ export function MonitoringHome({
                       label="Find a number in this check"
                       placeholder="Find a number"
                       onCommit={setCheckFilter}
+                    />
+                  )}
+                  {shownRows.length === 0 && (
+                    <StateView
+                      state="empty"
+                      message={`No number in this check matches “${checkFilter}”. Clear the search to see all ${setRows.length}.`}
                     />
                   )}
                   <LandingList label="Numbers in this check">
