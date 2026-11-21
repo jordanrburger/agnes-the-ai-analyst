@@ -166,10 +166,3 @@ export const useLogoPlate = (src: string | null | undefined) => {
   }
   return { plate, onLoad }
 }
-
-export const useLogoInk = (src: string | null | undefined): Rgb | null =>
-  useSyncExternalStore(
-    subscribe,
-    () => (src ? (inks.get(src) ?? null) : null),
-    () => null,
-  )
