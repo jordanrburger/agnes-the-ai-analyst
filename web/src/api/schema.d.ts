@@ -47664,6 +47664,7 @@ export interface components {
             detach_available: boolean;
             detached_at?: string | null;
             glossary: components["schemas"]["SemanticOverviewGlossaryTerm"][];
+            import_notes: string[];
             is_imported: boolean;
             metrics: components["schemas"]["SemanticOverviewMetric"][];
             model_id?: string | null;
