@@ -440,6 +440,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_views",
+        purpose="rollout",
+        issue=7957,
+        introduced="2026-11-21",
+        config_keys=("features", "chat_views"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Chat workspace prompts gain an "Interactive views" section that teaches the model to put work-with '
+            "answers (related numbers, records to filter, plans, comparisons, run history) in an agnes-view block, "
+            "which the web chat draws as an interactive view and Slack and Teams show as text. The chat always "
+            "renders a view it receives; off only keeps the model from being told to write them. Takes effect on "
+            "the next chat session."
+        ),
+    ),
+    Switch(
         name="answer_card",
         purpose="rollout",
         issue=6794,

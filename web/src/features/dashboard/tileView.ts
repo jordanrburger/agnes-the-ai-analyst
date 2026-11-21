@@ -248,6 +248,15 @@ function captionOf(
   return undefined
 }
 
+export const calm = (state: MetricTileState, toned = false): MetricTileState =>
+  state.kind === 'ready'
+    ? {
+        ...state,
+        count: undefined,
+        change: state.change && (toned ? state.change : { ...state.change, tone: 'neutral' }),
+      }
+    : state
+
 export interface TileView {
   state: MetricTileState
   stale: boolean

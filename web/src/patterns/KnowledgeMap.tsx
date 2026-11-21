@@ -1228,6 +1228,17 @@ export function KnowledgeMapExplorer({
     [results],
   )
   const options = results.length + (term && onAsk ? 1 : 0)
+  const newest = panels[panels.length - 1]
+  const lastPanel = newest ? `${newest.key}:${newest.title}:${selectedId ?? ''}` : null
+  const lastTitle = useRef<HTMLHeadingElement>(null)
+  const hadPanel = useRef(false)
+  useEffect(() => {
+    if (!open) return
+    if (lastPanel) lastTitle.current?.focus({ preventScroll: true })
+    else if (hadPanel.current)
+      frame.current?.closest<HTMLElement>('.knowledge-explorer')?.focus({ preventScroll: true })
+    hadPanel.current = lastPanel !== null
+  }, [open, lastPanel])
 
   if (!open) return null
 
@@ -1249,7 +1260,7 @@ export function KnowledgeMapExplorer({
       aria-label={typeof title === 'string' ? title : label}
       onEscapeKeyDown={(event) => {
         event.preventDefault()
-        if (!frame.current?.contains(document.activeElement)) return
+        if (!frame.current?.closest('.knowledge-explorer')?.contains(document.activeElement)) return
         if (term) {
           setQuery('')
           return
@@ -1423,7 +1434,13 @@ export function KnowledgeMapExplorer({
                   <div className="knowledge-explorer__panel-row">
                     {panel.leading}
                     <div className="knowledge-explorer__panel-text">
-                      <h3 className="knowledge-explorer__panel-title">{panel.title}</h3>
+                      <h3
+                        ref={panel === newest ? lastTitle : undefined}
+                        tabIndex={-1}
+                        className="knowledge-explorer__panel-title"
+                      >
+                        {panel.title}
+                      </h3>
                       {panel.subtitle && (
                         <div className="knowledge-explorer__panel-sub">{panel.subtitle}</div>
                       )}

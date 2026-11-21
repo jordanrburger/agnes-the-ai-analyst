@@ -64,6 +64,7 @@ class MonitoringObservationOut(BaseModel):
     period: str | None = None
     previous: float | None = None
     target: float | None = None
+    good: Literal["up", "down"] | None = None
     series: list[MonitoringSeriesPointOut] = Field(default_factory=list)
     refreshed_at: str | None = None
     verification: MonitoringVerificationOut | None = None

@@ -1,7 +1,7 @@
 ### Fixed
 - **Mark as seen no longer makes a number look fine.** A number Agnes still
-  judges as needing attention keeps its red dot, red chart and wide card with
-  the finding on Home after you mark it as seen or snooze it, so the layout
+  judges as needing attention, pinned or from a followed check, keeps its red
+  dot, red chart and wide card with the finding on Home after you mark it as seen or snooze it, so the layout
   doesn't jump; it goes back to normal once the number is back in range.
 
 ### Changed
