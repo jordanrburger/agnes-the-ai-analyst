@@ -66,25 +66,12 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
 
 @pytest.mark.pg_only
 def test_the_mcp_tools_are_hidden_while_the_switch_is_off(state_backend, seeded_app_both, switch):
-    from app.api.mcp.foundation_tools import (
-        INSTANCE_WORKFLOW_TOOL_NAMES,
-        WORKFLOW_TOOL_NAMES,
-        feature_hidden_tool_names,
-    )
-    from app.api.mcp.tools_generator import _admin_hidden_tool_names
+    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
 
     switch["on"] = False
     assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
-    switch["engine"] = True
-    assert not INSTANCE_WORKFLOW_TOOL_NAMES & feature_hidden_tool_names()
-    assert WORKFLOW_TOOL_NAMES - INSTANCE_WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
-    assert INSTANCE_WORKFLOW_TOOL_NAMES <= _admin_hidden_tool_names("analyst1")
-    assert not INSTANCE_WORKFLOW_TOOL_NAMES & _admin_hidden_tool_names("admin1")
-    switch["on"], switch["engine"] = True, False
+    switch["on"] = True
     assert not WORKFLOW_TOOL_NAMES & feature_hidden_tool_names()
-    grants = {"workflow_grant_job", "workflow_revoke_job"}
-    assert grants <= _admin_hidden_tool_names("analyst1")
-    assert not (INSTANCE_WORKFLOW_TOOL_NAMES - grants) & _admin_hidden_tool_names("analyst1")
 
 
 @pytest.mark.pg_only
@@ -210,7 +197,7 @@ def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(stat
 
     import sqlalchemy as sa
 
-    from app.api.mcp.foundation_tools import INSTANCE_WORKFLOW_TOOL_NAMES, WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
     from src.db_pg import get_engine
     from src.repositories import users_repo
 
@@ -253,7 +240,7 @@ def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(stat
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), (path, tok is admin)
-    assert WORKFLOW_TOOL_NAMES - INSTANCE_WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
+    assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
 
 
 @pytest.mark.pg_only

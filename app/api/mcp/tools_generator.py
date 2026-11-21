@@ -529,21 +529,20 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     takes the whole listing with it.
     """
     try:
-        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, AUDIT_LOG_TOOL_NAMES, engine_only_tool_names
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
 
-    admin_only = set(ADMIN_TOOL_NAMES) | engine_only_tool_names()
     if not caller_user_id:
-        return admin_only
+        return set(ADMIN_TOOL_NAMES)
     try:
         from app.auth.access import is_user_admin
         from app.auth.elevation import elevation_paused
         from app.auth.super_admin import can_read_audit_log, super_admin_mode
 
         admin = is_user_admin(caller_user_id) and not elevation_paused(caller_user_id)
-        hidden = set() if admin else admin_only
+        hidden = set() if admin else set(ADMIN_TOOL_NAMES)
         if not super_admin_mode():
             return hidden
         if can_read_audit_log(caller_user_id):
@@ -551,7 +550,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
         return hidden | AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
-    return admin_only
+    return set(ADMIN_TOOL_NAMES)
 
 
 def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable[[], bool]]) -> set[str]:

@@ -2322,40 +2322,6 @@ WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
     {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
 )
 
-INSTANCE_WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
-    {
-        "workflow_dsl",
-        "workflow_validate",
-        "workflow_create",
-        "workflow_list",
-        "workflow_show",
-        "workflow_update",
-        "workflow_restore",
-        "workflow_readiness",
-        "workflow_activate",
-        "workflow_deactivate",
-        "workflow_pause",
-        "workflow_resume",
-        "workflow_grant_job",
-        "workflow_revoke_job",
-        "workflow_run",
-        "workflow_test_run",
-        "workflow_rerun",
-    }
-)
-
-
-def engine_only_tool_names() -> frozenset[str]:
-    try:
-        from app.artifacts.access import artifacts_enabled
-        from src.workflows import exposure
-
-        engine_only = exposure.mode() == "engine_only" and artifacts_enabled()
-    except Exception:  # noqa: BLE001
-        engine_only = False
-    return INSTANCE_WORKFLOW_TOOL_NAMES if engine_only else frozenset()
-
-
 COLLABORATIVE_SESSION_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith("collaborative_session")
 )
@@ -2860,8 +2826,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not recently_opened_on:
         hidden.add("artifact_recent")
     if not workflows_on or not artifacts_on:
-        hidden |= WORKFLOW_TOOL_NAMES - engine_only_tool_names()
-        hidden |= WORKFLOW_RUN_START_TOOL_NAMES - engine_only_tool_names()
+        hidden |= WORKFLOW_TOOL_NAMES
+        hidden |= WORKFLOW_RUN_START_TOOL_NAMES
         if not _workflow_runs_exist():
             hidden |= WORKFLOW_RUN_VIEW_TOOL_NAMES
     try:
@@ -21809,8 +21775,8 @@ def register_foundation_tools(
     async def workflow_revoke_job(artifact_id: str) -> dict:
         """Revoke an instance workflow's job grant — admins with a full-surface credential only.
 
-        Every later start of the job is refused (the step fails with the reason), and readiness turns red until
-        a job is granted again.
+        A run started afterwards is refused with the reason, a scheduled run's step refuses to start the job, and
+        readiness turns red until a job is granted again.
 
         Args:
             artifact_id: The instance workflow's artifact id, share id, or reader link.
