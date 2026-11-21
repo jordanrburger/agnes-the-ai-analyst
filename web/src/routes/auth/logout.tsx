@@ -12,6 +12,7 @@ function LogoutRoute() {
   const signIn = useSignInBrand(api)
   return (
     <SignInPage
+      scene="away"
       loading={signIn.pending}
       logoSvg={signIn.logoSvg}
       title="Log out?"

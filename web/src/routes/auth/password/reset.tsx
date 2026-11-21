@@ -43,6 +43,7 @@ function PasswordResetRoute() {
         }
   return (
     <SignInPage
+      scene="secure"
       loading={signIn.pending}
       logoSvg={signIn.logoSvg}
       title={head.title}

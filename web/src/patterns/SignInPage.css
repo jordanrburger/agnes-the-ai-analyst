@@ -323,3 +323,46 @@
     transform: none;
   }
 }
+
+.sign-in-showcase__fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+}
+
+.sign-in-showcase__fact-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-ai-blue) 14%, transparent);
+  color: var(--ds-ai-blue);
+}
+
+.sign-in-showcase__fact-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.sign-in-showcase__chips {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+}
+
+.sign-in-showcase__chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sign-in-showcase__away-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px;
+}
