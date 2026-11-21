@@ -12,30 +12,8 @@ export const runCardKey = (artifactId: string, offerId: string) =>
 
 export const runCardIdempotencyKey = (offerId: string) => `run-card:${offerId}`
 
-const canonical = (value: unknown): string =>
-  Array.isArray(value)
-    ? `[${value.map(canonical).join(',')}]`
-    : value !== null && typeof value === 'object'
-      ? `{${Object.keys(value)
-          .sort()
-          .map(
-            (key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`,
-          )
-          .join(',')}}`
-      : JSON.stringify(value)
-
-const digest = async (text: string): Promise<string> => {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export const testIdempotencyKey = async (
-  offerId: string,
-  input: Record<string, unknown> | null,
-): Promise<string> =>
-  input === null
-    ? runCardIdempotencyKey(offerId)
-    : `${runCardIdempotencyKey(offerId)}:${await digest(canonical(input))}`
+export const testIdempotencyKey = (offerId: string): string =>
+  `${runCardIdempotencyKey(offerId)}:${Date.now().toString(36)}`
 
 const runPath = (artifactId: string, runId: string) =>
   `/workflows/${encodeURIComponent(artifactId)}?tab=runs&run=${encodeURIComponent(runId)}`
@@ -69,7 +47,7 @@ export function workflowRunCardApi(api: ApiClient) {
         card.artifact_id,
         undefined,
         input ?? undefined,
-        await testIdempotencyKey(card.offer_id, input),
+        testIdempotencyKey(card.offer_id),
         card.activation_id ?? undefined,
       )
       return {

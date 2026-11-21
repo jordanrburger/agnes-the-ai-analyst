@@ -51,10 +51,14 @@ def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
 def workflow_run(
     artifact_id: str = _WORKFLOW,
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
+    expect_activation: str | None = typer.Option(
+        None, "--expect-activation", help="Refuse if the active activation is another one."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a live run of the active version (the owner)."""
-    resp = api_post(f"/api/workflows/{artifact_id}/runs", json={"idempotency_key": key} if key else {})
+    payload = {k: v for k, v in {"idempotency_key": key, "expected_activation_id": expect_activation}.items() if v}
+    resp = api_post(f"/api/workflows/{artifact_id}/runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()
@@ -70,7 +74,7 @@ def workflow_test_run(
         None, "--replay", help="An earlier run: the active version runs over its input and event context."
     ),
     expect_activation: str | None = typer.Option(
-        None, "--expect-activation", help="With --replay: refuse if the active activation is another one."
+        None, "--expect-activation", help="Refuse if the active activation is another one (not with --from-step)."
     ),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
     input_text: str | None = typer.Option(

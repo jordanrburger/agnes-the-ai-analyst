@@ -21653,17 +21653,24 @@ def register_foundation_tools(
         )
 
     @tool(read_only=False, title="Run A Workflow")
-    async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:
+    async def workflow_run(
+        artifact_id: str, idempotency_key: str | None = None, expected_activation_id: str | None = None
+    ) -> dict:
         """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority. It needs the person's own credential, so in a chat call ``workflow_run_offer`` instead: the person starts the run with one click.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
             idempotency_key: Send the same key again to get the same run instead of starting another.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another one.
 
         Returns the run (``id``, ``state``, ``mode``). Mirrors ``POST /api/workflows/{id}/runs`` and ``agnes workflow run``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        payload = {
+            k: v
+            for k, v in {"idempotency_key": idempotency_key, "expected_activation_id": expected_activation_id}.items()
+            if v
+        }
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
 
     @tool(read_only=True)
@@ -21705,7 +21712,8 @@ def register_foundation_tools(
                 "link": data.get("link") or data.get("href"),
                 "title": data.get("title"),
                 "message": "No Run card can show here. Give the person this link to the workflow's page, where "
-                "they start the run themselves.",
+                "they start the run themselves"
+                + ("." if data.get("link") else "; it is a path on this Agnes, which has no public address set."),
             }
         return {
             "status": "shown",
@@ -21736,8 +21744,8 @@ def register_foundation_tools(
                              then, and refused together with ``seed_run_id`` or ``replay_run_id``.
             replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
-            expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
-                             activation is another one.
+            expected_activation_id: Refuse with ``version_changed`` if the active activation is another
+                             one. Not combined with ``from_step`` or ``seed_run_id``.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
                              combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with

@@ -145,10 +145,11 @@ def workflow_run_card(
     delivery = _delivery(session_id, person)
     link = None
     if delivery == "link":
-        from app.auth.public_url import public_base_url
+        from app.auth.public_url import pinned_public_base_url
         from src.workflows.readiness_fix import absolute_url
 
-        link = absolute_url(out["href"]) or f"{public_base_url(request=request)}{out['href']}"
+        pinned = pinned_public_base_url()
+        link = absolute_url(out["href"]) or (f"{pinned}{out['href']}" if pinned else None)
     return {**out, "delivery": delivery, "link": link}
 
 
