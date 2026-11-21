@@ -12,14 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  ArrowUpRight,
-  Bell,
-  ChevronDown,
-  EyeIcon,
-  Sparkles,
-  Trash2Icon,
-} from '@keboola/design/icons'
+import { ArrowUpRight, ChevronDown, EyeIcon, Sparkles, Trash2Icon } from '@keboola/design/icons'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -2273,7 +2266,7 @@ export function ArtifactsFiltersPage({
   const watchesButton = (
     <Button asChild variant="secondary">
       <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
-        <Bell aria-hidden size={16} />
+        <EyeIcon aria-hidden size={16} />
         {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
       </AppLink>
