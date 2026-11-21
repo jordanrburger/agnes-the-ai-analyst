@@ -22,6 +22,7 @@ The push notification shows the agent's name and one of those three lines. It ne
 - Not while you have that chat open on a screen that can answer it. If you close the window before an approval or question is answered, the push notification follows a few seconds later.
 - Several answers in the same chat within 30 seconds become one push notification.
 - A push notification for an approval or question is dropped when that question times out.
+- Each approval or question gets its own push notification. Once it is answered anywhere, times out or is cancelled, {{ brand }} asks your phone to remove its push notification. This is best effort: a phone that is offline, or an app version that does not support it, keeps the notification, and answering from it is then refused because the request is already closed.
 
 ## On your iPhone
 

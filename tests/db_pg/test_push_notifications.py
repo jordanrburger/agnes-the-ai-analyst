@@ -22,7 +22,7 @@ from app.chat.push_notify import ChatPushNotifier
 from app.chat.types import SessionState, Surface
 from src.push import apns, presence
 from src.push.delivery import run_push_deliver
-from src.push.service import KIND_ANSWER, KIND_APPROVAL, PushIntent, enqueue
+from src.push.service import KIND_ANSWER, KIND_APPROVAL, PushIntent, card_resolved, enqueue
 
 pytestmark = pytest.mark.integration
 
@@ -334,7 +334,8 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
 
     body = json.loads(request.content)
     assert body["aps"]["alert"]["body"] == "Needs your approval"
-    assert body["aps"]["thread-id"] == session
+    assert body["aps"]["thread-id"] == f"{session}:appr-1"
+    assert body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
@@ -395,6 +396,65 @@ def test_a_resolved_card_is_not_pushed(pg_only, store_key, apns_calls):
     presence.resolve_card(session, "appr-3")
     assert _run(_one_delivery())["status"] == "suppressed_resolved"
     assert apns_calls.calls == []
+
+
+def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_while_the_person_is_present(
+    pg_only, store_key, apns_calls
+):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    device_id = _register(client, pat).json()["id"]
+    session = _session_for("analyst@test.com")
+    assert card_resolved(session, "appr-0") == 0
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    alert = json.loads(apns_calls.calls[0].content)
+    assert alert["request_id"] == "appr-1"
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-9", 300)) == 1
+    assert _run([d for d in _deliveries() if d["target_id"] == "appr-9"][0])["status"] == "sent"
+    other = apns_calls.calls[1]
+    assert other.headers["apns-collapse-id"] != apns_calls.calls[0].headers["apns-collapse-id"]
+    assert json.loads(other.content)["aps"]["thread-id"] != alert["aps"]["thread-id"]
+
+    presence.mark_present(session, "analyst@test.com")
+    assert card_resolved(session, "appr-1") == 1
+    assert card_resolved(session, "appr-1") == 0
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert len(retract) == 1
+    assert _run(retract[0])["status"] == "sent"
+
+    request = apns_calls.calls[2]
+    assert request.headers["apns-push-type"] == "background"
+    assert request.headers["apns-priority"] == "5"
+    assert "apns-collapse-id" not in request.headers
+    body = json.loads(request.content)
+    assert body["aps"] == {"content-available": 1, "thread-id": alert["aps"]["thread-id"]}
+    assert body["agnes_kind"] == "retract" and body["request_id"] == "appr-1" and body["chat_id"] == session
+    assert body["registration_id"] == device_id
+
+
+def test_a_card_resolved_while_its_push_is_in_flight_is_retracted_once_the_send_lands(pg_only, store_key, monkeypatch):
+    calls: list[httpx.Request] = []
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    resolved_mid_send: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            resolved_mid_send.append(card_resolved(session, "appr-2"))
+        return httpx.Response(200, headers={"apns-id": str(uuid.uuid4())})
+
+    monkeypatch.setattr(apns, "_gateway", apns.ApnsGateway(transport=httpx.MockTransport(handler)))
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-2", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    assert resolved_mid_send == [0]
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert len(retract) == 1
+    assert _run(retract[0])["status"] == "sent"
+    assert json.loads(calls[1].content)["agnes_kind"] == "retract"
 
 
 @pytest.mark.parametrize("offset, disabled", [(timedelta(hours=-1), False), (timedelta(minutes=5), True)])

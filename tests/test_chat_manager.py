@@ -7678,18 +7678,86 @@ def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
             {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
 
-        # A native handle has no `knows_approval`, and the card is still open
-        # here (its `approval_resolved` has not been broadcast yet), so a
-        # DUPLICATE answer is still `accepted_local` — the native gate's own
-        # single-resolution claim makes the second write a harmless no-op.
-        # Once the card IS retired, the shared rule refuses it; that is pinned
-        # by `test_an_answer_for_a_card_this_session_never_raised_is_refused`.
-        again = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
-        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        again = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert again.outcome is DeliveryOutcome.FAILED
+        assert again.reason == "already_answered"
         assert _approval_decisions_written(live.handle) == [
-            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
-            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
+
+    asyncio.run(_run())
+
+
+def test_concurrent_answers_from_two_surfaces_send_one_and_tell_the_other_it_was_already_answered(
+    manager: ChatManager,
+):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        _open_card(live, "question", "ques-1")
+        web, phone = await asyncio.gather(
+            manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="web"),
+            manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="phone"),
+        )
+        assert web.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (phone.outcome, phone.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
+        ]
+        first, second = await asyncio.gather(
+            manager.deliver_question_answer(s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x"),
+            manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x"),
+        )
+        assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (second.outcome, second.reason) == (DeliveryOutcome.FAILED, "already_answered")
+
+    asyncio.run(_run())
+
+
+def test_a_resend_after_a_lost_response_returns_the_first_result_and_a_changed_body_is_refused(
+    manager: ChatManager,
+):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        _open_card(live, "question", "ques-1")
+        sent = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="k-1"
+        )
+        answered = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x", idempotency_key="k-2"
+        )
+        live.pending_approvals.pop("appr-1")
+        live.pending_questions.pop("ques-1")
+
+        resent = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="U@x", idempotency_key="k-1"
+        )
+        assert resent == sent and resent.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (
+            await manager.deliver_question_answer(
+                s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x", idempotency_key="k-2"
+            )
+            == answered
+        )
+        assert len(_approval_decisions_written(live.handle)) == 1
+
+        changed = await manager.deliver_approval_decision(
+            s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="k-1"
+        )
+        assert changed.reason == "idempotency_key_reused"
+        other = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="v@x", idempotency_key="k-1"
+        )
+        assert other.reason == "unknown_request"
 
     asyncio.run(_run())
 

@@ -10,7 +10,13 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
-from src.workflows.approvals import approval_ttl, person_binding_label, person_user_id
+from src.workflows.approvals import (
+    approval_ttl,
+    decision_fingerprint,
+    person_binding_label,
+    person_user_id,
+    replayed_decision,
+)
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -22,7 +28,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer, NotEligible
+from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
 logger = logging.getLogger(__name__)
@@ -257,7 +263,7 @@ def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:
     return output_problems(task["output_schema"], answer)
 
 
-def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
+def answer_task(*, task_id: str, user_id: str, answer: Any, idempotency_key: str | None = None) -> dict[str, Any]:
     from src.repositories import workflow_human_tasks_repo
 
     repo = workflow_human_tasks_repo()
@@ -267,7 +273,22 @@ def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
         if problems:
             raise InvalidAnswer("the answer does not fit: " + "; ".join(problems[:3]))
 
-    row = repo.answer(task_id, user_id=user_id, answer=answer, now=_now(), check=check)
+    fingerprint = decision_fingerprint(answer)
+    try:
+        row = repo.answer(
+            task_id,
+            user_id=user_id,
+            answer=answer,
+            now=_now(),
+            check=check,
+            idempotency_key=idempotency_key,
+            idempotency_fingerprint=fingerprint,
+        )
+    except TaskClosed:
+        replay = replayed_decision(repo.get(task_id), user_id, idempotency_key, fingerprint, "answered_by_user_id")
+        if replay is None:
+            raise
+        return replay
     wake_run(row["root_run_id"])
     resolve_notices([row["id"]], "Answered")
     return row

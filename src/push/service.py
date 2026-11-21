@@ -15,6 +15,7 @@ KIND_ANSWER = "answer"
 KIND_APPROVAL = "approval"
 KIND_QUESTION = "question"
 KIND_HAND = "hand"
+KIND_RETRACT = "retract"
 KINDS = (KIND_ANSWER, KIND_APPROVAL, KIND_QUESTION, KIND_HAND)
 CARD_KINDS = (KIND_APPROVAL, KIND_QUESTION)
 
@@ -26,6 +27,7 @@ RATE_LIMIT_RETRY_S = 120
 MAX_ATTEMPTS = 5
 ANSWER_TTL_S = 60 * 60
 CARD_TTL_FALLBACK_S = 30 * 60
+RETRACT_TTL_S = 60 * 60
 SURFACES = frozenset({"web"})
 
 
@@ -152,5 +154,42 @@ def enqueue_for_email(email: str | None, intent: PushIntent) -> int:
     return enqueue(str(user["id"]), intent)
 
 
-def card_resolved(session_id: str, request_id: str) -> None:
+def card_resolved(session_id: str, request_id: str) -> int:
     presence.resolve_card(session_id, request_id)
+    return enqueue_retract(session_id, request_id)
+
+
+def enqueue_retract(session_id: str, request_id: str) -> int:
+    if not apns_enabled():
+        return 0
+    from src.repositories import RequiresPostgresBackend, jobs_repo, push_deliveries_repo
+
+    try:
+        deliveries = push_deliveries_repo()
+        sent = deliveries.sent_cards(session_id, request_id)
+        if not sent:
+            return 0
+        jobs = jobs_repo()
+        now = datetime.now(UTC)
+        queued = 0
+        for row in sent:
+            armed = deliveries.enqueue(
+                event_key=f"{KIND_RETRACT}:{request_id}",
+                kind=KIND_RETRACT,
+                user_id=row["user_id"],
+                device_id=row["device_id"],
+                binding_generation=row["binding_generation"],
+                session_id=session_id,
+                target_id=request_id,
+                expires_at=now + timedelta(seconds=RETRACT_TTL_S),
+            )
+            if armed is None:
+                continue
+            queue_job(jobs, armed["id"], armed["arm_generation"], now)
+            queued += 1
+        return queued
+    except RequiresPostgresBackend:
+        return 0
+    except Exception:
+        logger.warning("push retract enqueue failed for session %s", session_id, exc_info=True)
+        return 0

@@ -47,6 +47,8 @@ class ApnsRequest:
     collapse_id: str
     expiration: int
     apns_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    push_type: str = "alert"
+    priority: int = 10
 
 
 @dataclass(frozen=True)
@@ -70,9 +72,10 @@ def build_payload(
     kind: str,
     registration_id: str,
     registration_generation: int,
+    request_id: str | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
-    return {
+    payload: dict[str, Any] = {
         "aps": {
             "alert": {"title": clipped, "body": body},
             "sound": "default",
@@ -80,6 +83,29 @@ def build_payload(
         },
         "session_id": session_id,
         "kind": kind,
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+    if request_id:
+        payload["request_id"] = request_id
+        payload["chat_id"] = session_id
+    return payload
+
+
+def card_thread_id(session_id: str, request_id: str) -> str:
+    return f"{session_id}:{request_id}"
+
+
+def build_retract_payload(
+    *, thread_id: str, session_id: str, request_id: str, registration_id: str, registration_generation: int
+) -> dict:
+    return {
+        "aps": {"content-available": 1, "thread-id": thread_id},
+        "agnes_kind": "retract",
+        "request_id": request_id,
+        "chat_id": session_id,
+        "session_id": session_id,
+        "kind": "retract",
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }
@@ -180,12 +206,13 @@ class ApnsGateway:
         headers = {
             "authorization": f"bearer {token}",
             "apns-topic": request.topic,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
+            "apns-push-type": request.push_type,
+            "apns-priority": str(request.priority),
             "apns-expiration": str(request.expiration),
-            "apns-collapse-id": request.collapse_id,
             "apns-id": request.apns_id,
         }
+        if request.collapse_id:
+            headers["apns-collapse-id"] = request.collapse_id
         future = _executor().submit(
             pool.client.post,
             f"/3/device/{request.device_token}",

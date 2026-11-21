@@ -86,6 +86,9 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
+from app.chat.card_answers import TAKEN as ANSWER_TAKEN
+from app.chat.card_answers import Answered, CardAnswers
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -1965,6 +1968,7 @@ class ChatManager:
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
+        self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
@@ -10730,6 +10734,7 @@ class ChatManager:
         by_person: bool = False,
         by_agent: bool = False,
         change: str = "",
+        idempotency_key: str | None = None,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10753,6 +10758,49 @@ class ChatManager:
         caller must treat the card as unresolved-until-a-resolution-event
         rather than retry the same decision.
         """
+        if by_agent:
+            return await self._route_approval_decision(
+                chat_id, request_id, decision, sender_email=sender_email, action_run=action_run, by_agent=True
+            )
+        answered = await self._card_answers.answer(
+            (chat_id, "approval", request_id),
+            sender=sender_email or "",
+            key=idempotency_key,
+            fingerprint=json.dumps([decision, change.strip()]),
+            deliver=lambda: self._route_approval_decision(
+                chat_id,
+                request_id,
+                decision,
+                sender_email=sender_email,
+                action_run=action_run,
+                by_person=by_person,
+                change=change,
+            ),
+        )
+        return self._answered_delivery(chat_id, request_id, "approval", answered)
+
+    def _answered_delivery(self, chat_id: str, request_id: str, kind: str, answered: Answered) -> Delivery:
+        if answered.verdict == ANSWER_CONFLICT:
+            return Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
+        if answered.verdict != ANSWER_TAKEN:
+            return answered.result
+        live = self._live.get(chat_id)
+        if live is not None and live.handle is not None and not self._card_is_open(live, request_id, kind=kind):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+        return Delivery(DeliveryOutcome.FAILED, "already_answered")
+
+    async def _route_approval_decision(
+        self,
+        chat_id: str,
+        request_id: str,
+        decision: str,
+        *,
+        sender_email: str | None = None,
+        action_run: bool = False,
+        by_person: bool = False,
+        by_agent: bool = False,
+        change: str = "",
+    ) -> Delivery:
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
         if by_agent:
@@ -11923,6 +11971,7 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         sender_email: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
@@ -11953,6 +12002,26 @@ class ChatManager:
         route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
+        answered = await self._card_answers.answer(
+            (chat_id, "question", request_id),
+            sender=sender_email or "",
+            key=idempotency_key,
+            fingerprint=json.dumps([None if dismissed or clean is None else clean, dismissed], sort_keys=True),
+            deliver=lambda: self._route_question_answer(
+                chat_id, request_id, clean=clean, dismissed=dismissed, sender_email=sender_email
+            ),
+        )
+        return self._answered_delivery(chat_id, request_id, "question", answered)
+
+    async def _route_question_answer(
+        self,
+        chat_id: str,
+        request_id: str,
+        *,
+        clean: dict | None,
+        dismissed: bool,
+        sender_email: str | None,
+    ) -> Delivery:
         if clean is None:
             dismissed = True
         write_audit(
