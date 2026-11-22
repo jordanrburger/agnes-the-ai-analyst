@@ -440,6 +440,89 @@ describe('CodeWorkspace', () => {
     expect(screen.getByRole('link', { name: 'Show live' })).toBeTruthy()
   })
 
+  it('publishes the newer head after a publish kept the draft', async () => {
+    let head = 'a'.repeat(40)
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      const request = input instanceof Request ? input : new Request(url, init)
+      if (url.pathname === '/api/data-apps/demo') return json({ slug: 'demo', drafts: [] })
+      if (url.pathname.endsWith('/code/tree')) return json({ ...TREE, sha: head })
+      if (url.pathname.endsWith('/code/file'))
+        return json({
+          path: 'public/app.js',
+          sha: head,
+          size: 3,
+          binary: false,
+          too_large: false,
+          text: 'hi\n',
+        })
+      if (url.pathname.endsWith('/code/changes'))
+        return json({
+          base_sha: 'b1',
+          head_sha: head,
+          files: [],
+          commits: [],
+          undeployed_main: [],
+          behind: null,
+        })
+      if (url.pathname.endsWith('/publish')) {
+        sent.push(((await request.json()) as { expected_head: string }).expected_head)
+        const kept = sent.length === 1
+        if (kept) head = 'e'.repeat(40)
+        return json({
+          sha: sent.at(-1),
+          deployment_id: 'd1',
+          draft_removed: !kept,
+          draft_has_newer: kept,
+        })
+      }
+      return json({}, 404)
+    })
+    function PublishHarness() {
+      const app = {
+        slug: 'demo--me',
+        parent_slug: 'demo',
+        is_draft: true,
+        can_edit: true,
+        repo_mode: 'internal',
+      } as DataAppDetail
+      const session = useCodeSession({
+        api: createApiClient('csrf', 'http://localhost'),
+        app,
+        slug: 'demo--me',
+      })
+      return (
+        <>
+          <button
+            type="button"
+            disabled={session.publishing}
+            onClick={() => void session.publish()}
+          >
+            publish-now
+          </button>
+          <CodeWorkspace session={session} view="code" isDraft />
+        </>
+      )
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <PublishHarness />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.click(screen.getByRole('button', { name: 'publish-now' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'publish-now' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'publish-now' }))
+    await waitFor(() => expect(sent).toEqual(['a'.repeat(40), 'e'.repeat(40)]))
+  })
+
   describe('other drafts', () => {
     const DRAFTS = [
       { id: '1', slug: 'demo--me', branch: 'me', state: 'running', url: '/x' },

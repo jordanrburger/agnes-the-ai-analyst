@@ -122,6 +122,11 @@ def test_limits_must_be_positive_integers(seeded_app, value):
     assert r.status_code == 422, r.text
 
 
+def test_code_upload_file_count_stays_within_one_commit(seeded_app):
+    assert _post(seeded_app, {"code_upload_max_files": 5001}).status_code == 422
+    assert _post(seeded_app, {"code_upload_max_files": 5000}).status_code == 200
+
+
 def test_limits_are_accepted_and_reach_the_runtime(seeded_app):
     r = _post(seeded_app, {"files_max_file_bytes": 2048, "files_max_files_per_app": 5})
     assert r.status_code == 200, r.text

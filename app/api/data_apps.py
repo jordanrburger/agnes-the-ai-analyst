@@ -4067,39 +4067,48 @@ async def _teardown_draft(
     ``runner.stop()``, the exact unlocked check-then-act corruption the
     lease exists to prevent (see CHANGELOG 0.76.23).
 
-    ``async`` only so the runner call can be offloaded — both call sites are
-    already `async def` handlers, and a blocking sidecar call left inline
-    there runs on the single event loop.
+    ``async`` so the whole teardown runs as one threadpool call: both call
+    sites are `async def` handlers, and the lease, the sidecar stop and the
+    record cleanup are blocking. One call keeps the steps in order and the
+    lease release in the same ``finally`` as its acquisition, so a cancelled
+    request cannot leave the lease held or the cleanup half done.
     """
+    return await run_in_threadpool(
+        _teardown_draft_sync, repo, parent_slug, draft, conn, actor_id, held_holder, expected_head
+    )
+
+
+def _teardown_draft_sync(
+    repo,
+    parent_slug: str,
+    draft: dict,
+    conn: duckdb.DuckDBPyConnection,
+    actor_id: str,
+    held_holder: str | None,
+    expected_head: str | None,
+) -> bool:
     draft_slug = draft["slug"]
-    holder = held_holder or await run_in_threadpool(require_op_lease, draft_slug)
+    holder = held_holder or require_op_lease(draft_slug)
     try:
-        current = await run_in_threadpool(repo.get_by_slug, draft_slug)
+        current = repo.get_by_slug(draft_slug)
         if current is None or current["id"] != draft["id"]:
             return False
         if expected_head and not is_reserved_draft_branch(draft.get("draft_branch")):
             from src.data_apps.git_repos import delete_branch
 
-            if not await run_in_threadpool(delete_branch, parent_slug, draft["draft_branch"], expected_head):
+            if not delete_branch(parent_slug, draft["draft_branch"], expected_head):
                 return False
         try:
-            await run_in_threadpool(_runner().stop, draft_slug, "purge")
+            _runner().stop(draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
-        await run_in_threadpool(_remove_draft_records, repo, parent_slug, draft, current, actor_id)
+        _remove_draft_records(repo, parent_slug, draft, current, actor_id)
     finally:
         if held_holder is None:
-            await run_in_threadpool(release_op_lease, draft_slug, holder)
-    await run_in_threadpool(_purge_app_files, draft["id"])
-    await run_in_threadpool(_purge_app_deployments, draft["id"])
-    await run_in_threadpool(
-        _audit,
-        conn,
-        actor_id,
-        "data_app.draft_delete",
-        f"data_app:{draft_slug}",
-        {"parent": parent_slug},
-    )
+            release_op_lease(draft_slug, holder)
+    _purge_app_files(draft["id"])
+    _purge_app_deployments(draft["id"])
+    _audit(conn, actor_id, "data_app.draft_delete", f"data_app:{draft_slug}", {"parent": parent_slug})
     return True
 
 

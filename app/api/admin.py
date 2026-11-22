@@ -3806,11 +3806,17 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    from src.data_apps.code_store import MAX_COMMIT_OPS
+
+    ceilings = {"code_upload_max_files": MAX_COMMIT_OPS}
     for key in _DATA_APPS_FILE_LIMIT_KEYS:
         if key in patch:
             value = patch[key]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+            ceiling = ceilings.get(key)
+            if ceiling is not None and value > ceiling:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be at most {ceiling}")
     if "alerts" in patch:
         _validate_data_apps_alerts(patch["alerts"])
     if "object_store" not in patch:
@@ -7156,7 +7162,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "code_upload_max_files": {
             "kind": "int",
             "default": 500,
-            "hint": "Most files in one upload to a draft in the Code tab. Read on every call.",
+            "hint": "Most files in one upload to a draft in the Code tab (1-5000). Read on every call.",
         },
         "credential_refresh_days": {
             "kind": "int",

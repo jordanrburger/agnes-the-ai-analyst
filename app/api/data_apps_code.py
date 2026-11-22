@@ -215,12 +215,16 @@ def _audit(user: dict, slug: str, params: dict[str, Any]) -> None:
     log_safe(user_id=user["id"], action="data_app.code.read", resource=f"data_app:{slug}", params=params)
 
 
+def _upload_max_files(cfg: dict) -> int:
+    return min(int(cfg["code_upload_max_files"]), code_store.MAX_COMMIT_OPS)
+
+
 def _limits(cfg: dict) -> CodeLimitsOut:
     return CodeLimitsOut(
         open_max_bytes=int(cfg["code_open_max_bytes"]),
         upload_max_file_bytes=int(cfg["code_upload_max_file_bytes"]),
         upload_max_bytes=int(cfg["code_upload_max_bytes"]),
-        upload_max_files=int(cfg["code_upload_max_files"]),
+        upload_max_files=_upload_max_files(cfg),
     )
 
 
@@ -247,7 +251,8 @@ def get_code_tree(slug: str, ref: str | None = None, base: str | None = None, us
         found = _live_or_main(head.repo_slug)
         if found:
             base_sha = _store_call(code_store.merge_base, head.repo_slug, head.sha, found[0])
-    listing = _store_call(code_store.list_tree, head.repo_slug, head.sha, max_entries=int(cfg["code_tree_max_entries"]))
+    max_entries = int(cfg["code_tree_max_entries"])
+    listing = _store_call(code_store.list_tree, head.repo_slug, head.sha, max_entries=max_entries)
     status: dict[str, str] = {}
     deleted: list[str] = []
     if base_sha:
@@ -264,13 +269,14 @@ def get_code_tree(slug: str, ref: str | None = None, base: str | None = None, us
         CodeEntryOut(path=e.path, size=e.size, binary=e.binary, status=status.get(e.path)) for e in listing.entries
     ]
     entries.extend(CodeEntryOut(path=p, size=0, binary=False, status="D") for p in deleted)
+    truncated = listing.truncated or len(entries) > max_entries
     _audit(user, slug, {"ref": ref or ""})
     return CodeTreeOut(
         ref=head.label,
         sha=head.sha,
         base_sha=base_sha,
-        entries=entries,
-        truncated=listing.truncated,
+        entries=entries[:max_entries],
+        truncated=truncated,
         limits=_limits(cfg),
     )
 
@@ -391,7 +397,7 @@ def get_code_changes(
 
 
 _MANIFEST_MAX_BYTES = 1024 * 1024
-_MAX_OPS = 5000
+_MAX_OPS = code_store.MAX_COMMIT_OPS
 _MESSAGE_MAX = 2000
 
 
@@ -467,7 +473,7 @@ async def _read_commit_form(
     request: Request, authorized: tuple[dict, dict] = Depends(_authorize_commit)
 ) -> FormData | JSONResponse:
     cfg = _effective_config()
-    max_files = int(cfg["code_upload_max_files"])
+    max_files = _upload_max_files(cfg)
     max_total = int(cfg["code_upload_max_bytes"])
     budget = max_total + _MANIFEST_MAX_BYTES + 64 * 1024
     declared = request.headers.get("content-length")
@@ -575,7 +581,7 @@ def _run_commit(slug: str, form: FormData, user: dict, row: dict, parent: dict):
         raise HTTPException(status_code=400, detail="invalid_manifest")
     max_file = int(cfg["code_upload_max_file_bytes"])
     max_total = int(cfg["code_upload_max_bytes"])
-    max_files = int(cfg["code_upload_max_files"])
+    max_files = _upload_max_files(cfg)
     uploads = [v for k, v in form.multi_items() if k != "manifest" and isinstance(v, UploadFile)]
     if len(uploads) > max_files:
         raise _too_large(max_files, "files")

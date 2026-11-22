@@ -629,14 +629,17 @@ export function useCodeSession({
 
   const publishMutation = useMutation({
     mutationFn: () => client.publish(liveSlug, activeSlug, mineSha),
-    onSuccess: (result) =>
+    onSuccess: (result) => {
       setPublishNote(
         result.draft_removed
           ? null
           : result.draft_has_newer
             ? PUBLISH_KEPT_NEWER_NOTE
             : PUBLISH_STARTING_NOTE,
-      ),
+      )
+      if (!result.draft_removed)
+        return queryClient.invalidateQueries({ queryKey: CODE_KEY_ROOT(activeSlug) })
+    },
     meta: { success: { inPlace: true }, errorShownInline: true },
   })
 

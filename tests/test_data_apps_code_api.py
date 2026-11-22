@@ -217,6 +217,18 @@ def test_a_draft_opened_from_the_live_app_marks_its_changed_files(api_env, clien
     assert {e["path"]: e["status"] for e in body["entries"]}["README.md"] == "M"
 
 
+def test_removed_files_count_toward_the_tree_limit(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
+    import app.api.data_apps_code as mod
+
+    draft = _draft(api_env, client_as_user)
+    ops = [{"op": "delete", "path": "README.md"}]
+    assert _commit(client_as_user, draft, _head(client_as_user, draft), ops).status_code == 200
+    real = mod._effective_config
+    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_tree_max_entries": 1})
+    body = client_as_user.get("/api/data-apps/wc/code/tree", params={"ref": draft}).json()
+    assert len(body["entries"]) == 1 and body["truncated"] is True
+
+
 def test_commit_message_says_added_for_a_new_file_and_edited_for_an_existing_one(api_env, client_as_user, reloads):  # noqa: F811
     draft = _draft(api_env, client_as_user)
     base = _head(client_as_user, draft)

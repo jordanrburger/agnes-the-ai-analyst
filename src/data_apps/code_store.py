@@ -10,6 +10,7 @@ from typing import Literal, Optional
 from src.data_apps.git_repos import repo_path
 from src.knowledge_repository.storage import git
 
+MAX_COMMIT_OPS = 5000
 AGENT_GIT_NAME = "Agnes"
 AGENT_GIT_EMAIL = "agent@agnes.invalid"
 
