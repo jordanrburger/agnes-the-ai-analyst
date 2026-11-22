@@ -1801,26 +1801,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_failure_issues",
-        purpose="rollout",
-        introduced="2026-10-14",
-        config_keys=("session_analysis", "failure_issues", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
-            "could answer or a link to an internal host) and tool failures found by session "
-            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One report per code or tool, each conversation in one report only, with "
-            "later failing conversations added as comments. Capability gaps are not filed. Needs "
-            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
-        ),
-    ),
-    Switch(
         name="agent_instruction_proposals",
         purpose="rollout",
         issue=4330,

@@ -4847,10 +4847,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
         return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
-        return None
     return {
         key: clamped_int(
             get_value("session_analysis", "failure_issues", key, default=default),
