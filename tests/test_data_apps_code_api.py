@@ -217,14 +217,18 @@ def test_a_draft_opened_from_the_live_app_marks_its_changed_files(api_env, clien
     assert {e["path"]: e["status"] for e in body["entries"]}["README.md"] == "M"
 
 
-def test_removed_files_count_toward_the_tree_limit(api_env, client_as_user, reloads, monkeypatch):  # noqa: F811
-    import app.api.data_apps_code as mod
+def test_removed_files_count_toward_the_tree_limit(api_env, client_as_user, reloads):  # noqa: F811
+    import yaml
+
+    from app import instance_config
 
     draft = _draft(api_env, client_as_user)
     ops = [{"op": "delete", "path": "README.md"}]
     assert _commit(client_as_user, draft, _head(client_as_user, draft), ops).status_code == 200
-    real = mod._effective_config
-    monkeypatch.setattr(mod, "_effective_config", lambda: {**real(), "code_tree_max_entries": 1})
+    (api_env["data_dir"] / "state" / "instance.yaml").write_text(
+        yaml.dump({"data_apps": {"enabled": True, "code_tree_max_entries": 1}})
+    )
+    instance_config._instance_config = None
     body = client_as_user.get("/api/data-apps/wc/code/tree", params={"ref": draft}).json()
     assert len(body["entries"]) == 1 and body["truncated"] is True
 

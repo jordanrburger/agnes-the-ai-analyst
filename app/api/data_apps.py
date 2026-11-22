@@ -4071,7 +4071,10 @@ async def _teardown_draft(
     sites are `async def` handlers, and the lease, the sidecar stop and the
     record cleanup are blocking. One call keeps the steps in order and the
     lease release in the same ``finally`` as its acquisition, so a cancelled
-    request cannot leave the lease held or the cleanup half done.
+    request cannot leave the lease held or the cleanup half done. With
+    ``held_holder`` the caller owns the lease and releases it in its own
+    ``finally``; ``run_in_threadpool`` does not abandon its thread on
+    cancellation, so that ``finally`` runs only after the teardown finished.
     """
     return await run_in_threadpool(
         _teardown_draft_sync, repo, parent_slug, draft, conn, actor_id, held_holder, expected_head

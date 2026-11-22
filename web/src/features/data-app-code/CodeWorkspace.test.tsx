@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
+import { PublishControl } from './PublishDialog'
 import { useCodeSession } from './useCodeSession'
 
 vi.mock('@keboola/design/editors', () => ({
@@ -461,7 +462,18 @@ describe('CodeWorkspace', () => {
         return json({
           base_sha: 'b1',
           head_sha: head,
-          files: [],
+          files: [
+            {
+              path: 'public/app.js',
+              status: 'M',
+              added: 1,
+              removed: 0,
+              binary: false,
+              old_path: null,
+              authors: [],
+              agent: false,
+            },
+          ],
           commits: [],
           undeployed_main: [],
           behind: null,
@@ -494,13 +506,7 @@ describe('CodeWorkspace', () => {
       })
       return (
         <>
-          <button
-            type="button"
-            disabled={session.publishing}
-            onClick={() => void session.publish()}
-          >
-            publish-now
-          </button>
+          <PublishControl session={session} onPublished={() => undefined} />
           <CodeWorkspace session={session} view="code" isDraft />
         </>
       )
@@ -512,15 +518,15 @@ describe('CodeWorkspace', () => {
       </QueryClientProvider>,
     )
     await screen.findByRole('textbox', { name: 'Code of public/app.js' })
-    await userEvent.click(screen.getByRole('button', { name: 'publish-now' }))
-    await waitFor(() => expect(sent).toHaveLength(1))
-    await waitFor(() =>
-      expect(
-        (screen.getByRole('button', { name: 'publish-now' }) as HTMLButtonElement).disabled,
-      ).toBe(false),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'publish-now' }))
-    await waitFor(() => expect(sent).toEqual(['a'.repeat(40), 'e'.repeat(40)]))
+    const publish = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+      const dialog = await screen.findByRole('dialog')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    await publish()
+    await publish()
+    expect(sent).toEqual(['a'.repeat(40), 'e'.repeat(40)])
   })
 
   describe('other drafts', () => {
