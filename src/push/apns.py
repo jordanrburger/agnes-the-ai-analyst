@@ -74,6 +74,7 @@ def build_payload(
     registration_generation: int,
     request_id: str | None = None,
     badge: int | None = None,
+    badge_as_of: int | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -81,6 +82,7 @@ def build_payload(
             "alert": {"title": clipped, "body": body},
             "sound": "default",
             "thread-id": thread_id,
+            "mutable-content": 1,
         },
         "session_id": session_id,
         "kind": kind,
@@ -89,6 +91,9 @@ def build_payload(
     }
     if badge is not None:
         payload["aps"]["badge"] = badge
+        if badge_as_of is not None:
+            payload["agnes_badge"] = badge
+            payload["agnes_badge_as_of"] = badge_as_of
     if request_id:
         payload["request_id"] = request_id
         payload["chat_id"] = session_id
