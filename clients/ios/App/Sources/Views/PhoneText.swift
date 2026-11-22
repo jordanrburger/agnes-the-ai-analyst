@@ -52,7 +52,7 @@ enum PhoneText {
   static let sessionRuntimeUnavailable = "This conversation could not start right now. Try again in a moment."
   static let conversationRefused = "Could not get back to this conversation. Try again in a moment."
   static let topicsOffNoWayForward =
-    "Topics are switched off on this instance, so a new conversation with this agent cannot be started. Ask an administrator."
+    "To start a new conversation with this agent here, an administrator needs to turn on topics."
   static let account = "Account"
   static let retry = Vocabulary.retryButton
   static let pushExplainerTitle = "Stay in the loop"

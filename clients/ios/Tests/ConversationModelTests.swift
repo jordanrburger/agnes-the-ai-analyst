@@ -414,6 +414,8 @@ final class ConversationModelTests: XCTestCase {
     refused.handle(frame(#"{"type":"error","kind":"session_plugins_changed","persisted":false}"#))
     XCTAssertEqual(refused.draft, "hello")
     XCTAssertEqual(refused.refusedDraft, "hello")
+    XCTAssertEqual(ConversationModel.draftToCarry(from: refused, to: .newTopic), "hello")
+    XCTAssertNil(ConversationModel.draftToCarry(from: refused, to: .existing))
     let topic = ConversationModel(
       sessionID: "s2", readTarget: .topic(topicID: "s2"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
     topic.adoptDraft(refused.refusedDraft)
@@ -421,6 +423,7 @@ final class ConversationModelTests: XCTestCase {
     let healthy = model(FakeServer())
     healthy.draft = "unrelated"
     XCTAssertNil(healthy.refusedDraft)
+    XCTAssertNil(ConversationModel.draftToCarry(from: healthy, to: .newTopic))
     let typed = ConversationModel(
       sessionID: "s3", readTarget: .topic(topicID: "s3"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
     typed.draft = "mine"

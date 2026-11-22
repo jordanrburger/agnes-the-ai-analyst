@@ -61,7 +61,7 @@ struct ConversationScreen: View {
   private var wayForward: ReadOnlyWayForward {
     if topicsAvailable, mainSessionID != nil {
       return .newTopic {
-        carriedDraft = model?.refusedDraft
+        carriedDraft = ConversationModel.draftToCarry(from: model, to: .newTopic)
         newTitle = ""
         askingTitle = true
       }
@@ -118,7 +118,7 @@ struct ConversationScreen: View {
         }
         Section {
           Button {
-            carriedDraft = nil
+            carriedDraft = ConversationModel.draftToCarry(from: model, to: .newTopic)
             newTitle = ""
             askingTitle = true
           } label: {

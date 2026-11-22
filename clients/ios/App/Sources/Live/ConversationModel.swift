@@ -717,6 +717,15 @@ final class ConversationModel {
     return text.isEmpty ? nil : draft
   }
 
+  enum Destination {
+    case newTopic
+    case existing
+  }
+
+  static func draftToCarry(from current: ConversationModel?, to destination: Destination) -> String? {
+    destination == .newTopic ? current?.refusedDraft : nil
+  }
+
   func adoptDraft(_ text: String?) {
     guard let text, draft.isEmpty else { return }
     draft = text
