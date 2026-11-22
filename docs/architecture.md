@@ -879,10 +879,11 @@ not watching: what state each of them is in.
 
 A chat turn that needs a person (an approval card or a question card) can be
 answered from the web chat, from the Agnes iPhone app or from any other surface
-that answers chat cards. The server tells the phone when such a card waits,
-takes the first answer, and asks the phone to remove the notification once the
-card is closed. The `push_notifications` switch (`push.apns.enabled`) gates all
-of it; it is off by default and needs Postgres app state.
+that answers chat cards. The server takes the first answer per card, tells the
+phone when such a card waits, and asks the phone to remove the notification
+once the card is closed. The `push_notifications` switch (`push.apns.enabled`,
+off by default) gates only the push part, which needs Postgres app state;
+answering cards and the first-answer rule work with the switch off.
 
 **Flow.**
 
@@ -895,13 +896,17 @@ of it; it is off by default and needs Postgres app state.
 2. *Push.* `src/push/service.py::enqueue` writes a pending-card marker to the
    coordination KV and one `push_deliveries` ledger row per registered device
    whose environment has credentials, unique per event and device, and queues a
-   `push-deliver` job after a 5-second grace. The worker (`src/push/delivery.py`)
-   re-checks the device binding, the registering PAT, the user, the person's
-   access to the session, the card's deadline and the person's presence before
-   it sends an alert through Apple's push service (`src/push/apns.py`). The
-   alert carries the agent's name and a fixed line, never message content.
-   Answer alerts (`answer`) and the Computer take-over alert (`hand`) use the
-   same path.
+   `push-deliver` job after a 5-second grace. The delivery's expiry, and the
+   marker's lifetime, are computed when it is queued: the card frame's
+   `timeout_seconds` from that moment, or 30 minutes when the frame has none.
+   It is not the runner's own deadline, and a card queued again when the person
+   leaves gets a fresh expiry. The worker (`src/push/delivery.py`) re-checks the
+   device binding, the registering PAT, the user, the person's access to the
+   session, the delivery's expiry, the pending-card marker and the person's
+   presence before it sends an alert through Apple's push service
+   (`src/push/apns.py`). The alert carries the agent's name and a fixed line,
+   never message content. Answer alerts (`answer`) and the Computer take-over
+   alert (`hand`) use the same path.
 3. *Answer from any surface.* A person's answer reaches
    `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
    the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`
@@ -911,11 +916,16 @@ of it; it is off by default and needs Postgres app state.
    A later answer while the card is open is not sent and reports
    `reason: "already_answered"`. With an `Idempotency-Key` header, a resend of
    the same answer by the same person returns the first result, and the same key
-   with a different answer is `409 idempotency_key_reused`. An answer whose
-   write started but was not confirmed keeps the card taken until the card
-   closes. An answer that lands on another gateway is forwarded over the inbound
-   control stream with its key and fingerprint, and the owning gateway applies
-   the same rule (`_answer_forwarded`).
+   with a different answer is `409 idempotency_key_reused`, as long as that
+   gateway still remembers the first answer. An answer whose write started but
+   was not confirmed keeps the card taken until the card or the session closes.
+   *Across gateways:* an answer that lands on a gateway that does not run the
+   chat is forwarded over the inbound control stream with its key and
+   fingerprint, and that gateway answers `published` at once. The owning
+   gateway applies the same first-answer and same-key rules
+   (`_answer_forwarded`) and suppresses a duplicate or a changed answer, but
+   its verdict is not sent back, so a forwarded caller never sees
+   `already_answered`, a replayed result or a `409`.
 5. *Retract.* When the runner's `approval_resolved` or `question_resolved` frame
    arrives, or the session is killed with cards still open,
    `src/push/service.py::card_resolved` writes a resolved tombstone (24 hours)
@@ -931,8 +941,8 @@ of it; it is off by default and needs Postgres app state.
 |---|---|---|
 | Device bindings, the delivery ledger (`push_devices`, `push_deliveries`) | Postgres | ledger rows pruned after 30 days by `push-maintenance` |
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
-| Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the card's deadline, 24 hours |
-| First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | bounded (4096 settled, 1024 in flight); lost on restart |
+| Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
+| First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
 | Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
 
 Workflow approvals and human tasks are decided on their row in one transaction,
@@ -946,31 +956,45 @@ push notification.
 **Best effort.** Push delivery and retract are best effort: Apple may delay or
 drop a push, a phone that is offline or runs an older app keeps the
 notification, and an answer from it is then refused because the card is
-closed. `CardAnswers` lives in one process, so a gateway restart forgets which
-answer won; the runner's approval gate still takes only one decision per card.
+closed. `CardAnswers` lives in one process, so a gateway restart, or the
+eviction of an old settled answer, forgets which answer won and which key it
+carried; the runner's approval gate still takes only one decision per card.
 During a coordination outage the pending-card marker cannot be written, so no
 card push is queued, and presence reads as absent; both are logged.
 
-**One key per Apple team, configured per instance.** One APNs auth key (`.p8`,
-created for the Sandbox & Production environment, team scoped) serves every
-Agnes instance that talks to the same app bundle ID. Each instance holds that
-key in its own vault (both environments) and its own `push.apns` settings
-(`team_id`, `topic`, `production_key_id`, `sandbox_key_id`) and switch.
-TestFlight and App Store builds register as `production`, builds installed from
-Xcode as `sandbox`. Setup steps: [`clients/ios/README.md`](../clients/ios/README.md)
-and `app/user_docs/push-notifications.md`.
+**Keys and instances.** An APNs auth key (`.p8`) is created in the Apple
+Developer account of the team that signs the app. Two shapes work, because
+`production_key_id` and `sandbox_key_id` and their vault rows are independent:
 
-**Open decision: push on a self-hosted instance.** A customer that runs Agnes
-on its own infrastructure cannot be given Keboola's APNs key, so the app Keboola
-publishes cannot receive pushes from that instance today. Not decided; the two
-options:
+- one key enabled for both Sandbox & Production, with the same key ID in both
+  settings and the same `.p8` in both vault rows (what Keboola uses;
+  Apple still supports such keys);
+- a separate key per environment, Apple's default for a new key.
+
+The same key serves every Agnes instance that pushes to the same app bundle ID;
+each instance holds its own copy in its vault and its own `push.apns` settings
+(`team_id`, `topic`, the key IDs) and switch. The environment follows the build
+configuration in `clients/ios/project.yml`: Debug builds register as
+`sandbox`, Release builds (including TestFlight and the App Store) as
+`production`. A registration needs only its own environment to be configured.
+Setup steps: [`clients/ios/README.md`](../clients/ios/README.md) and
+`app/user_docs/push-notifications.md`.
+
+**Open decision: push to the published app from a self-hosted instance.**
+Nothing in the code ties push to where an instance runs; an instance pushes to
+an app when it holds a key of the Apple team that signs that app. Whether
+Keboola gives its key to instances it does not operate is a policy question,
+and the proposed answer is that it does not, so a customer instance on its own
+infrastructure would not push to the published app. The app itself still works
+against such an instance, without notifications. Not decided; the two options:
 
 - *The customer builds and signs its own app* with its own Apple team, bundle ID
   and APNs key, and sets `push.apns.topic` to that bundle ID. Nothing new on the
   server and no dependency on Keboola, so it keeps on-prem parity
   ([`CONTRIBUTING.md`](../CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity)),
   but every customer needs an Apple developer account, its own build pipeline
-  and its own distribution, and its people cannot use the published app.
+  and its own distribution, and its people get push only in that app, not in
+  the published one.
 - *Keboola operates a push relay* that customer instances call, holding the key
   on Keboola's side. Customers keep the published app, but each instance gains
   an outside dependency on a Keboola service (its availability, an

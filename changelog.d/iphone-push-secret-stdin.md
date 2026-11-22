@@ -3,4 +3,4 @@
   Its hidden prompt read one line, and an Apple push key (`.p8`) has several, so
   the server always refused the key. Without `--value-stdin` the command now
   exits before sending anything and names the working form:
-  `agnes admin push-secret set <env> --value-stdin < AuthKey_<KEY_ID>.p8`.
+  `agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`.

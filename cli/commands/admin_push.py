@@ -43,12 +43,12 @@ def set_secret(
     """Store or rotate the Apple push signing key (.p8) of one environment.
 
     The key has several lines, so it is read from stdin only:
-    agnes admin push-secret set <env> --value-stdin < AuthKey_<KEY_ID>.p8
+    agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8
     """
     if not value_stdin:
         typer.echo(
             f"Error: a .p8 key has several lines; run agnes admin push-secret set {environment} "
-            "--value-stdin < AuthKey_<KEY_ID>.p8",
+            "--value-stdin < /path/to/apns-key.p8",
             err=True,
         )
         raise typer.Exit(2)

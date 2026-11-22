@@ -158,7 +158,7 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
-apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content, and silent retracts of answered cards. One APNs auth key of the Apple team serves every instance that talks to the same app bundle ID; each instance holds it in its own vault with its own push.apns settings." {
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content, and silent retracts of answered cards. An APNs auth key of the Apple team that signs the app (one for both environments, or one per environment) serves every instance that pushes to that bundle ID; each instance holds its own copy in its vault with its own push.apns settings." {
     tags "Vendor" "Messaging"
 }
 

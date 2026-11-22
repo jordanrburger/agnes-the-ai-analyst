@@ -119,7 +119,7 @@ flowchart TB
   e_agnes -->|"Notifications and verification codes"| e_telegram
   e_agnes -->|"Notifications as direct messages from the Agnes Chat app"| e_googleChat
   e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
-  e_agnes -->|"Push notifications and retracts to the iPhone app, signed with the team APNs…"| e_apns
+  e_agnes -->|"Push notifications and retracts to the iPhone app, signed with the team's APNs…"| e_apns
   e_agnes -->|"Sends email"| e_smtpRelay
   e_agnes -->|"Reads replies to workflow emails, read-only"| e_replyMailbox
   e_agnes -->|"Reads public pages named by a workflow, only from its bound domains or the…"| e_publicWeb

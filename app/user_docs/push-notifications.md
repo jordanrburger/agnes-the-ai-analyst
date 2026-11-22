@@ -54,15 +54,15 @@ agnes push-devices remove <id>
 
 ## For admins
 
-Push notifications go through Apple's push service. They need an iPhone app build signed with the bundle ID you configure and the Apple push key of the Apple team that signs that build. One push key serves every instance that talks to the same app, but each instance stores its own copy in its vault and has its own settings. Without them this feature is off, and the iPhone app receives no push notifications.
+Push notifications go through Apple's push service. They need an iPhone app build signed with the bundle ID you configure and an Apple push key of the Apple team that signs that build. A push key serves every instance that pushes to the same app, but each instance stores its own copy in its vault and has its own settings. Without them this feature is off, and the iPhone app receives no push notifications.
 
-1. In the Apple Developer account, create a push key (Apple Push Notifications service) for the environment **Sandbox & Production**, team scoped. Download the `.p8` file and note the team ID and the key ID. A key you already have for the same app works too.
-2. Open [Server config](/admin/server-config) and set the push settings: the team ID, the bundle ID, and the same key ID for both the production and the sandbox key.
-3. Store the key for both environments in the server's vault, from your own terminal, reading it from the file. TestFlight and App Store builds use the production key, builds installed from Xcode the sandbox key:
+1. In the Apple Developer account, create a push key (Apple Push Notifications service), team scoped, and download the `.p8` file; note the team ID and the key ID. Either one key enabled for **Sandbox & Production** serves both environments, or you create one key per environment, which is what Apple offers by default for a new key. A key you already have for the same app works too.
+2. Open [Server config](/admin/server-config) and set the push settings: the team ID, the bundle ID, and the key ID of each environment (the same key ID twice for a Sandbox & Production key).
+3. Store the key of each environment in the server's vault, from your own terminal, reading it from the file (for a Sandbox & Production key, the same file twice). Release builds, which include TestFlight and App Store builds, use the production key; Debug builds use the sandbox key. You only need the environments your builds use:
 
 ```bash
-agnes admin push-secret set production --value-stdin < AuthKey_<KEY_ID>.p8
-agnes admin push-secret set sandbox --value-stdin < AuthKey_<KEY_ID>.p8
+agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8
+agnes admin push-secret set sandbox --value-stdin < /path/to/apns-key.p8
 agnes admin push-secret status
 ```
 
@@ -72,4 +72,4 @@ The key has several lines, so the command reads it only from the file through `-
 
 The Apple App ID of the build needs only the Push Notifications capability; Broadcast Capability is not needed. Turning the capability on invalidates the app's existing provisioning profiles, and the next build with automatic signing creates new ones.
 
-The settings and keys are read on every push notification and every phone registration, so a change applies at once. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered; it registers the next time the app comes to the foreground after you finish the setup.
+The switch, the team ID, the key IDs and the keys are read on every push notification, so a change to them applies at once. The bundle ID is stored with each phone when it registers, so a changed bundle ID reaches a phone only once it registers again. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered, and the app does not try again until it is restarted or someone signs in again; after you finish the setup, quit and reopen the app.

@@ -23,4 +23,4 @@ def test_set_without_value_stdin_exits_nonzero_and_sends_nothing():
         )
     assert result.exit_code != 0
     put.assert_not_called()
-    assert "--value-stdin < AuthKey_<KEY_ID>.p8" in result.output
+    assert "--value-stdin < /path/to/apns-key.p8" in result.output

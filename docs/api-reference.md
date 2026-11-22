@@ -5331,7 +5331,7 @@ value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
 {environment}` clears it (204). Read on every send, so a write applies to the
 next alert without a restart. The team ID, topic and key IDs are settings in the
 `push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
-status|set|clear` (`set` reads the key from stdin only: `--value-stdin < AuthKey_<KEY_ID>.p8`).
+status|set|clear` (`set` reads the key from stdin only: `--value-stdin < /path/to/apns-key.p8`).
 Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
 not MCP-exposed.
 

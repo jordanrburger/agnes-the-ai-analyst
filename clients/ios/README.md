@@ -435,24 +435,29 @@ the build, which can take several minutes; testers see it only afterwards.
 ### Push notifications on a Keboola instance
 
 The app only receives notifications from an instance whose admin has set up
-Apple push. One APNs auth key serves every instance that talks to this app;
-each instance needs its own copy of the key in its vault, its own settings
-and its own switch.
+Apple push. A push key serves every instance that pushes to this app; each
+instance needs its own copy of the key in its vault, its own settings and its
+own switch.
 
 1. **Once per Apple team:** in the Apple Developer account, Keys, create a key
-   with **Apple Push Notifications service (APNs)**, environment **Sandbox &
-   Production**, team scoped. Download `AuthKey_<KEY_ID>.p8` (Apple offers the
-   download once) and note the key id and the 10-character team id.
+   with **Apple Push Notifications service (APNs)**, team scoped, and download
+   its `.p8` (Apple offers the download once); note the key id and the
+   10-character team id. Either enable one key for **Sandbox & Production**
+   (what Keboola uses; Apple still supports such keys), or create one key per
+   environment, Apple's default for a new key. The server keeps the two
+   environments' key ids and keys independently, so both shapes work.
 2. **On each instance,** in `/admin/server-config` set `push.apns`: `team_id`,
-   `topic` (`com.keboola.agnes.ios`), and both `production_key_id` and
-   `sandbox_key_id` to the same `<KEY_ID>`. TestFlight and App Store builds use
-   the **production** environment, builds installed from Xcode the
-   **sandbox** one.
-3. Store the key for both environments from the file:
+   `topic` (`com.keboola.agnes.ios`), `production_key_id` and
+   `sandbox_key_id` (the same id twice for a Sandbox & Production key). Release
+   builds, including TestFlight and the App Store, register as **production**;
+   Debug builds as **sandbox** (`project.yml`, see *Push notifications on a
+   device* above).
+3. Store the key of each environment from its file (the same file twice for a
+   Sandbox & Production key):
 
    ```bash
-   agnes admin push-secret set production --value-stdin < AuthKey_<KEY_ID>.p8
-   agnes admin push-secret set sandbox --value-stdin < AuthKey_<KEY_ID>.p8
+   agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8
+   agnes admin push-secret set sandbox --value-stdin < /path/to/apns-key.p8
    agnes admin push-secret status
    ```
 
@@ -461,11 +466,18 @@ and its own switch.
    and prints this form.
 4. Turn on the `push_notifications` switch (config key `push.apns.enabled`).
 
-Until all of that is in place the instance answers `503 push_not_enabled` and
-the app simply shows no notifications. See
+A registration needs only its own environment: until the switch, the team id,
+that environment's key id and its key are all set, the instance answers
+`503 push_not_enabled` to a phone of that environment, and the app shows no
+notifications and does not retry until it is relaunched or someone signs in
+again. The server checks only that these values are present, not that Apple
+accepts the combination of team, key and topic; a mismatch shows up as failed
+deliveries. See
 `app/user_docs/push-notifications.md` for the admin description.
 
-A customer instance on its own infrastructure is not given this key, so it
-cannot push to the published app; how such an instance gets push is an open
-decision, described in
+Nothing in the code limits push by where an instance runs. Whether Keboola's
+key goes to instances it does not operate is a policy question; the proposed
+answer is no, which would leave a self-hosted instance without push to the
+published app (the app still works against it, without notifications). That is
+an open decision, described in
 [`docs/architecture.md`](../../docs/architecture.md#iphone-push-and-human-decisions).
