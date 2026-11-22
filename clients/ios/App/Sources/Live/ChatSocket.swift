@@ -19,6 +19,7 @@ protocol WebSocketTransport: AnyObject, Sendable {
 final class ChatSocket: @unchecked Sendable {
   static let ticketRejectedCode = 4401
   static let sessionNotFoundCode = 4404
+  static let sessionRefusedCode = 4409
   static let abnormalClosureCode = 1006
 
   let events: AsyncStream<SocketEvent>

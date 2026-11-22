@@ -13,13 +13,44 @@ final class FailingTransport: WebSocketTransport, @unchecked Sendable {
   func cancel() {}
 }
 
+final class ScriptedTransport: WebSocketTransport, @unchecked Sendable {
+  private let lock = NSLock()
+  private var frames: [String]
+  let closeCode: Int
+  var httpStatus: Int? { nil }
+
+  init(frames: [String], closeCode: Int) {
+    self.frames = frames
+    self.closeCode = closeCode
+  }
+
+  func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {}
+  func resume() {}
+  func receive() async throws -> URLSessionWebSocketTask.Message {
+    guard let next = nextFrame() else { throw URLError(.networkConnectionLost) }
+    return .string(next)
+  }
+  private func nextFrame() -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return frames.isEmpty ? nil : frames.removeFirst()
+  }
+  func send(_ message: URLSessionWebSocketTask.Message) async throws {}
+  func cancel() {}
+}
+
 actor FakeServer: ConversationBackend {
   private var waiting: [CheckedContinuation<HistoryPage, Error>] = []
   private var immediate: HistoryPage?
   private(set) var readSeqs: [Int] = []
+  private(set) var ticketCount = 0
+  private let transport: @Sendable () -> WebSocketTransport
 
-  init(immediate: HistoryPage? = nil) {
+  init(
+    immediate: HistoryPage? = nil, transport: @escaping @Sendable () -> WebSocketTransport = { FailingTransport() }
+  ) {
     self.immediate = immediate
+    self.transport = transport
   }
 
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage {
@@ -28,7 +59,8 @@ actor FakeServer: ConversationBackend {
   }
 
   func ticket(sessionID: String) async throws -> ChatTicket {
-    ChatTicket(
+    ticketCount += 1
+    return ChatTicket(
       socketURL: URL(string: "wss://agnes.example.com/api/chat/sessions/s1/stream?ticket=t")!, turnInFlight: false)
   }
 
@@ -37,7 +69,7 @@ actor FakeServer: ConversationBackend {
   }
 
   nonisolated func openSocket(url: URL) -> ChatSocket {
-    ChatSocket(transport: FailingTransport())
+    ChatSocket(transport: transport())
   }
 
   func waitingCount() -> Int { waiting.count }
@@ -238,5 +270,95 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(shown(items, message: "t4"), [.notice(.stopped)])
     XCTAssertEqual(shown(items, message: "t5"), [.answer(partialText), .notice(.paused)])
     XCTAssertEqual(shown(items, message: "t6"), [.answer(pausedWithoutParts.content), .notice(.paused)])
+  }
+  private static let refusalMessage =
+    "Plugin access for this conversation has changed. Start a new conversation to continue with current plugin access."
+
+  private func refusingServer(frames: [String], closeCode: Int) -> FakeServer {
+    FakeServer(immediate: page(["earlier answer"])) { ScriptedTransport(frames: frames, closeCode: closeCode) }
+  }
+
+  private func settle() async {
+    for _ in 0..<2_000 { await Task.yield() }
+  }
+
+  func testARefusedCloseMakesTheConversationReadOnlyWithoutReconnecting() async {
+    for code in [ChatSocket.sessionRefusedCode, ChatSocket.sessionNotFoundCode] {
+      let server = refusingServer(frames: [#"{"type":"admission_ready"}"#], closeCode: code)
+      let model = model(server)
+      model.activate()
+      let readOnly = await eventually { model.readOnly != nil }
+      XCTAssertTrue(readOnly, "close \(code)")
+      await settle()
+      XCTAssertNotEqual(model.connection, .reconnecting)
+      XCTAssertNotEqual(model.connection, .offline)
+      XCTAssertEqual(model.items.map(\.text), ["earlier answer"])
+      model.draft = "hello"
+      XCTAssertFalse(model.canSend)
+      model.suspend()
+      model.activate()
+      await settle()
+      let tickets = await server.ticketCount
+      XCTAssertEqual(tickets, 1, "close \(code)")
+      XCTAssertNotNil(model.readOnly)
+      model.retry()
+      await settle()
+      let afterRetry = await server.ticketCount
+      XCTAssertEqual(afterRetry, 1, "close \(code)")
+      model.suspend()
+    }
+  }
+
+  func testARefusalFrameShowsTheServerMessageAndStopsReconnecting() async {
+    let refusal =
+      #"{"type":"error","kind":"session_plugins_changed","message":"\#(Self.refusalMessage)","persisted":false}"#
+    let server = refusingServer(frames: [#"{"type":"admission_ready"}"#, refusal], closeCode: 4409)
+    let model = model(server)
+    model.activate()
+    let readOnly = await eventually { model.readOnly != nil }
+    XCTAssertTrue(readOnly)
+    await settle()
+    XCTAssertEqual(model.readOnly, Self.refusalMessage)
+    let tickets = await server.ticketCount
+    XCTAssertEqual(tickets, 1)
+    XCTAssertNotEqual(model.connection, .reconnecting)
+    model.suspend()
+  }
+
+  func testEachRefusalKindMakesTheConversationReadOnly() {
+    for kind in ["session_plugins_changed", "session_awaiting_import", "session_runtime_unavailable"] {
+      let withMessage = model(FakeServer())
+      withMessage.handle(frame(#"{"type":"error","kind":"\#(kind)","message":"Server says \#(kind)","persisted":false}"#))
+      XCTAssertEqual(withMessage.readOnly, "Server says \(kind)")
+      XCTAssertNil(withMessage.notice)
+      let withoutMessage = model(FakeServer())
+      withoutMessage.handle(frame(#"{"type":"error","kind":"\#(kind)","persisted":false}"#))
+      XCTAssertEqual(withoutMessage.readOnly, ConversationModel.readOnlyText(kind: kind, message: nil))
+      XCTAssertFalse(withoutMessage.readOnly?.isEmpty ?? true)
+    }
+  }
+
+  func testARefusalMidTurnEndsTheTurnAndKeepsTheMessage() {
+    let model = model(FakeServer())
+    let sent = model.beginSubmission(text: "hello")
+    let id = sent["client_msg_id"]?.stringValue ?? ""
+    model.handle(frame(#"{"type":"token","text":"Part","seq":1}"#))
+    model.handle(
+      frame(#"{"type":"error","kind":"session_plugins_changed","persisted":false,"client_msg_id":"\#(id)","seq":2}"#))
+    XCTAssertNotNil(model.readOnly)
+    XCTAssertNil(model.pending)
+    XCTAssertFalse(model.turnRunning)
+    XCTAssertEqual(model.draft, "hello")
+    XCTAssertFalse(model.canSend)
+  }
+
+  func testAnOrdinaryDropStillReconnects() async {
+    let server = refusingServer(frames: [#"{"type":"ready","turn_in_flight":false}"#], closeCode: 1006)
+    let model = model(server)
+    model.activate()
+    let reconnecting = await eventually { model.connection == .reconnecting }
+    XCTAssertTrue(reconnecting)
+    XCTAssertNil(model.readOnly)
+    model.suspend()
   }
 }

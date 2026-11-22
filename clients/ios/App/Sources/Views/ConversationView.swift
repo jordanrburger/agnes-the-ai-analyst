@@ -1,14 +1,24 @@
 import AgnesCore
 import SwiftUI
 
+enum ReadOnlyWayForward {
+  case newTopic(() -> Void)
+  case web(URL)
+}
+
 struct ConversationView: View {
   @Bindable var model: ConversationModel
+  var wayForward: ReadOnlyWayForward?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
 
   var body: some View {
     VStack(spacing: 0) {
-      ConnectionBanner(model: model)
+      if let readOnly = model.readOnly {
+        ReadOnlyNotice(text: readOnly, wayForward: wayForward)
+      } else {
+        ConnectionBanner(model: model)
+      }
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 14) {
@@ -104,6 +114,37 @@ struct ConversationView: View {
   }
 }
 
+struct ReadOnlyNotice: View {
+  let text: String
+  let wayForward: ReadOnlyWayForward?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(text)
+        .font(.footnote)
+        .foregroundStyle(Paper.warnInk)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      switch wayForward {
+      case .newTopic(let start):
+        Button(PhoneText.newTopicEllipsis, action: start)
+          .font(.footnote.weight(.semibold))
+      case .web(let url):
+        Text(PhoneText.continueOnWeb)
+          .font(.footnote)
+          .foregroundStyle(Paper.warnInk)
+        Link(PhoneText.openInSafari, destination: url)
+          .font(.footnote.weight(.semibold))
+      case nil:
+        EmptyView()
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .background(Paper.warnBackground)
+    .accessibilityElement(children: .contain)
+  }
+}
+
 struct ConnectionBanner: View {
   let model: ConversationModel
 
@@ -158,6 +199,7 @@ struct ComposerView: View {
           .background(RoundedRectangle(cornerRadius: 18).fill(Paper.surface))
           .overlay(RoundedRectangle(cornerRadius: 18).stroke(Paper.border))
           .foregroundStyle(Paper.text)
+          .disabled(model.readOnly != nil)
         if model.turnRunning {
           Button {
             model.stop()

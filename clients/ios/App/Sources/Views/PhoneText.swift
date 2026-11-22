@@ -44,6 +44,14 @@ enum PhoneText {
   static let messageNotSent = "Your message was not sent. Try again."
   static let savedNotDelivered = "Your message was saved, but the agent did not receive it."
   static let oneAtATime = "Wait for the previous message to be confirmed."
+  static let conversationUnavailable = "This conversation is no longer available."
+  static let sessionPluginsChanged =
+    "This conversation's plugins have changed. Its history stays readable; start a new topic to keep working."
+  static let sessionAwaitingImport =
+    "This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new topic to keep working."
+  static let sessionRuntimeUnavailable =
+    "This conversation cannot continue. Its history stays readable; start a new topic to keep working."
+  static let continueOnWeb = "Topics are not available here, so start a new conversation with this agent on the web."
   static let account = "Account"
   static let retry = Vocabulary.retryButton
   static let pushExplainerTitle = "Stay in the loop"

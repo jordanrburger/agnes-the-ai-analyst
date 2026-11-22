@@ -19,7 +19,7 @@ struct ConversationScreen: View {
   var body: some View {
     Group {
       if let model {
-        ConversationView(model: model)
+        ConversationView(model: model, wayForward: wayForward(for: model.sessionID))
           .id(model.sessionID)
       } else if let error {
         VStack(spacing: 12) {
@@ -52,6 +52,16 @@ struct ConversationScreen: View {
       Button("OK", role: .cancel) {}
     }
     .task { await load() }
+  }
+
+  private func wayForward(for sessionID: String) -> ReadOnlyWayForward? {
+    if topicsAvailable, mainSessionID != nil {
+      return .newTopic {
+        newTitle = ""
+        askingTitle = true
+      }
+    }
+    return PushRouting.webChatURL(sessionID: sessionID, origin: api.origin).map(ReadOnlyWayForward.web)
   }
 
   private var selectedTitle: String {

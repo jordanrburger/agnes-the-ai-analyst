@@ -179,6 +179,13 @@ the conversation again and reconnects. If the network is gone, a
 **Reconnecting…** line and then **Offline** appear above the conversation, and the app
 keeps trying.
 
+Sometimes the server can no longer continue a conversation, for example when its
+plugin access has changed. The app then keeps the conversation readable but turns
+off the message box, shows the server's explanation above it and stops trying to
+reconnect. Tap **New topic…** to keep working with the same agent; if topics are
+switched off on your instance, tap **Open in Safari** and start a new conversation on
+the web.
+
 ## Signing out
 
 Choose **Sign out** in the **More** tab, or open the account menu (your

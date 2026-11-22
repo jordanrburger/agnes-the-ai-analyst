@@ -37,6 +37,7 @@ final class ConversationModel {
   private(set) var loadError: String?
   private(set) var pending: PendingSubmission?
   private(set) var turnNotice: String?
+  private(set) var readOnly: String?
   private(set) var sendCount = 0
   private(set) var finishCount = 0
   var draft = ""
@@ -79,7 +80,7 @@ final class ConversationModel {
   var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
 
   var canSend: Bool {
-    connection == .connected && pending == nil && !turnRunning
+    readOnly == nil && connection == .connected && pending == nil && !turnRunning
       && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
@@ -101,6 +102,7 @@ final class ConversationModel {
   }
 
   func retry() {
+    guard readOnly == nil else { return }
     reconnectTask?.cancel()
     reconnectTask = nil
     failedAttempts = 0
@@ -110,7 +112,7 @@ final class ConversationModel {
 
   func send() {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return }
+    guard !text.isEmpty, readOnly == nil else { return }
     guard pending == nil else {
       notice = PhoneText.oneAtATime
       return
@@ -334,7 +336,7 @@ final class ConversationModel {
     let current = generation
     reconnectTask = nil
     closeSocket()
-    connection = failedAttempts == 0 ? .connecting : connection
+    connection = readOnly != nil ? .idle : (failedAttempts == 0 ? .connecting : connection)
     do {
       try await reloadHistory(replacingAll: true, generation: current)
     } catch {
@@ -342,7 +344,7 @@ final class ConversationModel {
       if handleFailure(error) { scheduleReconnect(generation: current, immediate: false) }
       return
     }
-    guard current == generation, active else { return }
+    guard current == generation, active, readOnly == nil else { return }
     reconcileOnIdleReady = true
     connect(generation: current)
   }
@@ -445,7 +447,8 @@ final class ConversationModel {
           guard current == generation else { break }
           switch event {
           case .frame(let frame): handle(frame)
-          case .closed(let code, _, let status): handleClose(code: code, httpStatus: status, generation: current)
+          case .closed(let code, let reason, let status):
+            handleClose(code: code, reason: reason, httpStatus: status, generation: current)
           }
         }
       } catch {
@@ -466,14 +469,18 @@ final class ConversationModel {
     }
   }
 
-  private func handleClose(code: Int, httpStatus: Int?, generation current: Int) {
+  private func handleClose(code: Int, reason: String?, httpStatus: Int?, generation current: Int) {
     socket = nil
     pingTask?.cancel()
     abandonPending()
     abandonSendingCards()
     guard current == generation, active else { return }
     if code == ChatSocket.sessionNotFoundCode {
-      connection = .closed("This conversation is no longer available.")
+      becomeReadOnly(PhoneText.conversationUnavailable)
+      return
+    }
+    if code == ChatSocket.sessionRefusedCode {
+      becomeReadOnly(Self.readOnlyText(kind: reason, message: nil))
       return
     }
     let ticketRejected = code == ChatSocket.ticketRejectedCode || httpStatus == 401 || httpStatus == 403
@@ -481,7 +488,7 @@ final class ConversationModel {
   }
 
   private func scheduleReconnect(generation current: Int, immediate: Bool) {
-    guard current == generation, active else { return }
+    guard current == generation, active, readOnly == nil else { return }
     failedAttempts += 1
     connection = failedAttempts > Self.reconnectDelays.count ? .offline : .reconnecting
     let delay = immediate ? 0 : Self.reconnectDelays[min(failedAttempts - 1, Self.reconnectDelays.count - 1)]
@@ -553,7 +560,7 @@ final class ConversationModel {
       connection = .closed(apiError.userMessage)
       return false
     case .server(let status, _, _) where status == 404:
-      connection = .closed("This conversation is no longer available.")
+      connection = .closed(PhoneText.conversationUnavailable)
       return false
     default:
       loadError = loaded ? nil : apiError.userMessage
@@ -590,6 +597,7 @@ final class ConversationModel {
   private func apply(_ signal: TransportSignal) {
     switch signal {
     case .ready(let inFlight):
+      guard readOnly == nil else { return }
       failedAttempts = 0
       connection = .connected
       if inFlight == true {
@@ -633,11 +641,47 @@ final class ConversationModel {
       break
     case .cancelled:
       turnNotice = PhoneText.stopped
+    case .sessionRefused(let kind, let message, let clientMsgID, let persisted):
+      if let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID {
+        self.pending = nil
+        if persisted {
+          items.markPersisted(itemID: pending.itemID)
+        } else {
+          items.removeAll { $0.id == pending.itemID }
+          if draft.isEmpty { draft = pending.text }
+        }
+      }
+      becomeReadOnly(Self.readOnlyText(kind: kind, message: message))
     case .questionAnswerRefused(let requestID, let reason):
       items.updateCard(requestID: requestID) {
         $0.phase = .awaiting
         $0.notice = reason == "concurrency_cap" ? Vocabulary.chatCardBusy : Vocabulary.chatCardNotSent
       }
+    }
+  }
+
+  private func becomeReadOnly(_ text: String) {
+    guard readOnly == nil else { return }
+    readOnly = text
+    notice = nil
+    generation += 1
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    failedAttempts = 0
+    if turnRunning {
+      reducer.flushBufferedText(into: &items)
+      finishTurn(announce: false)
+    }
+    closeSocket()
+    connection = .idle
+  }
+
+  static func readOnlyText(kind: String?, message: String?) -> String {
+    if let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return message }
+    switch kind {
+    case "session_awaiting_import": return PhoneText.sessionAwaitingImport
+    case "session_runtime_unavailable": return PhoneText.sessionRuntimeUnavailable
+    default: return PhoneText.sessionPluginsChanged
     }
   }
 
