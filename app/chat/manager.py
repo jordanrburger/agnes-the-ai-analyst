@@ -101,7 +101,7 @@ from app.chat.config import (
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
-from app.chat.document_links import attach_document_urls
+from app.chat.document_links import apply_document_claim_urls, resolve_document_claim_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
@@ -290,6 +290,31 @@ def computer_fallback_notice(message: str) -> str:
 
 
 _CRASH_PUMP_DRAIN_SEC = 5.0
+
+_DOCUMENT_LINK_BUDGET_SEC = 2.0
+
+
+def _lookup_owner_and_document_urls(sources: dict[str, Any], user_email: str) -> tuple[dict | None, dict[int, str]]:
+    owner = users_repo().get_by_email(user_email)
+    if not owner:
+        return None, {}
+    return owner, resolve_document_claim_urls(sources, owner)
+
+
+async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: str) -> dict | None:
+    try:
+        owner, urls = await asyncio.wait_for(
+            asyncio.to_thread(_lookup_owner_and_document_urls, sources, user_email),
+            timeout=_DOCUMENT_LINK_BUDGET_SEC,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
+        )
+        return None
+    apply_document_claim_urls(sources, urls)
+    return owner
+
 
 # How many times a spawn may free a slot and try again before giving up
 # (`_spawn_with_capacity_reclaim`). Each attempt reclaims exactly one
@@ -8765,9 +8790,7 @@ class ChatManager:
                 # owner row is gone (a deleted account mid-session).
                 owner: dict | None = None
                 if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
-                    owner = users_repo().get_by_email(live.user_email)
-                    if owner:
-                        attach_document_urls(frame["sources"], owner)
+                    owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
                 if declares_records(frame["sources"]):
                     self._attach_record_sources(live, frame["sources"])
                 # The artifacts this answer was BUILT from, and what the whole

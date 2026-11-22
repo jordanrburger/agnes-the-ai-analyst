@@ -75,6 +75,16 @@ class CorpusFile(Base):
         sa.Index("idx_corpus_files_corpus_path", "corpus_id", "path", unique=True),
         sa.Index("ix_corpus_files_id_corpus", "id", "corpus_id", unique=True),
         sa.Index("ix_corpus_files_non_sharepoint", "corpus_id", postgresql_where=sa.text("sp_origin <> 'sharepoint'")),
+        sa.Index(
+            "idx_corpus_files_filename_trgm",
+            sa.text("(LOWER(filename)) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
+        sa.Index(
+            "idx_corpus_files_path_trgm",
+            sa.text("(LOWER(path)) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
         sa.CheckConstraint("sp_origin IN ('non_sharepoint', 'sharepoint')", name="ck_corpus_files_sp_origin"),
     )
 
