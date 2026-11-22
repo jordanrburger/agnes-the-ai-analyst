@@ -1145,7 +1145,9 @@ export function MonitoringHome({
     (details?.outdated
       ? observation
         ? `This is the number from ${brand}’s last check. Its data or access changed since, so ${brand} needs to check it again before saying anything about it.`
-        : `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
+        : wholeSet && details?.last_known
+          ? `These are the numbers from ${brand}’s last check. Their data or access changed since, so ${brand} needs to check them again before saying anything about them.`
+          : `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
       : wholeSet
         ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
         : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)

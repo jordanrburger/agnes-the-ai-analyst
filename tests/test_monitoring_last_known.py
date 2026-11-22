@@ -38,7 +38,7 @@ def test_an_artifact_past_a_cutoff_or_withholding_its_rows_now_hides_the_last_va
         manifest=lambda artifact: SimpleNamespace(queries=[SimpleNamespace(name="revenue")]),
         _tables_of=lambda query: ["orders"],
         catalog=SimpleNamespace(list_all=lambda: [{"id": "orders", "access_policy_sql": policy["sql"]}]),
-        snapshot=lambda artifact, name, viewer=None: dict(snapshot),
+        snapshot=lambda artifact, name, viewer=None, include_rows=True: dict(snapshot),
     )
     monkeypatch.setattr(sources, "_live", lambda: live)
     monkeypatch.setattr(sources, "_artifact", lambda artifact_id, principal: {"id": artifact_id, "data_mode": "shared"})
