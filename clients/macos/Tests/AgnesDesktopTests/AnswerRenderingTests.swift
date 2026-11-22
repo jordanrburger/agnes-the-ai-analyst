@@ -220,6 +220,22 @@ final class ReviewRegressionTests: XCTestCase {
     XCTAssertEqual(codes.data.map { $0[codes.series[0]] }, [.number(1), .number(1)])
   }
 
+  func testColourGroupsNamedLikeTheCategoryFieldStaySeparateSeries() throws {
+    let spec = try XCTUnwrap(
+      AnswerChartSpec.parse(
+        """
+        {"data":{"values":[{"region":"CZ","grp":"region","revenue":10},{"region":"CZ","grp":"region#2","revenue":8},\
+        {"region":"CZ","grp":"region_value","revenue":5}]},"chart_spec":{"chartType":"Bar Chart",\
+        "encodings":{"x":{"field":"region"},"y":{"field":"revenue"},"color":{"field":"grp"}}}}
+        """))
+    XCTAssertEqual(Set(spec.series).count, 3)
+    XCTAssertFalse(spec.series.contains("region"))
+    XCTAssertEqual(spec.series.map(spec.seriesName), ["region", "region#2", "region_value"])
+    let row = try XCTUnwrap(spec.data.first)
+    XCTAssertEqual(row["region"], .text("CZ"))
+    XCTAssertEqual(spec.series.compactMap { row[$0]?.number }, [10, 8, 5])
+  }
+
   func testCopiedChartDataNeutralizesFormulas() {
     XCTAssertEqual(AnswerChartSpec.safeCell("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")")
     XCTAssertEqual(AnswerChartSpec.safeCell("+1"), "'+1")

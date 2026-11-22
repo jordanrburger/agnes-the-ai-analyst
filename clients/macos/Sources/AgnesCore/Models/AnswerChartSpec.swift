@@ -36,6 +36,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
   public let rows: [Row]
   public let columns: [String]
   public let unit: Unit?
+  public var seriesLabels: [String: String] = [:]
 
   public static let languages: Set<String> = ["flint", "flint-chart"]
 
@@ -98,6 +99,12 @@ public struct AnswerChartSpec: Equatable, Sendable {
     }
     let measure = measureKey(y, avoiding: [x, color])
 
+    var labels: [String] = []
+    for row in rows {
+      guard cell(row[x]) != nil, let group = cell(row[color]), number(row[y]) != nil else { continue }
+      if !labels.contains(group.label) { labels.append(group.label) }
+    }
+    let keys = seriesKeys(labels, reserving: x)
     var order: [String] = []
     var series: [String] = []
     var wide: [String: Row] = [:]
@@ -105,7 +112,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
     for row in rows {
       guard let label = cell(row[x]), let group = cell(row[color]), let amount = number(row[y]) else { continue }
       let key = label.label
-      let name = group.label == x ? measureKey(group.label, avoiding: [x]) : group.label
+      let name = keys[group.label] ?? group.label
       if !series.contains(name) { series.append(name) }
       if wide[key] == nil {
         order.append(key)
@@ -116,9 +123,31 @@ public struct AnswerChartSpec: Equatable, Sendable {
       long.append(makeRow([(x, label), (color, group), (measure, .number(amount))]))
     }
     guard !series.isEmpty, series.count <= maxSeries else { return nil }
-    return AnswerChartSpec(
+    var pivoted = AnswerChartSpec(
       kind: kind, title: title, xKey: x, series: series, data: order.compactMap { wide[$0] }, rows: long,
       columns: [x, color, measure], unit: unit(y))
+    pivoted.seriesLabels = Dictionary(keys.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+    return pivoted
+  }
+
+  static func seriesKeys(_ labels: [String], reserving field: String) -> [String: String] {
+    var taken = Set(labels).union([field])
+    var keys: [String: String] = [:]
+    for label in labels {
+      guard label == field else {
+        keys[label] = label
+        continue
+      }
+      var counter = 2
+      var candidate = "\(label)#\(counter)"
+      while taken.contains(candidate) {
+        counter += 1
+        candidate = "\(label)#\(counter)"
+      }
+      taken.insert(candidate)
+      keys[label] = candidate
+    }
+    return keys
   }
 
   static func measureKey(_ field: String, avoiding taken: [String]) -> String {
@@ -163,7 +192,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
   public var isPivoted: Bool { columns.count == 3 }
 
   public func seriesName(_ key: String) -> String {
-    isPivoted ? key : Self.readableName(key)
+    seriesLabels[key] ?? (isPivoted ? key : Self.readableName(key))
   }
 
   public var tsv: String {

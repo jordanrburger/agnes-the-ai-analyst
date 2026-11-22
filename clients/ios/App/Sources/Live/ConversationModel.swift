@@ -18,7 +18,6 @@ final class ConversationModel {
     let clientMsgID: String
     let itemID: String
     let text: String
-    var fromDraft = true
   }
 
   static let reconnectDelays: [UInt64] = [1, 2, 5, 10]
@@ -104,18 +103,14 @@ final class ConversationModel {
       return
     }
     guard canSendSuggestion else {
-      prefill(text)
+      if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        draft = text
+      } else {
+        notice = PhoneText.messageNotSent
+      }
       return
     }
     send(text: text, fromDraft: false)
-  }
-
-  private func restoreDraft(from pending: PendingSubmission) {
-    if draft.isEmpty {
-      draft = pending.text
-    } else if !pending.fromDraft {
-      prefill(pending.text)
-    }
   }
 
   func prefill(_ text: String) {
@@ -192,7 +187,7 @@ final class ConversationModel {
     let clientMsgID = UUID().uuidString.lowercased()
     let itemID = "local-\(clientMsgID)"
     items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
-    pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text, fromDraft: clearDraft)
+    pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
     if clearDraft { draft = "" }
     notice = nil
     turnNotice = nil
@@ -594,7 +589,7 @@ final class ConversationModel {
     guard let pending else { return }
     self.pending = nil
     items.removeAll { $0.id == pending.itemID }
-    restoreDraft(from: pending)
+    if draft.isEmpty { draft = pending.text }
     notice = PhoneText.messageNotConfirmed
   }
 
@@ -731,7 +726,7 @@ final class ConversationModel {
         notice = PhoneText.savedNotDelivered
       } else {
         items.removeAll { $0.id == pending.itemID }
-        restoreDraft(from: pending)
+        if draft.isEmpty { draft = pending.text }
         notice = Self.refusalText(reason: reason, message: message)
       }
       if turnOpID == pending.itemID {
@@ -760,7 +755,7 @@ final class ConversationModel {
           savedNotDelivered = true
         } else {
           items.removeAll { $0.id == pending.itemID }
-          restoreDraft(from: pending)
+          if draft.isEmpty { draft = pending.text }
         }
       }
       refuse(kind: kind, message: message)
