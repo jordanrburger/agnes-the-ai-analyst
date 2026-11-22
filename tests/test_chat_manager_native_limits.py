@@ -286,42 +286,8 @@ def marketplace_session(manager, tmp_path, monkeypatch):  # noqa: F811
     )
 
 
-def _next_sandbox(manager, sandbox_id="fresh-sbx"):  # noqa: F811
-    fresh = FakeHandle()
-    fresh.sandbox_id = sandbox_id
-    manager._provider.spawn.return_value = fresh
-    return fresh
-
-
-def _launch_snapshot(state, session_id):
-    import json
-
-    return json.loads((state.workdirs._data_dir / "native_runtime" / f"{session_id}.json").read_text())
-
-
-def _current_fingerprint(state, manager, session_id):  # noqa: F811
-    session = manager._repo.get_session(session_id)
-    return state.workdirs._marketplace_fingerprint(state.workdirs._session_marketplace_identity(session))
-
-
-def _change_plugins(state, change):
-    from app.marketplace_server.packager import invalidate_etag_cache
-
-    if change == "agent_scope":
-        state.agents.set_scope("scoped-agent", [])
-    elif change == "owner_grant":
-        state.access["grants"] = set()
-    elif change == "subscription":
-        state.access["subscriptions"] = set()
-    elif change == "content_update":
-        (state.plugin / "commands/revoked.md").write_text("Return the updated result.")
-    else:
-        state.agents.soft_delete("scoped-agent")
-    invalidate_etag_cache()
-
-
-@pytest.mark.parametrize("change", ["agent_scope", "owner_grant", "subscription", "content_update"])
-def test_changed_plugins_replace_an_idle_runner_before_the_next_turn(manager, marketplace_session, change):  # noqa: F811
+@pytest.mark.parametrize("revoke", ["agent_scope", "owner_grant", "subscription", "deleted_agent"])
+def test_plugin_revoke_refuses_cached_runner_before_persist(manager, marketplace_session, revoke):  # noqa: F811
     state = marketplace_session
 
     async def run():
@@ -329,54 +295,26 @@ def test_changed_plugins_replace_an_idle_runner_before_the_next_turn(manager, ma
         live = await manager._spawn_live(session)
         output = live.session_dir / "saved-output.txt"
         output.write_text("keep me")
-        fresh = None
-        try:
-            await manager.send_user_message(session.id, "first turn")
-            state.handle.emit({"type": "assistant_message", "text": "answer"})
-            state.handle.emit({"type": "done"})
-            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
-            launched = _launch_snapshot(state, session.id)
-            _change_plugins(state, change)
-            fresh = _next_sandbox(manager)
-            await manager.send_user_message(session.id, "/allowed:revoked")
-            assert state.handle.killed is True
-            assert live.handle is fresh
-            assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
-            assert any(b"/allowed:revoked" in payload for payload in fresh._stdin_buf)
-            relaunched = _launch_snapshot(state, session.id)
-            assert relaunched["sandbox_id"] == "fresh-sbx"
-            assert relaunched["fingerprint"] == _current_fingerprint(state, manager, session.id)
-            assert relaunched["fingerprint"] != launched["fingerprint"]
-            if change != "content_update":
-                assert relaunched["fingerprint"] == ""
-            assert output.read_text() == "keep me"
-        finally:
-            await manager.kill(session.id, reason="test_done")
-            state.handle.emit_eof()
-            if fresh is not None:
-                fresh.emit_eof()
-
-    asyncio.run(run())
-
-
-def test_a_deleted_agent_refuses_its_cached_runner_before_persist(manager, marketplace_session):  # noqa: F811
-    state = marketplace_session
-
-    async def run():
-        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
-        live = await manager._spawn_live(session)
         try:
             await manager.send_user_message(session.id, "first turn")
             state.handle.emit({"type": "assistant_message", "text": "answer"})
             state.handle.emit({"type": "done"})
             assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
             count = len(manager._repo.list_messages(session.id))
-            _change_plugins(state, "deleted_agent")
+            if revoke == "agent_scope":
+                state.agents.set_scope("scoped-agent", [])
+            elif revoke == "owner_grant":
+                state.access["grants"] = set()
+            elif revoke == "subscription":
+                state.access["subscriptions"] = set()
+            else:
+                state.agents.soft_delete("scoped-agent")
             with pytest.raises(RuntimeError, match="start a new conversation") as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
             assert caught.value.code == "session_plugins_changed"
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert len(manager._repo.list_messages(session.id)) == count
+            assert output.read_text() == "keep me"
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
@@ -410,42 +348,11 @@ def test_plugin_revoke_during_preparation_never_reaches_runner(manager, marketpl
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("snapshot_change", ["missing", "different_sandbox"])
-def test_a_stale_launch_snapshot_replaces_the_runner_before_the_first_turn(
+@pytest.mark.parametrize("snapshot_change", ["missing", "different_sandbox", "unreadable_identity"])
+def test_plugin_launch_snapshot_is_required_before_first_turn(
     manager,  # noqa: F811
     marketplace_session,
     snapshot_change,
-):
-    state = marketplace_session
-
-    async def run():
-        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
-        live = await manager._spawn_live(session)
-        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
-        fresh = None
-        try:
-            if snapshot_change == "missing":
-                snapshot.unlink()
-            else:
-                state.handle.sandbox_id = "another-sandbox"
-            fresh = _next_sandbox(manager)
-            await manager.send_user_message(session.id, "hello")
-            assert live.handle is fresh
-            assert not any(b"hello" in payload for payload in state.handle._stdin_buf)
-            assert any(b"hello" in payload for payload in fresh._stdin_buf)
-            assert _launch_snapshot(state, session.id)["sandbox_id"] == "fresh-sbx"
-        finally:
-            await manager.kill(session.id, reason="test_done")
-            state.handle.emit_eof()
-            if fresh is not None:
-                fresh.emit_eof()
-
-    asyncio.run(run())
-
-
-def test_an_unverifiable_launch_snapshot_refuses_before_the_first_turn(
-    manager,  # noqa: F811
-    marketplace_session,
     monkeypatch,
 ):
     state = marketplace_session
@@ -453,12 +360,18 @@ def test_an_unverifiable_launch_snapshot_refuses_before_the_first_turn(
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
         try:
+            if snapshot_change == "missing":
+                snapshot.unlink()
+            elif snapshot_change == "different_sandbox":
+                state.handle.sandbox_id = "another-sandbox"
+            else:
 
-            def unavailable(*args):
-                raise OSError("repository unavailable")
+                def unavailable(*args):
+                    raise OSError("repository unavailable")
 
-            monkeypatch.setattr(state.workdirs, "_marketplace_fingerprint", unavailable)
+                monkeypatch.setattr(state.workdirs, "_marketplace_fingerprint", unavailable)
             with pytest.raises(RuntimeError, match="start a new conversation") as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
             assert caught.value.code == "session_plugins_changed"
@@ -512,7 +425,6 @@ def test_unchanged_plugin_snapshot_survives_gateway_restart(manager, marketplace
             config=manager._config,
         )
         manager._provider.resume = AsyncMock(return_value=state.handle)
-        fresh = None
         try:
             resumed = await restarted._resume_from_row(manager._repo.get_session(session.id))
             assert resumed.handle is state.handle
@@ -523,26 +435,22 @@ def test_unchanged_plugin_snapshot_survives_gateway_restart(manager, marketplace
             state.handle.emit({"type": "assistant_message", "text": "answer again"})
             state.handle.emit({"type": "done"})
             assert await _wait_until(lambda: not resumed.turns_undone and state.handle.pump_parked)
-            _change_plugins(state, "agent_scope")
+            state.agents.set_scope("scoped-agent", [])
             workdirs.refresh_session_marketplace(restarted._repo.get_session(session.id), resumed.session_dir)
-            fresh = _next_sandbox(manager)
-            await restarted.send_user_message(session.id, "/allowed:revoked")
-            assert resumed.handle is fresh
+            with pytest.raises(RuntimeError, match="start a new conversation"):
+                await restarted.send_user_message(session.id, "/allowed:revoked")
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
-            assert any(b"/allowed:revoked" in payload for payload in fresh._stdin_buf)
             assert output.read_text() == "keep me"
             snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
             assert snapshot.exists() and not snapshot.is_relative_to(resumed.session_dir)
         finally:
             await restarted.kill(session.id, reason="test_done")
             state.handle.emit_eof()
-            if fresh is not None:
-                fresh.emit_eof()
 
     asyncio.run(run())
 
 
-def test_a_forwarded_message_after_a_plugin_change_reaches_a_fresh_runner(manager, marketplace_session, monkeypatch):  # noqa: F811
+def test_forwarded_plugin_revoke_reports_persisted_refusal_once(manager, marketplace_session, monkeypatch):  # noqa: F811
     from app.chat import inbound
     from app.chat.manager import produce_inbound_user_message
 
@@ -562,12 +470,10 @@ def test_a_forwarded_message_after_a_plugin_change_reaches_a_fresh_runner(manage
         live = await manager._spawn_live(session)
         ws = FakeWS()
         await manager._seat_sink(live, ws, is_primary=True)
-        fresh = None
         try:
             assert await _wait_until(lambda: session.id in peeked)
-            _change_plugins(state, "agent_scope")
-            fresh = _next_sandbox(manager)
-            await produce_inbound_user_message(
+            state.agents.set_scope("scoped-agent", [])
+            message_id = await produce_inbound_user_message(
                 manager._repo,
                 manager._config,
                 session.id,
@@ -575,15 +481,17 @@ def test_a_forwarded_message_after_a_plugin_change_reaches_a_fresh_runner(manage
                 sender_email="owner@x",
                 client_msg_id="revoked-forwarded-submit",
             )
-            assert await _wait_until(lambda: any(b"/allowed:revoked" in payload for payload in fresh._stdin_buf))
-            assert not [frame for frame in ws.sent if frame.get("kind") == "session_plugins_changed"]
+            assert await _wait_until(lambda: live.inbound_last_seq == inbound.peek_seq(session.id))
+            frames = [frame for frame in ws.sent if frame.get("kind") == "session_plugins_changed"]
+            assert len(frames) == 1
+            assert frames[0]["persisted"] is True
+            assert frames[0]["persisted_message_id"] == message_id
+            assert frames[0]["client_msg_id"] == "revoked-forwarded-submit"
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert len(manager._repo.list_messages(session.id)) == 1
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
-            if fresh is not None:
-                fresh.emit_eof()
 
     asyncio.run(run())
 
@@ -635,17 +543,28 @@ def test_kai_engine_session_never_respawns_for_a_profile_change(manager, monkeyp
 
 
 @pytest.mark.parametrize("resume", ["live", "row"])
-def test_a_paused_chat_with_changed_plugins_resumes_on_a_fresh_sandbox(  # noqa: F811
+@pytest.mark.parametrize("change", ["unchanged", "subscription", "content_update", "missing_snapshot"])
+def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
     resume,
+    change,
+    monkeypatch,
 ):
+    import json
+
+    from app.marketplace_server.packager import invalidate_etag_cache
+
     state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
 
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         live = await manager._spawn_live(session)
-        fresh = None
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+        fresh = FakeHandle()
+        fresh.sandbox_id = "fresh-sbx"
         try:
             await manager.send_user_message(session.id, "first turn")
             state.handle.emit({"type": "assistant_message", "text": "answer"})
@@ -655,10 +574,17 @@ def test_a_paused_chat_with_changed_plugins_resumes_on_a_fresh_sandbox(  # noqa:
             manager._provider.resume = AsyncMock(return_value=state.handle)
             manager._provider.destroy = AsyncMock()
             await manager._pause_live(live)
-            _change_plugins(state, "subscription")
+            launched = json.loads(snapshot.read_text())
+            if change == "subscription":
+                state.access["subscriptions"] = set()
+            elif change == "content_update":
+                (state.plugin / "commands/revoked.md").write_text("Return the updated result.")
+            elif change == "missing_snapshot":
+                snapshot.unlink()
+            invalidate_etag_cache()
             output = live.session_dir / "saved-output.txt"
             output.write_text("keep me")
-            fresh = _next_sandbox(manager)
+            manager._provider.spawn.return_value = fresh
             if resume == "live":
                 await manager._resume_live(live)
                 current = live
@@ -669,21 +595,81 @@ def test_a_paused_chat_with_changed_plugins_resumes_on_a_fresh_sandbox(  # noqa:
                 await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
                 manager._live.pop(session.id)
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
+            if change == "unchanged":
+                manager._provider.resume.assert_awaited()
+                manager._provider.destroy.assert_not_awaited()
+                assert current.handle is state.handle
+                assert json.loads(snapshot.read_text()) == launched
+                return
             manager._provider.resume.assert_not_awaited()
             manager._provider.destroy.assert_awaited()
             assert current.handle is fresh
             assert current.state.value == "ACTIVE"
-            relaunched = _launch_snapshot(state, session.id)
+            relaunched = json.loads(snapshot.read_text())
             assert relaunched["sandbox_id"] == "fresh-sbx"
-            assert relaunched["fingerprint"] == ""
+            identity = state.workdirs._session_marketplace_identity(manager._repo.get_session(session.id))
+            assert relaunched["fingerprint"] == state.workdirs._marketplace_fingerprint(identity)
+            if change == "subscription":
+                assert relaunched["fingerprint"] == ""
+            elif change == "content_update":
+                assert relaunched["fingerprint"] not in ("", launched["fingerprint"])
             assert output.read_text() == "keep me"
+            await manager.send_user_message(session.id, "after resume")
+            assert any(b"after resume" in payload for payload in fresh._stdin_buf)
+            assert not any(b"after resume" in payload for payload in state.handle._stdin_buf)
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
-            if fresh is not None:
-                fresh.emit_eof()
+            fresh.emit_eof()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("runtime_home", ["co_session", "computer"])
+def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_plugins(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    monkeypatch,
+    runtime_home,
+):
+    state = marketplace_session
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            manager._provider.pause = AsyncMock()
+            manager._provider.resume = AsyncMock(return_value=state.handle)
+            await manager._pause_live(live)
+            state.access["subscriptions"] = set()
+            if runtime_home == "computer":
+                monkeypatch.setattr(manager, "_is_computer_session", lambda live, session: True)
+            else:
+                original = manager._repo.get_session
+                monkeypatch.setattr(manager._repo, "get_session", lambda chat_id: _with_co_session(original(chat_id)))
+            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+                await manager._resume_live(live)
+            assert caught.value.code == "session_plugins_changed"
+            manager._provider.resume.assert_not_awaited()
+            assert live.state.value == "PAUSED"
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+
+    asyncio.run(run())
+
+
+def _with_co_session(session):
+    import copy
+
+    clone = copy.copy(session)
+    clone.is_co_session = True
+    return clone
 
 
 def test_a_file_uploaded_after_spawn_reaches_the_sandbox_before_the_next_turn(manager, monkeypatch):  # noqa: F811

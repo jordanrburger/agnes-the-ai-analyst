@@ -6265,7 +6265,11 @@ class ChatManager:
             or is_action_mode_session(session)
         ):
             return False
-        return await self._marketplace_snapshot_stale(session, session.sandbox_id)
+        stale = await self._marketplace_snapshot_stale(session, session.sandbox_id)
+        if stale and (session.is_co_session or self._is_computer_session(None, session)):
+            logger.warning("session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id)
+            raise SessionPluginsChanged(session.id)
+        return stale
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6315,7 +6319,6 @@ class ChatManager:
                 # waiting for the lock — nothing left to do.
                 return
             session = self._repo.get_session(live.chat_id)
-            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
             if session is not None and session.relay_protocol_version in (4, 5):
                 live.expected_runner_protocol = session.relay_protocol_version
                 live.fixed_credentials_ready.clear()
@@ -6325,6 +6328,7 @@ class ChatManager:
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
             await self._durable.renew_for_resume(live)
+            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
             handoff = self._foreign_runtime_ref(session) if session is not None else None
             if (
                 session is None
@@ -6688,7 +6692,6 @@ class ChatManager:
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
-        plugins_stale = await self._retained_marketplace_snapshot_stale(session)
         # Post-restart companion: validated BEFORE any reconnect (B6). On
         # refusal nothing is resumed, nothing is registered. The validated
         # profile is kept to re-materialize the overlay into the resumed
@@ -6725,7 +6728,11 @@ class ChatManager:
                     return None
                 session = refreshed
             return await self._spawn_live(session)
-        if plugins_stale or self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
+        if (
+            await self._retained_marketplace_snapshot_stale(session)
+            or self._action_resume_rejected(session)
+            or getattr(session, "channel_thread_id", None)
+        ):
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
@@ -10283,9 +10290,7 @@ class ChatManager:
             return None
         return plugin_command_prompt(None, user, text)
 
-    async def _require_current_session_plugins(self, live: LiveSession, *, allow_stale: bool = False) -> None:
-        from app.chat.workdir import MarketplaceSnapshotStale
-
+    async def _require_current_session_plugins(self, live: LiveSession) -> None:
         if self._is_kai_session(live) is True:
             return
         session = self._repo.get_session(live.chat_id)
@@ -10300,29 +10305,9 @@ class ChatManager:
             )
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
-        except MarketplaceSnapshotStale as exc:
-            if not allow_stale:
-                logger.info("session plugins: %s for %s during a running turn", exc, live.chat_id)
-                raise SessionPluginsChanged(live.chat_id) from exc
         except Exception as exc:
             logger.warning("session plugins: snapshot check refused %s: %s", live.chat_id, exc)
             raise SessionPluginsChanged(live.chat_id) from exc
-
-    async def _refresh_session_plugins(self, live: LiveSession) -> None:
-        if self._is_kai_session(live) is True:
-            return
-        async with live.native_profile_lock:
-            session = self._repo.get_session(live.chat_id)
-            handle = live.handle
-            if (
-                session is not None
-                and handle is not None
-                and not live.turns_undone
-                and not is_action_mode_session(session)
-                and await self._marketplace_snapshot_stale(session, getattr(handle, "sandbox_id", None))
-            ):
-                await self._respawn_native_runner_for_profile_change(live)
-            await self._require_current_session_plugins(live)
 
     async def _deliver_local_user_message(
         self,
@@ -10392,7 +10377,7 @@ class ChatManager:
                 timing_points.append((stage, time.monotonic_ns()))
 
         mark_delivery("delivery_enter")
-        await self._refresh_session_plugins(live)
+        await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
         await self._leave_fast_conversation_for_fixed_model(live)
         if live.expected_runner_protocol in (4, 5):
@@ -13595,7 +13580,7 @@ class ChatManager:
         # for (Devin review follow-up: "Concurrent resumes exceed
         # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
-            await self._require_current_session_plugins(live, allow_stale=True)
+            await self._require_current_session_plugins(live)
             if _turn_gated(live):
                 # B5a: a companion turn is refused BEFORE it is persisted when
                 # the reader may no longer hold it (access, switch, chat_enabled,
