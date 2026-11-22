@@ -16,7 +16,6 @@ import {
   SAVE_TEMPLATE_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
-  type TopicItem,
 } from '../agent-conversation/model'
 import { AGENT_PANEL_BUTTON_ID } from './AgentPanelButton'
 
@@ -71,7 +70,7 @@ export function useAgentPage(enabled: boolean) {
   const [open, setOpen] = useState(false)
   const [agent, setAgent] = useState<AgentIndexRow | null>(null)
   const [schedules, setSchedules] = useState<ScheduleRow[]>([])
-  const [topics, setTopics] = useState<TopicItem[] | null>(null)
+  const [topicsVersion, setTopicsVersion] = useState(0)
   useEffect(() => {
     if (!enabled) return
     const onMessage = (event: MessageEvent) => {
@@ -87,8 +86,8 @@ export function useAgentPage(enabled: boolean) {
           setAgent(row as AgentIndexRow)
           const rows: unknown = Reflect.get(data, 'schedules')
           setSchedules(Array.isArray(rows) ? (rows as ScheduleRow[]) : [])
-          const items: unknown = Reflect.get(data, 'topics')
-          setTopics(Array.isArray(items) ? (items as TopicItem[]) : null)
+          const version: unknown = Reflect.get(data, 'topicsVersion')
+          if (typeof version === 'number') setTopicsVersion(version)
         }
       }
     }
@@ -112,7 +111,7 @@ export function useAgentPage(enabled: boolean) {
     menu,
     agent: enabled ? agent : null,
     schedules,
-    topics: enabled ? topics : null,
+    topicsVersion,
     tellSession,
   }
 }

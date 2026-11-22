@@ -896,6 +896,7 @@ function AgentsRoute() {
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
 
+  const [topicsVersion, setTopicsVersion] = useState(0)
   const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
@@ -917,6 +918,7 @@ function AgentsRoute() {
       ? search.session
       : null
   const topicChanged = () => {
+    setTopicsVersion((v) => v + 1)
     void queryClient.invalidateQueries({ queryKey: ['agent-topics-list'] })
     void queryClient.invalidateQueries({ queryKey: ['agent-topics-done'] })
     ;(window as unknown as { railAgents?: { reload: () => unknown } }).railAgents?.reload()
@@ -1415,7 +1417,6 @@ function AgentsRoute() {
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         mainSessionId={mainSessions.get(openAgent.id)}
-        viewerEmail={bootstrap.user.email ?? undefined}
         onAgentCreated={() => void queryClient.invalidateQueries({ queryKey: QUERY_KEY })}
         onAgentDeleted={(agentId) => {
           const gone = index.data?.agents.find((a) => a.id === agentId)
@@ -1435,6 +1436,7 @@ function AgentsRoute() {
           topics: {
             managed: topicsOn,
             items: listTopics.isError ? null : listTopics.data,
+            version: topicsVersion,
           },
         }}
         question={search.ask}

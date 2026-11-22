@@ -39,16 +39,6 @@ export const peekComposerDraft = (email: string, chatId: string | null) =>
 export const seedNewChatDraft = (email: string, text: string): boolean =>
   write(draftKey(email, null), text)
 
-export const claimNewChatDraft = (email: string, createdId: string) => {
-  const from = draftKey(email, null)
-  const to = draftKey(email, createdId)
-  const text = read(from)
-  if (!text.trim()) return
-  const saved = read(to)
-  const merged = saved.trim() ? `${saved.trimEnd()}\n\n${text}` : text
-  if (write(to, merged)) write(from, '')
-}
-
 export const seedComposerDraft = (email: string, chatId: string, question: string) => {
   const key = draftKey(email, chatId)
   write(key, withLinkedQuestion(question, read(key)))
@@ -82,7 +72,18 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
     [key],
   )
 
-  const claim = useCallback((createdId: string) => claimNewChatDraft(email, createdId), [email])
+  const claim = useCallback(
+    (createdId: string) => {
+      const from = draftKey(email, null)
+      const to = draftKey(email, createdId)
+      const text = read(from)
+      if (!text.trim()) return
+      const saved = read(to)
+      const merged = saved.trim() ? `${saved.trimEnd()}\n\n${text}` : text
+      if (write(to, merged)) write(from, '')
+    },
+    [email],
+  )
 
   return { value, setValue, restore, claim, recovered: boot.recovered }
 }
