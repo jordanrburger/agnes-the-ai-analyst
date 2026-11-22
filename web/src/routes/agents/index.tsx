@@ -188,9 +188,16 @@ const QUERY_KEY = ['agents-index'] as const
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const NO_SCHEDULES: readonly ScheduleRow[] = []
 
-const keepsConversation = (search: object) => {
+const keepsConversation = (search: object, agents: readonly AgentIndexRow[] | undefined) => {
   const next = search as AgentsSearch
-  return Boolean(next.open) && !next.schedule && !next.drawer && next.view !== 'templates'
+  const target = agents?.find((a) => a.id === next.open || a.slug === next.open)
+  return (
+    Boolean(next.open) &&
+    !next.schedule &&
+    !next.drawer &&
+    next.view !== 'templates' &&
+    !(target && agentStatus(target).key === 'paused')
+  )
 }
 const TEMPLATE_GONE =
   "We couldn't find that template. It may have been deleted or not shared with you."
@@ -878,23 +885,14 @@ function AgentsRoute() {
     )
   }, [search.run])
   const selectRun = (run: { id: string }) => {
-    setSearch({ run: run.id })
     if (!canChat && openAgent) {
       setDetail({ agentId: openAgent.id, runId: run.id })
       return
     }
     setShownRun((current) => ({ id: run.id, n: (current?.n ?? 0) + 1 }))
+    setSearch({ run: run.id })
     if (!agentPanel.docked) agentPanel.set(false)
   }
-  const chatlessRun = !canChat && openAgent ? (search.run ?? null) : null
-  const chatlessAgent = chatlessRun ? (openAgent?.id ?? null) : null
-  const panelRef = useRef(agentPanel)
-  panelRef.current = agentPanel
-  useEffect(() => {
-    if (!chatlessRun || !chatlessAgent) return
-    setDetail({ agentId: chatlessAgent, runId: chatlessRun })
-    if (!panelRef.current.open) panelRef.current.set(true)
-  }, [chatlessRun, chatlessAgent])
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
     const panelRuns = compactPanel || !inlineOutput || isRecipient(openAgent)
@@ -1439,7 +1437,7 @@ function AgentsRoute() {
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         chatOff={!canChat}
-        keepsConversation={keepsConversation}
+        keepsConversation={(next) => keepsConversation(next, index.data?.agents)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         mainSessionId={mainSessions.get(openAgent.id)}
