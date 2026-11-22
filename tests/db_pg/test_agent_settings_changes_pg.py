@@ -24,6 +24,28 @@ def settings_world(schedule_world, monkeypatch):
     return schedule_world
 
 
+@pytest.fixture
+def more_computers(settings_world):
+    import yaml
+
+    from app.instance_config import _overlay_file, reset_cache
+    from app.secrets import _state_dir
+
+    overlay = _overlay_file(_state_dir())
+    before = overlay.read_text() if overlay.exists() else None
+    current = yaml.safe_load(before or "") or {}
+    current.setdefault("computers", {})["max_per_owner"] = 5
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text(yaml.safe_dump(current))
+    reset_cache()
+    yield settings_world
+    if before is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(before)
+    reset_cache()
+
+
 def _chat(world, session, method, path, **kwargs):
     from app.api.broker import _mint_identity_jwt
 
@@ -390,15 +412,14 @@ def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(se
     assert agents_repo().get_by_id(own)["role"] != "Set by Biller"
 
 
-def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, monkeypatch):
+def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import computers_repo
-    from tests.test_computers_service import FakeClient, make_settings
+    from tests.test_computers_service import FakeClient
 
     world = settings_world
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
     monkeypatch.setattr(service, "runner_client", FakeClient)
-    monkeypatch.setattr(service, "settings", lambda: make_settings(max_per_owner=5))
     repo = computers_repo()
     shared = repo.create("owner1", "Shared", "container", "agnes-computer/1", 2, 4096, 20, False)
     theirs = repo.create("grantee1", "Theirs", "container", "agnes-computer/1", 2, 4096, 20, False)
@@ -419,15 +440,16 @@ def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, mon
     assert [c["name"] for c in repo.list_for_owner("owner1")].count("Biller") == 1
 
 
-def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(settings_world, monkeypatch):
+def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(
+    settings_world, more_computers, monkeypatch
+):
     from src.computers import service
     from src.repositories import computers_repo
-    from tests.test_computers_service import FakeClient, make_settings
+    from tests.test_computers_service import FakeClient
 
     world = settings_world
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
     monkeypatch.setattr(service, "runner_client", FakeClient)
-    monkeypatch.setattr(service, "settings", lambda: make_settings(max_per_owner=5))
     repo = computers_repo()
     patch = {"patch": {"name": "Invoice Watch", "computer": "own"}}
     changed = _chat(world, _live_turn(world), "post", PATH, json=patch)
@@ -442,15 +464,14 @@ def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(sett
     assert repo.get(own["id"]) is not None
 
 
-def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, monkeypatch):
+def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import computers_repo
-    from tests.test_computers_service import FakeClient, make_settings
+    from tests.test_computers_service import FakeClient
 
     world = settings_world
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
     monkeypatch.setattr(service, "runner_client", FakeClient)
-    monkeypatch.setattr(service, "settings", lambda: make_settings(max_per_owner=5))
     repo = computers_repo()
     changed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": "own"}}).json()
     later = repo.create("owner1", "Later", "container", "agnes-computer/1", 2, 4096, 20, False)
@@ -460,15 +481,14 @@ def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, 
     assert repo.assignment(world.agent_id)["computer_id"] == later["id"]
 
 
-def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, monkeypatch):
+def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import agent_settings_changes_repo, computers_repo
-    from tests.test_computers_service import FakeClient, make_settings
+    from tests.test_computers_service import FakeClient
 
     world = settings_world
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
     monkeypatch.setattr(service, "runner_client", FakeClient)
-    monkeypatch.setattr(service, "settings", lambda: make_settings(max_per_owner=5))
     proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"computer": "own"}}).json()
     assert proposed["status"] == "pending"
     assert [(c["before"], c["after"]) for c in proposed["changes"]] == [("None", "its own computer")]
