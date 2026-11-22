@@ -5019,7 +5019,7 @@ async def _real_agent_loop(
             if requested_model != current_model:
                 model_error = await _switch_model(client, requested_model, sdk_transport_errors)
                 if model_error is not None:
-                    print(f"set_model({requested_model!r}) failed", file=sys.stderr, flush=True)
+                    print("set_model failed", file=sys.stderr, flush=True)
                     current_model = _MODEL_UNKNOWN
                     _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
                     _emit({"type": "done", "completion": "not_submitted"})
