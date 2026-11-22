@@ -5515,6 +5515,12 @@ counts and writes nothing. `source` need not be a source that imports people; `a
 reserved (`422 directory_source_reserved`), and the directory switched off answers `409
 directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--dry-run] [--json]`
 (FILE is JSON or CSV; the CLI sends only the six known columns). MCP: `admin_directory_absences_import`.
+A scheduled job replaces a source's absences with `PUT /api/directory/sources/{source}/absences`: the same
+body, only for a service account token carrying `directory-import:<source>` (the token that refreshes the
+source's people), audited as `directory.absences_import` with channel `job`, and an answer of counts only,
+never `unmatched_emails`; any other caller, an admin included, is `403 token_scope_required`. CLI:
+`agnes directory import-absences FILE --source NAME [--dry-run] [--json]`. Not on MCP: an agent run never
+holds that token.
 A person card (`GET /api/directory/person`), a search row (`GET /api/directory/people`) and a
 reporting-lines node carry `away`: `start_date`, `end_date`, `start_half_day`, `end_half_day` and
 `today` for the absence the person is away for today, else the first one that starts within the next 14
@@ -5522,6 +5528,7 @@ days (overlapping and back-to-back absences joined), or null; `view=away` and `h
 people away today.
 
 - /api/admin/directory/sources/{source}/absences
+- /api/directory/sources/{source}/absences
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's

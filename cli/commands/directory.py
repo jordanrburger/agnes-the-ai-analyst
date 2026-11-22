@@ -897,6 +897,39 @@ def capabilities(
     _source()
 
 
+@directory_app.command("import-absences", rich_help_panel=_SECTION_A)
+def import_absences_from_job(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
+    source: str = typer.Option(..., "--source", help="The source the token may refresh, e.g. hr"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what the import would do; nothing is written"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Replace one source's approved absences from a job, with a token limited to it.
+
+    A scheduled job runs this with the same service account token as `agnes directory import`, carrying the
+    scope `directory-import:<source>`. FILE is the same JSON or CSV as `agnes admin directory absences import`:
+    `email`, `start_date`, `end_date` and optional `start_half_day` and `end_half_day`; a row whose `status`
+    is not `approved` is skipped, and every other column stays on this computer. Output has counts only,
+    never emails.
+    """
+    from cli.commands.admin_directory_absences import read_absences, report
+
+    resp = api_put(
+        f"/api/directory/sources/{quote(source, safe='')}/absences",
+        json={"rows": read_absences(file), "dry_run": dry_run},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = None
+        message = detail.get("message") if isinstance(detail, dict) else (detail or resp.text)
+        typer.echo(f"Error ({resp.status_code}): {message}", err=True)
+        raise typer.Exit(1)
+    report(resp.json(), as_json, f"agnes directory import-absences {file} --source {source}")
+
+
 @directory_app.command("import", rich_help_panel=_SECTION_A)
 def import_rows(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),

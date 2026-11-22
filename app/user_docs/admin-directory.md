@@ -517,7 +517,20 @@ The source is a name for where the absences come from, such as `hr`; it does
 not need to be a source that imports people. Over the API it is
 `PUT /api/admin/directory/sources/{source}/absences` with `rows` and an
 optional `dry_run`, and over MCP the tool is `admin_directory_absences_import`.
-Only an admin imports absences, and each import is recorded in the audit log.
+An admin imports absences by hand, and each import is recorded in the audit log.
+
+A nightly job, such as a workflow that copies absences from your HR system,
+uses the same token as [Refresh from a job](#refresh-from-a-job): a service
+account token with the scope `directory-import:hr` may also replace that
+source's absences, and nothing else:
+
+```bash
+agnes directory import-absences absences.json --source hr
+```
+
+It calls `PUT /api/directory/sources/hr/absences` with the same body. The answer
+has counts only, never emails, and any other caller, including an admin, gets
+`403 token_scope_required` on that route.
 
 ## Unit groups
 
@@ -1087,6 +1100,7 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
+| `PUT /api/directory/sources/{source}/absences` | a service account token with `directory-import:{source}` | Replace the source's approved absences from a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its people depart with the grace period and show in the departed list |
 | `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |

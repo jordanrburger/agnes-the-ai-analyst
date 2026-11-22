@@ -14223,6 +14223,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/sources/{source}/absences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["import_directory_absences_from_job_api_directory_sources__source__absences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/unit": {
         parameters: {
             query?: never;
@@ -27773,6 +27789,19 @@ export interface components {
             stored: number;
             unmatched: number;
             unmatched_emails: string[];
+            window_end: string;
+            window_start: string;
+        };
+        AbsencesJobImportResult: {
+            dry_run: boolean;
+            expired: number;
+            not_approved: number;
+            outside_window: number;
+            received: number;
+            removed: number;
+            source: string;
+            stored: number;
+            unmatched: number;
             window_end: string;
             window_start: string;
         };
@@ -102664,6 +102693,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryJobImportResult"] | components["schemas"]["DirectoryImportDryRun"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_directory_absences_from_job_api_directory_sources__source__absences_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbsencesImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbsencesJobImportResult"];
                 };
             };
             401: {

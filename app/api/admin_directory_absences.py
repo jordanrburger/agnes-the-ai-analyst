@@ -9,11 +9,13 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from app.api.admin_directory import RESOURCE
 from app.api.directory import require_directory
 from app.auth.access import require_admin
+from app.auth.token_scopes import require_directory_import_scope
 from src.audit_helpers import log_safe
 from src.directory.absences import UNMATCHED_SHOWN, WINDOW_DAYS, import_absences
 from src.repositories.directory_pg import reserved_source_error
 
 router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
+job_router = APIRouter(prefix="/api/directory", tags=["directory"])
 
 SourceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
@@ -72,6 +74,37 @@ class AbsencesImportResult(BaseModel):
     expired: int = Field(description="Absences of any source that ended before the window, deleted on every import.")
 
 
+class AbsencesJobImportResult(BaseModel):
+    source: str
+    dry_run: bool
+    window_start: date
+    window_end: date
+    received: int
+    stored: int
+    outside_window: int
+    not_approved: int
+    unmatched: int = Field(description="Emails the directory does not know, skipped; a job's answer never names them.")
+    removed: int
+    expired: int
+
+
+_COUNTS = ("received", "stored", "outside_window", "not_approved", "unmatched", "removed", "expired")
+
+
+def _import(source: str, body: AbsencesImport, user: dict, channel: str) -> dict:
+    reserved = reserved_source_error(source)
+    if reserved:
+        raise HTTPException(status_code=422, detail={"error": "directory_source_reserved", "message": reserved})
+    result = import_absences(source, [row.model_dump() for row in body.rows], dry_run=body.dry_run)
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.absences_import",
+        resource=RESOURCE,
+        params={"source": source, "dry_run": body.dry_run, "channel": channel, **{key: result[key] for key in _COUNTS}},
+    )
+    return result
+
+
 @router.put("/sources/{source}/absences", response_model=AbsencesImportResult)
 def import_directory_absences(
     body: AbsencesImport,
@@ -82,21 +115,17 @@ def import_directory_absences(
     _gate: None = Depends(require_directory),
 ) -> AbsencesImportResult:
     """Replace the approved absences of `source` inside the window from today minus 30 days to today plus 30 days, so People can show who is away. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. Export approved absences only; a row with a `status` other than `approved` is skipped (`not_approved`), and any other field is ignored. Rows wholly outside the window are dropped (`outside_window`), emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the source's absences in the window that the rows no longer list are deleted (`removed`); an empty `rows` clears the source. Every import also deletes the absences of every source that ended before the window (`expired`). With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:…` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    reserved = reserved_source_error(source)
-    if reserved:
-        raise HTTPException(status_code=422, detail={"error": "directory_source_reserved", "message": reserved})
-    result = import_absences(source, [row.model_dump() for row in body.rows], dry_run=body.dry_run)
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.absences_import",
-        resource=RESOURCE,
-        params={
-            "source": source,
-            "dry_run": body.dry_run,
-            **{
-                key: result[key]
-                for key in ("received", "stored", "outside_window", "not_approved", "unmatched", "removed", "expired")
-            },
-        },
-    )
-    return AbsencesImportResult(**result)
+    return AbsencesImportResult(**_import(source, body, user, "admin"))
+
+
+@job_router.put("/sources/{source}/absences", response_model=AbsencesJobImportResult)
+def import_directory_absences_from_job(
+    body: AbsencesImport,
+    source: SourceName = Path(
+        description="Where the absences come from; the token must carry `directory-import:<source>` for it."
+    ),
+    user: dict = Depends(require_directory_import_scope),
+    _gate: None = Depends(require_directory),
+) -> AbsencesJobImportResult:
+    """Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; any other caller or source is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`. The body and the window are the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored) and an optional `dry_run`. The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    return AbsencesJobImportResult(**_import(source, body, user, "job"))

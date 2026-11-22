@@ -87,7 +87,10 @@ def import_absences(
     )
     if resp.status_code != 200:
         _fail(resp)
-    body = resp.json()
+    report(resp.json(), as_json, f"agnes admin directory absences import {file} --source {source}")
+
+
+def report(body: dict, as_json: bool, rerun: str) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -102,11 +105,13 @@ def import_absences(
     if body["not_approved"]:
         typer.echo(f"  {_count(body['not_approved'], 'row', 'rows')} not approved, skipped.")
     if body["unmatched"]:
-        typer.echo(f"  {_count(body['unmatched'], 'email', 'emails')} the directory does not know, skipped:")
-        for email in body["unmatched_emails"]:
+        shown = body.get("unmatched_emails")
+        suffix = ":" if shown else "."
+        typer.echo(f"  {_count(body['unmatched'], 'email', 'emails')} the directory does not know, skipped{suffix}")
+        for email in shown or []:
             typer.echo(f"    {email}")
-        hidden = body["unmatched"] - len(body["unmatched_emails"])
-        if hidden > 0:
+        hidden = body["unmatched"] - len(shown or [])
+        if shown and hidden > 0:
             typer.echo(f"    … and {hidden} more (use --json)")
     if body["dry_run"]:
-        typer.echo(f"Import for real with: agnes admin directory absences import {file} --source {body['source']}")
+        typer.echo(f"Import for real with: {rerun}")

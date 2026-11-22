@@ -515,6 +515,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/directory/sources": "directory.source_add",
     "POST /api/admin/directory/sources/{source}/scim-token": "directory.scim_token_issue",
     "PUT /api/admin/directory/sources/{source}/absences": "directory.absences_import",
+    "PUT /api/directory/sources/{source}/absences": "directory.absences_import",
     "POST /scim/v2/Users": "directory.scim_write",
     "PUT /scim/v2/Users/{scim_id}": "directory.scim_write",
     "PATCH /scim/v2/Users/{scim_id}": "directory.scim_write",

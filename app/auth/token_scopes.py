@@ -99,7 +99,8 @@ def directory_import_scope(source: str) -> str:
 
 
 def _on_directory_import_surface(source: str, method: str, path: str) -> bool:
-    return method == "PUT" and path == f"{DIRECTORY_IMPORT_PATH_PREFIX}{source}"
+    base = f"{DIRECTORY_IMPORT_PATH_PREFIX}{source}"
+    return method == "PUT" and path in (base, f"{base}/absences")
 
 
 def is_directory_import_source(source: str) -> bool:

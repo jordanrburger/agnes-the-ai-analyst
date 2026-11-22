@@ -1,0 +1,2 @@
+### Added
+- **A nightly job can import who is away.** The service account token that refreshes a directory source from a job (scope `directory-import:<source>`) may now also replace that source's approved absences, with `agnes directory import-absences FILE --source NAME` or `PUT /api/directory/sources/{source}/absences`. The body and the ±30-day window are the admin import's, and the answer has counts only, never emails. A workflow that copies the directory and the absences from an HR system every night needs no admin token.
