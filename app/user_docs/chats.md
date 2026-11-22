@@ -425,8 +425,7 @@ software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
 
 With durable answers on, an answer whose sandbox stops does not continue by
-itself: it ends as interrupted, the conversation starts a new sandbox, and you
-can ask again.
+itself: it ends as interrupted, keeps what had been written, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
