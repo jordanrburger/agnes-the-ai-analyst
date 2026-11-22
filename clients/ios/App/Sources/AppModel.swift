@@ -19,6 +19,11 @@ enum MainTab: Hashable {
   case more
 }
 
+enum NoticeKind: Equatable, Sendable {
+  case signOutFailed(origin: String)
+  case info
+}
+
 enum ReaderOriginOutcome: Sendable {
   case found(URL?)
   case unauthorized
@@ -43,6 +48,7 @@ final class AppModel {
   private(set) var signingIn = false
   private(set) var signInError: String?
   private(set) var notice: String?
+  private(set) var noticeKind: NoticeKind?
   private(set) var visibleSessionID: String?
   private(set) var restored = false
   private(set) var loginRevision = 0
@@ -72,6 +78,7 @@ final class AppModel {
   @ObservationIgnored private let pendingStore: PendingUnregisterStoring
   @ObservationIgnored private var unregistering: Set<String> = []
   @ObservationIgnored private var retryRun: Task<Void, Never>?
+  @ObservationIgnored private var sweeps: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -262,6 +269,7 @@ final class AppModel {
   private func resetSelectedState() {
     loginRevision += 1
     notice = nil
+    noticeKind = nil
     visibleSessionID = nil
     needsYouListShowing = false
     path = NavigationPath()
@@ -298,7 +306,7 @@ final class AppModel {
     guard let account = selectedAccount else { return }
     let pending = push.bindings[account.origin].map { PendingUnregister(session: account.session, binding: $0) }
     if let pending, !pendingStore.save(pending) {
-      say(PhoneText.signOutFailed(account.session.displayHost))
+      say(PhoneText.signOutFailed(account.session.displayHost), kind: .signOutFailed(origin: account.origin))
       return
     }
     if let pending { unregistering.insert(pending.key) }
@@ -365,13 +373,17 @@ final class AppModel {
   private func attempt(_ pending: PendingUnregister) async -> TeardownResult {
     unregistering.insert(pending.key)
     defer { unregistering.remove(pending.key) }
-    guard pendingStore.loadAll().contains(where: { $0.key == pending.key }) else {
+    guard sweeps[pending.key] == nil, pendingStore.loadAll().contains(where: { $0.key == pending.key }) else {
       return TeardownResult(confirmed: true)
     }
     let result = await teardown(pending.session, pending.binding)
     if result.stopsPushes {
-      await retireCards(of: pending.binding)
-      pendingStore.remove(pending)
+      sweeps[pending.key] = Task { [weak self] in
+        guard let self else { return }
+        await self.retireCards(of: pending.binding)
+        self.pendingStore.remove(pending)
+        self.sweeps[pending.key] = nil
+      }
     } else {
       _ = pendingStore.save(pending.retried(after: result, at: now()))
     }
@@ -392,11 +404,17 @@ final class AppModel {
   private func runPendingUnregisters() async {
     for listed in pendingStore.loadAll() {
       guard let pending = pendingStore.loadAll().first(where: { $0.key == listed.key }), pending.due(at: now()),
-        !unregistering.contains(pending.key)
+        !unregistering.contains(pending.key), sweeps[pending.key] == nil
       else { continue }
       _ = await attempt(pending)
     }
-    for pending in pendingStore.loadAll() { await retireCards(of: pending.binding) }
+    for pending in pendingStore.loadAll() where sweeps[pending.key] == nil {
+      Task { [weak self] in await self?.retireCards(of: pending.binding) }
+    }
+  }
+
+  func waitForSweeps() async {
+    for sweep in Array(sweeps.values) { await sweep.value }
   }
 
   func retireCards(of old: PushBinding) async {
@@ -732,6 +750,7 @@ final class AppModel {
       routeSerial += 1
       if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
         notice = nil
+        noticeKind = nil
         open(route)
         return
       }
@@ -739,6 +758,7 @@ final class AppModel {
       guard revision == loginRevision else { return }
       if let url = webURL ?? PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
         notice = nil
+        noticeKind = nil
         openExternal(url)
       } else {
         say(PhoneText.notificationUnavailable)
@@ -758,13 +778,18 @@ final class AppModel {
 
   func dismissNotice() {
     notice = nil
+    noticeKind = nil
   }
 
-  private func say(_ text: String) {
+  private func say(_ text: String, kind: NoticeKind = .info) {
     notice = text
+    noticeKind = kind
     Task {
       try? await Task.sleep(nanoseconds: 6_000_000_000)
-      if notice == text { notice = nil }
+      if notice == text {
+        notice = nil
+        noticeKind = nil
+      }
     }
   }
 

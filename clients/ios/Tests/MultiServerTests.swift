@@ -237,6 +237,7 @@ final class MultiServerTests: XCTestCase {
 
     clock.date += 121
     await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
 
     XCTAssertTrue(harness.pending.records.isEmpty)
     let calls = await script.calls
@@ -253,7 +254,7 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(harness.model.session?.origin, originA)
     XCTAssertEqual(harness.model.accounts.map(\.origin), [originA, originB])
     XCTAssertNotNil(harness.model.push.target(registrationID: "dev-a", generation: 1))
-    XCTAssertEqual(harness.model.notice, PhoneText.signOutFailed("a.invalid"))
+    XCTAssertEqual(harness.model.noticeKind, .signOutFailed(origin: originA))
     XCTAssertTrue(harness.store.removals.isEmpty)
     let calls = await script.calls
     XCTAssertEqual(calls, [])
@@ -296,6 +297,7 @@ final class MultiServerTests: XCTestCase {
     _ = harness.pending.save(newer)
     await gate.answer(TeardownResult(deviceRemoved: false, revoked: true))
     await retry.value
+    await harness.model.waitForSweeps()
 
     XCTAssertEqual(harness.pending.loadAll(), [newer])
   }
