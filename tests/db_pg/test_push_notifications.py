@@ -351,7 +351,20 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
-    assert body["aps"]["badge"] == needs_you_new
+    assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
+    assert body["agnes_badge"] == needs_you_new and isinstance(body["agnes_badge_as_of"], int)
+
+
+def test_the_badge_snapshot_time_is_taken_before_the_count_is_read(monkeypatch):
+    from app import notifications
+    from src.push import delivery
+
+    order: list[str] = []
+    clock = SimpleNamespace(time_ns=lambda: order.append("clock") or 1_700_000_000_123_456_789)
+    monkeypatch.setattr(delivery, "time", clock)
+    monkeypatch.setattr(notifications, "inbox_counts", lambda _user: order.append("count") or {"needs_you_new": 4})
+    assert delivery._badge("analyst1") == (4, 1_700_000_000_123)
+    assert order == ["clock", "count"]
 
 
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
@@ -367,6 +380,7 @@ def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, 
         _sql("ALTER TABLE notification_inbox_seen_hidden RENAME TO notification_inbox_seen")
     body = json.loads(apns_calls.calls[0].content)
     assert "badge" not in body["aps"] and body["aps"]["alert"]["body"] == "Answered"
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
 
 
 def test_a_duplicate_event_sends_once_and_answers_in_one_session_coalesce(pg_only, store_key, apns_calls):
@@ -459,6 +473,8 @@ def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_whil
     assert body["aps"] == {"content-available": 1, "thread-id": alert["aps"]["thread-id"]}
     assert body["agnes_kind"] == "retract" and body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["registration_id"] == device_id
+    needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
+    assert body["agnes_badge"] == needs_you_new and body["agnes_badge_as_of"] >= alert["agnes_badge_as_of"]
 
 
 def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(pg_only, store_key, apns_calls):

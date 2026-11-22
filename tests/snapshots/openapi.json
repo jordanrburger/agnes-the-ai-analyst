@@ -163718,6 +163718,17 @@
             "title": "Needs You New",
             "type": "integer"
           },
+          "needs_you_new_as_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs You New As Of"
+          },
           "updates_unread": {
             "default": 0,
             "title": "Updates Unread",
@@ -279904,7 +279915,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the server time in epoch\nmilliseconds taken before ``needs_you_new`` was counted, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {

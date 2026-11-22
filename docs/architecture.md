@@ -909,7 +909,15 @@ answering cards and the first-answer rule work with the switch off.
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
    recipient's `needs_you_new`, read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
-   out without a badge. The retract carries no badge.
+   out without a badge. Every alert also sets `aps.mutable-content: 1` and
+   carries the same count at the top level as `agnes_badge`, with
+   `agnes_badge_as_of`, the server time in epoch milliseconds taken before the
+   count was read, so an app signed in to several servers can keep the newest
+   count per server and show their sum. The retract carries no `aps.badge`;
+   it carries `agnes_badge` and `agnes_badge_as_of` read at send time, after
+   the card was resolved. `GET /api/notifications/unread-count` returns the
+   same timestamp as `needs_you_new_as_of`. When the count read fails, both
+   fields are left out.
 3. *Answer from any surface.* A person's answer reaches
    `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
    the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`
@@ -965,7 +973,8 @@ answering cards and the first-answer rule work with the switch off.
    Updates.
    After a gateway crash an open row stays until `expires_at`; nothing reconciles
    it sooner. A background push cannot change the app's badge, so a retract
-   leaves the badge as it was until the app refreshes.
+   leaves the badge as it was until the app refreshes or applies the retract's
+   `agnes_badge` itself.
 
 **Where state lives.**
 
