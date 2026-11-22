@@ -11,11 +11,15 @@ from sqlalchemy.engine import Connection, Engine
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by"
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
+_SHOWN = (
+    "(visible_after IS NULL OR visible_after <= COALESCE(resolved_at, now())) "
+    "AND (expires_at IS NULL OR expires_at > COALESCE(resolved_at, now()))"
+)
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
 _OFF_INBOX = (
     "kind NOT IN ('agent_schedule_attention') AND NOT (target_type = 'artifact' AND target_id IS NOT NULL "
     "AND EXISTS (SELECT 1 FROM artifacts hidden WHERE hidden.id = notifications.target_id "
-    "AND hidden.import_state IS NOT NULL))"
+    f"AND hidden.import_state IS NOT NULL)) AND {_SHOWN}"
 )
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
@@ -45,6 +49,8 @@ class NotificationsInboxPgRepository:
         url: str | None = None,
         target_type: str | None = None,
         target_id: str | None = None,
+        visible_after: datetime | None = None,
+        expires_at: datetime | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             return self.add_on(
@@ -57,6 +63,8 @@ class NotificationsInboxPgRepository:
                 url=url,
                 target_type=target_type,
                 target_id=target_id,
+                visible_after=visible_after,
+                expires_at=expires_at,
             )
 
     def add_on(
@@ -71,13 +79,16 @@ class NotificationsInboxPgRepository:
         url: str | None = None,
         target_type: str | None = None,
         target_id: str | None = None,
+        visible_after: datetime | None = None,
+        expires_at: datetime | None = None,
     ) -> bool:
         result = conn.execute(
             sa.text(
                 "INSERT INTO notifications "
-                "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key, visible_after, expires_at) "
                 "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
-                "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
+                "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text), "
+                "CAST(:va AS timestamptz), CAST(:xa AS timestamptz) "
                 "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
                 "ON CONFLICT (user_id, event_key) DO NOTHING"
             ),
@@ -91,6 +102,8 @@ class NotificationsInboxPgRepository:
                 "tt": target_type,
                 "tid": target_id,
                 "ek": event_key,
+                "va": visible_after,
+                "xa": expires_at,
             },
         )
         return bool(result.rowcount)
@@ -411,7 +424,7 @@ class NotificationsInboxPgRepository:
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
                         f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU}), 0) AS needs_you, "
-                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU} AND created_at > "
+                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU} AND COALESCE(visible_after, created_at) > "
                         f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)), 0) "
                         f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "

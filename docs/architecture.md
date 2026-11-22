@@ -935,6 +935,28 @@ answering cards and the first-answer rule work with the switch off.
    `chat_id`; the app removes the matching notification. A card alert that is
    sent after its card closed is followed by a retract as well.
 
+6. *Needs you.* Independently of push (no switch, no device, no presence
+   check), `ChatCardInbox` (`app/chat/card_inbox.py`) mirrors each open card
+   into the Inbox of the person who drives the turn, resolved the same way as
+   push (`_turn_actor_email`, an active human user) and frozen when the card
+   arrives. Channel seats and `api`-surface sessions get none. The row is kind
+   `chat_approval` or `chat_question`, `target_type` `chat_card`,
+   `target_id` `{chat_id}:{approval|question}:{request_id}`, event key
+   `chatcard:` plus the target id, and links to `/chat?session={chat_id}`. It
+   is written at once with an absolute `visible_after` (card arrival + 5 s) and
+   `expires_at` (card arrival + `timeout_seconds`, or 30 minutes), and closed by
+   `resolve_target_notifications` on the same resolved frames and kill retirement
+   that retract push. The hooks only schedule work: insert and close of one card
+   run in order on one task chain, off the event loop, a closure is recorded in
+   memory at once, so an insert that has not started is skipped, and a closed
+   card is never written again. The inbox list and every count leave out a row
+   before `visible_after` and after `expires_at`, judged at the time it was
+   resolved for a handled row, so a card answered in the grace never shows and an
+   expired one never becomes an unread update; a handled card stays in Updates.
+   After a gateway crash an open row stays until `expires_at`; nothing reconciles
+   it sooner. A background push cannot change the app's badge, so a retract
+   leaves the badge as it was until the app refreshes.
+
 **Where state lives.**
 
 | State | Where | Lifetime |
@@ -943,6 +965,7 @@ answering cards and the first-answer rule work with the switch off.
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
+| An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility_window`) | Postgres; the per-card order and closures in the memory of the gateway that runs the chat (closures capped at 4096) | the inbox retention; hidden after `expires_at` |
 | Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
 
 Workflow approvals and human tasks are decided on their row in one transaction,

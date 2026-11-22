@@ -24,6 +24,8 @@ const ACTION_LABELS: Record<string, string> = {
   template_share_decision: 'Open template',
   template_share_declined: 'Change sharing',
   artifact_watch: 'Open the chat',
+  chat_approval: 'Open the chat',
+  chat_question: 'Open the chat',
   store_submission: 'Open the store',
   store_verification: 'Open the store',
   artifact_mention: 'Open the document',
