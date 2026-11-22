@@ -29708,6 +29708,7 @@ export interface components {
         ArtifactByShareResponse: {
             head_version?: number | null;
             id: string;
+            origin_checked?: boolean | null;
             share_id: string;
             share_url?: string | null;
             status?: string | null;
@@ -85306,7 +85307,9 @@ export interface operations {
     };
     resolve_link_words_api_artifacts_by_code__words__get: {
         parameters: {
-            query?: never;
+            query?: {
+                origin?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
