@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -347,29 +350,64 @@ def _kai_membership(agent: dict[str, Any], authority: Any) -> _Membership:
 
 
 def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
-    from mcp.server.mcpserver import MCPServer
-
     from app.api.mcp_passthrough import docker_listing
-    from cli.mcp._dynamic_passthrough import register_passthrough_rows
 
     listing = docker_listing(authority)
-    server = MCPServer("agnes-toolset-probe")
-    if server._tool_manager.list_tools():
-        raise RuntimeError("the probe registry is not empty")
-    probe = register_passthrough_rows(server, [dto.model_dump(mode="json") for dto in listing.entries])
-    present = {tool.name for tool in server._tool_manager.list_tools()}
-    if set(probe.registered) != present:
-        raise RuntimeError("the probe registry disagrees with the registration result")
-    registered = set(probe.registered.values())
-    members = {dto.tool_id: dto.model_dump(mode="json") for dto in listing.entries if dto.tool_id in registered}
+    entries = [dto.model_dump(mode="json") for dto in listing.entries]
+    registered, rejected = _probe_registration(entries)
+    members = {entry["tool_id"]: entry for entry in entries if entry["tool_id"] in registered}
     read_only = _docker_read_only_resolver()
     return _Membership(
         members=members,
-        skipped={**listing.skipped, **probe.rejected},
+        skipped={**listing.skipped, **rejected},
         asks_approval=lambda row, source: read_only(_docker_approval_frame(row, source)) != row["tool_id"],
         approval_frame=_docker_approval_frame,
         approval_engine=False,
     )
+
+
+PROBE_CACHE_SIZE = 256
+
+
+class _Listing:
+    __slots__ = ("digest", "entries")
+
+    def __init__(self, entries: list[dict[str, Any]]) -> None:
+        self.digest = hashlib.sha256(json.dumps(entries, sort_keys=True, default=str).encode()).hexdigest()
+        self.entries: list[dict[str, Any]] = entries
+
+    def __hash__(self) -> int:
+        return hash(self.digest)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Listing) and other.digest == self.digest
+
+
+@functools.lru_cache(maxsize=PROBE_CACHE_SIZE)
+def _probe_outcome(listing: _Listing) -> tuple[frozenset[str], tuple[tuple[str, str], ...]]:
+    entries, listing.entries = listing.entries, []
+    registered, rejected = _run_probe(entries)
+    return registered, tuple(rejected.items())
+
+
+def _probe_registration(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
+    registered, rejected = _probe_outcome(_Listing(entries))
+    return registered, dict(rejected)
+
+
+def _run_probe(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
+    from mcp.server.mcpserver import MCPServer
+
+    from cli.mcp import _dynamic_passthrough as registrar
+
+    server = MCPServer("agnes-toolset-probe")
+    if server._tool_manager.list_tools():
+        raise RuntimeError("the probe registry is not empty")
+    probe = registrar.register_passthrough_rows(server, entries)
+    present = {tool.name for tool in server._tool_manager.list_tools()}
+    if set(probe.registered) != present:
+        raise RuntimeError("the probe registry disagrees with the registration result")
+    return frozenset(probe.registered.values()), dict(probe.rejected)
 
 
 def _docker_approval_frame(row: dict[str, Any], source: dict[str, Any] | None) -> str:
@@ -501,11 +539,22 @@ def _candidates(
     repo = tool_registry_repo()
     group_ids = list(tool_grant_group_ids(authority.user_id))
     granted = {tool["tool_id"] for tool in repo.list_passthrough_for_groups(group_ids)}
+    ordered = sorted(group_ids)
+
+    loaded: list[set] = []
+
+    def granted_any() -> set:
+        if not loaded:
+            loaded.append(
+                memoized(("granted_tool_ids", tuple(ordered)), lambda: repo.granted_tool_ids_for_groups(ordered))
+            )
+        return loaded[0]
+
     out = []
     for row in rows:
         if row["tool_id"] in members or row["tool_id"] in granted or row["tool_id"] in person_callable:
             out.append(row)
-        elif not row.get("enabled", True) and repo.is_granted_to_groups(row["tool_id"], group_ids):
+        elif not row.get("enabled", True) and row["tool_id"] in granted_any():
             out.append(row)
     return out
 

@@ -428,7 +428,9 @@ class NotificationsInboxPgRepository:
                         f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)), 0) "
                         f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
-                        f"AS updates_unread "
+                        f"AS updates_unread, "
+                        f"CAST(floor(extract(epoch FROM statement_timestamp()) * 1000) AS bigint) "
+                        f"AS needs_you_new_as_of "
                         f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
                     ),
                     {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
@@ -436,7 +438,10 @@ class NotificationsInboxPgRepository:
                 .mappings()
                 .one()
             )
-        return {key: int(row[key] or 0) for key in ("unread", "needs_you", "needs_you_new", "updates_unread")}
+        return {
+            key: int(row[key] or 0)
+            for key in ("unread", "needs_you", "needs_you_new", "updates_unread", "needs_you_new_as_of")
+        }
 
     def mark_read(self, user_id: str, notification_id: str) -> bool:
         with self._engine.begin() as conn:
