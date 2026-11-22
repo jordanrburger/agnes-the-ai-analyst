@@ -9744,3 +9744,38 @@ def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provide
 
     monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
     assert vertex_background_env(provider) == expected
+
+
+class TestAssistantFrameStampingIsFailSoft:
+    def _stamp(self, sources_error=None, artifacts_error=None):
+        manager = ChatManager.__new__(ChatManager)
+        live = SimpleNamespace(turn_buffer=[], chat_id="chat-1", user_email="a@example.com")
+        frame = {"type": "assistant_message", "content": "hi"}
+
+        def stamp_sources(live_arg, frame_arg):
+            if sources_error:
+                raise sources_error
+            frame_arg["sources"] = {"claims": [{"kind": "artifact", "ref": "x"}, {"kind": "table", "ref": "t"}]}
+            return [], []
+
+        def stamp_artifacts(*_args):
+            raise artifacts_error
+
+        manager._stamp_assistant_sources = stamp_sources
+        if artifacts_error:
+            manager._stamp_assistant_artifacts = stamp_artifacts
+        else:
+            manager._stamp_assistant_artifacts = lambda *_args: None
+        asyncio.run(manager._stamp_assistant_frame(live, frame))
+        return frame
+
+    def test_a_failing_sources_stamp_leaves_the_answer_unstamped(self):
+        frame = self._stamp(sources_error=RuntimeError("no database connection is free"))
+        assert frame["content"] == "hi"
+        assert "sources" not in frame
+        assert frame["artifacts"] == []
+
+    def test_a_failing_artifact_stamp_keeps_the_sources_and_drops_artifact_claims(self):
+        frame = self._stamp(artifacts_error=RuntimeError("no database connection is free"))
+        assert [c["kind"] for c in frame["sources"]["claims"]] == ["table"]
+        assert frame["artifacts"] == []

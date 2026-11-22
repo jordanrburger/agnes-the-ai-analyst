@@ -8633,6 +8633,32 @@ class ChatManager:
                 else:
                     drop_artifact_claims(frame["sources"])
 
+    async def _stamp_assistant_frame(self, live: LiveSession, frame: dict) -> None:
+        frame["parts"] = build_message_parts(live.turn_buffer)
+        frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
+        try:
+            recent_messages, prior_parts = await asyncio.to_thread(self._stamp_assistant_sources, live, frame)
+        except Exception:
+            logger.warning(
+                "assistant frame sources failed for chat %s; sending the answer unstamped", live.chat_id, exc_info=True
+            )
+            frame.pop("sources", None)
+            frame["artifacts"] = []
+            return
+        try:
+            owner: dict | None = None
+            if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
+                owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
+            await asyncio.to_thread(self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts)
+        except Exception:
+            logger.warning(
+                "assistant frame artifact stamping failed for chat %s; dropping artifact claims",
+                live.chat_id,
+                exc_info=True,
+            )
+            drop_artifact_claims(frame["sources"])
+            frame["artifacts"] = []
+
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
         handle = live.handle
@@ -8802,23 +8828,7 @@ class ChatManager:
                 # ``live.pending_confirmation is frame`` for the same race.
                 live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
-                frame["parts"] = build_message_parts(live.turn_buffer)
-                frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
-                recent_messages, prior_parts = await asyncio.to_thread(self._stamp_assistant_sources, live, frame)
-                # A `document:` claim's ref is a filename, not a stable id
-                # (see app/chat/document_links.py) — resolving it to a real
-                # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
-                # to what THIS session's owner can access, so it happens here
-                # rather than inside the pure `sources_verdict` computation.
-                # Skipped entirely when there is no document claim to resolve
-                # (`attach_document_urls`'s own guard) and again here when the
-                # owner row is gone (a deleted account mid-session).
-                owner: dict | None = None
-                if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
-                    owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
-                await asyncio.to_thread(
-                    self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts
-                )
+                await self._stamp_assistant_frame(live, frame)
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so
