@@ -1019,7 +1019,7 @@ declares, an object whose values may be references). Output: `job_run_id`, `stat
   form fields and `output_schema` (`compile_shorthand`, which gained a `date` token) plus a long form
   `{"type": ..., "help": ...}`, compiled to a JSON Schema subset and stored on the job. The step's params are checked
   three times; an undeclared name and a wrong type are errors everywhere (Zdeněk Šrotýř, 21 Nov 2026). At save the
-  validator of an instance workflow looks the job up (`ValidationContext.resolve_job_params`; never for a person's
+  validator of a service workflow looks the job up (`ValidationContext.resolve_job_params`; never for a person's
   workflow, so a save error does not reveal another app's params) and checks the literal values
   (`job_params_invalid` on `do[...].input.params.<name>`; a reference is checked at run time only); a missing
   required param is only a warning there (`job_param_missing`), so **Run an app job** can save version 1 before the
@@ -1027,7 +1027,7 @@ declares, an object whose values may be references). Output: `job_run_id`, `stat
   required param, and `job_grants.start_refusal` refuses a person's live run for any of them. Right before the start
   the values are checked again against the job row the start uses, so a redeploy between plan and start cannot pass
   old params to new code; a mismatch fails the step with `job_params_invalid`, a lasting code that pauses an
-  instance workflow. An explicit `null` for a declared optional param means not given; for an undeclared name it is
+  service workflow. An explicit `null` for a declared optional param means not given; for an undeclared name it is
   refused. The checked values are part of the plan's payload, so a definition without `params` plans the same
   payload as before. `params` is an optional contract input, which changed the contract's fingerprint; the contract
   lists its previous fingerprint in `earlier_fingerprints` and `ActionContract.pin_matches` accepts it in the drift
