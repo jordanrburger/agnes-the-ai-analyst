@@ -22,6 +22,7 @@ struct ConversationScreen: View {
       if let model {
         ConversationView(model: model, wayForward: wayForward)
           .id(model.sessionID)
+          .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
       } else if let error {
         VStack(spacing: 12) {
           Text(error)

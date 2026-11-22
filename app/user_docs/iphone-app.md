@@ -146,8 +146,55 @@ list down to refresh it.
   question, a card appears in the conversation. Your answer is sent once; the
   card shows that it is on its way until the agent confirms it.
 - **Older messages.** Scroll to the top to load earlier messages.
+- **Latest.** While an answer is being written the conversation follows it.
+  Scroll up to read something earlier and it stays where you are; tap
+  **Latest** to jump back to the newest message.
+- **What the agent is doing.** While you wait, the line under the
+  conversation says what the agent is busy with, for example *Looking up
+  data…*, or *Thinking…*.
 
 Opening a conversation marks what you have read, the same way as on the web.
+
+### What an answer can show
+
+Answers look the way they do on the web:
+
+- **Pictures, diagrams and charts.** A picture the agent draws (SVG), a
+  Mermaid diagram and a chart show as the picture itself, not as code. Tap a
+  picture or diagram to see it full screen and pinch to zoom; press and hold
+  it, or use the copy button, to copy its source. A chart has buttons to
+  open it larger and to copy its data, which pastes as columns in Sheets
+  and Excel. Pictures and diagrams are drawn on the iPhone, without loading
+  anything from the internet. A diagram the app cannot draw shows its code
+  instead.
+- **Images.** An image stored on this instance shows in the answer. An image
+  from another site is shown as a link with its description; tap it to open
+  it in Safari.
+- **Text.** Task lists show their checkboxes, lists keep the paragraphs and
+  code inside them, and code blocks have a copy button and colours for SQL,
+  Python, JavaScript and TypeScript, JSON, shell and YAML. Small icons the
+  agent puts in its text show as icons.
+- **Suggested next steps.** Under the newest answer, tap a suggestion to send
+  it as your next message. A suggestion with a gap to fill in goes to the
+  message box instead, so you can finish it first.
+- **Sources.** An answer that names its sources ends with a short line, for
+  example *3 sources · 1 assumption*. Tap it to see what the answer used,
+  what it named without checking, and the assumptions it made.
+- **Files.** Files the agent made in the answer are listed under it. Tap one
+  to download it and share it or save it to Files.
+- **Artifacts.** When the agent creates an artifact or publishes a new
+  version, a card shows its title and version; tap it to read the artifact
+  in the app. The artifacts the conversation worked with are also listed
+  above the message box.
+
+Your own messages show what came with them as small labels - attached
+artifacts, uploaded files, a quoted passage, the item you asked about - with
+only your words in the bubble.
+
+Some parts of an answer still appear only on the web: generated views, answer
+summary cards, tables and key numbers inside the steps, and the cards for
+schedules, settings changes, secrets, connections, workflows, created agents
+and hand-offs.
 
 ## Reading artifacts
 
