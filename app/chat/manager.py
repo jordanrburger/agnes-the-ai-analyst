@@ -10086,7 +10086,7 @@ class ChatManager:
             if turn_id in live.turns_undone:
                 live.turns_undone.remove(turn_id)
             live.deferred_turn_opens.pop(turn_id, None)
-        if live.turn_in_flight or (head is not None and live.turn_outcome is None):
+        if live.turn_in_flight:
             self._note_turn_outcome(live, "error")
         live.turn_in_flight = False
         self._record_answer_ended(live, head)
@@ -10843,7 +10843,7 @@ class ChatManager:
             live.turn_in_flight = True
             live.turn_started_mono = time.monotonic()
         live.last_activity = datetime.now(UTC)
-        if live.state != SessionState.DEAD:
+        if live.state not in (SessionState.DEAD, SessionState.PAUSED):
             live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
         # role-split inbound consumer, the post-respawn redelivery) — so one
