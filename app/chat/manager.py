@@ -10078,21 +10078,21 @@ class ChatManager:
         lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
         head = lost[0] if lost else None
         self._close_turn(live, {"type": "done"}, turn_id=head, reason=reason)
-        for turn_id in lost:
-            if turn_id in live.turns_undone:
-                live.turns_undone.remove(turn_id)
-            live.deferred_turn_opens.pop(turn_id, None)
-        if live.turn_in_flight:
-            self._note_turn_outcome(live, "error")
-        live.turn_in_flight = False
-        self._record_answer_ended(live, head)
-        if keep_partial and head is not None and not live.turns_undone:
-            live.turn_id = head
-        else:
+        if not keep_partial:
+            for turn_id in lost:
+                if turn_id in live.turns_undone:
+                    live.turns_undone.remove(turn_id)
+                live.deferred_turn_opens.pop(turn_id, None)
+            if live.turn_in_flight:
+                self._note_turn_outcome(live, "error")
+            live.turn_in_flight = False
+            self._record_answer_ended(live, head)
             live.turn_buffer.clear()
-        live.live_activity = None
-        publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+            live.live_activity = None
+            publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
         for turn_id in lost:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
             if turn_id != head:
                 with contextlib.suppress(Exception):
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
@@ -10102,9 +10102,6 @@ class ChatManager:
                 logger.warning(
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
-        for turn_id in lost:
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
 
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
