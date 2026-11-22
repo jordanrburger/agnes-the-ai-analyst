@@ -62,10 +62,13 @@ public reader URLs for existing Artifact Pages. See the publisher's
      without knowledge spaces), start with `artifact_read` below.
    - Then read only the sections you need: `artifact_read(<link>,
      offset=N)` or `agnes artifact read <link> --offset N`, pages of text
-     that each tell you the next offset. A link to one version (`/v/N`)
-     needs `version=N` (`--version N`), or you read the current text
-     instead. For one Page of a multi-page artifact, `artifact_page_read`
-     with the Page id from the map. Never read every Page and space member.
+     that each tell you the next offset. A link to one version
+     (`/p/<share_id>/v/N`) needs `version=N` (`--version N`), or you read
+     the current text instead. For one Page of a multi-page artifact,
+     `artifact_page_read` with the Page id from the map; a link to a Page
+     (`/p/<share_id>/pages/<page_id>[/v/N]`) names both, so pass that
+     `page_id` and its `version`, never `artifact_read`, which reads the
+     Home Page. Never read every Page and space member.
    - `artifact_comments(<link>)` or `agnes artifact comments <link>`, so you
      do not repeat a point already made.
    - A long document: say how much you read ("the outline and 2 of its 10
