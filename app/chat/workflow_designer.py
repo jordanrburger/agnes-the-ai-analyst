@@ -112,12 +112,13 @@ def resolve_session(session: Any) -> ChatProfile:
 
 def _admin_member(user_id: str) -> bool:
     from app.auth.access import _get_group_id_by_name, _user_group_ids
-    from app.auth.super_admin import is_super_admin_in_mode, user_reaches_private_content
+    from app.auth.super_admin import is_super_admin_in_mode, super_admin_mode
     from src.db import SYSTEM_ADMIN_GROUP
 
+    if super_admin_mode():
+        return is_super_admin_in_mode(user_id)
     admin_group = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
-    member = admin_group is not None and admin_group in _user_group_ids(user_id)
-    return (member or is_super_admin_in_mode(user_id)) and user_reaches_private_content(user_id)
+    return admin_group is not None and admin_group in _user_group_ids(user_id)
 
 
 def check_proposal(session_id: str, artifact_id: str, caller_id: str) -> None:

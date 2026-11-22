@@ -402,13 +402,15 @@ def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_
     on.discard("agent_workflows_engine")
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
     on.add("agent_workflows_engine")
-    import sqlalchemy as sa
+    from app.auth import super_admin
+    from src.repositories import user_group_members_repo, user_groups_repo
 
-    with repo._sessions_pg._engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "DELETE FROM user_group_members WHERE user_id = 'admin1' AND group_id IN "
-                "(SELECT id FROM user_groups WHERE name = 'Admin')"
-            )
-        )
+    monkeypatch.setattr(super_admin, "super_admin_mode", lambda: True)
+    monkeypatch.setattr(super_admin, "is_super_admin_in_mode", lambda user_id: user_id == "admin1")
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 200
+    monkeypatch.setattr(super_admin, "is_super_admin_in_mode", lambda user_id: False)
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
+    monkeypatch.setattr(super_admin, "super_admin_mode", lambda: False)
+    admin_group = user_groups_repo().get_by_name("Admin")["id"]
+    assert user_group_members_repo().remove_member("admin1", admin_group)
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
