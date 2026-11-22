@@ -2034,7 +2034,7 @@ def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
             out["card"]["sharing"] = summary[out["id"]]
 
 
-@router.get("/{agent_id}")
+@router.get("/{agent_id}", dependencies=[Depends(request_memo_scope)])
 def get_agent(
     agent_id: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
@@ -2136,7 +2136,12 @@ class AgentReachResponse(BaseModel):
     )
 
 
-@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
+@router.get(
+    "/{agent_id}/reach",
+    response_model=AgentReachResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(request_memo_scope)],
+)
 def get_agent_reach(
     agent_id: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
