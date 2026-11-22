@@ -219,7 +219,9 @@ def test_the_job_token_also_replaces_its_source_absences_and_answers_with_counts
     as_json = {**job, "Content-Type": "application/json"}
     assert client.put(url, content=big, headers=as_json).status_code == 413
     assert client.put(url, content=iter([big[: 4 << 20], big[4 << 20 :]]), headers=as_json).status_code == 413
-    assert client.put(url, content=b'{"rows": []}', headers={**job, "Content-Type": "text/plain"}).status_code == 415
+    for media_type in ("text/plain", "application/vnd.api+json"):
+        refused = client.put(url, content=b'{"rows": []}', headers={**job, "Content-Type": media_type})
+        assert refused.status_code == 415
     assert client.put("/api/directory/sources/hr/absences", json=body, headers=admin).status_code == 403
     other = _job_token(client, admin, "directory-import:lms", "lms-job")
     assert client.put("/api/directory/sources/hr/absences", json=body, headers=other).status_code in (401, 403)
