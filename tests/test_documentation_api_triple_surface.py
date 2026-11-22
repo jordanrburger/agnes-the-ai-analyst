@@ -103,6 +103,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/directory/sources": ("admin directory sources", "admin_directory_sources"),
     "/api/admin/directory/sources/{source}": ("admin directory remove-source", "admin_directory_source_remove"),
     "/api/admin/directory/sources/{source}/imports": ("admin directory import", "admin_directory_import_plan"),
+    "/api/admin/directory/sources/{source}/absences": (
+        "admin directory absences import",
+        "admin_directory_absences_import",
+    ),
     "/api/admin/directory/sources/{source}/imports/{import_id}": (
         "admin directory plan show",
         "admin_directory_import_get",

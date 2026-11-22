@@ -1,7 +1,8 @@
 {
   "apply": [
     "0625_watch_google_chat",
-    "0626_data_app_job_params"
+    "0626_data_app_job_params",
+    "0627_directory_absences"
   ],
-  "stamp": "0627_data_app_agent_access"
+  "stamp": "0628_data_app_agent_access"
 }

@@ -6,7 +6,8 @@
     "0623_artifact_previews_4x3",
     "0624_unit_groups",
     "0625_watch_google_chat",
-    "0626_data_app_job_params"
+    "0626_data_app_job_params",
+    "0627_directory_absences"
   ],
-  "stamp": "0628_nav_pins"
+  "stamp": "0629_nav_pins"
 }

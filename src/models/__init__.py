@@ -169,6 +169,7 @@ from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
+    DirectoryAbsence,
     DirectoryAdminEdit,
     DirectoryChange,
     UnitGroup,
@@ -639,6 +640,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAbsence",
     "DirectoryAdminEdit",
     "DirectoryChange",
     "UnitGroup",

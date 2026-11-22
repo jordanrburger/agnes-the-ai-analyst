@@ -123,7 +123,7 @@ _REASONS: dict[str, str] = {
     "capability_evidence": "Agnes asks whether someone who did work for you helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
     "issue_connector_paused": "You are an admin on this instance",
-    "monitoring_finding": "You follow this indicator",
+    "monitoring_finding": "You pinned or follow this number",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {

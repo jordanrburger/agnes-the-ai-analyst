@@ -1281,6 +1281,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_directory_import_history": "List The Imports Of A Directory Source",
     "admin_directory_source_update": "Update The Settings Of A Directory Source",
     "admin_directory_source_remove": "Remove A Directory Source",
+    "admin_directory_absences_import": "Set The Absences Of A Directory Source",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",

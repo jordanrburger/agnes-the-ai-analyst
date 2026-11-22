@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { OrgChartDots } from '../../patterns/OrgChart'
+import { awayUntil } from './away'
 import {
   coverageWords,
   questionsWord,
@@ -62,6 +63,8 @@ export function whyColumn(
     }
   if (hl === 'questions') return { header: 'Questions', cell: (row) => questionsWord(row) ?? null }
   if (hl === 'gaps') return { header: 'Gap', cell: (row) => coverageWords(row) ?? null }
+  if (hl === 'away')
+    return { header: 'Away until', cell: (row) => awayUntil(row.away) ?? null, width: '170px' }
   if (hl === 'fixing')
     return {
       header: 'Needs fixing',

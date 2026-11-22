@@ -30,6 +30,16 @@ enum ArtifactReading {
     return URL(string: url.absoluteString + "#" + fragment) ?? url
   }
 
+  static func pinned(_ readerURL: URL, version: Int?) -> URL {
+    guard let version, version > 0,
+      var components = URLComponents(url: readerURL, resolvingAgainstBaseURL: false)
+    else { return readerURL }
+    var path = components.percentEncodedPath
+    while path.hasSuffix("/") { path.removeLast() }
+    components.percentEncodedPath = "\(path)/v/\(version)"
+    return components.url ?? readerURL
+  }
+
   static func readerHost(_ readerURL: String?) -> String? {
     guard let readerURL, let url = URL(string: readerURL), url.scheme?.lowercased() == "https" else { return nil }
     return url.host?.lowercased()
@@ -50,7 +60,8 @@ enum ArtifactReading {
 enum ReaderNavigation: Equatable {
   case allow
   case cancel
-  case showPage(String?, fragment: String?)
+  case showPage(String?, fragment: String?, version: Int?)
+  case openArtifact(ArtifactLink)
   case openOutside(URL)
 }
 
@@ -64,11 +75,13 @@ struct ReaderPolicy: Equatable {
   let readerHost: String
   let shareID: String?
   let initial: URL?
+  let origin: URL?
 
-  init(readerURL: String?, initial: URL?) {
+  init(readerURL: String?, initial: URL?, origin: URL? = nil) {
     readerHost = ArtifactReading.readerHost(readerURL) ?? ""
     shareID = readerURL.flatMap(Self.shareID(in:))
     self.initial = initial
+    self.origin = origin
   }
 
   static func shareID(in readerURL: String) -> String? {
@@ -88,6 +101,7 @@ struct ReaderPolicy: Equatable {
     }
     let onHost = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
     if !request.mainFrame {
+      if request.userActivated, let artifact = otherArtifact(url) { return artifact }
       if request.userActivated && !onHost {
         return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
       }
@@ -97,17 +111,20 @@ struct ReaderPolicy: Equatable {
       return .allow
     }
     guard request.userActivated else { return .cancel }
-    if onHost, let shareID {
-      let parts = url.path.split(separator: "/").map(String.init)
-      if parts.count >= 2, parts[0] == "p", parts[1] == shareID {
-        let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
-        if parts.count == 2 { return .showPage(nil, fragment: fragment) }
-        if parts.count >= 4, parts[2] == "pages", !parts[3].isEmpty {
-          return .showPage(parts[3], fragment: fragment)
-        }
-      }
+    if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+      return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
-    return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+    return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
+  }
+
+  private func otherArtifact(_ url: URL) -> ReaderNavigation? {
+    guard let link = ArtifactLink.classify(url, origin: origin) else { return nil }
+    if case .share(let share) = link.ref {
+      let fromReader = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
+      let fromOrigin = origin.map { RedirectGuard.sameOrigin(url, $0) } ?? false
+      guard fromReader || fromOrigin, share != shareID else { return nil }
+    }
+    return .openArtifact(link)
   }
 
   private static func withoutFragment(_ url: URL) -> String {

@@ -2287,6 +2287,22 @@ export interface paths {
         patch: operations["rank_directory_source_api_admin_directory_sources__source__patch"];
         trace?: never;
     };
+    "/api/admin/directory/sources/{source}/absences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["import_directory_absences_api_admin_directory_sources__source__absences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sources/{source}/imports": {
         parameters: {
             query?: never;
@@ -27734,6 +27750,32 @@ export interface components {
         AboutBody: {
             about: string;
         };
+        AbsenceRow: {
+            email: string;
+            end_date: string;
+            end_half_day: boolean | null;
+            start_date: string;
+            start_half_day: boolean | null;
+            status?: string | null;
+        };
+        AbsencesImport: {
+            dry_run: boolean;
+            rows: components["schemas"]["AbsenceRow"][];
+        };
+        AbsencesImportResult: {
+            dry_run: boolean;
+            expired: number;
+            not_approved: number;
+            outside_window: number;
+            received: number;
+            removed: number;
+            source: string;
+            stored: number;
+            unmatched: number;
+            unmatched_emails: string[];
+            window_end: string;
+            window_start: string;
+        };
         AcceptBody: {
             consent: boolean;
             guard_rails?: string | null;
@@ -31642,6 +31684,13 @@ export interface components {
                 [key: string]: string[];
             };
             v: number;
+        };
+        AwayOut: {
+            end_date: string;
+            end_half_day: boolean;
+            start_date: string;
+            start_half_day: boolean;
+            today: boolean;
         };
         BackfillEstimate: {
             analyzed_count: number;
@@ -36396,6 +36445,7 @@ export interface components {
             agents?: components["schemas"]["PersonAgent"][];
             also_owns?: components["schemas"]["AlsoOwnsItem"][];
             ask_agent?: components["schemas"]["AgentRefOut"] | null;
+            away?: components["schemas"]["AwayOut"] | null;
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
             colleagues?: components["schemas"]["PersonColleagueOut"][];
@@ -44437,6 +44487,7 @@ export interface components {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
+            away?: components["schemas"]["AwayOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
             coverage_detail?: string | null;
             coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
@@ -44461,6 +44512,7 @@ export interface components {
         };
         PeopleViewCounts: {
             agents: number;
+            away: number;
             coverage?: number | null;
             everyone: number;
             leads: number;
@@ -46164,6 +46216,7 @@ export interface components {
         ReportingLinesNode: {
             agent?: components["schemas"]["ReportingLinesAgent"] | null;
             agent_count?: number | null;
+            away?: components["schemas"]["AwayOut"] | null;
             children_count: number;
             children_included: boolean;
             coverage_detail?: string | null;
@@ -61055,6 +61108,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_directory_absences_api_admin_directory_sources__source__absences_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbsencesImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbsencesImportResult"];
                 };
             };
             401: {
@@ -102211,7 +102311,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away";
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -102355,7 +102455,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away") | null;
                 unit?: string;
                 access_group?: string[];
                 reveal?: boolean;

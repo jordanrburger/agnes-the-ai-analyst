@@ -514,6 +514,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/directory/sync/run": "directory.sync_run",
     "POST /api/admin/directory/sources": "directory.source_add",
     "POST /api/admin/directory/sources/{source}/scim-token": "directory.scim_token_issue",
+    "PUT /api/admin/directory/sources/{source}/absences": "directory.absences_import",
     "POST /scim/v2/Users": "directory.scim_write",
     "PUT /scim/v2/Users/{scim_id}": "directory.scim_write",
     "PATCH /scim/v2/Users/{scim_id}": "directory.scim_write",
@@ -3830,6 +3831,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_directory_import_history": "directory.import_history_read",
     "admin_directory_source_update": "directory.source_rank",
     "admin_directory_source_remove": "directory.source_remove",
+    "admin_directory_absences_import": "directory.absences_import",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
