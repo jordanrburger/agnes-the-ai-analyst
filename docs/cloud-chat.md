@@ -1760,19 +1760,22 @@ all deliberate:
 - **`chat.max_session_seconds` applies as configured** (default 4 h).
 - **Plugins changed while the conversation was paused.** Each sandbox records the
   marketplace fingerprint it was launched with (`native_runtime/<chat_id>.json`).
-  When a resume (a paused live session, or the row after a gateway restart) finds
-  the record missing, bound to another sandbox, or behind the person's current
-  fingerprint (a nightly marketplace sync or a release changes it), the paused
-  sandbox is destroyed and a fresh one starts with the current plugins and the
-  restored transcript; the conversation stays writable. The verdict is taken after
-  the companion check and lease renewal, against the row the resume acts on. Two
-  kinds of session still refuse with `session_plugins_changed`, because a fresh
-  process would keep state the snapshot does not cover: a session on a Computer
-  (the runner's `HOME`, where plugins are installed, survives a respawn) and a
-  co-session (its intersection-filtered skills stay in the reused directory). A
-  live runner that has not paused is not replaced: a message to it is refused when
-  its snapshot is stale, as is any failure of the check itself (no marketplace
-  identity, an unreadable record or fingerprint).
+  When a resume (a paused live session, or the row after a gateway restart,
+  including a runner a gateway left running when it exited) finds the record
+  missing, bound to another sandbox, or behind the person's current fingerprint
+  (a nightly marketplace sync or a release changes it), the old sandbox is
+  destroyed, as the old-protocol branch already does, and a fresh one starts with
+  the current plugins and the restored transcript; the conversation stays
+  writable. The live verdict is taken after the companion check and before lease
+  renewal, so the lease is fresh when the sandbox is destroyed; the restart
+  verdict is taken on the row left after ownership preparation. A session still
+  refuses with `session_plugins_changed` where a fresh process would keep state
+  the snapshot does not cover: a co-session (its intersection-filtered skills stay
+  in the reused directory), and a session whose old or replacement runner is on a
+  Computer (the runner's `HOME`, where plugins are installed, survives a respawn).
+  A live runner that has not paused is not replaced: a message to it is refused
+  when its snapshot is stale, as is any failure of the check itself (no
+  marketplace identity, an unreadable record or fingerprint).
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a

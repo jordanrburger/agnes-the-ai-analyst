@@ -6265,11 +6265,18 @@ class ChatManager:
             or is_action_mode_session(session)
         ):
             return False
-        stale = await self._marketplace_snapshot_stale(session, session.sandbox_id)
-        if stale and (session.is_co_session or self._is_computer_session(None, session)):
-            logger.warning("session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id)
+        if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
+            return False
+        if (
+            session.is_co_session
+            or self._is_computer_session(None, session)
+            or await self._computer_for_session(session) is not None
+        ):
+            logger.warning(
+                "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
+            )
             raise SessionPluginsChanged(session.id)
-        return stale
+        return True
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6327,8 +6334,8 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            await self._durable.renew_for_resume(live)
             plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+            await self._durable.renew_for_resume(live)
             handoff = self._foreign_runtime_ref(session) if session is not None else None
             if (
                 session is None
@@ -6359,6 +6366,8 @@ class ChatManager:
                 if not refs_cleared:
                     self._revoke_native_tickets(live.chat_id)
                 await self._respawn_fresh(live)
+                if plugins_stale:
+                    self._retry_auto_title_if_untitled(live)
                 return
             if session.sandbox_id is None or session.runner_pid is None:
                 await self._respawn_fresh(live)

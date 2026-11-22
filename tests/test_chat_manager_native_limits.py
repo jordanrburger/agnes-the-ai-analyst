@@ -625,19 +625,25 @@ def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("runtime_home", ["co_session", "computer"])
+@pytest.mark.parametrize("runtime_home", ["co_session", "computer", "computer_target"])
 def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_plugins(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
     monkeypatch,
+    caplog,
     runtime_home,
 ):
+    import json
+
+    from app.chat.manager import COMPUTER_SANDBOX_PREFIX
+
     state = marketplace_session
     monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
 
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         live = await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
         try:
             await manager.send_user_message(session.id, "first turn")
             state.handle.emit({"type": "assistant_message", "text": "answer"})
@@ -645,23 +651,52 @@ def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_p
             assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
             manager._provider.pause = AsyncMock()
             manager._provider.resume = AsyncMock(return_value=state.handle)
+            manager._provider.destroy = AsyncMock()
             await manager._pause_live(live)
-            state.access["subscriptions"] = set()
-            if runtime_home == "computer":
-                monkeypatch.setattr(manager, "_is_computer_session", lambda live, session: True)
-            else:
-                original = manager._repo.get_session
+            original = manager._repo.get_session
+            if runtime_home == "co_session":
+                monkeypatch.setattr(
+                    "app.chat.workdir.WorkdirManager._session_marketplace_identity",
+                    lambda self, session: "owner@x",
+                )
                 monkeypatch.setattr(manager._repo, "get_session", lambda chat_id: _with_co_session(original(chat_id)))
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
-                await manager._resume_live(live)
+            elif runtime_home == "computer":
+                computer_ref = f"{COMPUTER_SANDBOX_PREFIX}agent-box"
+                launched = json.loads(snapshot.read_text())
+                snapshot.write_text(json.dumps({**launched, "sandbox_id": computer_ref}))
+                monkeypatch.setattr(
+                    manager._repo,
+                    "get_session",
+                    lambda chat_id: _with_sandbox(original(chat_id), computer_ref),
+                )
+            else:
+
+                async def computer_for(session, **kwargs):
+                    return {"id": "agent-box"}
+
+                monkeypatch.setattr(manager, "_computer_for_session", computer_for)
+            state.access["subscriptions"] = set()
+            with caplog.at_level("WARNING", logger="app.chat.manager"):
+                with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+                    await manager._resume_live(live)
             assert caught.value.code == "session_plugins_changed"
+            assert "which a fresh sandbox cannot clean" in caplog.text
             manager._provider.resume.assert_not_awaited()
+            manager._provider.destroy.assert_not_awaited()
             assert live.state.value == "PAUSED"
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
 
     asyncio.run(run())
+
+
+def _with_sandbox(session, sandbox_id):
+    import copy
+
+    clone = copy.copy(session)
+    clone.sandbox_id = sandbox_id
+    return clone
 
 
 def _with_co_session(session):
