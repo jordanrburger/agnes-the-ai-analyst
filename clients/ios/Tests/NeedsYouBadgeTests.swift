@@ -6,23 +6,23 @@ import XCTest
 actor FakeNeedsYouBackend: NeedsYouBackend {
   private var newCount: Int
   private let seenFails: Bool
-  private let arrivalsAfterList: Int
+  private let listFails: Bool
   private let holdsCount: Bool
   private(set) var calls: [String] = []
   private var heldCount: CheckedContinuation<Int?, Never>?
 
-  init(newCount: Int, seenFails: Bool = false, arrivalsAfterList: Int = 0, holdsCount: Bool = false) {
+  init(newCount: Int, seenFails: Bool = false, listFails: Bool = false, holdsCount: Bool = false) {
     self.newCount = newCount
     self.seenFails = seenFails
-    self.arrivalsAfterList = arrivalsAfterList
+    self.listFails = listFails
     self.holdsCount = holdsCount
   }
 
   func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage {
     calls.append("list")
+    if listFails { throw APIError.transport("offline") }
     let item = NeedsYouItem(
       id: "n1", kind: "workflow_task", title: "A", body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
-    newCount += arrivalsAfterList
     return NeedsYouPage(items: [item], nextCursor: nil)
   }
 
@@ -85,7 +85,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     XCTAssertNil(NeedsYouCount.newItems(.object(["needs_you": .number(192)])))
   }
 
-  func testOpeningTheTabMarksItSeenBeforeLoadingSoTheBadgeClearsWhileTheListStays() async {
+  func testOpeningTheTabMarksItSeenAfterTheListLoadsAndTheBadgeClearsWhileTheListStays() async {
     let backend = FakeNeedsYouBackend(newCount: 4)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
@@ -93,23 +93,54 @@ final class NeedsYouBadgeTests: XCTestCase {
     await model.refreshNeedsYou()
 
     let calls = await backend.calls
-    XCTAssertEqual(calls, ["seen", "list", "count"])
+    XCTAssertEqual(calls, ["list", "count", "seen", "count"])
     XCTAssertEqual(tray.badge, 0)
     XCTAssertEqual(model.needsYou.count, 0)
     XCTAssertEqual(model.needsYou.items.map(\.id), ["n1"])
   }
 
-  func testAnItemArrivingAfterTheListLoadedStaysNew() async {
-    let backend = FakeNeedsYouBackend(newCount: 4, arrivalsAfterList: 1)
+  func testNothingNewMeansNoSeen() async {
+    let backend = FakeNeedsYouBackend(newCount: 0)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
 
     await model.refreshNeedsYou()
 
     let calls = await backend.calls
-    XCTAssertEqual(calls, ["seen", "list", "count"])
-    XCTAssertEqual(tray.badge, 1)
-    XCTAssertEqual(model.needsYou.count, 1)
+    XCTAssertEqual(calls, ["list", "count"])
+    XCTAssertEqual(tray.badge, 0)
+  }
+
+  func testAListThatFailedToLoadIsNotMarkedSeen() async {
+    let backend = FakeNeedsYouBackend(newCount: 4, listFails: true)
+    let tray = FakeTray()
+    let model = makeModel(backend: backend, tray: tray)
+
+    await model.refreshNeedsYou()
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list"])
+    XCTAssertNil(tray.badge)
+    XCTAssertNotEqual(model.needsYou.phase, .loaded)
+  }
+
+  func testRefreshesThatOverlapOnForegroundLoadOnce() async {
+    let backend = FakeNeedsYouBackend(newCount: 4, holdsCount: true)
+    let tray = FakeTray()
+    let model = makeModel(backend: backend, tray: tray)
+
+    let first = Task { await model.refreshNeedsYou() }
+    let held = await eventually { await backend.isHoldingCount }
+    XCTAssertTrue(held)
+    let second = Task { await model.refreshNeedsYou() }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    await backend.releaseCount(4)
+    await first.value
+    await second.value
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count", "seen", "count"])
+    XCTAssertEqual(tray.badge, 0)
   }
 
   func testAnotherTabShowsTheNewCountWithoutMarkingItSeen() async {
@@ -167,7 +198,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     XCTAssertFalse(model.needsYouOnScreen)
   }
 
-  func testAFailedSeenStillLoadsTheListAndKeepsTheBadge() async {
+  func testAFailedSeenKeepsTheBadge() async {
     let backend = FakeNeedsYouBackend(newCount: 4, seenFails: true)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
@@ -175,8 +206,9 @@ final class NeedsYouBadgeTests: XCTestCase {
     await model.refreshNeedsYou()
 
     let calls = await backend.calls
-    XCTAssertEqual(calls, ["seen", "list", "count"])
+    XCTAssertEqual(calls, ["list", "count", "seen"])
     XCTAssertEqual(tray.badge, 4)
+    XCTAssertEqual(model.needsYou.count, 4)
     XCTAssertEqual(model.needsYou.phase, .loaded)
   }
 

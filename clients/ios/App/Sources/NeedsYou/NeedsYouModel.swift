@@ -122,17 +122,19 @@ final class NeedsYouModel {
     return await refreshCount(api: api, onUnauthorized: onUnauthorized)
   }
 
-  func markSeen(api: any NeedsYouBackend, onUnauthorized: () -> Void) async {
+  func markSeen(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Bool {
     do {
       try await api.markNeedsYouSeen()
+      return true
     } catch APIError.unauthorized {
       onUnauthorized()
+      return false
     } catch {
-      return
+      return false
     }
   }
 
-  private func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
     countSerial += 1
     let current = countSerial
     do {

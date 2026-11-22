@@ -54,6 +54,7 @@ final class AppModel {
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
   @ObservationIgnored private let needsYouBackend: (AgnesAPI) -> any NeedsYouBackend
+  @ObservationIgnored private var needsYouRefresh: (revision: Int, model: NeedsYouModel, task: Task<Void, Never>)?
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -262,18 +263,33 @@ final class AppModel {
   }
 
   func refreshNeedsYou() async {
-    guard let api else { return }
-    let backend = needsYouBackend(api)
     let revision = loginRevision
     let model = needsYou
-    if needsYouOnScreen {
-      await model.markSeen(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
-      guard revision == loginRevision, model === needsYou else { return }
+    if let running = needsYouRefresh, running.revision == revision, running.model === model {
+      await running.task.value
+      return
     }
+    let task = Task { await self.runNeedsYouRefresh(revision: revision, model: model) }
+    needsYouRefresh = (revision, model, task)
+    await task.value
+    if let current = needsYouRefresh, current.task == task { needsYouRefresh = nil }
+  }
+
+  private func runNeedsYouRefresh(revision: Int, model: NeedsYouModel) async {
+    guard let api else { return }
+    let backend = needsYouBackend(api)
     let count = await model.reload(
       api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let count, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(count)
+    guard count > 0, needsYouOnScreen else { return }
+    let seen = await model.markSeen(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard seen, revision == loginRevision, model === needsYou else { return }
+    let after = await model.refreshCount(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard let after, revision == loginRevision, model === needsYou else { return }
+    reconciler.tray.setBadge(after)
   }
 
   var needsYouOnScreen: Bool {
