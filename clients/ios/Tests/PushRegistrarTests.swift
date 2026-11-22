@@ -9,6 +9,7 @@ final class FakePushSystem: PushSystem {
   var grants = true
   private(set) var requests = 0
   private(set) var remoteRegistrations = 0
+  private(set) var unregistrations = 0
   private(set) var clearedDelivered = 0
   private(set) var settingsOpened = 0
 
@@ -25,6 +26,7 @@ final class FakePushSystem: PushSystem {
   }
 
   func registerForRemoteNotifications() { remoteRegistrations += 1 }
+  func unregisterForRemoteNotifications() { unregistrations += 1 }
   func clearDelivered() { clearedDelivered += 1 }
   func openSettings() { settingsOpened += 1 }
 }
@@ -88,11 +90,39 @@ final class PushRegistrarTests: XCTestCase {
     system: FakePushSystem? = nil,
     backend: FakePushBackend = FakePushBackend(),
     store: FakePushStore = FakePushStore(),
-    sleeps: SleepLog = SleepLog()
+    sleeps: SleepLog = SleepLog(),
+    clock: TestClock = TestClock()
   ) -> PushRegistrar {
     PushRegistrar(
       system: system ?? FakePushSystem(status: .authorized), makeBackend: { _ in backend }, store: store, environment: "sandbox",
-      defaults: defaults, sleep: { sleeps.record($0) })
+      defaults: defaults, sleep: { sleeps.record($0) }, now: { clock.date })
+  }
+
+  func testForegroundReassertsTheRegistrationAtMostHourlyButAtOnceForANewToken() async {
+    let backend = FakePushBackend()
+    let clock = TestClock()
+    let registrar = makeRegistrar(backend: backend, clock: clock)
+    registrar.begin(session: session(), revision: 1)
+    registrar.receive(deviceToken: token)
+    await registrar.waitForRegistration()
+    XCTAssertEqual(backend.calls, 1)
+
+    await registrar.refresh()
+    await registrar.waitForRegistration()
+    XCTAssertEqual(backend.calls, 1)
+
+    clock.date += PushRegistrar.reassertInterval + 1
+    await registrar.refresh()
+    await registrar.waitForRegistration()
+    XCTAssertEqual(backend.calls, 2)
+
+    registrar.receive(deviceToken: Data(repeating: 0xCD, count: 32))
+    await registrar.waitForRegistration()
+    XCTAssertEqual(backend.calls, 3)
+
+    registrar.begin(session: session(token: "tok-2"), revision: 2)
+    await registrar.waitForRegistration()
+    XCTAssertEqual(backend.calls, 4)
   }
 
   private let token = Data(repeating: 0xAB, count: 32)
@@ -193,6 +223,7 @@ final class PushRegistrarTests: XCTestCase {
     XCTAssertNil(registrar.binding)
     XCTAssertNil(store.binding)
     XCTAssertEqual(system.clearedDelivered, 1)
+    XCTAssertEqual(system.unregistrations, 1)
     XCTAssertFalse(
       registrar.accepts(PushPayload(sessionID: "s", registrationID: "dev-1", generation: 1), session: signedIn))
   }
@@ -275,6 +306,21 @@ final class PushRegistrarTests: XCTestCase {
       AgentRoute(slug: "bob", name: "Bob", threadID: nil, nonce: 5))
     XCTAssertNil(PushRouting.route(for: "closed-topic", in: rows, nonce: 6))
   }
+
+  func testAPlainWebChatOpensItsExactSessionOnTheWeb() {
+    let origin = URL(string: "https://agnes.example.com")!
+    XCTAssertEqual(
+      PushRouting.webChatURL(sessionID: "chat-1", origin: origin)?.absoluteString,
+      "https://agnes.example.com/chat?session=chat-1")
+    XCTAssertEqual(
+      PushRouting.webChatURL(sessionID: "a&b=c#d/e", origin: origin)?.absoluteString,
+      "https://agnes.example.com/chat?session=a%26b%3Dc%23d%2Fe")
+    XCTAssertNil(PushRouting.webChatURL(sessionID: "", origin: origin))
+  }
+}
+
+final class TestClock: @unchecked Sendable {
+  var date = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 final class SleepLog: @unchecked Sendable {

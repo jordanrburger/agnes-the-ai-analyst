@@ -57,6 +57,19 @@ enum PushEnvironment {
 }
 
 enum PushRouting {
+  static func webChatURL(sessionID: String, origin: URL) -> URL? {
+    guard !sessionID.isEmpty, var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+      return nil
+    }
+    var allowed = CharacterSet.urlQueryAllowed
+    allowed.remove(charactersIn: "&=+?#/")
+    guard let value = sessionID.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+    components.percentEncodedPath = "/chat"
+    components.percentEncodedQuery = "session=\(value)"
+    components.fragment = nil
+    return components.url
+  }
+
   static func route(for sessionID: String, in rows: [AgentConversationRow], nonce: Int) -> AgentRoute? {
     for row in rows {
       let name = row.displayName

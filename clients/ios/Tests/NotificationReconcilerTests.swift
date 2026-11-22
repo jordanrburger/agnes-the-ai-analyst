@@ -91,14 +91,26 @@ final class NeedsYouActionTests: XCTestCase {
       id: "n1", kind: kind, title: "t", body: nil, url: url, reason: nil, createdAt: nil, waiting: true)
   }
 
-  func testAnAgentQuestionOpensItsConversation() {
+  func testWorkTheAppCannotDoNativelyOpensOnTheWeb() {
     XCTAssertEqual(
       NeedsYouAction.of(item(kind: "agent_question", url: "/chat?session=abc"), api: api),
-      .conversation(sessionID: "abc"))
+      .web(URL(string: "https://agnes.example.com/chat?session=abc")!))
+    XCTAssertEqual(
+      NeedsYouAction.of(item(kind: "artifact_access_request", url: "/artifacts/a1#access-requests"), api: api),
+      .web(URL(string: "https://agnes.example.com/artifacts/a1#access-requests")!))
+    XCTAssertEqual(
+      NeedsYouAction.of(item(kind: "artifact_access_request", url: "/artifacts/a1"), api: api),
+      .web(URL(string: "https://agnes.example.com/artifacts/a1")!))
+    XCTAssertEqual(
+      NeedsYouAction.of(item(kind: "artifact_ownership_offer", url: "/artifacts/a1"), api: api),
+      .web(URL(string: "https://agnes.example.com/artifacts/a1")!))
+    XCTAssertEqual(
+      NeedsYouAction.of(item(kind: "artifact_review", url: "/artifacts/a1#access-requests"), api: api),
+      .web(URL(string: "https://agnes.example.com/artifacts/a1#access-requests")!))
   }
 
   func testAnArtifactLinkOpensInTheReaderAndAWorkflowApprovalInSafari() {
-    guard case .artifact = NeedsYouAction.of(item(kind: "artifact_access_request", url: "/artifacts/a1"), api: api)
+    guard case .artifact = NeedsYouAction.of(item(kind: "artifact_mention", url: "/artifacts/a1#q3"), api: api)
     else { return XCTFail("expected the artifact reader") }
     XCTAssertEqual(
       NeedsYouAction.of(item(kind: "workflow_approval", url: "/workflows/approvals/x"), api: api),
@@ -109,6 +121,26 @@ final class NeedsYouActionTests: XCTestCase {
     XCTAssertEqual(
       NeedsYouAction.of(item(kind: "agent_question", url: "https://evil.example.net/chat?session=abc"), api: api),
       .web(URL(string: "https://evil.example.net/chat?session=abc")!))
+  }
+
+  func testANeedsYouPageKeepsItsCursorAndANextPageNeverRepeatsARow() {
+    let page = NeedsYouPage.decode(
+      .object([
+        "items": .array([
+          .object(["id": .string("n1"), "kind": .string("workflow_task"), "title": .string("A")]),
+          .object([
+            "id": .string("n2"), "kind": .string("workflow_task"), "title": .string("B"),
+            "resolved_at": .string("2026-11-21T10:00:00Z"),
+          ]),
+        ]),
+        "next_cursor": .string("c2"),
+      ]))
+    XCTAssertEqual(page.items.map(\.id), ["n1"])
+    XCTAssertEqual(page.nextCursor, "c2")
+    XCTAssertNil(NeedsYouPage.decode(.object(["items": .array([]), "next_cursor": .null])).nextCursor)
+    let later = NeedsYouItem(
+      id: "n3", kind: "workflow_task", title: "C", body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
+    XCTAssertEqual(NeedsYouPage.appending([page.items[0], later], to: page.items).map(\.id), ["n1", "n3"])
   }
 
   func testAResolvedRowIsNotWaiting() {

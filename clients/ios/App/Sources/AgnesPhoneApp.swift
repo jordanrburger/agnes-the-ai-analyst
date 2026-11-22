@@ -74,6 +74,9 @@ struct RootView: View {
 
   var body: some View {
     switch app.phase {
+    case .locked:
+      Paper.canvas.ignoresSafeArea()
+        .overlay { ProgressView() }
     case .signedOut(let notice):
       SignInView(notice: notice)
     case .signedIn(let session):

@@ -61,28 +61,33 @@ icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
 already been told no).
 
 Tapping a notification opens the **Agents** tab on that conversation or topic,
-where its card is waiting; you answer there, never from the lock screen. While
+where its card is waiting; you answer there, never from the lock screen. A
+notification for a chat you started on the web, outside an agent, opens that
+chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
 it. Notifications only arrive from an instance whose administrator has set
 them up; see [Push notifications on your iPhone](/documentation/push-notifications).
-When you sign out, the app stops receiving them and clears the ones on screen.
+When you sign out, the app stops receiving them and clears the ones on screen,
+even when the phone is offline at that moment.
 
 When an approval or question is answered somewhere else - on the web, on
 another phone - or times out, the app removes its notification. This is best
 effort: iOS may hold back the silent message that does it, so a notification
 can stay until you next open the app, which then clears the ones that are no
-longer waiting.
+longer waiting. A notification that is removed this way while the phone is
+locked takes only that notification with it; the others stay.
 
 ## Needs you
 
 The **Needs you** tab is the first one. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
-first; pull it down to refresh it. The number on the tab and on the app icon
-is how many items wait on you.
+first; pull it down to refresh it, and scroll down to load older items. The
+number on the tab and on the app icon is how many items wait on you.
 
-- A question from an agent opens that conversation in the app.
-- An item about an artifact opens the artifact in the app.
-- Everything else, including workflow approvals and tasks, opens in Safari.
+- An item that only points to an artifact to read opens the artifact in the app.
+- Everything you have to act on - a question from an agent, a request for
+  access to your artifact, an offer to take over an artifact, workflow
+  approvals and tasks - opens in Safari, where the controls to answer it are.
 
 Opening or reading an item does not clear it: it leaves the list once the work
 is handled, by you or by someone else. When nothing waits on you the tab says
@@ -180,6 +185,8 @@ Choose **Sign out** in the **More** tab, or open the account menu (your
 profile icon) on the Needs you, agents, artifacts or apps list and choose
 **Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
+It also tells iOS to stop delivering notifications to the app until you sign
+in again.
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.

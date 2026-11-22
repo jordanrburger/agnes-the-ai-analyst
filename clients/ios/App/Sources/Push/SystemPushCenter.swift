@@ -21,6 +21,10 @@ final class SystemPushCenter: PushSystem, NotificationTray {
     UIApplication.shared.registerForRemoteNotifications()
   }
 
+  func unregisterForRemoteNotifications() {
+    UIApplication.shared.unregisterForRemoteNotifications()
+  }
+
   func clearDelivered() {
     UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     setBadge(0)

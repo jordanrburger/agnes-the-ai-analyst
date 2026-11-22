@@ -16,7 +16,8 @@ final class SpaceIndexTests: XCTestCase {
          "revision": 4, "partial": false, "next_offset": 50,
          "groups": [
            {"label": "Reports", "items": [
-             {"id": "a1", "title": "Revenue", "summary": "Monthly revenue", "cover_url": "/api/artifacts/a1/cover",
+             {"id": "a1", "title": "Revenue", "summary": "Monthly revenue",
+              "cover_url": "https://hub.example.com/p/s1/cover.webp",
               "thumb": {"widths": [320], "sha": {"320": "abc"}, "placeholder": "data:image/webp;base64,AA"},
               "updated_at": "2026-11-20T10:00:00Z", "url": "https://artifacts.example.com/p/s1"},
              {"id": "a2", "title": "Payroll", "url": null, "summary": "hidden", "locked": true,
@@ -33,7 +34,8 @@ final class SpaceIndexTests: XCTestCase {
     let reports = page?.groups.first?.items ?? []
     XCTAssertEqual(reports.map(\.id), ["a1", "a2"])
     XCTAssertEqual(reports.first?.summary, "Monthly revenue")
-    XCTAssertEqual(reports.first?.coverURL, "/api/artifacts/a1/cover")
+    XCTAssertEqual(reports.first?.coverURL, "/api/artifacts/a1/cover?w=480")
+    XCTAssertNil(reports.last?.coverURL)
     XCTAssertFalse(reports.first?.locked ?? true)
     XCTAssertNil(reports.first?.requestAccessURL)
     XCTAssertTrue(reports.last?.locked ?? false)
@@ -78,5 +80,13 @@ final class SpaceIndexTests: XCTestCase {
     XCTAssertEqual(pageRoute.pageID, "pg_1")
     let pinned = ArtifactLink(ref: .id("sp1"), version: 2)
     XCTAssertFalse(ArtifactLinkResolver.route(for: pinned, info: info, homeIsIndex: true).spaceIndex)
+  }
+
+  func testACoverIsFetchedFromTheInstanceNeverFromTheReaderHost() {
+    let api = AgnesAPI(origin: URL(string: "https://agnes.example.com")!, token: "secret")
+    let path = SpaceIndexItem.coverPath("a/1")
+    XCTAssertEqual(path, "/api/artifacts/a%2F1/cover?w=480")
+    XCTAssertTrue(api.isOnInstance(path))
+    XCTAssertFalse(api.isOnInstance("https://hub.example.com/p/s1/cover.webp"))
   }
 }

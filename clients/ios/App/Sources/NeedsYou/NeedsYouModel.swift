@@ -33,31 +33,41 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   }
 }
 
+struct NeedsYouPage: Equatable, Sendable {
+  let items: [NeedsYouItem]
+  let nextCursor: String?
+
+  static func decode(_ value: JSONValue) -> NeedsYouPage {
+    let cursor = value["next_cursor"]?.stringValue
+    return NeedsYouPage(
+      items: (value["items"]?.arrayValue ?? []).compactMap(NeedsYouItem.decode).filter(\.waiting),
+      nextCursor: cursor?.isEmpty == false ? cursor : nil)
+  }
+
+  static func appending(_ items: [NeedsYouItem], to existing: [NeedsYouItem]) -> [NeedsYouItem] {
+    var known = Set(existing.map(\.id))
+    return existing + items.filter { known.insert($0.id).inserted }
+  }
+}
+
 enum NeedsYouAction: Equatable {
-  case conversation(sessionID: String)
   case artifact(ArtifactLink, URL)
   case web(URL)
   case unavailable
+
+  static let webOnlyKinds: Set<String> = [
+    NeedsYouItem.questionKind, "artifact_access_request", "artifact_ownership_offer",
+  ]
+  static let webOnlyFragments: Set<String> = ["access-requests"]
 
   static func of(_ item: NeedsYouItem, api: AgnesAPI) -> NeedsYouAction {
     guard let raw = item.url, let url = api.resolve(raw) else {
       return api.resolve(Vocabulary.Path.inbox).map(NeedsYouAction.web) ?? .unavailable
     }
-    if item.kind == NeedsYouItem.questionKind, let session = conversationSession(url, origin: api.origin) {
-      return .conversation(sessionID: session)
-    }
-    if let link = ArtifactLink.classify(url, origin: api.origin) {
-      return .artifact(link, url)
-    }
-    return .web(url)
-  }
-
-  static func conversationSession(_ url: URL, origin: URL) -> String? {
-    guard RedirectGuard.sameOrigin(url, origin), url.path == "/chat",
-      let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-      let session = items.first(where: { $0.name == "session" })?.value, !session.isEmpty
-    else { return nil }
-    return session
+    guard !webOnlyKinds.contains(item.kind), let link = ArtifactLink.classify(url, origin: api.origin),
+      !webOnlyFragments.contains(link.fragment ?? "")
+    else { return .web(url) }
+    return .artifact(link, url)
   }
 }
 
@@ -70,20 +80,28 @@ final class NeedsYouModel {
     case failed(String)
   }
 
+  static let maxEmptyPages = 5
+
   private(set) var items: [NeedsYouItem] = []
   private(set) var phase: Phase = .loading
   private(set) var count = 0
+  private(set) var loadingMore = false
+  @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var generation = 0
+
+  var hasMore: Bool { nextCursor != nil }
 
   func reload(api: AgnesAPI, onUnauthorized: () -> Void) async -> Int? {
     generation += 1
     let current = generation
+    loadingMore = false
     do {
-      let rows = try await api.needsYou()
+      let page = try await api.needsYou()
       let total = try? await api.needsYouCount()
       guard current == generation else { return nil }
-      items = rows
-      count = max(total ?? rows.count, 0)
+      items = page.items
+      nextCursor = page.nextCursor
+      count = max(total ?? page.items.count, 0)
       phase = .loaded
       return count
     } catch APIError.unauthorized {
@@ -95,6 +113,29 @@ final class NeedsYouModel {
       let apiError = error as? APIError ?? .transport(error.localizedDescription)
       if items.isEmpty || phase != .loaded { phase = .failed(apiError.userMessage) }
       return nil
+    }
+  }
+
+  func loadMore(api: AgnesAPI, onUnauthorized: () -> Void) async {
+    guard phase == .loaded, !loadingMore, nextCursor != nil else { return }
+    let current = generation
+    loadingMore = true
+    defer { if current == generation { loadingMore = false } }
+    do {
+      for _ in 0..<Self.maxEmptyPages {
+        guard let cursor = nextCursor else { return }
+        let before = items.count
+        let page = try await api.needsYou(before: cursor)
+        guard current == generation, nextCursor == cursor, !Task.isCancelled else { return }
+        items = NeedsYouPage.appending(page.items, to: items)
+        nextCursor = page.nextCursor == cursor ? nil : page.nextCursor
+        if items.count > before { return }
+      }
+    } catch APIError.unauthorized {
+      guard current == generation else { return }
+      onUnauthorized()
+    } catch {
+      return
     }
   }
 }

@@ -13,14 +13,20 @@ struct AuthSession: Codable, Equatable, Sendable {
   var displayHost: String { originURL?.host ?? origin }
 }
 
+enum SessionLoad: Equatable, Sendable {
+  case session(AuthSession)
+  case none
+  case unavailable
+}
+
 protocol SessionStoring {
-  func load() -> AuthSession?
+  func load() -> SessionLoad
   func save(_ session: AuthSession) -> Bool
   func wipe()
 }
 
 struct KeychainSessionStore: SessionStoring {
-  func load() -> AuthSession? { SessionKeychain.load() }
+  func load() -> SessionLoad { SessionKeychain.load() }
   func save(_ session: AuthSession) -> Bool { SessionKeychain.save(session) }
   func wipe() { SessionKeychain.wipe() }
 }
@@ -37,15 +43,20 @@ enum SessionKeychain {
     ]
   }
 
-  static func load() -> AuthSession? {
+  static func load() -> SessionLoad {
     var query = baseQuery
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-      let data = result as? Data
-    else { return nil }
-    return try? JSONDecoder().decode(AuthSession.self, from: data)
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    return outcome(status: status, data: result as? Data)
+  }
+
+  static func outcome(status: OSStatus, data: Data?) -> SessionLoad {
+    if status == errSecInteractionNotAllowed { return .unavailable }
+    guard status == errSecSuccess, let data, let session = try? JSONDecoder().decode(AuthSession.self, from: data)
+    else { return .none }
+    return .session(session)
   }
 
   @discardableResult

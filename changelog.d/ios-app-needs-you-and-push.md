@@ -14,3 +14,10 @@
   in the app; one you cannot open shows a lock and, where you may ask for
   access, opens the request in Safari. See
   [The iPhone app](/documentation/iphone-app).
+- **The iPhone app opens work it cannot handle on the web.** A question from
+  an agent, a request for access to your artifact and an offer to take over an
+  artifact open in Safari, and a notification for a plain web chat opens that
+  chat in Safari. Needs you loads older items as you scroll, covers in a Space
+  list load, a locked phone no longer clears unrelated notifications, sign-out
+  stops notifications even offline, and the app re-registers for notifications
+  at most once an hour.

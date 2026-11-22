@@ -64,6 +64,12 @@ struct NeedsYouView: View {
             NeedsYouRowView(item: item, external: opensInSafari(item))
           }
           .listRowBackground(Paper.surface)
+          .onAppear {
+            if item.id == model.items.last?.id { Task { await app.loadMoreNeedsYou() } }
+          }
+        }
+        if model.loadingMore {
+          SkeletonRow().listRowBackground(Paper.surface)
         }
       }
     }
@@ -78,8 +84,6 @@ struct NeedsYouView: View {
   private func act(on item: NeedsYouItem) {
     guard let api = app.api else { return }
     switch NeedsYouAction.of(item, api: api) {
-    case .conversation(let sessionID):
-      Task { await app.openConversation(sessionID: sessionID) }
     case .artifact(let link, let url):
       opener.open(link, url: url, app: app) { route in path.append(route) }
     case .web(let url):

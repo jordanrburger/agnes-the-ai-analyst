@@ -2,6 +2,7 @@ import AgnesCore
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 struct AgentRoute: Hashable, Sendable {
   let slug: String
@@ -22,6 +23,7 @@ enum MainTab: Hashable {
 @Observable
 final class AppModel {
   enum Phase: Equatable {
+    case locked
     case signedOut(notice: String?)
     case signedIn(AuthSession)
   }
@@ -48,6 +50,7 @@ final class AppModel {
   @ObservationIgnored private let webSignIn = WebSignIn()
   @ObservationIgnored private let sessions: SessionStoring
   @ObservationIgnored private let teardown: Teardown
+  @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -56,24 +59,40 @@ final class AppModel {
 
   init(
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
-    teardown: Teardown? = nil
+    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.sessions = sessions ?? KeychainSessionStore()
     self.teardown = teardown ?? Self.networkTeardown
+    self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
-    if let session = self.sessions.load(), !Self.isExpired(session) {
+    phase = .locked
+    start(self.sessions.load())
+    push.onUnauthorized = { [weak self] revision in self?.expireIfCurrent(revision) }
+  }
+
+  private func start(_ loaded: SessionLoad) {
+    switch loaded {
+    case .unavailable:
+      phase = .locked
+    case .session(let session) where !Self.isExpired(session):
       phase = .signedIn(session)
-      loginRevision = 1
+      loginRevision += 1
       push.begin(session: session, revision: loginRevision)
-    } else {
-      self.sessions.wipe()
+    case .session, .none:
+      sessions.wipe()
       phase = .signedOut(notice: nil)
       _ = push.endLocally()
     }
-    push.onUnauthorized = { [weak self] revision in self?.expireIfCurrent(revision) }
+  }
+
+  @discardableResult
+  func resumeIfLocked() -> Bool {
+    guard phase == .locked else { return true }
+    start(sessions.load())
+    return phase != .locked
   }
 
   var session: AuthSession? {
@@ -206,6 +225,7 @@ final class AppModel {
   }
 
   func restore() async {
+    resumeIfLocked()
     await push.refresh()
     restored = true
     if let tap = pendingTap {
@@ -217,9 +237,22 @@ final class AppModel {
 
   func didBecomeActive() async {
     guard restored else { return }
+    if phase == .locked {
+      guard resumeIfLocked() else { return }
+      if let tap = pendingTap {
+        pendingTap = nil
+        await handleTap(tap)
+      }
+    }
     await push.refresh()
     await reconcileDelivered()
     await refreshNeedsYou()
+  }
+
+  func loadMoreNeedsYou() async {
+    guard let api else { return }
+    let revision = loginRevision
+    await needsYou.loadMore(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
   }
 
   func refreshNeedsYou() async {
@@ -267,7 +300,7 @@ final class AppModel {
   }
 
   func handleTap(_ payload: PushPayload) async {
-    guard restored else {
+    guard restored, resumeIfLocked() else {
       pendingTap = payload
       return
     }
@@ -285,9 +318,19 @@ final class AppModel {
       if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
         notice = nil
         open(route)
+        return
+      }
+      _ = try await api.turnState(sessionID: sessionID)
+      guard revision == loginRevision else { return }
+      if let url = PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
+        notice = nil
+        openExternal(url)
       } else {
         say(PhoneText.notificationUnavailable)
       }
+    } catch APIError.server(let status, _, _) where status == 403 || status == 404 {
+      guard revision == loginRevision else { return }
+      say(PhoneText.notificationUnavailable)
     } catch APIError.unauthorized {
       guard revision == loginRevision else { return }
       expire()

@@ -160,7 +160,13 @@ path of `AgentRoute` (agent slug, name, optional topic id) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
 notifications hook in there: `AppModel` starts a `PushRegistrar` for each
 login, invalidates it at once on sign-out and 401, and turns a tapped
-notification or a Needs you question into an `AgentRoute`.
+notification into an `AgentRoute`. When the Keychain cannot be read because
+the phone is locked (`errSecInteractionNotAllowed`, for instance when a silent
+push cold-starts the app), the app waits in a locked phase: it neither signs
+out nor clears notifications, and reads the session again at launch, on
+foreground and on a tap. The session item keeps
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`; a retract push does not need
+it.
 
 ### Sign-in
 
@@ -177,7 +183,10 @@ notification or a Needs you question into an `AgentRoute`.
    `{token, email, expires_at, token_id}`, stored in the Keychain with
    `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
 5. Sign-out tries `DELETE {origin}/auth/tokens/{token_id}`, always wipes the
-   Keychain and says so when the server did not confirm the revocation. A `401`
+   Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
+   to the old device token even when the server delete fails offline (the
+   next sign-in registers again), and says so when the server did not confirm
+   the revocation. A `401`
    from any call signs the app out and offers to sign in again.
 
 ### Push notifications
@@ -195,10 +204,11 @@ While signed in and allowed, every launch and foreground calls
 origin, the token id and the environment. `503 push_not_enabled` marks push
 unavailable for that instance and login (a new sign-in tries again); other
 failures retry a bounded number of times, honoring `Retry-After` on `429`; a
-result that arrives after the login changed is dropped. Every foreground
-repeats the (idempotent) `PUT` for the current login unless one is already in
-flight, so a registration of a previous account that the server committed late
-is overwritten on the next foreground.
+result that arrives after the login changed is dropped. A foreground repeats
+the (idempotent) `PUT` for the current login at most once an hour (the server
+counts it toward the hourly registration quota), and at once when the device
+token or the login changed, unless one is already in flight, so a registration
+of a previous account that the server committed late is still overwritten.
 
 Sign-out and 401 first drop the local binding, the delivered notifications and
 the app icon badge, then, independently, `DELETE /api/v1/me/push-devices/{id}`
@@ -209,8 +219,10 @@ A notification is acted on only when its `registration_id` and
 payload is a navigation hint, never an authorization: a tap looks the
 `session_id` up against the current instance with `GET /api/v1/agent-conversations`
 (main conversations and their open topics), switches to the Agents tab and
-opens the conversation or topic, where its card is; a conversation that is gone
-or closed shows a quiet message. A banner is suppressed in the foreground only
+opens the conversation or topic, where its card is. A session missing from that
+list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
+and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there
+shows a quiet message. A banner is suppressed in the foreground only
 while that exact session is on screen (`ConversationModel` reports the visible
 session, so the topic picker counts). Notifications carry no actions on the
 lock screen: deciding a card always happens in the conversation.
@@ -229,7 +241,9 @@ notification can stay until the next foreground.
 
 ### Needs you
 
-`GET /api/notifications?section=needs_you&limit=100` fills the tab in the
+`GET /api/notifications?section=needs_you&limit=100` (then `&before=<next_cursor>`
+when the last row appears, skipping pages that add no waiting row, a refresh
+dropping a page in flight) fills the tab in the
 server's order (most recent activity first), on appear, on pull to refresh, on
 every foreground and when a notification arrives while the app is open. A row
 whose `resolved_at` is set or whose `needs_you` is false is left out. Reading a
@@ -239,11 +253,13 @@ handled. The tab badge and the app icon badge are `needs_you` from
 fails.
 
 A tapped row opens by its `kind` and `url` (resolved against the origin,
-`https` only): an `agent_question` whose `url` is `/chat?session=<id>` on the
-instance opens that conversation in the Agents tab; an artifact link opens the
-in-app reader on the Needs you tab, through the same resolution as a link in an
-answer; everything else, workflow approvals and tasks included, opens in
-Safari, and a row without a `url` opens the web Inbox.
+`https` only). Only a plain artifact read opens natively: an artifact link opens
+the in-app reader on the Needs you tab, through the same resolution as a link
+in an answer. Rows the app has no controls for open their `url` in Safari:
+`agent_question` (the durable question card, which the native history does not
+render), `artifact_access_request`, `artifact_ownership_offer`, any link to an
+artifact's `#access-requests` panel, and everything else, workflow approvals
+and tasks included. A row without a `url` opens the web Inbox.
 
 ### Live conversation
 
@@ -286,7 +302,7 @@ REST (bearer personal access token, JSON):
 | `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other link opens in Safari. Try again mints a new code |
 | `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari, `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
 | `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
-| `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows (cover through the same cover loader); paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
+| `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows; the item's `cover_url` is on the reader host, so an unlocked item with a cover loads `GET /api/artifacts/{id}/cover?w=480` from the instance through the same cover loader instead, and a locked item has none; paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
 | embed response status | a main-frame answer outside 2xx is cancelled and shown natively: `401` without `WWW-Authenticate` is the password gate ("Open in Safari"), `401` with it means the code was not accepted (Try again), anything else is the failure state |
 | `GET /api/data-apps?view=all\|mine\|shared&q=…` | the Apps tab (bare list: `name`, `effective_description`, `owner_name`, `state_label`, `reachable`, `url`, `kind`, `external_url`, `cover_url`); a reachable app's `url`, resolved against the origin and `https` only, opens in Safari, which does not share the app's sign-in, so Safari may ask the person to sign in to the instance once |
 | every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |

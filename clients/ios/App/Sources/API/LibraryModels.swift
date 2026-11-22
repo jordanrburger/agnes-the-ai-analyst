@@ -120,10 +120,14 @@ struct SpaceIndexItem: Identifiable, Equatable, Sendable {
       id: id,
       title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
       summary: locked ? nil : nonEmpty(value["summary"]?.stringValue),
-      coverURL: locked ? nil : nonEmpty(value["cover_url"]?.stringValue),
+      coverURL: locked || nonEmpty(value["cover_url"]?.stringValue) == nil ? nil : coverPath(id),
       updatedAt: nonEmpty(value["updated_at"]?.stringValue),
       locked: locked,
       requestAccessURL: locked ? nonEmpty(value["request_access_url"]?.stringValue) : nil)
+  }
+
+  static func coverPath(_ id: String) -> String {
+    "/api/artifacts/\(AgnesAPI.segment(id))/cover?w=480"
   }
 }
 

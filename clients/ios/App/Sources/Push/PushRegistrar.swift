@@ -6,6 +6,7 @@ protocol PushSystem: AnyObject {
   func authorizationStatus() async -> PushAuthorization
   func requestAuthorization() async -> Bool
   func registerForRemoteNotifications()
+  func unregisterForRemoteNotifications()
   func clearDelivered()
   func openSettings()
 }
@@ -23,6 +24,7 @@ final class PushRegistrar {
   static let maxRetryAfterSeconds: UInt64 = 3600
   static let defaultRetryAfterSeconds: UInt64 = 60
   static let explainedKey = "pushExplained"
+  static let reassertInterval: TimeInterval = 3600
 
   private(set) var explainerVisible = false
   private(set) var authorization: PushAuthorization = .notDetermined
@@ -38,6 +40,8 @@ final class PushRegistrar {
   @ObservationIgnored private let environment: String?
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let sleep: @Sendable (UInt64) async -> Void
+  @ObservationIgnored private let now: () -> Date
+  @ObservationIgnored private var assertedAt: Date?
   @ObservationIgnored private var context: Context?
   @ObservationIgnored private var deviceToken: String?
   @ObservationIgnored private var registeredToken: String?
@@ -52,7 +56,8 @@ final class PushRegistrar {
     defaults: UserDefaults = .standard,
     sleep: @escaping @Sendable (UInt64) async -> Void = { seconds in
       try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-    }
+    },
+    now: @escaping () -> Date = Date.init
   ) {
     self.system = system
     self.makeBackend = makeBackend
@@ -60,6 +65,7 @@ final class PushRegistrar {
     self.environment = environment
     self.defaults = defaults
     self.sleep = sleep
+    self.now = now
   }
 
   private var explained: Bool {
@@ -72,6 +78,7 @@ final class PushRegistrar {
     registerTask = nil
     context = Context(session: session, revision: revision)
     registeredToken = nil
+    assertedAt = nil
     inFlightToken = nil
     unavailable = false
     explainerVisible = false
@@ -93,9 +100,12 @@ final class PushRegistrar {
     binding = nil
     registeredToken = nil
     inFlightToken = nil
+    deviceToken = nil
+    assertedAt = nil
     unavailable = false
     explainerVisible = false
     store.wipe()
+    system.unregisterForRemoteNotifications()
     system.clearDelivered()
     return removed
   }
@@ -160,7 +170,10 @@ final class PushRegistrar {
   }
 
   private func reassertRegistration() {
-    guard deviceToken != nil, inFlightToken == nil else { return }
+    guard let token = deviceToken, inFlightToken == nil else { return }
+    if token == registeredToken, let assertedAt, now().timeIntervalSince(assertedAt) < Self.reassertInterval {
+      return
+    }
     registeredToken = nil
     scheduleRegistration()
   }
@@ -208,6 +221,7 @@ final class PushRegistrar {
           tokenID: context.session.tokenID, environment: environment)
         binding = bound
         registeredToken = token
+        assertedAt = now()
         _ = store.save(bound)
         return
       } catch APIError.pushNotEnabled {

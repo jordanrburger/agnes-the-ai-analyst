@@ -392,11 +392,10 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     return value["state"]?.stringValue
   }
 
-  func needsYou(limit: Int = 100) async throws -> [NeedsYouItem] {
-    let value = try await send(
-      "GET", "/api/notifications",
-      query: [URLQueryItem(name: "section", value: "needs_you"), URLQueryItem(name: "limit", value: String(limit))])
-    return (value["items"]?.arrayValue ?? []).compactMap(NeedsYouItem.decode).filter(\.waiting)
+  func needsYou(before cursor: String? = nil, limit: Int = 100) async throws -> NeedsYouPage {
+    var query = [URLQueryItem(name: "section", value: "needs_you"), URLQueryItem(name: "limit", value: String(limit))]
+    if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+    return NeedsYouPage.decode(try await send("GET", "/api/notifications", query: query))
   }
 
   func needsYouCount() async throws -> Int? {
