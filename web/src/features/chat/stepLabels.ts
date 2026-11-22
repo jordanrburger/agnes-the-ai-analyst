@@ -1,4 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { textingStyleOn, writtenStatus } from './textingStyle'
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   Bash: 'Running a command',
@@ -270,6 +271,8 @@ export const stepLabels = (tool: string, args: Record<string, JsonValue>): StepL
   const definition = DEFINITION_LOOKUPS[bareName(tool)]
   if (definition) return definition
   const bare = plainToolName(tool)
+  const written = bare === 'Bash' && textingStyleOn() ? writtenStatus(args['description']) : ''
+  if (written) return { present: written, past: written }
   const table = queriedTable(bare, args)
   if (table) {
     const subject = tableWords(table)

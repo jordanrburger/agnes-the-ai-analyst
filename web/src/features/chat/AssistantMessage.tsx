@@ -1,7 +1,13 @@
 import { Fragment, useMemo } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
+import {
+  ChatAnswerFrame,
+  ChatProcess,
+  ChatSuggestions,
+  ChatThinking,
+  useLookNext,
+} from '../../patterns'
 import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
 import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
@@ -65,6 +71,7 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
+import { heldKey, textingStyleOn, updateKeys, WRITING } from './textingStyle'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -185,6 +192,9 @@ export const AssistantMessage = ({
           messageText(message.parts),
         )
   }, [next, live, message.id, message.parts])
+  const texting = textingStyleOn()
+  const updates = texting ? updateKeys(segments) : new Set<string>()
+  const held = texting && live ? heldKey(segments) : null
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -242,7 +252,8 @@ export const AssistantMessage = ({
     ? ''
     : segments
         .flatMap((segment) => {
-          if (segment.kind === 'text') return [stripTrailerFences(segment.text).trim()]
+          if (segment.kind === 'text')
+            return updates.has(segment.key) ? [] : [stripTrailerFences(segment.text).trim()]
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
             extra.kind === 'documents'
@@ -303,7 +314,13 @@ export const AssistantMessage = ({
     <>
       {processSteps.length > 0 && !message.id.startsWith('local-') && (
         <ChatProcess>
-          <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
+          <StepRun
+            parts={processSteps}
+            live={live}
+            recovered={recovered}
+            failed={failed}
+            writing={held !== null}
+          />
         </ChatProcess>
       )}
     </>
@@ -368,6 +385,10 @@ export const AssistantMessage = ({
         </Fragment>
       )
     }
+    if (segment.key === held)
+      return processSteps.length > 0 ? null : (
+        <ChatThinking key={segment.key} label={WRITING} moment="writing" />
+      )
     if (card && index === cardSegment) {
       return (
         <ViewHostProvider key={segment.key} host={viewHost}>
@@ -401,6 +422,19 @@ export const AssistantMessage = ({
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
+      {segments.map((segment) =>
+        segment.kind === 'text' && updates.has(segment.key) ? (
+          <MessageBubble key={`update-${segment.key}`} variant="assistant">
+            <div data-answer-text data-answer-update>
+              <AnswerMarkdown
+                text={segment.text}
+                streaming={false}
+                components={ANSWER_COMPONENTS}
+              />
+            </div>
+          </MessageBubble>
+        ) : null,
+      )}
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
@@ -451,7 +485,7 @@ export const AssistantMessage = ({
           {segments.map((segment, index) => (
             <Fragment key={`at-${segment.key}`}>
               {index === processAt && index > 0 && processBlock}
-              {segmentView(segment, index)}
+              {updates.has(segment.key) ? null : segmentView(segment, index)}
               {index === connectAt && connectBlock}
             </Fragment>
           ))}

@@ -12375,6 +12375,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "texting_style": {
+            "kind": "bool",
+            "default": _flag_default("features", "texting_style", False),
+            "hint": (
+                "Agents talk like a colleague texting: a few short messages per turn, each its own bubble in the "
+                "web chat, one status line the agent writes while it works, and steps folded into one line that "
+                "opens to the list. OFF by default. Takes effect on the next turn and the next page load."
+            ),
+        },
         "inline_agent_output": {
             "kind": "bool",
             "default": _flag_default("features", "inline_agent_output", False),

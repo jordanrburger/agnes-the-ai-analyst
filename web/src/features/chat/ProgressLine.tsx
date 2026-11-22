@@ -3,6 +3,7 @@ import { Hand, ListChecks } from '@keboola/design/icons'
 import type { ToolPart } from './model'
 import { failedCount, groupFooter, progressLine, runVariant, WAITING_FOR_OK } from './steps'
 import { errorLine, notConnectedTarget, semanticWarnings } from './toolText'
+import { WRITING } from './textingStyle'
 import { useNow } from './useNow'
 
 export const ProgressLine = ({
@@ -10,15 +11,17 @@ export const ProgressLine = ({
   live,
   recovered,
   failed = false,
+  writing = false,
 }: {
   parts: readonly ToolPart[]
   live: boolean
   recovered: boolean
   failed?: boolean
+  writing?: boolean
 }) => {
   const running = live && parts.some((p) => p.state === 'input-available')
   const now = useNow(running)
-  const label = progressLine(parts, live, now, recovered)
+  const label = writing && !running ? WRITING : progressLine(parts, live, now, recovered)
   const waiting = running && label === WAITING_FOR_OK
   const footer = failed ? null : groupFooter(parts, live, recovered)
   const problem = !live && failedCount(parts) > 0
