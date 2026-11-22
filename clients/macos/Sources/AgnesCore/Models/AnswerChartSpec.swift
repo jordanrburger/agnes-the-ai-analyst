@@ -180,7 +180,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
   }
 
   public var displayTitle: String {
-    title.isEmpty ? Self.readableName(series.first ?? "Chart") : title
+    title.isEmpty ? Self.readableName(series.first.map { seriesLabels[$0] ?? $0 } ?? "Chart") : title
   }
 
   public var meta: String {
