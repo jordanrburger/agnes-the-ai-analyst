@@ -474,16 +474,16 @@ def _remember_share_id(key: tuple[str, str], share_id: str) -> None:
 
 
 def ref_token(ref: str, user: Any, *, client_ip: str | None = None) -> str:
-    from src.artifacts.refs import ArtifactRefError, link_origin, parse_argument_ref
+    from src.artifacts.refs import ArtifactRefError, link_origin, parse_artifact_ref
 
-    kind, token = parse_argument_ref(ref)
+    kind, token = parse_artifact_ref(ref)
     if kind != "words":
         return token
     from app.artifacts import link_throttle
     from app.auth.public_url import shareable_origin
     from src.repositories import artifacts_repo
 
-    if link_origin(ref) and link_origin(ref) != link_origin(shareable_origin() or ""):
+    if link_origin(ref) != link_origin(shareable_origin() or ""):
         raise ArtifactRefError(f"{ref!r} is a readable link of another instance")
     if user is None:
         raise ArtifactRefError(f"{ref!r} needs a signed-in caller")

@@ -655,8 +655,9 @@ A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
 `/artifacts/<id>` on this instance) is a document, not a web page: read it
 with the artifact tools or `agnes artifact read <link>`, passing the whole
 link, never in a browser, which is not signed in to Agnes. A link to one Page
-or version is read with that `page_id` or `version`. When the tools cannot open
-it, report their actual error, not a sign-in or network problem.
+or version is read with that `page_id` or `version`; a public link without a
+grant opens only through `artifact_read`. When the tools cannot open it,
+report their actual error, not a sign-in or network problem.
 """
 
 

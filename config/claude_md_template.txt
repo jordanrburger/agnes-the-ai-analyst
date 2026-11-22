@@ -846,8 +846,9 @@ passing the whole link, never in a browser: a browser here is not signed in
 to Agnes and lands on a login page. A link to one Page or one version
 (`…/pages/<page_id>`, `…/v/<N>`) names that Page or version: read it with
 `artifact_page_read` and that `page_id`, or with `version=N`, not the current
-Home Page. When the tools cannot open it, report their actual error; never
-infer a sign-in or network problem from a browser attempt.
+Home Page; a public link your user holds no grant on opens only through
+`artifact_read`. When the tools cannot open it, report their actual error;
+never infer a sign-in or network problem from a browser attempt.
 
 ## Slides
 
