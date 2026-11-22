@@ -9851,16 +9851,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "failure_issues": {
             "kind": "object",
             "hint": (
-                "Files recurring tool failures and capability gaps as issue reports in "
-                "/admin/issues, mirrored to the support tracker when one is configured. A daily "
-                "job, no LLM calls. Nothing happens until `enabled` above is on too."
+                "Files recurring platform and tool failures as issue reports in /admin/issues, "
+                "mirrored to the support tracker when one is configured. A daily job, no LLM calls. "
+                "Runs whenever session analysis is on."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "failure_issues", "enabled"), False),
-                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
-                },
                 "min_conversations": {
                     "kind": "int",
                     "default": 3,
@@ -15714,6 +15709,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("chat", "vertex_background_default"): (
         "it is ignored; chat on Vertex AI always runs the command line's background work on the latest Haiku "
         "while chat.vertex_background_model is blank. Send null to remove a leftover value."
+    ),
+    ("session_analysis", "failure_issues", "enabled"): (
+        "it is ignored; session analysis files recurring failures as issue reports wherever session_analysis is on. "
+        "Send null to remove a leftover value."
     ),
     ("extraction", "facts", "batch_by_default"): (
         "it is ignored; fact extraction uses the Anthropic Batches API wherever extraction.facts.transport is not "

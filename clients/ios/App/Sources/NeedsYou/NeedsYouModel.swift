@@ -90,12 +90,15 @@ enum NeedsYouAction: Equatable {
   ]
   static let webOnlyFragments: Set<String> = ["access-requests"]
 
-  static func of(_ item: NeedsYouItem, api: AgnesAPI) -> NeedsYouAction {
+  static func of(
+    _ item: NeedsYouItem, api: AgnesAPI, classify: ((URL) -> ArtifactLink?)? = nil
+  ) -> NeedsYouAction {
     if let sessionID = item.chatSessionID { return .conversation(sessionID) }
     guard let raw = item.url, let url = api.resolve(raw) else {
       return api.resolve(Vocabulary.Path.inbox).map(NeedsYouAction.web) ?? .unavailable
     }
-    guard !webOnlyKinds.contains(item.kind), let link = ArtifactLink.classify(url, origin: api.origin),
+    guard !webOnlyKinds.contains(item.kind),
+      let link = classify.map({ $0(url) }) ?? ArtifactLink.classify(url, origin: api.origin),
       !webOnlyFragments.contains(link.fragment ?? "")
     else { return .web(url) }
     return .artifact(link, url)
@@ -121,6 +124,10 @@ final class NeedsYouModel {
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var countSerial = 0
+
+  init(knownCount: Int = 0) {
+    count = max(0, knownCount)
+  }
 
   var hasMore: Bool { nextCursor != nil }
 

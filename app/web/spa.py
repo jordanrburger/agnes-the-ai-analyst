@@ -761,18 +761,18 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
     params = request.query_params
     view = params.get("view")
     states = [s.strip().lower() for s in (params.get("state") or "").split(",") if s.strip()]
-    hosting = {"hosted": "Hosted", "linked": "Linked"}.get(
-        view or params.get("kind") or ("linked" if states == ["linked"] else "")
-    )
+    chosen = [h.strip() for h in (params.get("hosting") or "").split(",")]
+    hosting = ",".join(dict.fromkeys(h for h in chosen if h in ("Hosted", "Linked"))) or {
+        "hosted": "Hosted",
+        "linked": "Linked",
+    }.get(view or params.get("kind") or ("linked" if states == ["linked"] else ""))
     status = [_APP_STATE_STATUS[s] for s in states if s in _APP_STATE_STATUS]
     sort = _APP_SORT.get(params.get("sort") or "")
     types = [t.strip() for t in (params.get("type") or "").split(",") if t.strip()]
-    if view == "service" and types and "Service app" not in types:
-        return None
     app_type = "Service app" if view == "service" else ",".join(types)
     query = {
         "kind": "App",
-        **({"view": view} if view in ("mine", "shared") else {}),
+        **({"view": view} if view in ("mine", "shared", "instance") else {}),
         **({"hosting": hosting} if hosting else {}),
         **({"type": app_type} if app_type else {}),
         **({"state": ",".join(dict.fromkeys(status))} if status else {}),

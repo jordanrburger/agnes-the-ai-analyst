@@ -783,11 +783,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/agents-list/ConversationPane.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/agents-list/NewAgentGallery.tsx": {
       "kind": "debt",
       "count": 1,

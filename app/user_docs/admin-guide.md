@@ -1801,9 +1801,15 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Memory settings like any others, which can mean without anyone reviewing them
   first.
 - [Issue reports](/admin/issues): problems people reported, their
-  conversation, status and who holds each one. How reports reach your teams
-  or a support team, which settings to turn on and what to agree with your
-  operator are in
+  conversation, status and who holds each one. While session analysis is on,
+  {{ brand }} also files a report here when the same one of its own errors or
+  the same failing tool comes back across several people's conversations. An
+  action that changes something and was refused because nobody could approve
+  it is not filed: that refusal is how unattended runs are meant to behave.
+  Without a support tracker configured, these reports stay here; an issues
+  webhook, if one is set, still gets its short summary. How reports
+  reach your teams or a support team, which settings to turn on and what to
+  agree with your operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and

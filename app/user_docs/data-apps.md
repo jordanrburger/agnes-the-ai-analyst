@@ -40,9 +40,8 @@ on your instance, apps have their own [Apps](/apps) page instead.
 An app that runs as a service account (see *Running an app as a service
 account* below) is still a hosted app, and it carries a second mark, **Service
 app**, with the name of the account it runs as. It is listed with your other
-apps. On the [Apps](/apps) page the **Service apps** view, shown once you can
-see one, lists only those apps, and **Filter → Type → Not a service app** hides
-them. Where apps are listed in Artifacts, the row shows the same mark and
+apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
+those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
 **Filter → Type** works the same way. `agnes app list` shows such an app as
 `hosted (service app)`.
 
@@ -183,7 +182,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
-**My work**.
+**Mine**.
 
 If the app runs as its owner (see *Sharing an app* above), a
 collaborator's code can read everything the owner can and show it to the app's

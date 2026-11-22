@@ -1633,6 +1633,10 @@ _Avoid_: Alert, push alert, push message
 An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
 _Avoid_: Registration, device token (alone), endpoint
 
+**Server**:
+In the iPhone app, one Agnes deployment the app is signed in to, named by its address. The app can be signed in to several Servers at once, shows one of them at a time, receives Push notifications from all of them and signs out of each separately. It is the same thing the web and the admin pages call the instance; in the iPhone app and its guide the word is Server.
+_Avoid_: Instance (in the iPhone app), account, workspace, tenant
+
 **Google Chat app**:
 The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
 _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issue-report webhook is a different thing)

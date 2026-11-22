@@ -27,6 +27,20 @@ export interface DataAppHeaderActions {
   dialog: ReactNode
 }
 
+export type DataAppActionTarget = Pick<
+  DataAppDetail,
+  | 'is_draft'
+  | 'kind'
+  | 'my_role'
+  | 'name'
+  | 'parent_slug'
+  | 'reachable'
+  | 'slug'
+  | 'state'
+  | 'trashed_at'
+  | 'url'
+>
+
 function errMessage(error: unknown): string {
   return humanError(error)
 }
@@ -34,12 +48,13 @@ function errMessage(error: unknown): string {
 export function useDataAppHeaderActions(
   api: ApiClient,
   slug: string,
-  app: DataAppDetail | undefined,
+  app: DataAppActionTarget | undefined,
   canManage: boolean,
   canDiscuss: boolean,
   trashEnabled = false,
   shareLink = false,
   inAgnesView = false,
+  fromList = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -61,6 +76,7 @@ export function useDataAppHeaderActions(
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
       queryClient.invalidateQueries({ queryKey: LOGS_QUERY_KEY(slug) }),
+      queryClient.invalidateQueries({ queryKey: ['data-apps'] }),
     ])
 
   const deploy = useMutation({
@@ -91,7 +107,8 @@ export function useDataAppHeaderActions(
         : client.remove(slug, deleteTables),
     onSuccess: () => {
       toast('App deleted', 'success')
-      void navigate({ to: '/apps' })
+      if (fromList) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
+      else void navigate({ to: '/apps' })
     },
     onError: (e: unknown) => {
       setConfirmingDelete(false)
@@ -104,7 +121,8 @@ export function useDataAppHeaderActions(
     onSuccess: () => {
       setChoosingRemoval(false)
       toast('Moved to trash. Restore it from the Trash in Artifacts.', 'success')
-      void navigate({ to: '/artifacts', search: { status: 'trashed' } })
+      if (fromList) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
+      else void navigate({ to: '/artifacts', search: { status: 'trashed' } })
     },
     onError: (e: unknown) => {
       setChoosingRemoval(false)

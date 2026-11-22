@@ -106,6 +106,8 @@ class HeadlessSink:
             kind = str(frame.get("kind") or "error")
             self.error = {"kind": kind, "message": str(frame.get("message") or kind)}
         if frame.get("type") == "done":
+            if self.turn_done and self.done_turn_id == frame.get("turn_id"):
+                return
             self.turn_done = True
             self.completion = frame.get("completion")
             self.done_turn_id = frame.get("turn_id")

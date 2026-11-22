@@ -412,6 +412,11 @@ struct AgnesAPI: ConversationBackend, PushBackend, NeedsYouBackend {
     _ = try await send("POST", "/api/notifications/seen")
   }
 
+  func artifactsReaderOrigin() async throws -> URL? {
+    let value = try await send("GET", "/api/page-data/artifacts")
+    return ReaderOrigin.parse(value["origin"]?.stringValue)
+  }
+
   static func socketURL(_ raw: String, origin: URL) -> URL? {
     guard origin.scheme?.lowercased() == "https",
       let resolved = URL(string: raw, relativeTo: origin)?.absoluteURL,

@@ -52157,6 +52157,7 @@ export interface components {
             count: number;
             needs_you: number;
             needs_you_new: number;
+            needs_you_new_as_of?: number | null;
             updates_unread: number;
         };
         UnreadableTable: {

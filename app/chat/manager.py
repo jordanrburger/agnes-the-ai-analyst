@@ -113,7 +113,12 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import (
+    RUNNER_UNREACHABLE_RC,
+    SandboxCapacityError,
+    SandboxHandle,
+    SandboxProvider,
+)
 from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
@@ -321,6 +326,28 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
+_CRASH_LOG_KINDS = frozenset(
+    {
+        "runner_exception",
+        "context_exhausted",
+        "human_input_timeout",
+        "turn_idle_timeout",
+        "model_unavailable",
+        "subprocess_crashed",
+        "server_restarting",
+        "delivery_failed",
+        "copilot_error",
+        "budget_exhausted",
+        "run_budget_exhausted",
+        "task_yielded",
+        "engine_error",
+        "engine_session_unusable",
+        "engine_question_failed",
+        "engine_approval_failed",
+        "rate_limited",
+        "turn_paused",
+    }
+)
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -1711,6 +1738,13 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
     if all(getattr(m, "turn_id", None) is None for m in users):
         return users[0].content
     return None
+
+
+def _outstanding_turn_ids(live: LiveSession) -> list[str]:
+    turns = list(live.turns_undone)
+    if live.turn_in_flight and live.turn_id and live.turn_id not in turns:
+        turns.append(live.turn_id)
+    return turns
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -7735,6 +7769,10 @@ class ChatManager:
 
         if tool_search_enabled():
             env["AGNES_TOOL_SEARCH"] = "1"
+        if getattr(self._config, "harness", "claude-code") != "copilot" and self._is_kai_session(session) is not True:
+            spawn_model = await asyncio.to_thread(runner_model, getattr(session, "agent_id", None))
+            if spawn_model:
+                env[runner.RUNNER_MODEL_ENV] = spawn_model
         if is_action_mode_session(session):
             require_enforcing_provider(self._runtime_for_session(session).provider)
             validate_action_session(session)
@@ -9896,8 +9934,14 @@ class ChatManager:
             await self._save_crashed_lifetime(
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
+            self._log_runner_crash_detail(live)
             if self._shutting_down:
                 return
+            job_bound_at_crash = [
+                turn
+                for turn in _outstanding_turn_ids(live)
+                if self._agent_job_turns.get(live.chat_id, turn) is not None
+            ]
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
             if runner_outage:
                 live.restart_count += 1
@@ -9919,16 +9963,9 @@ class ChatManager:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
+                if holds_repository_lease:
                     await self._end_headless_waiters(live)
-                # Given up on respawning: whatever turn was in flight ends
-                # here, with no ``done`` and no teardown to follow, so this
-                # is the only chance to stop the rail row pulsing — and, for
-                # the same reason, the only chance to end that turn's span
-                # and close its `agent_runs` row. Both live solely in this
-                # `LiveSession`, which nothing reads again after this
-                # return. Unlike a pause, this turn is not continuing
-                # anywhere, so it is a real failure.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -9937,7 +9974,7 @@ class ChatManager:
                 # to make — and with it no redelivery, which is what would
                 # otherwise have closed a turn still in flight on its way to
                 # opening the replacement.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 return
             try:
                 # A companion whose binding no longer holds ENDS here: no
@@ -9947,23 +9984,30 @@ class ChatManager:
             except CompanionRefused as refused:
                 await self._broadcast(live, companion_refusal_frame(refused.reason))
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
+            durably_tracked = live.durable_turns if self._durable.active(live) else set()
+            settled_by_recovery = [
+                turn for turn in _outstanding_turn_ids(live) if turn in durably_tracked or turn in job_bound_at_crash
+            ]
             try:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if session is None:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
+            if settled_by_recovery:
+                await self._end_turn_lost_with_runner(live, "runner_lost", turn_ids=settled_by_recovery)
+                self._publish_status(live, outcome="error", state="idle")
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             if self._shutting_down:
@@ -9988,10 +10032,10 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
-                self._publish_status(live, outcome="error", state="idle")
                 if runner_outage:
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
+                await self._end_turn_lost_with_runner(live, "runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
                 raise
             await self._install_runner(live, new_handle, fresh_runner=True)
             live.tool_set_fingerprint = tool_fingerprint
@@ -10028,6 +10072,45 @@ class ChatManager:
             with contextlib.suppress(ChatTurnQuiescing):
                 await self._redeliver_pending_question(live)
             # Loop back to wait on the new handle.
+
+    async def _end_turn_lost_with_runner(
+        self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None, keep_partial: bool = False
+    ) -> None:
+        lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
+        head = lost[0] if lost else None
+        self._close_turn(live, {"type": "done"}, turn_id=head, reason=reason)
+        if not keep_partial:
+            for turn_id in lost:
+                if turn_id in live.turns_undone:
+                    live.turns_undone.remove(turn_id)
+                live.deferred_turn_opens.pop(turn_id, None)
+            if live.turn_in_flight:
+                self._note_turn_outcome(live, "error")
+            live.turn_in_flight = False
+            self._record_answer_ended(live, head)
+            live.turn_buffer.clear()
+            live.live_activity = None
+            publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+        for turn_id in lost:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
+            if turn_id != head:
+                with contextlib.suppress(Exception):
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
+            try:
+                await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
+            except Exception:
+                logger.warning(
+                    "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
+                )
+
+    def _log_runner_crash_detail(self, live: LiveSession) -> None:
+        kind = str(live.turn_error_kind or "")
+        logger.warning(
+            "session %s: crashed runner's last error kind: %s",
+            live.chat_id,
+            (kind if kind in _CRASH_LOG_KINDS else "unknown") if kind else "none",
+        )
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
         """Emit one ``chat.message`` usage event per user chat turn.
@@ -10748,16 +10831,18 @@ class ChatManager:
                 original_text,
                 self._turn_actor_email(live, sender_email),
             )
-        if not live.turn_in_flight:
-            live.turn_buffer.clear()
-            live.live_activity = None
-            live.unpaired_approvals.clear()
-            live.unpaired_timeout_actions.clear()
-            live.turn_interrupted_notice_persisted = False
-        live.turn_in_flight = True
-        live.turn_started_mono = time.monotonic()
+        if queued_turn_id is None or queued_turn_id in live.turns_undone:
+            if not live.turn_in_flight:
+                live.turn_buffer.clear()
+                live.live_activity = None
+                live.unpaired_approvals.clear()
+                live.unpaired_timeout_actions.clear()
+                live.turn_interrupted_notice_persisted = False
+            live.turn_in_flight = True
+            live.turn_started_mono = time.monotonic()
         live.last_activity = datetime.now(UTC)
-        live.state = SessionState.ACTIVE
+        if live.state not in (SessionState.DEAD, SessionState.PAUSED):
+            live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
         # role-split inbound consumer, the post-respawn redelivery) — so one
         # call here is what tells a rail row anywhere that this conversation

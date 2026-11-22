@@ -16,7 +16,15 @@ protocol PushSystem: AnyObject {
 final class PushRegistrar {
   struct Context: Equatable {
     let session: AuthSession
-    let revision: Int
+    let credential: String
+
+    var origin: String { session.origin }
+  }
+
+  struct Target: Equatable {
+    let origin: String
+    let credential: String
+    let binding: PushBinding
   }
 
   static let maxRetries = 3
@@ -28,11 +36,11 @@ final class PushRegistrar {
 
   private(set) var explainerVisible = false
   private(set) var authorization: PushAuthorization = .notDetermined
-  private(set) var unavailable = false
+  private(set) var unavailableOrigins: Set<String> = []
   private(set) var remoteRegistrationFailed = false
-  private(set) var binding: PushBinding?
+  private(set) var bindings: [String: PushBinding] = [:]
 
-  @ObservationIgnored var onUnauthorized: (Int) -> Void = { _ in }
+  @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
 
   @ObservationIgnored private let system: PushSystem
   @ObservationIgnored private let makeBackend: (AuthSession) -> PushBackend?
@@ -41,12 +49,13 @@ final class PushRegistrar {
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let sleep: @Sendable (UInt64) async -> Void
   @ObservationIgnored private let now: () -> Date
-  @ObservationIgnored private var assertedAt: Date?
-  @ObservationIgnored private var context: Context?
+  @ObservationIgnored private var contexts: [String: Context] = [:]
+  @ObservationIgnored private var epoch = 0
   @ObservationIgnored private var deviceToken: String?
-  @ObservationIgnored private var registeredToken: String?
-  @ObservationIgnored private var inFlightToken: String?
-  @ObservationIgnored private var registerTask: Task<Void, Never>?
+  @ObservationIgnored private var assertedAt: [String: Date] = [:]
+  @ObservationIgnored private var registeredToken: [String: String] = [:]
+  @ObservationIgnored private var inFlightToken: [String: String] = [:]
+  @ObservationIgnored private var registerTasks: [String: Task<Void, Never>] = [:]
 
   init(
     system: PushSystem,
@@ -73,52 +82,74 @@ final class PushRegistrar {
     set { defaults.set(newValue, forKey: Self.explainedKey) }
   }
 
-  func begin(session: AuthSession, revision: Int) {
-    registerTask?.cancel()
-    registerTask = nil
-    context = Context(session: session, revision: revision)
-    registeredToken = nil
-    assertedAt = nil
-    inFlightToken = nil
-    unavailable = false
+  var active: Bool { !contexts.isEmpty }
+
+  func begin(_ account: Account) {
+    let origin = account.origin
+    stop(origin)
+    epoch += 1
+    contexts[origin] = Context(session: account.session, credential: account.credential)
+    unavailableOrigins.remove(origin)
     explainerVisible = false
     remoteRegistrationFailed = false
-    if let stored = store.load(), stored.belongs(to: session) {
-      binding = stored
+    if let stored = store.load(origin: origin), stored.belongs(to: account.session) {
+      bindings[origin] = stored
     } else {
-      binding = nil
-      store.wipe()
+      bindings[origin] = nil
+      store.wipe(origin: origin)
     }
-    scheduleRegistration()
+    scheduleRegistration(origin)
   }
 
-  func endLocally() -> PushBinding? {
-    let removed = binding
-    registerTask?.cancel()
-    registerTask = nil
-    context = nil
-    binding = nil
-    registeredToken = nil
-    inFlightToken = nil
-    deviceToken = nil
-    assertedAt = nil
-    unavailable = false
-    explainerVisible = false
-    store.wipe()
-    system.unregisterForRemoteNotifications()
-    system.clearDelivered()
+  func end(origin: String) -> PushBinding? {
+    let removed = bindings.removeValue(forKey: origin)
+    stop(origin)
+    epoch += 1
+    contexts[origin] = nil
+    unavailableOrigins.remove(origin)
+    store.wipe(origin: origin)
+    if contexts.isEmpty { endAll() }
     return removed
   }
 
+  func forget(origin: String) -> PushBinding? {
+    guard contexts[origin] == nil else { return nil }
+    let stored = store.load(origin: origin)
+    store.wipe(origin: origin)
+    return stored
+  }
+
+  func endAll() {
+    for origin in Array(contexts.keys) { stop(origin) }
+    for origin in Array(bindings.keys) { store.wipe(origin: origin) }
+    epoch += 1
+    contexts = [:]
+    bindings = [:]
+    unavailableOrigins = []
+    deviceToken = nil
+    explainerVisible = false
+    system.unregisterForRemoteNotifications()
+    system.clearDelivered()
+  }
+
+  private func stop(_ origin: String) {
+    registerTasks[origin]?.cancel()
+    registerTasks[origin] = nil
+    registeredToken[origin] = nil
+    inFlightToken[origin] = nil
+    assertedAt[origin] = nil
+  }
+
   func refresh() async {
-    guard let context else { return }
+    guard active else { return }
+    let current = epoch
     let status = await system.authorizationStatus()
-    guard self.context == context else { return }
+    guard epoch == current, active else { return }
     authorization = status
     switch status {
     case .authorized:
       system.registerForRemoteNotifications()
-      reassertRegistration()
+      for origin in contexts.keys { reassertRegistration(origin) }
     case .notDetermined:
       explainerVisible = !explained
     case .denied:
@@ -127,7 +158,7 @@ final class PushRegistrar {
   }
 
   var canEnable: Bool {
-    context != nil && !unavailable && authorization != .authorized
+    contexts.keys.contains { !unavailableOrigins.contains($0) } && authorization != .authorized
   }
 
   func answerExplainer(allow: Bool) async {
@@ -144,14 +175,15 @@ final class PushRegistrar {
   }
 
   private func requestAuthorizationIfNeeded(openingSettings: Bool) async {
-    guard let context else { return }
+    guard active else { return }
+    let current = epoch
     let status = await system.authorizationStatus()
-    guard self.context == context else { return }
+    guard epoch == current, active else { return }
     authorization = status
     switch status {
     case .notDetermined:
       let granted = await system.requestAuthorization()
-      guard self.context == context else { return }
+      guard active else { return }
       authorization = granted ? .authorized : .denied
       if granted { system.registerForRemoteNotifications() }
     case .authorized:
@@ -165,17 +197,20 @@ final class PushRegistrar {
     let token = data.map { String(format: "%02x", $0) }.joined()
     deviceToken = token
     remoteRegistrationFailed = false
-    guard token != registeredToken, token != inFlightToken else { return }
-    scheduleRegistration()
+    for origin in contexts.keys where token != registeredToken[origin] && token != inFlightToken[origin] {
+      scheduleRegistration(origin)
+    }
   }
 
-  private func reassertRegistration() {
-    guard let token = deviceToken, inFlightToken == nil else { return }
-    if token == registeredToken, let assertedAt, now().timeIntervalSince(assertedAt) < Self.reassertInterval {
+  private func reassertRegistration(_ origin: String) {
+    guard let token = deviceToken, inFlightToken[origin] == nil else { return }
+    if token == registeredToken[origin], let asserted = assertedAt[origin],
+      now().timeIntervalSince(asserted) < Self.reassertInterval
+    {
       return
     }
-    registeredToken = nil
-    scheduleRegistration()
+    registeredToken[origin] = nil
+    scheduleRegistration(origin)
   }
 
   func receiveRegistrationFailure() {
@@ -183,33 +218,51 @@ final class PushRegistrar {
   }
 
   func waitForRegistration() async {
-    await registerTask?.value
+    for task in Array(registerTasks.values) { await task.value }
   }
 
-  func accepts(_ payload: PushPayload, session: AuthSession) -> Bool {
-    guard let binding, let context, context.session.tokenID == session.tokenID else { return false }
-    return payload.matches(binding, session: session)
+  func waitForRegistration(origin: String) async {
+    await registerTasks[origin]?.value
   }
 
-  private func scheduleRegistration() {
-    guard let context, !unavailable, let environment, let token = deviceToken,
-      let backend = makeBackend(context.session)
+  func target(registrationID: String, generation: Int) -> Target? {
+    let matches = bindings.filter { origin, binding in
+      guard binding.id == registrationID, binding.generation == generation, let context = contexts[origin] else {
+        return false
+      }
+      return binding.belongs(to: context.session)
+    }
+    guard matches.count == 1, let (origin, binding) = matches.first, let context = contexts[origin] else { return nil }
+    return Target(origin: origin, credential: context.credential, binding: binding)
+  }
+
+  func target(for payload: PushPayload) -> Target? {
+    target(registrationID: payload.registrationID, generation: payload.generation)
+  }
+
+  func target(for payload: RetractPayload) -> Target? {
+    target(registrationID: payload.registrationID, generation: payload.generation)
+  }
+
+  private func scheduleRegistration(_ origin: String) {
+    guard let context = contexts[origin], !unavailableOrigins.contains(origin), let environment,
+      let token = deviceToken, let backend = makeBackend(context.session)
     else { return }
-    registerTask?.cancel()
-    inFlightToken = token
-    registerTask = Task { [weak self] in
+    registerTasks[origin]?.cancel()
+    inFlightToken[origin] = token
+    registerTasks[origin] = Task { [weak self] in
       await self?.register(token: token, environment: environment, backend: backend, context: context)
     }
   }
 
   private func isCurrent(_ context: Context) -> Bool {
-    self.context == context && !Task.isCancelled
+    contexts[context.origin] == context && !Task.isCancelled
   }
 
   private func register(
     token: String, environment: String, backend: PushBackend, context: Context
   ) async {
-    defer { if isCurrent(context) { inFlightToken = nil } }
+    defer { if isCurrent(context) { inFlightToken[context.origin] = nil } }
     var attempt = 0
     while isCurrent(context) {
       let delay: UInt64
@@ -217,20 +270,20 @@ final class PushRegistrar {
         let result = try await backend.registerPushDevice(token: token, environment: environment)
         guard isCurrent(context) else { return }
         let bound = PushBinding(
-          id: result.id, generation: result.generation, origin: context.session.origin,
+          id: result.id, generation: result.generation, origin: context.origin,
           tokenID: context.session.tokenID, environment: environment)
-        binding = bound
-        registeredToken = token
-        assertedAt = now()
+        bindings[context.origin] = bound
+        registeredToken[context.origin] = token
+        assertedAt[context.origin] = now()
         _ = store.save(bound)
         return
       } catch APIError.pushNotEnabled {
         guard isCurrent(context) else { return }
-        unavailable = true
+        unavailableOrigins.insert(context.origin)
         return
       } catch APIError.unauthorized {
         guard isCurrent(context) else { return }
-        onUnauthorized(context.revision)
+        onUnauthorized(context.origin, context.credential)
         return
       } catch let error as APIError {
         guard let wait = Self.retryDelay(for: error, attempt: attempt) else { return }

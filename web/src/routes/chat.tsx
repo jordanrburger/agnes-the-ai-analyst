@@ -7,6 +7,7 @@ import type { DesignerConversation } from '../features/chat/workflowPropose'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatHandoffPending } from '../features/chat/ChatHandoffPending'
 import { ChatPage } from '../features/chat/ChatPage'
+import { chatSettings } from '../features/chat/chatSettings'
 import type { DiscussSearch } from '../features/chat/discussLink'
 import { StreamSealingContext } from '../features/chat/streamSealing'
 import { useOpenChatEvent } from '../features/chat/useOpenChatEvent'
@@ -91,8 +92,7 @@ function ChatRoute() {
   useEffect(() => {
     if (dropFresh) void navigate({ search: (prev) => withoutKeys(prev, ['fresh']), replace: true })
   }, [dropFresh, navigate])
-  const { user, instance } = bootstrap
-  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
+  const settings = chatSettings(bootstrap)
   const onThreadChange = useCallback(
     (id: string | null) => {
       if ((id ?? undefined) === thread) return
@@ -110,8 +110,8 @@ function ChatRoute() {
         api={api}
         channelId={channel ?? ''}
         threadId={thread ?? null}
-        viewerEmail={user.email ?? undefined}
-        brand={instance.brand_short ?? instance.brand}
+        viewerEmail={settings.viewer.email}
+        brand={settings.brand}
         agentPanel={bootstrap.flags?.guards.agent_panel === true}
         channelsOn={bootstrap.flags?.guards.chat_channels !== false}
         onThreadChange={onThreadChange}
@@ -141,32 +141,10 @@ function ChatRoute() {
         workflow && designer.status === 'ready' ? (designer.title ?? undefined) : undefined
       }
       onCannotContinue={workflow ? startOver : undefined}
-      brand={instance.brand_short ?? instance.brand}
+      {...settings}
       landingPreview={preview ?? null}
-      viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}
-      agentProfiles={agentProfiles}
-      agentConversations={bootstrap.agent_conversations === true && agentProfiles}
-      conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
-      backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}
-      readerOrigin={bootstrap.artifacts?.origin ?? ''}
-      publicLinks={bootstrap.artifacts?.public_links ?? true}
-      journeyMetrics={bootstrap.web_journey_metrics === true}
-      admin={user.is_admin}
-      userMemory={bootstrap.user_memory}
-      mediaUpload={bootstrap.chat_media_upload}
-      messageMaxChars={bootstrap.chat_message_max_chars}
-      pinToHome={bootstrap.chat_pin_to_home === true}
-      sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
-      voice={bootstrap.voice}
-      agentPanel={bootstrap.flags?.guards.agent_panel === true}
-      agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
-      agentChatSetup={bootstrap.switches?.agent_chat_setup === true}
-      handoffChains={bootstrap.flags?.guards.agent_handoff_chains === true}
-      quickChoices={bootstrap.chat_quick_choices === true}
-      approvalAskAgain={bootstrap.chat_approval_ask_again === true}
-      questionOffers={bootstrap.chat_question_offers === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: pane, replace: true })}
