@@ -120,7 +120,6 @@ from app.chat.provider import (
     SandboxHandle,
     SandboxProvider,
 )
-from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
