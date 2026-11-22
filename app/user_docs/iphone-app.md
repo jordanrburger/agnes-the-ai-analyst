@@ -182,9 +182,10 @@ keeps trying.
 Sometimes the server can no longer continue a conversation, for example when its
 plugin access has changed. The app then keeps the conversation readable but turns
 off the message box, shows the server's explanation above it and stops trying to
-reconnect. Tap **New topic…** to keep working with the same agent; if topics are
-switched off on your instance, tap **Open in Safari** and start a new conversation on
-the web. A message you had not sent yet moves with you into the new topic. When the
+reconnect. Tap **New topic…** there to keep working with the same agent; a message
+the server did not take moves with you into that new topic. If topics are switched
+off on your instance, there is no new conversation to move to, so ask an
+administrator. When the
 server only could not start the conversation this time, the app shows why and stops
 retrying on its own; tap **Retry** when you want to try again.
 

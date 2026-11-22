@@ -3,7 +3,7 @@ import SwiftUI
 
 enum ReadOnlyWayForward {
   case newTopic(() -> Void)
-  case web(URL)
+  case topicsOff
 }
 
 struct ConversationView: View {
@@ -142,12 +142,10 @@ struct ReadOnlyNotice: View {
       case .newTopic(let start):
         Button(PhoneText.newTopicEllipsis, action: start)
           .font(.footnote.weight(.semibold))
-      case .web(let url):
-        Text(PhoneText.continueOnWeb)
+      case .topicsOff:
+        Text(PhoneText.topicsOffNoWayForward)
           .font(.footnote)
           .foregroundStyle(Paper.warnInk)
-        Link(PhoneText.openInSafari, destination: url)
-          .font(.footnote.weight(.semibold))
       case nil:
         EmptyView()
       }

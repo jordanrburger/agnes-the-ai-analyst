@@ -5,6 +5,7 @@ import XCTest
 
 final class FailingTransport: WebSocketTransport, @unchecked Sendable {
   var closeCode: Int { 0 }
+  var closeReason: String? { nil }
   var httpStatus: Int? { nil }
   func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {}
   func resume() {}
@@ -14,29 +15,68 @@ final class FailingTransport: WebSocketTransport, @unchecked Sendable {
 }
 
 final class ScriptedTransport: WebSocketTransport, @unchecked Sendable {
+  enum Delivery {
+    case receiveError
+    case delegateFirst
+    case delegateLater
+  }
+
   private let lock = NSLock()
   private var frames: [String]
-  let closeCode: Int
+  private let code: Int
+  private let reason: String?
+  private let delivery: Delivery
+  private var exposed = false
+  private var handler: (@Sendable (Int, String?, Int?) -> Void)?
   var httpStatus: Int? { nil }
 
-  init(frames: [String], closeCode: Int) {
+  init(frames: [String], closeCode: Int, closeReason: String? = nil, delivery: Delivery = .receiveError) {
     self.frames = frames
-    self.closeCode = closeCode
+    code = closeCode
+    reason = closeReason
+    self.delivery = delivery
   }
 
-  func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {}
+  var closeCode: Int { locked { exposed ? code : 0 } }
+  var closeReason: String? { locked { exposed ? reason : nil } }
+
+  func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {
+    locked { self.handler = handler }
+  }
   func resume() {}
   func receive() async throws -> URLSessionWebSocketTask.Message {
-    guard let next = nextFrame() else { throw URLError(.networkConnectionLost) }
-    return .string(next)
-  }
-  private func nextFrame() -> String? {
-    lock.lock()
-    defer { lock.unlock() }
-    return frames.isEmpty ? nil : frames.removeFirst()
+    if let next = nextFrame() { return .string(next) }
+    switch delivery {
+    case .receiveError:
+      locked { exposed = true }
+    case .delegateFirst:
+      deliverClose()
+    case .delegateLater:
+      Task {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        self.deliverClose()
+      }
+    }
+    throw URLError(.networkConnectionLost)
   }
   func send(_ message: URLSessionWebSocketTask.Message) async throws {}
   func cancel() {}
+
+  private func deliverClose() {
+    let handler = locked { () -> (@Sendable (Int, String?, Int?) -> Void)? in
+      exposed = true
+      return self.handler
+    }
+    handler?(code, reason, nil)
+  }
+  private func nextFrame() -> String? {
+    locked { frames.isEmpty ? nil : frames.removeFirst() }
+  }
+  private func locked<T>(_ body: () -> T) -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return body()
+  }
 }
 
 actor FakeServer: ConversationBackend {
@@ -102,9 +142,9 @@ final class ConversationModelTests: XCTestCase {
   }
 
   private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<10_000 {
+    for _ in 0..<3_000 {
       if await condition() { return true }
-      await Task.yield()
+      try? await Task.sleep(nanoseconds: 1_000_000)
     }
     return await condition()
   }
@@ -368,21 +408,80 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(transient.stopped, PhoneText.sessionRuntimeUnavailable)
   }
 
-  func testARefusedDraftFollowsIntoTheNewTopic() {
+  func testOnlyARefusedConversationOffersItsDraftToCarry() {
     let refused = model(FakeServer())
     _ = refused.beginSubmission(text: "hello")
     refused.handle(frame(#"{"type":"error","kind":"session_plugins_changed","persisted":false}"#))
     XCTAssertEqual(refused.draft, "hello")
+    XCTAssertEqual(refused.refusedDraft, "hello")
     let topic = ConversationModel(
       sessionID: "s2", readTarget: .topic(topicID: "s2"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
-    topic.adoptDraft(from: refused)
+    topic.adoptDraft(refused.refusedDraft)
     XCTAssertEqual(topic.draft, "hello")
     let healthy = model(FakeServer())
     healthy.draft = "unrelated"
-    let other = ConversationModel(
+    XCTAssertNil(healthy.refusedDraft)
+    let typed = ConversationModel(
       sessionID: "s3", readTarget: .topic(topicID: "s3"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
-    other.adoptDraft(from: healthy)
-    XCTAssertEqual(other.draft, "")
+    typed.draft = "mine"
+    typed.adoptDraft("hello")
+    XCTAssertEqual(typed.draft, "mine")
+  }
+
+  func testASavedButUndeliveredMessageKeepsItsWarningOnRefusal() {
+    let model = model(FakeServer())
+    let sent = model.beginSubmission(text: "hello")
+    let id = sent["client_msg_id"]?.stringValue ?? ""
+    model.handle(
+      frame(
+        #"{"type":"error","kind":"session_plugins_changed","persisted":true,"client_msg_id":"\#(id)","message_id":"m9"}"#
+      ))
+    XCTAssertNotNil(model.readOnly)
+    XCTAssertNil(model.pending)
+    XCTAssertEqual(model.draft, "")
+    XCTAssertEqual(model.items.filter { $0.kind == .user }.map(\.text), ["hello"])
+    XCTAssertEqual(model.items.first?.isPersisted, true)
+    XCTAssertEqual(model.notice, PhoneText.savedNotDelivered)
+  }
+
+  func testTheSocketReportsTheCloseReasonWhicheverEventArrivesFirst() async {
+    for delivery in [ScriptedTransport.Delivery.receiveError, .delegateFirst, .delegateLater] {
+      let socket = ChatSocket(
+        transport: ScriptedTransport(
+          frames: [], closeCode: 4409, closeReason: "session_plugins_changed", delivery: delivery))
+      socket.start()
+      var closed: (Int, String?)?
+      for await event in socket.events {
+        if case .closed(let code, let reason, _) = event { closed = (code, reason) }
+      }
+      XCTAssertEqual(closed?.0, 4409, "\(delivery)")
+      XCTAssertEqual(closed?.1, "session_plugins_changed", "\(delivery)")
+    }
+  }
+
+  func testACloseOnlyRefusalUsesItsReason() async {
+    let cases: [(String, Bool)] = [
+      ("session_plugins_changed", true), ("session_awaiting_import", true), ("session_runtime_unavailable", false),
+    ]
+    for (kind, permanent) in cases {
+      for delivery in [ScriptedTransport.Delivery.receiveError, .delegateFirst, .delegateLater] {
+        let server = FakeServer(immediate: page(["earlier answer"])) {
+          ScriptedTransport(
+            frames: [#"{"type":"admission_ready"}"#], closeCode: 4409, closeReason: kind, delivery: delivery)
+        }
+        let model = model(server)
+        model.activate()
+        let halted = await eventually { model.readOnly != nil || model.stopped != nil }
+        XCTAssertTrue(halted, "\(kind) \(delivery)")
+        XCTAssertEqual(model.readOnly != nil, permanent, "\(kind) \(delivery)")
+        XCTAssertEqual(model.stopped != nil, !permanent, "\(kind) \(delivery)")
+        XCTAssertEqual(
+          model.readOnly ?? model.stopped, ConversationModel.sessionRefusalText(kind: kind, message: nil),
+          "\(kind) \(delivery)")
+        XCTAssertEqual(model.items.map(\.text), ["earlier answer"], "\(kind) \(delivery)")
+        model.suspend()
+      }
+    }
   }
 
   func testARefusalKeepsTheHistoryAlreadyOnScreen() async {

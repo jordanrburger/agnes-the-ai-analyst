@@ -658,16 +658,19 @@ final class ConversationModel {
     case .cancelled:
       turnNotice = PhoneText.stopped
     case .sessionRefused(let kind, let message, let clientMsgID, let persisted):
+      var savedNotDelivered = false
       if let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID {
         self.pending = nil
         if persisted {
           items.markPersisted(itemID: pending.itemID)
+          savedNotDelivered = true
         } else {
           items.removeAll { $0.id == pending.itemID }
           if draft.isEmpty { draft = pending.text }
         }
       }
       refuse(kind: kind, message: message)
+      if savedNotDelivered { notice = PhoneText.savedNotDelivered }
     case .questionAnswerRefused(let requestID, let reason):
       items.updateCard(requestID: requestID) {
         $0.phase = .awaiting
@@ -708,9 +711,15 @@ final class ConversationModel {
     }
   }
 
-  func adoptDraft(from previous: ConversationModel?) {
-    guard let previous, previous.readOnly != nil, draft.isEmpty else { return }
-    draft = previous.draft
+  var refusedDraft: String? {
+    guard readOnly != nil else { return nil }
+    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : draft
+  }
+
+  func adoptDraft(_ text: String?) {
+    guard let text, draft.isEmpty else { return }
+    draft = text
   }
 
   static func sessionRefusalText(kind: String?, message: String?) -> String {

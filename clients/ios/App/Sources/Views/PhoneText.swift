@@ -51,7 +51,8 @@ enum PhoneText {
     "This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new topic to keep working."
   static let sessionRuntimeUnavailable = "This conversation could not start right now. Try again in a moment."
   static let conversationRefused = "Could not get back to this conversation. Try again in a moment."
-  static let continueOnWeb = "Topics are not available here, so start a new conversation with this agent on the web."
+  static let topicsOffNoWayForward =
+    "Topics are switched off on this instance, so a new conversation with this agent cannot be started. Ask an administrator."
   static let account = "Account"
   static let retry = Vocabulary.retryButton
   static let pushExplainerTitle = "Stay in the loop"
