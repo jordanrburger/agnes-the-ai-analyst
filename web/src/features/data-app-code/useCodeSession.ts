@@ -97,6 +97,7 @@ export interface CodeSession {
   draftBranch: string
   pushAddress: () => Promise<string>
   gone: boolean
+  noCode: boolean
   notice: string | null
   editorVersion: number
   saved: { count: number; reload: CommitResult['reload'] } | null
@@ -714,6 +715,11 @@ export function useCodeSession({
   }, [activeSlug, client, conflict, drafts, queryClient])
 
   const gone = onDraft && isMine && isNotFound(mineTree.error)
+  const noCode =
+    !onDraft &&
+    mineTree.error instanceof ApiError &&
+    mineTree.error.status === 404 &&
+    mineTree.error.detail === 'ref_not_found'
   const viewGone =
     viewing.kind === 'draft' && (isNotFound(tree.error) || isNotFound(viewChanges.error))
 
@@ -773,6 +779,7 @@ export function useCodeSession({
     draftBranch,
     pushAddress,
     gone,
+    noCode,
     notice,
     editorVersion,
     saved,

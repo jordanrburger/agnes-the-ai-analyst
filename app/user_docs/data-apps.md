@@ -257,10 +257,9 @@ an admin, you get these sections below the app's header:
   of its secrets and when each changed, never a secret's value. Add or replace
   one (a secret's value field hides what you type and is cleared after saving)
   or delete one. A change reaches the app after its next deploy.
-- **Code** shows the app's files. On an app with no code yet, **Open the
-  code** gives you a push address for the app's git repository and the
-  commands for a first push (below); once it has code, **Clone…** gives the
-  address.
+- **Code** shows the app's files. On an app with no code yet it gives you a
+  push address for the app's git repository and the commands for a first push
+  (below); once it has code, **Clone…** gives the address.
 - **Deployments** lists every deploy, newest first, with its outcome and who
   started it. Open one (**Details**) to read a summary, the deploy check's
   findings and its log, add a note, approve it or revoke its approval, or
@@ -284,8 +283,7 @@ linked app (below) has none because nothing runs here.
 ### Pushing code to an app
 
 A new app starts with an empty git repository, so the first thing it needs is
-your code. In the app's **Code** section choose **Open the code**, then **Get
-push address**.
+your code. Open the app's **Code** section and choose **Get push address**.
 {{ brand }} creates a git address with a credential in it that works for 24
 hours and only for this app's repository, and shows until when. The address
 stays hidden until you show it, and **Copy** puts it on your clipboard.

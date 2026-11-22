@@ -10,8 +10,8 @@
   the code** with how many files the app has and how many changed in the
   draft, the same on the live app and on a draft. Opened, the code sits in one
   frame with its own bar, and **Hide code** closes it again. An app with no
-  code yet shows its push address there; once it has code, **Clone…** gives
-  it.
+  code yet shows **No code yet** with its push address at once; once it has
+  code, **Clone…** gives the address.
 - **The Code tab is laid out like an editor.** One bar holds whose code you see,
   Code and Changes, Clone…, Full screen and Publish. The files and the open file
   share one frame of a fixed height, each scrolling on its own, and long lines

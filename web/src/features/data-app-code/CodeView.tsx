@@ -11,7 +11,7 @@ import { FileNotes, hasFileNotes } from './WorkspaceNotes'
 
 const NARROW_PX = 640
 
-const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeight: '24rem' }
+export const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeight: '24rem' }
 
 export const FRAME: CSSProperties = { borderRadius: 'var(--ds-radius-card)' }
 
@@ -60,7 +60,7 @@ export function CodeView({
   bare?: boolean
 }) {
   const blocked = blockingState(session)
-  if (blocked) return bare ? <div className="tw:p-3">{blocked}</div> : blocked
+  if (blocked) return bare ? <div className="tw:min-h-0 tw:flex-1 tw:p-3">{blocked}</div> : blocked
   return <CodeFrame session={session} onAsk={onAsk} fill={fill} bare={bare} />
 }
 

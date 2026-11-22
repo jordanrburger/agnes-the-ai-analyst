@@ -1,12 +1,43 @@
 import type { ReactNode } from 'react'
 import type { AskContext } from '../../patterns/askContext'
 import { ChangesView } from './ChangesView'
-import { CodeView, FRAME } from './CodeView'
+import { CodeView, FIXED_HEIGHT, FRAME } from './CodeView'
 import { DraftSwitcher } from './DraftSwitcher'
 import { ConflictPanel, type AskAgnes } from './ConflictPanel'
 import { CloneButton } from './TreeMenus'
 import type { CodeSession } from './useCodeSession'
 import { WorkspaceNotes, hasWorkspaceNotes } from './WorkspaceNotes'
+
+export function CodeFramed({
+  bar,
+  band,
+  fixed = true,
+  children,
+}: {
+  bar?: ReactNode
+  band?: ReactNode
+  fixed?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:border tw:border-border"
+      style={fixed ? { ...FRAME, ...FIXED_HEIGHT } : FRAME}
+    >
+      {bar ? (
+        <div className="tw:flex tw:shrink-0 tw:flex-wrap tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
+          {bar}
+        </div>
+      ) : null}
+      {band ? (
+        <div className="tw:flex tw:shrink-0 tw:flex-col tw:gap-3 tw:border-b tw:border-border tw:p-3">
+          {band}
+        </div>
+      ) : null}
+      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">{children}</div>
+    </div>
+  )
+}
 
 export function CodeWorkspace({
   session,
@@ -33,51 +64,56 @@ export function CodeWorkspace({
   fill?: boolean
   framed?: boolean
 }) {
-  if (session.pendingConflicts) return <ConflictPanel session={session} ask={askAgnes} />
-  const toolbar = (
-    <div
-      className={`tw:flex tw:flex-wrap tw:items-center tw:gap-2${framed ? ' tw:border-b tw:border-border tw:px-3 tw:py-2' : ''}`}
-    >
+  const conflicts = session.pendingConflicts ? (
+    <ConflictPanel session={session} ask={askAgnes} />
+  ) : null
+  if (conflicts && !framed) return conflicts
+  const bar = (
+    <>
       <DraftSwitcher session={session} />
       {switcher}
       <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         {session.viewing.kind === 'mine' ? <CloneButton session={session} /> : null}
         {actions}
       </div>
-    </div>
+    </>
   )
-  const body =
-    view === 'code' ? (
-      <CodeView session={session} onAsk={onAsk} fill={fill} bare={framed} />
-    ) : (
-      <div className={framed ? 'tw:p-3' : undefined}>
-        <ChangesView session={session} isDraft={isDraft} onOpenFile={onOpenFile} />
-      </div>
-    )
   if (framed)
     return (
-      <div
-        className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:border tw:border-border"
-        style={FRAME}
+      <CodeFramed
+        bar={bar}
+        band={
+          notes || hasWorkspaceNotes(session) ? (
+            <>
+              {notes}
+              <WorkspaceNotes session={session} />
+            </>
+          ) : undefined
+        }
       >
-        {toolbar}
-        {notes || hasWorkspaceNotes(session) ? (
-          <div className="tw:flex tw:flex-col tw:gap-3 tw:border-b tw:border-border tw:p-3">
-            {notes}
-            <WorkspaceNotes session={session} />
+        {conflicts ? (
+          <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-3">{conflicts}</div>
+        ) : view === 'code' ? (
+          <CodeView session={session} onAsk={onAsk} fill bare />
+        ) : (
+          <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-3">
+            <ChangesView session={session} isDraft={isDraft} onOpenFile={onOpenFile} />
           </div>
-        ) : null}
-        {body}
-      </div>
+        )}
+      </CodeFramed>
     )
   return (
     <div
       className={`tw:flex tw:min-w-0 tw:flex-col tw:gap-3${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
     >
-      {toolbar}
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{bar}</div>
       {notes}
       <WorkspaceNotes session={session} />
-      {body}
+      {view === 'code' ? (
+        <CodeView session={session} onAsk={onAsk} fill={fill} />
+      ) : (
+        <ChangesView session={session} isDraft={isDraft} onOpenFile={onOpenFile} />
+      )}
     </div>
   )
 }

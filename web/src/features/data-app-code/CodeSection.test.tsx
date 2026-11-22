@@ -8,6 +8,7 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
@@ -95,6 +96,7 @@ function stubServer() {
 function mount(
   app: Partial<DataAppDetail>,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  below?: ReactNode,
 ) {
   const history = createMemoryHistory({ initialEntries: ['/apps/detail/demo'] })
   const api = createApiClient('csrf', 'http://localhost')
@@ -114,6 +116,7 @@ function mount(
             key={slug}
             api={api}
             app={{ slug, can_edit: true, repo_mode: 'internal', ...app } as DataAppDetail}
+            below={below}
           />
         </QueryClientProvider>
       )
@@ -127,6 +130,14 @@ function mount(
 afterEach(() => vi.unstubAllGlobals())
 
 describe('CodeSection', () => {
+  it('shows No code yet with the push access at once on an app without code', async () => {
+    vi.stubGlobal('fetch', async () => json({ detail: 'ref_not_found' }, 404))
+    mount({}, undefined, <p>Push access</p>)
+    expect(await screen.findByText(/^No code yet/)).toBeTruthy()
+    expect(screen.getByText('Push access')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open the code' })).toBeNull()
+  })
+
   it('moves to the new draft with the same file open after the first save on a live app', async () => {
     const calls = stubServer()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

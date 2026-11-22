@@ -4,12 +4,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { readBootstrap } from '../../bootstrap'
-import { AppLink, IconButton, Note, Segmented, pluralize } from '../../patterns'
+import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
-import { ApiError } from '../../api/errors'
-import { CodeWorkspace } from './CodeWorkspace'
-import { FRAME } from './CodeView'
+import { CodeFramed, CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
@@ -44,34 +42,15 @@ function ExternalCode({ app }: { app: DataAppDetail }) {
   )
 }
 
-function hasNoCode(app: DataAppDetail, session: CodeSession): boolean {
-  return (
-    !app.is_draft &&
-    session.tree.isError &&
-    session.tree.error instanceof ApiError &&
-    session.tree.error.status === 404
-  )
-}
-
-function CodeSummary({
-  session,
-  noCode,
-  onOpen,
-}: {
-  session: CodeSession
-  noCode: boolean
-  onOpen: () => void
-}) {
+function CodeSummary({ session, onOpen }: { session: CodeSession; onOpen: () => void }) {
   const files = session.tree.data?.entries.filter((entry) => entry.status !== 'D').length
   const changed = session.isDraft ? (session.changes.data?.files.length ?? 0) : 0
-  const facts = noCode
-    ? ['No code yet']
-    : session.tree.isError
-      ? ["Couldn't list the files. Open the code to try again."]
-      : [
-          files === undefined ? null : pluralize(files, 'file'),
-          changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
-        ].filter(Boolean)
+  const facts = session.tree.isError
+    ? ["Couldn't list the files. Open the code to try again."]
+    : [
+        files === undefined ? null : pluralize(files, 'file'),
+        changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
+      ].filter(Boolean)
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
       <Button variant="secondary" size="small" onClick={onOpen}>
@@ -85,26 +64,21 @@ function CodeSummary({
   )
 }
 
-function NoCodeYet({ pushAccess, onHide }: { pushAccess?: ReactNode; onHide: () => void }) {
+function NoCodeYet({ pushAccess }: { pushAccess?: ReactNode }) {
   return (
-    <div
-      className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:border tw:border-border"
-      style={FRAME}
-    >
-      <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
-        <span className="tw:text-sm tw:font-medium">No code yet</span>
-        <div className="tw:ml-auto">
-          <HideCode onHide={onHide} />
-        </div>
+    <CodeFramed fixed={false}>
+      <div className="tw:flex tw:flex-col tw:gap-3 tw:p-3">
+        <StateView
+          state="empty"
+          message={
+            pushAccess
+              ? 'No code yet. Push the first version of the app from your computer.'
+              : "No code yet. The app's owner pushes the first version from their computer."
+          }
+        />
+        {pushAccess}
       </div>
-      <div className="tw:p-3">
-        {pushAccess ?? (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            The app&apos;s owner pushes the first version of its code from their computer.
-          </p>
-        )}
-      </div>
-    </div>
+    </CodeFramed>
   )
 }
 
@@ -162,7 +136,6 @@ function InternalCode({
     : undefined
   const [view, setView] = useState<'code' | 'changes'>('code')
   const [editorOpen, setEditorOpen] = useState(Boolean(initialPath))
-  const noCode = hasNoCode(app, session)
   const root = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!initialPath || window.location.hash !== '#code') return
@@ -188,10 +161,10 @@ function InternalCode({
           confirmLabel: 'Discard',
         }}
       />
-      {!editorOpen ? (
-        <CodeSummary session={session} noCode={noCode} onOpen={() => setEditorOpen(true)} />
-      ) : noCode ? (
-        <NoCodeYet pushAccess={pushAccess} onHide={() => setEditorOpen(false)} />
+      {session.noCode ? (
+        <NoCodeYet pushAccess={pushAccess} />
+      ) : !editorOpen ? (
+        <CodeSummary session={session} onOpen={() => setEditorOpen(true)} />
       ) : (
         <CodeWorkspace
           session={session}
