@@ -121,9 +121,11 @@ struct KeychainItems: SecureItems {
 
 final class AccountStore: AccountStoring {
   static let selectedKey = "selectedInstance"
+  static let retiredLegacyKey = "retiredLegacyInstance"
 
   private let items: SecureItems
   private let defaults: UserDefaults
+  private var legacyOrigin: String?
 
   init(items: SecureItems = KeychainItems(), defaults: UserDefaults = .standard) {
     self.items = items
@@ -140,16 +142,22 @@ final class AccountStore: AccountStoring {
     }
     var selected = defaults.string(forKey: Self.selectedKey)
     let legacy = LegacyItems(items: items)
+    legacyOrigin = nil
     switch legacy.session() {
     case .unavailable:
       return .unavailable
     case .none:
-      break
+      defaults.removeObject(forKey: Self.retiredLegacyKey)
     case .data(let data):
       guard let session = try? JSONDecoder().decode(AuthSession.self, from: data) else {
         legacy.removeAll()
         break
       }
+      if defaults.string(forKey: Self.retiredLegacyKey) == session.origin {
+        legacy.removeAll()
+        break
+      }
+      legacyOrigin = session.origin
       guard let read = legacy.binding() else { return .unavailable }
       let legacyBinding = read.value
       if selected == nil || !accounts.contains(where: { $0.origin == selected }) {
@@ -201,7 +209,13 @@ final class AccountStore: AccountStoring {
 
   func remove(origin: String) {
     items.delete(service: KeychainLayout.accountService, account: origin)
-    LegacyItems(items: items).remove(origin: origin)
+    if legacyOrigin == origin {
+      defaults.set(origin, forKey: Self.retiredLegacyKey)
+      LegacyItems(items: items).removeAll()
+      legacyOrigin = nil
+    } else {
+      LegacyItems(items: items).remove(origin: origin)
+    }
     if defaults.string(forKey: Self.selectedKey) == origin { defaults.removeObject(forKey: Self.selectedKey) }
   }
 

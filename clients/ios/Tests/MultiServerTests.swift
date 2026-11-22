@@ -7,9 +7,10 @@ final class FakeSecureItems: SecureItems {
   var stored: [String: [String: Data]] = [:]
   var locked = false
   var failingService: String?
+  var lockedService: String?
 
   func read(service: String, account: String) -> KeychainRead {
-    if locked { return .unavailable }
+    if locked || service == lockedService { return .unavailable }
     return stored[service]?[account].map(KeychainRead.data) ?? .none
   }
 
@@ -25,6 +26,7 @@ final class FakeSecureItems: SecureItems {
   }
 
   func delete(service: String, account: String) {
+    guard service != lockedService else { return }
     stored[service]?[account] = nil
   }
 }
@@ -80,6 +82,23 @@ final class AccountStoreMigrationTests: XCTestCase {
     XCTAssertEqual(store.load(), .accounts([], selected: nil))
     XCTAssertNil(PushBindingKeychain(items: items).load(origin: session.origin))
   }
+
+  func testASignOutWhileTheOldItemIsLockedDoesNotBringTheAccountBack() {
+    let items = legacyItems()
+    items.failingService = KeychainLayout.bindingService
+    let store = AccountStore(items: items, defaults: defaults())
+    guard case .accounts(let accounts, _) = store.load() else { return XCTFail("expected accounts") }
+    XCTAssertEqual(accounts.map(\.origin), [session.origin])
+
+    items.lockedService = KeychainLayout.legacyService
+    store.remove(origin: session.origin)
+    XCTAssertNotNil(items.stored[KeychainLayout.legacyService]?[KeychainLayout.legacySession])
+    items.lockedService = nil
+
+    XCTAssertEqual(store.load(), .accounts([], selected: nil))
+    XCTAssertNil(items.stored[KeychainLayout.legacyService]?[KeychainLayout.legacySession])
+    XCTAssertNil(items.stored[KeychainLayout.legacyService]?[KeychainLayout.legacyBinding])
+  }
 }
 
 @MainActor
@@ -102,7 +121,8 @@ final class MultiServerTests: XCTestCase {
 
   private func makeHarness(
     teardown: HangingTeardown = HangingTeardown(), counts: [String: FakeNeedsYouBackend] = [:],
-    bindings: FakePushStore = FakePushStore(), locked: Bool = false, register: Bool = true
+    bindings: FakePushStore = FakePushStore(), locked: Bool = false, register: Bool = true,
+    readerOrigin: @escaping (AgnesAPI) async -> ReaderOriginOutcome = { _ in .found(nil) }
   ) async -> Harness {
     let backendA = FakePushBackend()
     backendA.results = [.success(PushRegistration(id: "dev-a", generation: 1))]
@@ -122,7 +142,7 @@ final class MultiServerTests: XCTestCase {
       push: push, reconciler: NotificationReconciler(tray: tray), accounts: store,
       teardown: { _, _ in await teardown.run() },
       needsYouBackend: { api in counts[api.origin.absoluteString] ?? fallback },
-      readerOrigin: { _ in nil })
+      readerOrigin: readerOrigin)
     if register {
       push.receive(deviceToken: token)
       await push.waitForRegistration()
@@ -228,6 +248,30 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(harness.tray.badge, 2)
   }
 
+  func testAnOlderReaderOriginAnswerDoesNotOverwriteANewerOne() async {
+    let gate = ReaderOriginGate()
+    let harness = await makeHarness(register: false, readerOrigin: { _ in await gate.next() })
+    let model = harness.model
+    let account = model.accounts.first { $0.origin == originA }!
+
+    let older = Task { await model.refreshReaderOrigin(of: account) }
+    while await gate.waiting == 0 { await Task.yield() }
+    let newer = Task { await model.refreshReaderOrigin(of: account) }
+    while await gate.waiting == 1 { await Task.yield() }
+    await gate.answer(.found(URL(string: "https://new-reader.invalid")!))
+    await newer.value
+    await gate.answer(.found(URL(string: "https://old-reader.invalid")!))
+    await older.value
+
+    XCTAssertEqual(model.readerOrigin(of: originA), URL(string: "https://new-reader.invalid"))
+
+    let cleared = Task { await model.refreshReaderOrigin(of: account) }
+    while await gate.waiting == 0 { await Task.yield() }
+    await gate.answer(.found(nil))
+    await cleared.value
+    XCTAssertNil(model.readerOrigin(of: originA))
+  }
+
   func testALinkOpensInTheAccountOfItsServerAndAnUnknownHostStaysExternal() {
     let a = "https://a.example.com"
     let b = "https://b.example.com"
@@ -248,5 +292,20 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(owner("https://seen.example.com/p/s1", accounts, hosts: [a: ["seen.example.com"], b: ["seen.example.com"]]))
     XCTAssertNil(owner("https://unknown.example.com/p/s1", accounts))
     XCTAssertNil(owner("https://unknown.example.com/p/s1", [a]))
+  }
+}
+
+actor ReaderOriginGate {
+  private var pending: [CheckedContinuation<ReaderOriginOutcome, Never>] = []
+
+  var waiting: Int { pending.count }
+
+  func next() async -> ReaderOriginOutcome {
+    await withCheckedContinuation { pending.append($0) }
+  }
+
+  func answer(_ outcome: ReaderOriginOutcome) {
+    guard !pending.isEmpty else { return }
+    pending.removeLast().resume(returning: outcome)
   }
 }

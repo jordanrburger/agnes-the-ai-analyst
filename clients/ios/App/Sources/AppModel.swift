@@ -19,6 +19,12 @@ enum MainTab: Hashable {
   case more
 }
 
+enum ReaderOriginOutcome: Sendable {
+  case found(URL?)
+  case unauthorized
+  case failed
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -66,7 +72,8 @@ final class AppModel {
   @ObservationIgnored private var routeSerial = 0
   @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
   @ObservationIgnored private var readerOrigins: [String: URL] = [:]
-  @ObservationIgnored private let fetchReaderOrigin: (AgnesAPI) async -> URL?
+  @ObservationIgnored private var readerOriginSerial: [String: Int] = [:]
+  @ObservationIgnored private let fetchReaderOrigin: (AgnesAPI) async -> ReaderOriginOutcome
 
   nonisolated static let teardownTimeout: TimeInterval = 10
 
@@ -74,7 +81,7 @@ final class AppModel {
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, accounts: AccountStoring? = nil,
     teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil,
-    readerOrigin: ((AgnesAPI) async -> URL?)? = nil
+    readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -83,7 +90,7 @@ final class AppModel {
     self.teardown = teardown ?? Self.networkTeardown
     self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
     self.needsYouBackend = needsYouBackend ?? { $0 }
-    self.fetchReaderOrigin = readerOrigin ?? { api in try? await api.artifactsReaderOrigin() }
+    self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     start(store.load())
@@ -360,12 +367,39 @@ final class AppModel {
   }
 
   func refreshReaderOrigins() async {
-    for account in accounts where readerOrigins[account.origin] == nil {
-      guard let api = Self.api(for: account), let origin = await fetchReaderOrigin(api), isCurrent(account) else {
-        continue
+    await withTaskGroup(of: Void.self) { group in
+      for account in accounts {
+        group.addTask { await self.refreshReaderOrigin(of: account) }
       }
-      readerOrigins[account.origin] = origin
     }
+  }
+
+  func refreshReaderOrigin(of account: Account) async {
+    guard let api = Self.api(for: account) else { return }
+    readerOriginSerial[account.origin, default: 0] += 1
+    let serial = readerOriginSerial[account.origin]
+    let outcome = await fetchReaderOrigin(api)
+    guard isCurrent(account) else { return }
+    if case .unauthorized = outcome {
+      expire(account)
+      return
+    }
+    guard readerOriginSerial[account.origin] == serial, case .found(let origin) = outcome else { return }
+    readerOrigins[account.origin] = origin
+  }
+
+  nonisolated private static let networkReaderOrigin: (AgnesAPI) async -> ReaderOriginOutcome = { api in
+    do {
+      return .found(try await api.artifactsReaderOrigin())
+    } catch APIError.unauthorized {
+      return .unauthorized
+    } catch {
+      return .failed
+    }
+  }
+
+  func readerOrigin(of origin: String) -> URL? {
+    readerOrigins[origin]
   }
 
   func showArtifact(_ route: ArtifactRoute, in account: Account) {
