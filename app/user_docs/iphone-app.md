@@ -82,12 +82,18 @@ locked takes only that notification with it; the others stay.
 The **Needs you** tab is the first one. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
-number on the tab and on the app icon is how many items wait on you.
+number on the tab and on the app icon counts only the items that arrived or
+came back since you last opened the tab, like the bell on the web, so it
+clears when you open **Needs you** while the items stay listed.
 
 - An item that only points to an artifact to read opens the artifact in the app.
-- Everything you have to act on - a question from an agent, a request for
-  access to your artifact, an offer to take over an artifact, workflow
-  approvals and tasks - opens in Safari, where the controls to answer it are.
+- An approval or a question waiting in a chat opens that agent's conversation
+  or topic in the app, where you answer it. A chat that is not an agent
+  conversation, or any chat while agent conversations are off, opens in Safari.
+- Everything else you have to act on - a question from an agent working on a
+  background task, a request for access to your artifact, an offer to take
+  over an artifact, workflow approvals and tasks - opens in Safari, where the
+  controls to answer it are.
 
 Opening or reading an item does not clear it: it leaves the list once the work
 is handled, by you or by someone else. When nothing waits on you the tab says

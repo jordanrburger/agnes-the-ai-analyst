@@ -10156,8 +10156,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": [],
             "hint": (
-                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
-                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "Names of the groups that keep their own knowledge. Knowledge from someone in exactly one reaches "
+                "only that group; someone in several "
                 "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
@@ -12620,14 +12620,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "When a conversation is captured again after the person kept working, proposal evidence from the "
                 "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
                 "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
-            ),
-        },
-        "memory_group_scoped_knowledge": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
-            "hint": (
-                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
-                "reaches only that group. ON by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {
@@ -15619,6 +15611,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "memory_group_scoped_knowledge"): (
+        "it is ignored; groups listed under corporate_memory_v2.knowledge_groups keep their own knowledge on every "
+        "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("features", "vertex_request_labels"): (

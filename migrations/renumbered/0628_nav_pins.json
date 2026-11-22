@@ -1,7 +1,8 @@
 {
   "apply": [
     "0627_directory_absences",
-    "0628_decision_idempotency"
+    "0628_decision_idempotency",
+    "0629_notification_visibility"
   ],
-  "stamp": "0630_nav_pins"
+  "stamp": "0631_nav_pins"
 }

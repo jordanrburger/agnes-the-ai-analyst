@@ -5193,15 +5193,6 @@ FIELDS: dict[str, _Field] = {
         "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
-    "features.memory_group_scoped_knowledge": {
-        "label": "Let groups keep their own knowledge",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
-        "On by default.",
-        "control": "toggle",
-    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",

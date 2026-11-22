@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0628_decision_idempotency"
+    "0628_decision_idempotency",
+    "0629_notification_visibility"
   ],
-  "stamp": "0631_data_app_agent_list"
+  "stamp": "0632_data_app_agent_list"
 }

@@ -14,7 +14,7 @@ When you start a chat and leave, {{ brand }} can tell your iPhone the moment som
 - **Needs your approval** - the agent wants to run something that waits for your yes or no.
 - **Needs your answer** - the agent asked you a question and is waiting.
 
-The push notification shows the agent's name and one of those three lines. It never shows what you asked or what the agent wrote; open the chat to read it. It is not kept in your [Inbox](/inbox).
+The push notification shows the agent's name and one of those three lines. It never shows what you asked or what the agent wrote; open the chat to read it. The push notification itself is not kept in your [Inbox](/inbox), but an approval or question that waits on you is also listed in Needs you there until it is answered.
 
 ## When you get one
 
@@ -33,6 +33,7 @@ after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
 - Tapping a push notification opens that chat, or the topic inside it.
+- Each push notification sets the number on the app icon to your count of new Needs you items in your [Inbox](/inbox), even while the app is closed.
 - While you have that chat open in the app, no banner is shown for it.
 - A push notification that does not belong to your current sign-in on the
   phone is ignored, so signing out or signing in as someone else never opens a
