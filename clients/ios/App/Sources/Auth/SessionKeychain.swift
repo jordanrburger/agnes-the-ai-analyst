@@ -38,8 +38,6 @@ protocol AccountStoring {
   func save(_ account: Account) -> Bool
   func remove(origin: String)
   func select(_ origin: String?)
-  func markSignedOut(_ account: Account)
-  func signedOut() -> [Account]
 }
 
 enum KeychainRead: Equatable, Sendable {
@@ -144,30 +142,10 @@ struct KeychainItems: SecureItems {
 final class AccountStore: AccountStoring {
   static let selectedKey = "selectedInstance"
   static let retiredLegacyKey = "retiredLegacyInstance"
-  static let signedOutKey = "signedOutInstances"
 
   private let items: SecureItems
   private let defaults: UserDefaults
   private var legacyOrigin: String?
-  private var signedOutCache: [Account] = []
-
-  private var signedOutMarks: [String: String] {
-    defaults.dictionary(forKey: Self.signedOutKey) as? [String: String] ?? [:]
-  }
-
-  func markSignedOut(_ account: Account) {
-    var marks = signedOutMarks
-    marks[account.origin] = account.session.tokenID
-    defaults.set(marks, forKey: Self.signedOutKey)
-    signedOutCache.removeAll { $0.origin == account.origin }
-    signedOutCache.append(account)
-    if defaults.string(forKey: Self.selectedKey) == account.origin { defaults.removeObject(forKey: Self.selectedKey) }
-  }
-
-  func signedOut() -> [Account] {
-    let marks = signedOutMarks
-    return signedOutCache.filter { marks[$0.origin] == $0.session.tokenID }
-  }
 
   init(items: SecureItems = KeychainItems(), defaults: UserDefaults = .standard) {
     self.items = items
@@ -223,13 +201,7 @@ final class AccountStore: AccountStoring {
         }
       }
     }
-    let marks = signedOutMarks
-    let live = accounts.filter { marks[$0.origin] != $0.session.tokenID }
-    if let current = selected, !live.contains(where: { $0.origin == current }), marks[current] != nil {
-      selected = nil
-    }
-    signedOutCache = accounts.filter { marks[$0.origin] == $0.session.tokenID }
-    return .accounts(Self.ordered(live), selected: selected)
+    return .accounts(Self.ordered(accounts), selected: selected)
   }
 
   static func legacyAccount(_ session: AuthSession) -> Account {
@@ -257,9 +229,6 @@ final class AccountStore: AccountStoring {
 
   func remove(origin: String) {
     items.delete(service: KeychainLayout.accountService, account: origin)
-    var marks = signedOutMarks
-    if marks.removeValue(forKey: origin) != nil { defaults.set(marks, forKey: Self.signedOutKey) }
-    signedOutCache.removeAll { $0.origin == origin }
     if legacyOrigin == origin {
       defaults.set(origin, forKey: Self.retiredLegacyKey)
       LegacyItems(items: items).removeAll()

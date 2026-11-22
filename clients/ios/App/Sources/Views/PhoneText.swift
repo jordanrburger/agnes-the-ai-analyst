@@ -133,6 +133,8 @@ enum PhoneText {
 
   static func signOutOf(_ host: String) -> String { "Sign out of \(host)" }
 
+  static func signOutFailed(_ host: String) -> String { "Could not sign out of \(host). Try again." }
+
   static func signOutServerConfirm(_ host: String) -> String {
     "Sign out of \(host) on this iPhone? You stay signed in to your other servers."
   }

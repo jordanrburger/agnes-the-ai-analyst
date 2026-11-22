@@ -238,13 +238,14 @@ delivered notifications issued under that binding (or, when a new sign-in to the
 same server got the same registration and generation back, only the older
 ones). When neither the delete nor the revocation reaches the server, the
 binding and the old token are kept, best effort, in a Keychain record per
-origin, registration and token (if that record cannot be written, the account
-item and binding stay in the Keychain marked as signed out instead). The app
+origin, registration and token, written before the account is removed; if it
+cannot be written, sign-out does not proceed and the app says so. The app
 retries on launch, foreground and device-token change, no earlier than the
 record's next attempt time (`Retry-After`, otherwise exponential backoff from
 30 seconds up to an hour), until the server confirms or answers 401 or 404, and
-then clears that binding's delivered notifications. A retry only removes its
-own record. Only the last sign-out calls
+then clears that binding's delivered notifications. Only one retry run is in
+flight at a time, it reloads each record before attempting it, and it only
+removes its own record. Only the last sign-out calls
 `unregisterForRemoteNotifications` and clears every delivered notification and
 the badge. A new device token is registered with every signed-in server
 independently. Delivered cards are reconciled per server with that server's

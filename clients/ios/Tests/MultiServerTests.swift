@@ -243,6 +243,43 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a"])
   }
 
+  func testSignOutRefusesWhenItsUnregisterRecordCannotBeSaved() async {
+    let script = TeardownScript([])
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) })
+    harness.pending.failsSaves = true
+
+    await harness.model.signOut()
+
+    XCTAssertEqual(harness.model.session?.origin, originA)
+    XCTAssertEqual(harness.model.accounts.map(\.origin), [originA, originB])
+    XCTAssertNotNil(harness.model.push.target(registrationID: "dev-a", generation: 1))
+    XCTAssertEqual(harness.model.notice, PhoneText.signOutFailed("a.invalid"))
+    XCTAssertTrue(harness.store.removals.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls, [])
+  }
+
+  func testASecondRetryTriggerDuringARunDoesNotAttemptAgain() async {
+    let gate = TeardownGate()
+    let harness = await makeHarness(scripted: { _, _ in await gate.next() })
+    let record = PendingUnregister(
+      session: session(originA, tokenID: "tok-old"),
+      binding: PushBinding(id: "dev-a", generation: 1, origin: originA, tokenID: "tok-old", environment: "sandbox"))
+    _ = harness.pending.save(record)
+
+    let first = Task { await harness.model.retryPendingUnregisters() }
+    while await gate.waiting == 0 { await Task.yield() }
+    let second = Task { await harness.model.retryPendingUnregisters() }
+    for _ in 0..<50 { await Task.yield() }
+    await gate.answer(TeardownResult(confirmed: false))
+    await first.value
+    await second.value
+
+    let calls = await gate.calls
+    XCTAssertEqual(calls, 1)
+    XCTAssertEqual(harness.pending.loadAll().first?.attempts, 1)
+  }
+
   func testAStaleRetryNeverTouchesANewerPendingSignOut() async {
     let gate = TeardownGate()
     let harness = await makeHarness(scripted: { _, _ in await gate.next() })
@@ -436,11 +473,13 @@ actor TeardownScript {
 
 actor TeardownGate {
   private var pending: [CheckedContinuation<TeardownResult, Never>] = []
+  private(set) var calls = 0
 
   var waiting: Int { pending.count }
 
   func next() async -> TeardownResult {
-    await withCheckedContinuation { pending.append($0) }
+    calls += 1
+    return await withCheckedContinuation { pending.append($0) }
   }
 
   func answer(_ result: TeardownResult) {

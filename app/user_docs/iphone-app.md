@@ -232,7 +232,9 @@ asks the server to revoke its token and removes it from the iPhone either way,
 together with that server's notifications; the other servers stay signed
 in and keep notifying you. When you sign out of the last one, the app tells
 iOS to stop delivering notifications until you sign in again and returns to
-the first sign-in screen. If you sign out of a server while the phone is
+the first sign-in screen. If the app cannot save what it needs to finish
+signing out, it says **Could not sign out** and stays signed in to that server;
+try again. If you sign out of a server while the phone is
 offline, or the server cannot be reached, that server may keep sending
 notifications for a while. The app asks it again to stop, waiting longer
 between attempts, until the server confirms; while you have the app open it
