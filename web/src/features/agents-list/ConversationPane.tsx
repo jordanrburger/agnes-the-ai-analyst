@@ -48,6 +48,7 @@ export interface ConversationPaneProps {
   agentName: string
   agentAliases?: string[]
   chatOff?: boolean
+  keepsConversation?: (search: object) => boolean
   sessionId?: string
   mainSessionId?: string
   context?: ConversationContext
@@ -218,6 +219,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     onPanel,
     onClose,
     chatOff = false,
+    keepsConversation,
     show = null,
     fileAction = null,
     connectionPick = 0,
@@ -432,7 +434,13 @@ export function ConversationPane(props: ConversationPaneProps) {
 
   return (
     <div className="agent-detail agents-conversation" data-pane="conversation">
-      <LeaveGuard dirty={unsavedKeys.size > 0} samePage copy={DISCARD_EDITS} />
+      <LeaveGuard
+        dirty={unsavedKeys.size > 0}
+        allows={(current, next) =>
+          current.pathname === next.pathname && (keepsConversation?.(next.search) ?? false)
+        }
+        copy={DISCARD_EDITS}
+      />
       {fullScreen ? (
         <div className="agent-detail__back">
           <Button variant="invisible" size="small" onClick={onClose}>

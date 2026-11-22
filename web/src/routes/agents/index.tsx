@@ -187,6 +187,11 @@ export const Route = createFileRoute('/agents/')({
 const QUERY_KEY = ['agents-index'] as const
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const NO_SCHEDULES: readonly ScheduleRow[] = []
+
+const keepsConversation = (search: object) => {
+  const next = search as AgentsSearch
+  return Boolean(next.open) && !next.schedule && !next.drawer && next.view !== 'templates'
+}
 const TEMPLATE_GONE =
   "We couldn't find that template. It may have been deleted or not shared with you."
 const ADMIN_HINT_KEY = 'agnes.agents.adminHintDismissed'
@@ -873,10 +878,23 @@ function AgentsRoute() {
     )
   }, [search.run])
   const selectRun = (run: { id: string }) => {
-    setShownRun((current) => ({ id: run.id, n: (current?.n ?? 0) + 1 }))
     setSearch({ run: run.id })
+    if (!canChat && openAgent) {
+      setDetail({ agentId: openAgent.id, runId: run.id })
+      return
+    }
+    setShownRun((current) => ({ id: run.id, n: (current?.n ?? 0) + 1 }))
     if (!agentPanel.docked) agentPanel.set(false)
   }
+  const chatlessRun = !canChat && openAgent ? (search.run ?? null) : null
+  const chatlessAgent = chatlessRun ? (openAgent?.id ?? null) : null
+  const panelRef = useRef(agentPanel)
+  panelRef.current = agentPanel
+  useEffect(() => {
+    if (!chatlessRun || !chatlessAgent) return
+    setDetail({ agentId: chatlessAgent, runId: chatlessRun })
+    if (!panelRef.current.open) panelRef.current.set(true)
+  }, [chatlessRun, chatlessAgent])
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
     const panelRuns = compactPanel || !inlineOutput || isRecipient(openAgent)
@@ -1421,6 +1439,7 @@ function AgentsRoute() {
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         chatOff={!canChat}
+        keepsConversation={keepsConversation}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         mainSessionId={mainSessions.get(openAgent.id)}

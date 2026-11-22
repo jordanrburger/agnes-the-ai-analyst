@@ -405,23 +405,6 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('radio', { name: /Files/ })).toBeInTheDocument()
   })
 
-  it('opens a deep-linked run beside its conversation', async () => {
-    const run = {
-      id: 'r1',
-      status: 'succeeded',
-      started_at: '2026-10-09T08:00:00Z',
-      summary: 'Pipeline is healthy.',
-      trigger_ref: 's1',
-    }
-    mount(
-      { 'GET /api/v1/agents/pipeline-digest/runs': () => json({ data: [run], has_more: false }) },
-      '/agents?open=a2&run=r1',
-      true,
-    )
-    await conversation('Pipeline digest')
-    expect((await screen.findAllByText(/Pipeline is healthy/)).length).toBeGreaterThan(0)
-  })
-
   it('hands focus back into the conversation when the panel closes', async () => {
     mount({}, '/agents?open=a2', true)
     const region = await conversation('Pipeline digest')

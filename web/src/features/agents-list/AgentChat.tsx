@@ -30,7 +30,7 @@ export function AgentChat({
   const [chatId, setChatId] = useState(startSession)
   const [link, setLink] = useState<DiscussSearch>(() => (question ? { q: question } : {}))
   const [unsaved, setUnsaved] = useState(false)
-  const [switching, setSwitching] = useState<{ to: string | null } | null>(null)
+  const [switching, setSwitching] = useState<{ to: string | null; pinned?: boolean } | null>(null)
   const dropQuestion = () => setLink(({ q: _q, ...rest }) => rest)
   const reportUnsaved = host.onUnsavedChange
   const shared = useMemo<AgentConversationHost>(
@@ -43,10 +43,14 @@ export function AgentChat({
     }),
     [host, reportUnsaved],
   )
-  const switchTo = (to: string | null) => {
+  const apply = (to: string | null, pinned?: boolean) => {
+    if (to !== null && pinned !== undefined) host.onSession(to, pinned)
+    setChatId(to)
+  }
+  const switchTo = (to: string | null, pinned?: boolean) => {
     if (to === chatId) return
-    if (unsaved) setSwitching({ to })
-    else setChatId(to)
+    if (unsaved) setSwitching({ to, pinned })
+    else apply(to, pinned)
   }
   return (
     <StreamSealingContext.Provider value={bootstrap.chat_stream_block_sealing !== false}>
@@ -73,7 +77,7 @@ export function AgentChat({
           busy={false}
           onCancel={() => setSwitching(null)}
           onConfirm={() => {
-            if (switching) setChatId(switching.to)
+            if (switching) apply(switching.to, switching.pinned)
             setSwitching(null)
           }}
         />

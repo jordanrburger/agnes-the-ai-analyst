@@ -219,7 +219,7 @@ export interface ChatPageProps {
   approvalAskAgain?: boolean
   questionOffers?: boolean
   onCreated: (chatId: string) => void
-  onOpen: (chatId: string) => void
+  onOpen: (chatId: string, pinned?: boolean) => void
   onClearLink: () => void
   onClearQuestion: () => void
   onClearAgent: () => void
@@ -1786,10 +1786,7 @@ export const ChatPage = ({
                       <ConversationHistory
                         agentId={panelAgent}
                         currentId={chatId}
-                        onPick={(item) => {
-                          host?.onSession(item.id, !item.live)
-                          onOpen(item.id)
-                        }}
+                        onPick={(item) => onOpen(item.id, !item.live)}
                       />
                     )}
                     {chatId && !lookNext && (
