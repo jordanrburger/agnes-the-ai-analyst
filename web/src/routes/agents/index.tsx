@@ -1414,6 +1414,7 @@ function AgentsRoute() {
         agentName={agentDisplayName(openAgent, brand)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
+        mainSessionId={mainSessions.get(openAgent.id)}
         onAgentCreated={() => void queryClient.invalidateQueries({ queryKey: QUERY_KEY })}
         onAgentDeleted={(agentId) => {
           const gone = index.data?.agents.find((a) => a.id === agentId)
