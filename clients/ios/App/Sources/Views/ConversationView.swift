@@ -11,6 +11,7 @@ struct ConversationView: View {
   var wayForward: ReadOnlyWayForward?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
+  @State private var atBottom = true
 
   var body: some View {
     VStack(spacing: 0) {
@@ -62,10 +63,10 @@ struct ConversationView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Paper.warnBackground))
             }
-            if model.awaitsOutput {
+            if model.awaitsOutput || (model.turnRunning && model.activity != nil) {
               HStack(spacing: 8) {
                 ProgressView()
-                Text(PhoneText.working)
+                Text(model.activityLabel)
                   .font(.footnote)
                   .foregroundStyle(Paper.textMuted)
               }
@@ -74,8 +75,14 @@ struct ConversationView: View {
             Color.clear
               .frame(height: 1)
               .id(Self.bottomID)
-              .onAppear { model.setNewestVisible(true) }
-              .onDisappear { model.setNewestVisible(false) }
+              .onAppear {
+                atBottom = true
+                model.setNewestVisible(true)
+              }
+              .onDisappear {
+                atBottom = false
+                model.setNewestVisible(false)
+              }
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
@@ -86,9 +93,25 @@ struct ConversationView: View {
           if !model.loaded, model.loadError == nil { ProgressView() }
         }
         .onChange(of: tailKey) { _, _ in
-          guard !model.loadingEarlier else { return }
+          guard !model.loadingEarlier, atBottom else { return }
           withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
+        .onChange(of: model.sendCount) { _, _ in
+          withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        }
+        .overlay(alignment: .bottom) {
+          if !atBottom, model.loaded {
+            JumpToLatestButton(working: model.turnRunning) {
+              withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
+            .padding(.bottom, 8)
+            .transition(.opacity)
+          }
+        }
+      }
+      if !model.conversationArtifacts.isEmpty {
+        ConversationArtifactsStrip(artifacts: model.conversationArtifacts)
+          .background(Paper.surfaceMuted)
       }
       ComposerView(model: model, focused: $composerFocused)
     }
@@ -117,7 +140,7 @@ struct ConversationView: View {
 
   private var tailKey: String {
     guard let last = model.items.last else { return "empty" }
-    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.turnNotice ?? "")"
+    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.activityLabel)-\(model.turnNotice ?? "")"
   }
 
   private func loadEarlier(proxy: ScrollViewProxy) async {
@@ -125,6 +148,31 @@ struct ConversationView: View {
     guard !model.loadingEarlier, model.nextCursor != nil else { return }
     await model.loadEarlier()
     if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+  }
+}
+
+struct JumpToLatestButton: View {
+  let working: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Label {
+        Text(ChatText.latest)
+      } icon: {
+        Image(systemName: "arrow.down")
+          .symbolEffect(.pulse, isActive: working)
+      }
+      .font(.footnote.weight(.semibold))
+      .foregroundStyle(Paper.text)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 8)
+      .background(Capsule().fill(Paper.surface))
+      .overlay(Capsule().stroke(Paper.border))
+      .shadow(color: Paper.text.opacity(0.12), radius: 6, y: 2)
+    }
+    .buttonStyle(.plain)
+    .accessibilityHint(ChatText.latestHint)
   }
 }
 

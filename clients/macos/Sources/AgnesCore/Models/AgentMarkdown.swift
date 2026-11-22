@@ -4,6 +4,18 @@ public struct AgentMarkdownListItem: Equatable, Sendable {
   public let level: Int
   public let ordinal: Int?
   public let text: String
+  public var checked: Bool?
+  public var children: [AgentMarkdownBlock]
+
+  public init(
+    level: Int, ordinal: Int?, text: String, checked: Bool? = nil, children: [AgentMarkdownBlock] = []
+  ) {
+    self.level = level
+    self.ordinal = ordinal
+    self.text = text
+    self.checked = checked
+    self.children = children
+  }
 }
 
 public enum AgentMarkdownBlock: Equatable, Sendable {
@@ -14,10 +26,13 @@ public enum AgentMarkdownBlock: Equatable, Sendable {
   case code(language: String?, content: String)
   case table(headers: [String], rows: [[String]])
   case divider
+  case svg(String)
+  case image(alt: String, source: String)
+  case quoteBlocks([AgentMarkdownBlock])
 }
 
 public enum AgentMarkdownParser {
-  public static func parse(_ markdown: String) -> [AgentMarkdownBlock] {
+  public static func parse(_ markdown: String, rich: Bool = false) -> [AgentMarkdownBlock] {
     let normalized =
       markdown
       .replacingOccurrences(of: "\r\n", with: "\n")
@@ -38,7 +53,7 @@ public enum AgentMarkdownParser {
 
       if let fence = fence(in: line) {
         let parsed = parseCodeBlock(lines: lines, startingAt: index, fence: fence)
-        blocks.append(parsed.block)
+        blocks.append(rich ? richCode(parsed.block) : parsed.block)
         index = parsed.nextIndex
         continue
       }
@@ -63,21 +78,28 @@ public enum AgentMarkdownParser {
       }
 
       if let firstItem = listItem(in: line) {
-        let parsed = parseList(lines: lines, startingAt: index, firstItem: firstItem)
+        let parsed =
+          rich
+          ? parseRichList(lines: lines, startingAt: index, firstItem: firstItem)
+          : parseList(lines: lines, startingAt: index, firstItem: firstItem)
         blocks.append(parsed.block)
         index = parsed.nextIndex
         continue
       }
 
       if isQuote(line) {
-        let parsed = parseQuote(lines: lines, startingAt: index)
+        let parsed = parseQuote(lines: lines, startingAt: index, rich: rich)
         blocks.append(parsed.block)
         index = parsed.nextIndex
         continue
       }
 
       let parsed = parseParagraph(lines: lines, startingAt: index)
-      blocks.append(parsed.block)
+      if rich, case .paragraph(let text) = parsed.block {
+        blocks.append(contentsOf: splitImages(text))
+      } else {
+        blocks.append(parsed.block)
+      }
       index = parsed.nextIndex
     }
 
@@ -245,7 +267,8 @@ public enum AgentMarkdownParser {
 
   private static func parseQuote(
     lines: [String],
-    startingAt start: Int
+    startingAt start: Int,
+    rich: Bool = false
   ) -> (block: AgentMarkdownBlock, nextIndex: Int) {
     var quoted: [String] = []
     var index = start
@@ -257,6 +280,11 @@ public enum AgentMarkdownParser {
       index += 1
     }
 
+    if rich {
+      let inner = parse(quoted.joined(separator: "\n"), rich: true)
+      if inner.count == 1, case .paragraph(let text) = inner[0] { return (.quote(text), index) }
+      return (inner.isEmpty ? .quote("") : .quoteBlocks(inner), index)
+    }
     return (.quote(quoted.joined(separator: "\n")), index)
   }
 
@@ -370,6 +398,161 @@ public enum AgentMarkdownParser {
     if value.hasPrefix(":") { value.removeFirst() }
     if value.hasSuffix(":") { value.removeLast() }
     return value.count >= 3 && value.allSatisfy { $0 == "-" }
+  }
+}
+
+extension AgentMarkdownParser {
+  public static func fenceLanguage(_ info: String?) -> String? {
+    info?.split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() }
+  }
+
+  private static func richCode(_ block: AgentMarkdownBlock) -> AgentMarkdownBlock {
+    guard case .code(let language, let content) = block,
+      let svg = SvgFence.document(language: fenceLanguage(language), body: content)
+    else { return block }
+    return .svg(svg)
+  }
+
+  private static let linkedImage = try? NSRegularExpression(
+    pattern: "\\[!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)\\]\\([^)]*\\)")
+  private static let image = try? NSRegularExpression(
+    pattern: "!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
+
+  static func splitImages(_ text: String) -> [AgentMarkdownBlock] {
+    guard text.contains("!["), let linkedImage, let image else { return [.paragraph(text)] }
+    let range = NSRange(text.startIndex..., in: text)
+    var matches = linkedImage.matches(in: text, range: range)
+    let linkedRanges = matches.map(\.range)
+    matches += image.matches(in: text, range: range).filter { match in
+      !linkedRanges.contains { NSIntersectionRange($0, match.range).length > 0 }
+    }
+    matches.sort { $0.range.location < $1.range.location }
+    guard !matches.isEmpty else { return [.paragraph(text)] }
+    var blocks: [AgentMarkdownBlock] = []
+    var cursor = text.startIndex
+    for match in matches {
+      guard let whole = Range(match.range, in: text), let altRange = Range(match.range(at: 1), in: text),
+        let sourceRange = Range(match.range(at: 2), in: text)
+      else { continue }
+      let before = text[cursor..<whole.lowerBound].trimmingCharacters(in: .whitespaces)
+      if !before.isEmpty { blocks.append(.paragraph(before)) }
+      blocks.append(.image(alt: String(text[altRange]), source: String(text[sourceRange])))
+      cursor = whole.upperBound
+    }
+    let rest = text[cursor...].trimmingCharacters(in: .whitespaces)
+    if !rest.isEmpty { blocks.append(.paragraph(rest)) }
+    return blocks
+  }
+
+  private static func taskItem(_ item: AgentMarkdownListItem) -> AgentMarkdownListItem {
+    let text = item.text
+    for (prefix, checked) in [("[ ]", false), ("[x]", true), ("[X]", true)] where text.hasPrefix(prefix) {
+      let rest = text.dropFirst(prefix.count)
+      guard rest.isEmpty || rest.first?.isWhitespace == true else { continue }
+      return AgentMarkdownListItem(
+        level: item.level, ordinal: item.ordinal, text: rest.trimmingCharacters(in: .whitespaces), checked: checked)
+    }
+    return item
+  }
+
+  private static func contentIndent(of line: String) -> Int {
+    let indent = leadingWhitespace(in: line)
+    let content = line.drop { $0.isWhitespace }
+    if let marker = content.first, "-*+".contains(marker) { return indent + 2 }
+    let digits = content.prefix { $0.isNumber }
+    return indent + digits.count + 2
+  }
+
+  private static func dedent(_ line: String, by columns: Int) -> String {
+    var removed = 0
+    var index = line.startIndex
+    while index < line.endIndex, removed < columns, line[index].isWhitespace {
+      removed += line[index] == "\t" ? 2 : 1
+      index = line.index(after: index)
+    }
+    return String(line[index...])
+  }
+
+  private static func isBlank(_ line: String) -> Bool {
+    line.trimmingCharacters(in: .whitespaces).isEmpty
+  }
+
+  private static func parseRichList(
+    lines: [String],
+    startingAt start: Int,
+    firstItem: ParsedListItem
+  ) -> (block: AgentMarkdownBlock, nextIndex: Int) {
+    var items: [AgentMarkdownListItem] = []
+    var index = start
+    let baseLevel = firstItem.item.level
+
+    while index < lines.count {
+      if isBlank(lines[index]) {
+        var next = index
+        while next < lines.count, isBlank(lines[next]) { next += 1 }
+        guard next < lines.count, let upcoming = listItem(in: lines[next]),
+          upcoming.ordered == firstItem.ordered || upcoming.item.level > baseLevel
+        else { break }
+        index = next
+        continue
+      }
+      guard let parsed = listItem(in: lines[index]),
+        parsed.ordered == firstItem.ordered || parsed.item.level > baseLevel,
+        parsed.item.level >= baseLevel
+      else { break }
+      let indent = contentIndent(of: lines[index])
+      var item = taskItem(parsed.item)
+      var text = item.text
+      var childLines: [String] = []
+      index += 1
+
+      while index < lines.count {
+        let line = lines[index]
+        if isBlank(line) {
+          var next = index
+          while next < lines.count, isBlank(lines[next]) { next += 1 }
+          guard next < lines.count, leadingWhitespace(in: lines[next]) >= indent, listItem(in: lines[next]) == nil
+          else { break }
+          childLines.append("")
+          index += 1
+          continue
+        }
+        let columns = leadingWhitespace(in: line)
+        if fence(in: line) != nil, columns > parsed.item.level * 2 {
+          let marker = fence(in: line)?.marker ?? "```"
+          childLines.append(dedent(line, by: indent))
+          index += 1
+          while index < lines.count {
+            let inner = lines[index]
+            childLines.append(dedent(inner, by: indent))
+            index += 1
+            let trimmed = inner.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix(marker), trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces).isEmpty {
+              break
+            }
+          }
+          continue
+        }
+        if listItem(in: line) != nil { break }
+        if columns >= indent, !childLines.isEmpty || isQuote(line) || heading(in: line) != nil {
+          childLines.append(dedent(line, by: indent))
+          index += 1
+          continue
+        }
+        guard childLines.isEmpty, columns > parsed.item.level * 2 else { break }
+        text += " " + line.trimmingCharacters(in: .whitespaces)
+        index += 1
+      }
+      if text != item.text {
+        item = AgentMarkdownListItem(level: item.level, ordinal: item.ordinal, text: text, checked: item.checked)
+      }
+      if !childLines.isEmpty {
+        item.children = parse(childLines.joined(separator: "\n"), rich: true)
+      }
+      items.append(item)
+    }
+
+    return (.list(ordered: firstItem.ordered, items: items), index)
   }
 }
 

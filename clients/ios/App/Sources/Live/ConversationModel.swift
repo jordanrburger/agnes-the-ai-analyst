@@ -41,6 +41,8 @@ final class ConversationModel {
   private(set) var stopped: String?
   private(set) var sendCount = 0
   private(set) var finishCount = 0
+  private(set) var activity: (kind: String, tool: String?)?
+  private(set) var conversationArtifacts: [ConversationArtifactRow] = []
   var draft = ""
 
   @ObservationIgnored private let api: any ConversationBackend
@@ -83,6 +85,34 @@ final class ConversationModel {
   private var halted: Bool { readOnly != nil || stopped != nil }
 
   var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
+
+  var activityLabel: String { ActivityLabel.label(kind: activity?.kind, tool: activity?.tool) }
+
+  var suggestionItemID: String? {
+    guard !turnRunning, pending == nil, readOnly == nil,
+      let answer = items.lastIndex(where: { $0.kind == .agent && !$0.isOpen })
+    else { return nil }
+    let lastUser = items.lastIndex(where: { $0.kind == .user }) ?? -1
+    guard answer > lastUser, !items[answer].actions.isEmpty else { return nil }
+    return items[answer].id
+  }
+
+  func sendSuggestion(_ text: String) {
+    if let resolved = AnswerExtras.resolvedBlanks(text) {
+      draft = resolved
+      return
+    }
+    guard canSendSuggestion else {
+      draft = text
+      return
+    }
+    draft = text
+    send()
+  }
+
+  private var canSendSuggestion: Bool {
+    readOnly == nil && connection == .connected && pending == nil && !turnRunning
+  }
 
   var canSend: Bool {
     readOnly == nil && connection == .connected && pending == nil && !turnRunning
@@ -216,6 +246,14 @@ final class ConversationModel {
       guard message.role == "assistant" else {
         result.append(TranscriptItem(historyMessage: message))
         continue
+      }
+      let start = result.count
+      defer {
+        if let extra = page.extras[message.id],
+          let answer = result[start...].lastIndex(where: { $0.kind == .agent })
+        {
+          result[answer].raw = extra
+        }
       }
       let interruption = interruption(of: message)
       if let parts = page.parts[message.id],
@@ -598,6 +636,9 @@ final class ConversationModel {
     switch event {
     case .textDelta, .toolCallStart, .toolCallEnd:
       turnRunning = true
+      activity = nil
+    case .textEnd, .runFinished:
+      activity = nil
     default:
       break
     }
@@ -607,11 +648,27 @@ final class ConversationModel {
       return
     }
     _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    if case .textEnd = event { attachAnswerExtras(raw) }
     if case .runFinished = event { finishTurn() }
+  }
+
+  private func attachAnswerExtras(_ raw: JSONValue) {
+    if let artifacts = AnswerExtras.conversationArtifacts(raw["artifacts"]) { conversationArtifacts = artifacts }
+    guard let sources = raw["sources"], let id = reducer.turnAgentItemID,
+      let index = items.firstIndex(where: { $0.id == id })
+    else { return }
+    var extra = items[index].raw?.objectValue ?? [:]
+    extra["sources"] = sources
+    items[index].raw = .object(extra)
+    items[index].revision += 1
   }
 
   private func apply(_ signal: TransportSignal) {
     switch signal {
+    case .activity(let kind, let tool):
+      guard !halted else { return }
+      turnRunning = true
+      activity = (kind, tool)
     case .ready(let inFlight):
       guard !halted else { return }
       failedAttempts = 0
@@ -744,6 +801,7 @@ final class ConversationModel {
   private func finishTurn(announce: Bool = true) {
     flushTask?.cancel()
     flushTask = nil
+    activity = nil
     _ = reducer.finishTurn(opID: turnOpID ?? "", tags: [], markPersisted: true, items: &items)
     turnOpID = nil
     turnRunning = false

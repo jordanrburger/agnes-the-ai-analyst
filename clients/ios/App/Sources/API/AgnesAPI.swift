@@ -30,12 +30,18 @@ struct HistoryPage: Equatable, Sendable {
   let nextCursor: String?
   let agentPostSeq: Int?
   var parts: [String: [JSONValue]] = [:]
+  var extras: [String: JSONValue] = [:]
 
   static func decode(_ value: JSONValue) -> HistoryPage {
     var parts: [String: [JSONValue]] = [:]
+    var extras: [String: JSONValue] = [:]
     let messages = (value["messages"]?.arrayValue ?? []).enumerated().map { index, message in
       let id = message["id"]?.stringValue ?? "history-\(index)"
       if let list = message["parts"]?.arrayValue { parts[id] = list }
+      var extra: [String: JSONValue] = [:]
+      if let sources = message["sources"], !sources.isNull { extra["sources"] = sources }
+      if let files = message["files"], !files.isNull { extra["files"] = files }
+      if !extra.isEmpty { extras[id] = .object(extra) }
       return ChatHistoryMessage(
         id: id,
         role: message["role"]?.stringValue ?? "",
@@ -48,7 +54,8 @@ struct HistoryPage: Equatable, Sendable {
       messages: messages,
       nextCursor: value["next_cursor"]?.stringValue,
       agentPostSeq: value["agent_post_seq"]?.intValue,
-      parts: parts)
+      parts: parts,
+      extras: extras)
   }
 }
 
