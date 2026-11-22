@@ -32,17 +32,19 @@ final class FakePushSystem: PushSystem {
 }
 
 final class FakePushStore: PushBindingStoring {
-  var binding: PushBinding?
+  var saved: [String: PushBinding] = [:]
   private(set) var wipes = 0
 
-  func load() -> PushBinding? { binding }
+  var binding: PushBinding? { saved.values.first }
+
+  func load(origin: String) -> PushBinding? { saved[origin] }
   func save(_ binding: PushBinding) -> Bool {
-    self.binding = binding
+    saved[binding.origin] = binding
     return true
   }
-  func wipe() {
+  func wipe(origin: String) {
     wipes += 1
-    binding = nil
+    saved[origin] = nil
   }
 }
 
@@ -102,7 +104,7 @@ final class PushRegistrarTests: XCTestCase {
     let backend = FakePushBackend()
     let clock = TestClock()
     let registrar = makeRegistrar(backend: backend, clock: clock)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, 1)
@@ -120,50 +122,49 @@ final class PushRegistrarTests: XCTestCase {
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, 3)
 
-    registrar.begin(session: session(token: "tok-2"), revision: 2)
+    registrar.begin(Account(session: session(token: "tok-2"), credential: "c2"))
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, 4)
   }
 
   private let token = Data(repeating: 0xAB, count: 32)
+  private let origin = "https://agnes.example.com"
 
   func testAPayloadWithAStaleGenerationOrAnotherRegistrationIsIgnored() async {
     let backend = FakePushBackend()
     backend.results = [.success(PushRegistration(id: "dev-1", generation: 3))]
     let registrar = makeRegistrar(backend: backend)
     let signedIn = session()
-    registrar.begin(session: signedIn, revision: 1)
+    registrar.begin(Account(session: signedIn, credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
 
-    XCTAssertEqual(registrar.binding?.generation, 3)
-    XCTAssertTrue(registrar.accepts(PushPayload(sessionID: "s", registrationID: "dev-1", generation: 3), session: signedIn))
-    XCTAssertFalse(registrar.accepts(PushPayload(sessionID: "s", registrationID: "dev-1", generation: 2), session: signedIn))
-    XCTAssertFalse(registrar.accepts(PushPayload(sessionID: "s", registrationID: "dev-9", generation: 3), session: signedIn))
-    XCTAssertFalse(
-      registrar.accepts(
-        PushPayload(sessionID: "s", registrationID: "dev-1", generation: 3), session: session(token: "tok-2")))
+    XCTAssertEqual(registrar.bindings[origin]?.generation, 3)
+    XCTAssertEqual(
+      registrar.target(for: PushPayload(sessionID: "s", registrationID: "dev-1", generation: 3))?.origin, origin)
+    XCTAssertNil(registrar.target(for: PushPayload(sessionID: "s", registrationID: "dev-1", generation: 2)))
+    XCTAssertNil(registrar.target(for: PushPayload(sessionID: "s", registrationID: "dev-9", generation: 3)))
   }
 
   func testNotEnabledMarksPushUnavailableUntilANewLogin() async {
     let backend = FakePushBackend()
     backend.results = [.failure(.pushNotEnabled)]
     let registrar = makeRegistrar(backend: backend)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
-    XCTAssertTrue(registrar.unavailable)
-    XCTAssertNil(registrar.binding)
+    XCTAssertTrue(registrar.unavailableOrigins.contains(origin))
+    XCTAssertNil(registrar.bindings[origin])
 
     registrar.receive(deviceToken: Data(repeating: 0xCD, count: 32))
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, 1)
 
-    registrar.begin(session: session(token: "tok-2"), revision: 2)
-    XCTAssertFalse(registrar.unavailable)
+    registrar.begin(Account(session: session(token: "tok-2"), credential: "c2"))
+    XCTAssertFalse(registrar.unavailableOrigins.contains(origin))
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, 2)
-    XCTAssertEqual(registrar.binding?.tokenID, "tok-2")
+    XCTAssertEqual(registrar.bindings[origin]?.tokenID, "tok-2")
   }
 
   func testAResultThatArrivesAfterTheLoginChangedIsDiscarded() async {
@@ -171,15 +172,15 @@ final class PushRegistrarTests: XCTestCase {
     backend.gated = true
     let store = FakePushStore()
     let registrar = makeRegistrar(backend: backend, store: store)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     registrar.receive(deviceToken: token)
     while !backend.entered { await Task.yield() }
 
-    _ = registrar.endLocally()
+    _ = registrar.end(origin: origin)
     backend.release()
     await registrar.waitForRegistration()
 
-    XCTAssertNil(registrar.binding)
+    XCTAssertNil(registrar.bindings[origin])
     XCTAssertNil(store.binding)
   }
 
@@ -188,23 +189,23 @@ final class PushRegistrarTests: XCTestCase {
     backend.results = [.failure(.rateLimited(retryAfterSeconds: 7)), .success(PushRegistration(id: "dev-1", generation: 1))]
     let sleeps = SleepLog()
     let registrar = makeRegistrar(backend: backend, sleeps: sleeps)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
 
     XCTAssertEqual(sleeps.seconds, [7])
-    XCTAssertEqual(registrar.binding?.id, "dev-1")
+    XCTAssertEqual(registrar.bindings[origin]?.id, "dev-1")
   }
 
   func testRetriesAreBounded() async {
     let backend = FakePushBackend()
     backend.results = Array(repeating: .failure(.transport("offline")), count: 10)
     let registrar = makeRegistrar(backend: backend)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
     XCTAssertEqual(backend.calls, PushRegistrar.maxRetries + 1)
-    XCTAssertNil(registrar.binding)
+    XCTAssertNil(registrar.bindings[origin])
   }
 
   func testEndingTheLoginInvalidatesRoutingBeforeAnyNetworkCall() async {
@@ -212,20 +213,19 @@ final class PushRegistrarTests: XCTestCase {
     let store = FakePushStore()
     let registrar = makeRegistrar(system: system, store: store)
     let signedIn = session()
-    registrar.begin(session: signedIn, revision: 1)
+    registrar.begin(Account(session: signedIn, credential: "c1"))
     registrar.receive(deviceToken: token)
     await registrar.waitForRegistration()
     XCTAssertNotNil(store.binding)
 
-    let removed = registrar.endLocally()
+    let removed = registrar.end(origin: origin)
 
     XCTAssertEqual(removed?.id, "dev-1")
-    XCTAssertNil(registrar.binding)
+    XCTAssertNil(registrar.bindings[origin])
     XCTAssertNil(store.binding)
     XCTAssertEqual(system.clearedDelivered, 1)
     XCTAssertEqual(system.unregistrations, 1)
-    XCTAssertFalse(
-      registrar.accepts(PushPayload(sessionID: "s", registrationID: "dev-1", generation: 1), session: signedIn))
+    XCTAssertNil(registrar.target(for: PushPayload(sessionID: "s", registrationID: "dev-1", generation: 1)))
   }
 
   func testRevocationStillRunsWhenDeletingTheRegistrationFails() async {
@@ -244,7 +244,7 @@ final class PushRegistrarTests: XCTestCase {
   func testAuthorizationIsRequestedOnlyWhenNotDetermined() async {
     let fresh = FakePushSystem(status: .notDetermined)
     let registrar = makeRegistrar(system: fresh)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     await registrar.refresh()
     XCTAssertTrue(registrar.explainerVisible)
     XCTAssertEqual(fresh.requests, 0)
@@ -255,7 +255,7 @@ final class PushRegistrarTests: XCTestCase {
 
     let denied = FakePushSystem(status: .denied)
     let other = makeRegistrar(system: denied)
-    other.begin(session: session(), revision: 1)
+    other.begin(Account(session: session(), credential: "c1"))
     await other.refresh()
     XCTAssertFalse(other.explainerVisible)
     await other.answerExplainer(allow: true)
@@ -266,7 +266,7 @@ final class PushRegistrarTests: XCTestCase {
   func testNotNowStillLeavesAWayToTurnNotificationsOn() async {
     let system = FakePushSystem(status: .notDetermined)
     let registrar = makeRegistrar(system: system)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     await registrar.refresh()
     await registrar.answerExplainer(allow: false)
     XCTAssertEqual(system.requests, 0)
@@ -282,7 +282,7 @@ final class PushRegistrarTests: XCTestCase {
   func testEnablingAfterARefusalOpensTheAppSettings() async {
     let system = FakePushSystem(status: .denied)
     let registrar = makeRegistrar(system: system)
-    registrar.begin(session: session(), revision: 1)
+    registrar.begin(Account(session: session(), credential: "c1"))
     await registrar.refresh()
     XCTAssertTrue(registrar.canEnable)
 

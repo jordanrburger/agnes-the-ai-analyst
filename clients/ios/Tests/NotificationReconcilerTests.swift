@@ -19,15 +19,31 @@ final class FakeTray: NotificationTray {
 
 @MainActor
 final class NotificationReconcilerTests: XCTestCase {
-  private func card(_ id: String, session: String, request: String?, kind: String = "approval") -> DeliveredCard {
-    DeliveredCard(identifier: id, sessionID: session, requestID: request, kind: kind)
+  private let binding = PushBinding(
+    id: "dev-1", generation: 1, origin: "https://a.example.com", tokenID: "tok-1", environment: "sandbox")
+  private let other = PushBinding(
+    id: "dev-2", generation: 4, origin: "https://b.example.com", tokenID: "tok-9", environment: "sandbox")
+
+  private func card(
+    _ id: String, session: String, request: String?, kind: String = "approval", registration: String = "dev-1",
+    generation: Int = 1
+  ) -> DeliveredCard {
+    DeliveredCard(
+      identifier: id, sessionID: session, requestID: request, kind: kind, registrationID: registration,
+      generation: generation)
+  }
+
+  private func retract(_ request: String, chat: String, registration: String = "dev-1", generation: Int = 1)
+    -> RetractPayload
+  {
+    RetractPayload(requestID: request, chatID: chat, registrationID: registration, generation: generation)
   }
 
   func testARetractRemovesOnlyTheNotificationOfThatCard() async {
     let tray = FakeTray()
     tray.cards = [card("n1", session: "s1", request: "r1"), card("n2", session: "s1", request: "r2")]
     await NotificationReconciler(tray: tray).retract(
-      RetractPayload(requestID: "r1", chatID: "s1"), settled: { _ in false })
+      retract("r1", chat: "s1"), binding: binding, settled: { _ in false })
     XCTAssertEqual(tray.removed, ["n1"])
   }
 
@@ -35,8 +51,34 @@ final class NotificationReconcilerTests: XCTestCase {
     let tray = FakeTray()
     tray.cards = [card("n1", session: "s1", request: nil), card("n3", session: "s2", request: nil)]
     await NotificationReconciler(tray: tray).retract(
-      RetractPayload(requestID: "r9", chatID: "s1"), settled: { $0 == "s1" })
+      retract("r9", chat: "s1"), binding: binding, settled: { $0 == "s1" })
     XCTAssertEqual(tray.removed, ["n1"])
+  }
+
+  func testARetractTouchesOnlyCardsOfItsOwnServer() async {
+    let tray = FakeTray()
+    tray.cards = [
+      card("a1", session: "s1", request: "r1"),
+      card("b1", session: "s1", request: "r1", registration: "dev-2", generation: 4),
+      card("b2", session: "s1", request: nil, registration: "dev-2", generation: 4),
+    ]
+    var asked: [String] = []
+    await NotificationReconciler(tray: tray).retract(
+      retract("r1", chat: "s1"), binding: binding,
+      settled: { session in
+        asked.append(session)
+        return true
+      })
+    XCTAssertEqual(tray.removed, ["a1"])
+    XCTAssertEqual(asked, [])
+  }
+
+  func testARetractForAnotherBindingThanTheGivenOneDoesNothing() async {
+    let tray = FakeTray()
+    tray.cards = [card("a1", session: "s1", request: "r1")]
+    await NotificationReconciler(tray: tray).retract(
+      retract("r1", chat: "s1", generation: 0), binding: binding, settled: { _ in true })
+    XCTAssertEqual(tray.removed, [])
   }
 
   func testForegroundReconciliationKeepsAnswersAndBusyConversations() async {
@@ -47,12 +89,56 @@ final class NotificationReconcilerTests: XCTestCase {
       card("c", session: "busy", request: "r2", kind: "question"),
     ]
     var asked: [String] = []
-    await NotificationReconciler(tray: tray).reconcile(settled: { session in
-      asked.append(session)
-      return session == "idle"
-    })
+    await NotificationReconciler(tray: tray).reconcile(
+      binding: binding,
+      settled: { session in
+        asked.append(session)
+        return session == "idle"
+      })
     XCTAssertEqual(tray.removed, ["a"])
     XCTAssertEqual(asked, ["idle", "busy"])
+  }
+
+  func testReconcilingOneServerNeverAsksItAboutAnotherServersCards() async {
+    let tray = FakeTray()
+    tray.cards = [
+      card("a", session: "s-a", request: "r1"),
+      card("b", session: "s-b", request: "r2", registration: "dev-2", generation: 4),
+      card("old", session: "s-old", request: "r3", generation: 0),
+    ]
+    var asked: [String] = []
+    let reconciler = NotificationReconciler(tray: tray)
+    await reconciler.reconcile(
+      binding: binding,
+      settled: { session in
+        asked.append(session)
+        return true
+      })
+    XCTAssertEqual(asked, ["s-a"])
+    XCTAssertEqual(Set(tray.removed), ["old", "a"])
+    XCTAssertEqual(tray.cards.map(\.identifier), ["b"])
+
+    asked = []
+    await reconciler.reconcile(
+      binding: other,
+      settled: { session in
+        asked.append(session)
+        return false
+      })
+    XCTAssertEqual(asked, ["s-b"])
+    XCTAssertEqual(tray.cards.map(\.identifier), ["b"])
+  }
+
+  func testSigningOutOneServerRemovesOnlyItsCardsUpToItsGeneration() async {
+    let tray = FakeTray()
+    tray.cards = [
+      card("a-old", session: "s1", request: nil, generation: 0),
+      card("a", session: "s1", request: "r1"),
+      card("a-next", session: "s1", request: "r2", generation: 2),
+      card("b", session: "s2", request: "r3", registration: "dev-2", generation: 4),
+    ]
+    await NotificationReconciler(tray: tray).removeAll(issuedUnder: binding)
+    XCTAssertEqual(tray.cards.map(\.identifier), ["a-next", "b"])
   }
 
   func testForegroundChecksRotateSoEveryConversationIsReached() async {
@@ -60,26 +146,39 @@ final class NotificationReconcilerTests: XCTestCase {
     tray.cards = (0..<12).map { card("n\($0)", session: "s\($0)", request: nil) }
     let reconciler = NotificationReconciler(tray: tray)
     var asked: [String] = []
-    await reconciler.reconcile(settled: { session in
-      asked.append(session)
-      return false
-    })
+    await reconciler.reconcile(
+      binding: binding,
+      settled: { session in
+        asked.append(session)
+        return false
+      })
     XCTAssertEqual(asked.count, Retraction.maxSessionChecks)
     asked = []
-    await reconciler.reconcile(settled: { session in
-      asked.append(session)
-      return session == "s11"
-    })
+    await reconciler.reconcile(
+      binding: binding,
+      settled: { session in
+        asked.append(session)
+        return session == "s11"
+      })
     XCTAssertEqual(Array(asked.prefix(2)), ["s10", "s11"])
     XCTAssertEqual(tray.removed, ["n11"])
   }
 
-  func testOnlyARetractPayloadIsRecognised() {
+  func testOnlyARetractPayloadWithItsBindingIsRecognised() {
     XCTAssertEqual(
-      RetractPayload(userInfo: ["agnes_kind": "retract", "request_id": "r1", "chat_id": "s1"]),
-      RetractPayload(requestID: "r1", chatID: "s1"))
+      RetractPayload(userInfo: [
+        "agnes_kind": "retract", "request_id": "r1", "chat_id": "s1", "registration_id": "dev-1",
+        "registration_generation": NSNumber(value: 3),
+      ]),
+      retract("r1", chat: "s1", generation: 3))
+    XCTAssertNil(RetractPayload(userInfo: ["agnes_kind": "retract", "request_id": "r1", "chat_id": "s1"]))
     XCTAssertNil(RetractPayload(userInfo: ["agnes_kind": "retract", "request_id": "r1"]))
     XCTAssertNil(RetractPayload(userInfo: ["kind": "approval", "request_id": "r1", "chat_id": "s1"]))
+    let delivered = DeliveredCard(
+      identifier: "n1",
+      userInfo: ["session_id": "s1", "registration_id": "dev-1", "registration_generation": NSNumber(value: 3)])
+    XCTAssertEqual(delivered.registrationID, "dev-1")
+    XCTAssertEqual(delivered.generation, 3)
   }
 }
 

@@ -50,6 +50,30 @@ days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
 
+## Several servers
+
+The app can stay signed in to more than one {{ brand }} instance at once, for
+example your company's instance and a test instance. Open the account menu
+(your profile icon) on the Needs you, agents, artifacts or apps list: under
+**Servers** it lists every instance you are signed in to, with your account
+and the number of new items waiting on you there. Choose one to switch to it;
+the app then shows that instance only, from its **Needs you** tab. **Add
+server** asks for the address of another instance and signs you in the same
+way as the first time; signing in again to an instance you already use
+replaces that sign-in.
+
+Notifications arrive from every instance you are signed in to. Tapping one
+switches to its instance and opens the conversation. The number on the app
+icon adds up the new items of all your instances; the number on the **Needs
+you** tab counts only the instance on screen. The app refreshes the other
+instances' numbers each time you open it, so between two openings the icon
+can lag behind. A link to an artifact opens in the app for the instance it
+belongs to, switching to it if needed; a link the app cannot place opens in
+Safari.
+
+If you used the app before this version, you stay signed in to your instance
+and keep its notifications after the update.
+
 ## Notifications
 
 After your first sign-in the app explains what notifications are for and then
@@ -67,8 +91,8 @@ chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
 it. Notifications only arrive from an instance whose administrator has set
 them up; see [Push notifications on your iPhone](/documentation/push-notifications).
-When you sign out, the app stops receiving them and clears the ones on screen,
-even when the phone is offline at that moment.
+When you sign out of an instance, the app stops receiving its notifications
+and clears the ones it sent, even when the phone is offline at that moment.
 
 When an approval or question is answered somewhere else - on the web, on
 another phone - or times out, the app removes its notification. This is best
@@ -199,10 +223,13 @@ retrying on its own; tap **Retry** when you want to try again.
 
 Choose **Sign out** in the **More** tab, or open the account menu (your
 profile icon) on the Needs you, agents, artifacts or apps list and choose
-**Sign out**. The app
-asks the server to revoke its token and removes it from the iPhone either way.
-It also tells iOS to stop delivering notifications to the app until you sign
-in again.
+**Sign out** (**Sign out of** the instance, when you use several). It signs
+you out of the instance on screen only. The app
+asks the server to revoke its token and removes it from the iPhone either way,
+together with that instance's notifications; the other instances stay signed
+in and keep notifying you. When you sign out of the last one, the app tells
+iOS to stop delivering notifications until you sign in again and returns to
+the first sign-in screen.
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.

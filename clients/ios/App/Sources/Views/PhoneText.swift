@@ -124,6 +124,28 @@ enum PhoneText {
   static let knowledgePath = "/knowledge"
   static let workflowsPath = "/workflows"
 
+  static let servers = "Servers"
+  static let addServer = "Add server"
+  static let addServerTitle = "Add a server"
+  static let addServerLede =
+    "Type the address of another \(brand) instance. You stay signed in to the servers you already use."
+  static let signedIn = "Signed in"
+
+  static func signOutOf(_ host: String) -> String { "Sign out of \(host)" }
+
+  static func signOutServerConfirm(_ host: String) -> String {
+    "Sign out of \(host) on this iPhone? You stay signed in to your other servers."
+  }
+
+  static func serverSessionExpired(_ host: String) -> String {
+    "Your sign-in to \(host) is no longer valid. Add it again from your profile menu."
+  }
+
+  static func serverStatus(email: String, newCount: Int?) -> String {
+    guard let newCount, newCount > 0 else { return "\(signedIn) · \(email)" }
+    return "\(signedIn) · \(email) · \(newCount) new"
+  }
+
   static func appUnavailable(_ state: String?) -> String {
     state.map { "This app cannot be opened right now: it is \($0.lowercased())." }
       ?? "This app cannot be opened right now."

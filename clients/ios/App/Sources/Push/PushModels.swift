@@ -39,10 +39,6 @@ struct PushPayload: Equatable, Sendable {
     self.registrationID = registrationID
     self.generation = generation
   }
-
-  func matches(_ binding: PushBinding, session: AuthSession) -> Bool {
-    binding.belongs(to: session) && binding.id == registrationID && binding.generation == generation
-  }
 }
 
 enum PushEnvironment {
@@ -108,38 +104,73 @@ struct DeliveredCard: Equatable, Sendable {
   let sessionID: String?
   let requestID: String?
   let kind: String?
+  var registrationID: String? = nil
+  var generation: Int? = nil
 
   init(identifier: String, userInfo: [AnyHashable: Any]) {
     self.identifier = identifier
     sessionID = userInfo["session_id"] as? String
     requestID = userInfo["request_id"] as? String
     kind = userInfo["kind"] as? String
+    registrationID = userInfo["registration_id"] as? String
+    generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
   }
 
-  init(identifier: String, sessionID: String?, requestID: String?, kind: String?) {
+  init(
+    identifier: String, sessionID: String?, requestID: String?, kind: String?, registrationID: String? = nil,
+    generation: Int? = nil
+  ) {
     self.identifier = identifier
     self.sessionID = sessionID
     self.requestID = requestID
     self.kind = kind
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+
+  func belongs(to binding: PushBinding) -> Bool {
+    registrationID == binding.id && generation == binding.generation
+  }
+
+  func predates(_ binding: PushBinding) -> Bool {
+    registrationID == binding.id && (generation ?? 0) < binding.generation
+  }
+
+  func issued(under binding: PushBinding) -> Bool {
+    registrationID == binding.id && (generation ?? 0) <= binding.generation
   }
 }
 
 struct RetractPayload: Equatable, Sendable {
   let requestID: String
   let chatID: String
+  let registrationID: String
+  let generation: Int
 
   init?(userInfo: [AnyHashable: Any]) {
     guard userInfo["agnes_kind"] as? String == "retract",
       let requestID = userInfo["request_id"] as? String, !requestID.isEmpty,
-      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty
+      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty,
+      let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+      let generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
     else { return nil }
     self.requestID = requestID
     self.chatID = chatID
+    self.registrationID = registrationID
+    self.generation = generation
   }
 
-  init(requestID: String, chatID: String) {
+  init(requestID: String, chatID: String, registrationID: String, generation: Int) {
     self.requestID = requestID
     self.chatID = chatID
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+}
+
+enum BadgeTotal {
+  static func sum(_ counts: [String: Int], accounts: [String]) -> Int {
+    accounts.reduce(0) { total, origin in total + max(0, counts[origin] ?? 0) }
   }
 }
 
@@ -149,7 +180,8 @@ enum Retraction {
 
   static func matching(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
     delivered.filter { card in
-      card.requestID == retract.requestID && (card.sessionID == nil || card.sessionID == retract.chatID)
+      card.registrationID == retract.registrationID && card.requestID == retract.requestID
+        && (card.sessionID == nil || card.sessionID == retract.chatID)
     }
     .map(\.identifier)
   }

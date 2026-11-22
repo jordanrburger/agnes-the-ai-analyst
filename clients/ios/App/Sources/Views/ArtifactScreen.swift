@@ -232,6 +232,7 @@ struct ArtifactScreen: View {
         async let listed = pagesOrEmpty()
         async let index = indexOrAuthored()
         info = try await detail
+        app.noteReaderURL(info?.readerURL, from: api)
         pages = await listed
         homeIsIndex = await index
       }

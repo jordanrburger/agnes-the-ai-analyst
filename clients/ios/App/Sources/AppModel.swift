@@ -29,8 +29,11 @@ final class AppModel {
   }
 
   private static let lastInstanceKey = "lastInstance"
+  static let countConcurrency = 3
 
   private(set) var phase: Phase
+  private(set) var accounts: [Account] = []
+  private(set) var counts: [String: Int] = [:]
   private(set) var signingIn = false
   private(set) var signInError: String?
   private(set) var notice: String?
@@ -43,6 +46,7 @@ final class AppModel {
   var path = NavigationPath()
   var tab: MainTab = .needsYou
   var typedInstance: String
+  var addingServer = false
 
   let push: PushRegistrar
   let reconciler: NotificationReconciler
@@ -50,7 +54,7 @@ final class AppModel {
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> Bool
 
   @ObservationIgnored private let webSignIn = WebSignIn()
-  @ObservationIgnored private let sessions: SessionStoring
+  @ObservationIgnored private let store: AccountStoring
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
   @ObservationIgnored private let needsYouBackend: (AgnesAPI) -> any NeedsYouBackend
@@ -60,46 +64,57 @@ final class AppModel {
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
+  @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
 
   nonisolated static let teardownTimeout: TimeInterval = 10
 
   init(
-    push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
+    push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, accounts: AccountStoring? = nil,
     teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
-    self.sessions = sessions ?? KeychainSessionStore()
+    self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
     self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
     self.needsYouBackend = needsYouBackend ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
-    start(self.sessions.load())
-    push.onUnauthorized = { [weak self] revision in self?.expireIfCurrent(revision) }
+    start(store.load())
+    push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
   }
 
-  private func start(_ loaded: SessionLoad) {
-    switch loaded {
-    case .unavailable:
+  private func start(_ loaded: AccountsLoad) {
+    guard case .accounts(let stored, let selected) = loaded else {
       phase = .locked
-    case .session(let session) where !Self.isExpired(session):
-      phase = .signedIn(session)
-      loginRevision += 1
-      push.begin(session: session, revision: loginRevision)
-    case .session, .none:
-      sessions.wipe()
+      return
+    }
+    var live: [Account] = []
+    for account in stored {
+      if Self.isExpired(account.session) {
+        store.remove(origin: account.origin)
+        push.forget(origin: account.origin)
+      } else {
+        live.append(account)
+      }
+    }
+    accounts = live
+    for account in live { push.begin(account) }
+    if let chosen = live.first(where: { $0.origin == selected }) ?? live.first {
+      show(chosen)
+    } else {
+      store.select(nil)
       phase = .signedOut(notice: nil)
-      _ = push.endLocally()
+      push.endAll()
     }
   }
 
   @discardableResult
   func resumeIfLocked() -> Bool {
     guard phase == .locked else { return true }
-    start(sessions.load())
+    start(store.load())
     return phase != .locked
   }
 
@@ -108,9 +123,31 @@ final class AppModel {
     return nil
   }
 
+  var selectedAccount: Account? {
+    guard let session else { return nil }
+    return accounts.first { $0.session == session }
+  }
+
   var api: AgnesAPI? {
-    guard let session, let origin = session.originURL else { return nil }
-    return AgnesAPI(origin: origin, token: session.token)
+    selectedAccount.flatMap(Self.api(for:))
+  }
+
+  static func api(for account: Account) -> AgnesAPI? {
+    account.session.originURL.map { AgnesAPI(origin: $0, token: account.session.token) }
+  }
+
+  var badgeTotal: Int {
+    BadgeTotal.sum(counts, accounts: accounts.map(\.origin))
+  }
+
+  func isCurrent(_ account: Account) -> Bool {
+    accounts.contains(account)
+  }
+
+  func beginAddingServer() {
+    signInError = nil
+    typedInstance = ""
+    addingServer = true
   }
 
   func signIn() async {
@@ -147,12 +184,11 @@ final class AppModel {
       let session = AuthSession(
         origin: origin.canonical, token: result.token, tokenID: result.tokenID,
         email: result.email, expiresAt: result.expiresAt)
-      guard sessions.save(session) else {
+      guard adopt(session) != nil else {
         signInError = PhoneText.signInFailed
         return
       }
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
-      adopt(session)
       Task { await push.refresh() }
     } catch WebSignIn.Failure.cancelled {
       return
@@ -163,56 +199,125 @@ final class AppModel {
     }
   }
 
-  func adopt(_ session: AuthSession) {
-    path = NavigationPath()
-    tab = .needsYou
-    needsYou = NeedsYouModel()
-    phase = .signedIn(session)
-    loginRevision += 1
-    push.begin(session: session, revision: loginRevision)
+  @discardableResult
+  func adopt(_ session: AuthSession) -> Account? {
+    let account = Account.signedIn(session)
+    guard store.save(account) else { return nil }
+    adopt(account)
+    return account
   }
 
-  func signOut() async {
-    guard let session else { return }
-    let binding = invalidatePushRouting()
-    sessions.wipe()
-    path = NavigationPath()
-    phase = .signedOut(notice: nil)
-    let revision = loginRevision
-    let teardown = teardown
-    teardownTask = Task { [weak self] in
-      let confirmed = await teardown(session, binding)
-      guard !confirmed, let self, self.loginRevision == revision, case .signedOut = self.phase else { return }
-      self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
+  func adopt(_ account: Account) {
+    let replaced = accounts.first { $0.origin == account.origin }
+    let replacedBinding = push.bindings[account.origin]
+    accounts.removeAll { $0.origin == account.origin }
+    counts[account.origin] = nil
+    readerHosts[account.origin] = nil
+    accounts = AccountStore.ordered(accounts + [account])
+    addingServer = false
+    push.begin(account)
+    show(account)
+    if let replaced, replaced.session.tokenID != account.session.tokenID {
+      let teardown = teardown
+      Task { _ = await teardown(replaced.session, replacedBinding) }
     }
   }
 
-  func expireIfCurrent(_ revision: Int) {
-    guard revision == loginRevision else { return }
-    expire()
+  func select(_ origin: String) {
+    guard origin != session?.origin, let account = accounts.first(where: { $0.origin == origin }) else { return }
+    show(account)
   }
 
-  func expire(rejecting api: AgnesAPI) {
-    guard let token = api.token, token == session?.token else { return }
-    expire()
-  }
-
-  private func expire() {
-    guard session != nil else { return }
-    _ = invalidatePushRouting()
-    sessions.wipe()
-    path = NavigationPath()
-    phase = .signedOut(notice: PhoneText.sessionExpired)
-  }
-
-  private func invalidatePushRouting() -> PushBinding? {
+  private func resetSelectedState() {
     loginRevision += 1
     pendingTap = nil
     notice = nil
     visibleSessionID = nil
+    needsYouListShowing = false
+    path = NavigationPath()
     tab = .needsYou
     needsYou = NeedsYouModel()
-    return push.endLocally()
+  }
+
+  private func show(_ account: Account) {
+    resetSelectedState()
+    phase = .signedIn(account.session)
+    store.select(account.origin)
+  }
+
+  private func showSignedOut(notice: String?) {
+    resetSelectedState()
+    store.select(nil)
+    phase = .signedOut(notice: notice)
+  }
+
+  private func removeLocally(_ account: Account) -> PushBinding? {
+    let binding = push.end(origin: account.origin)
+    counts[account.origin] = nil
+    readerHosts[account.origin] = nil
+    accounts.removeAll { $0.origin == account.origin }
+    store.remove(origin: account.origin)
+    if !accounts.isEmpty { reconciler.tray.setBadge(badgeTotal) }
+    return binding
+  }
+
+  func signOut() async {
+    guard let account = selectedAccount else { return }
+    let binding = removeLocally(account)
+    let others = !accounts.isEmpty
+    if let next = accounts.first {
+      show(next)
+    } else {
+      showSignedOut(notice: nil)
+    }
+    let revision = loginRevision
+    let teardown = teardown
+    let reconciler = reconciler
+    teardownTask = Task { [weak self] in
+      let confirmed = await teardown(account.session, binding)
+      if others, let binding { await reconciler.removeAll(issuedUnder: binding) }
+      guard !confirmed, let self else { return }
+      if self.loginRevision == revision, case .signedOut = self.phase {
+        self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
+      } else if self.session != nil {
+        self.say(PhoneText.signOutNotConfirmed)
+      }
+    }
+  }
+
+  func expire(origin: String, credential: String) {
+    guard let account = accounts.first(where: { $0.origin == origin && $0.credential == credential }) else { return }
+    expire(account)
+  }
+
+  func expire(rejecting api: AgnesAPI) {
+    guard let token = api.token,
+      let account = accounts.first(where: { account in
+        account.session.token == token
+          && account.session.originURL.map { RedirectGuard.sameOrigin($0, api.origin) } == true
+      })
+    else { return }
+    expire(account)
+  }
+
+  private func expire(_ account: Account) {
+    guard isCurrent(account) else { return }
+    let wasSelected = session?.origin == account.origin
+    let binding = removeLocally(account)
+    if let binding, !accounts.isEmpty {
+      let reconciler = reconciler
+      Task { await reconciler.removeAll(issuedUnder: binding) }
+    }
+    guard wasSelected else {
+      if session != nil { say(PhoneText.serverSessionExpired(account.session.displayHost)) }
+      return
+    }
+    if let next = accounts.first {
+      show(next)
+      say(PhoneText.serverSessionExpired(account.session.displayHost))
+    } else {
+      showSignedOut(notice: PhoneText.sessionExpired)
+    }
   }
 
   private static let networkTeardown: Teardown = { session, binding in
@@ -222,6 +327,31 @@ final class AppModel {
       deviceID: binding?.id,
       deleteDevice: { try await api.deletePushDevice(id: $0) },
       revoke: { try await api.revokeToken(id: session.tokenID) })
+  }
+
+  func noteReaderURL(_ readerURL: String?, from api: AgnesAPI) {
+    guard let host = ArtifactReading.readerHost(readerURL), let token = api.token,
+      let account = accounts.first(where: { $0.session.token == token })
+    else { return }
+    readerHosts[account.origin, default: []].insert(host)
+  }
+
+  func linkTarget(for url: URL) -> (link: ArtifactLink, account: Account)? {
+    guard
+      let origin = LinkAccounts.origin(for: url, accounts: accounts.map(\.origin), readerHosts: readerHosts),
+      let account = accounts.first(where: { $0.origin == origin }),
+      let link = ArtifactLink.classify(url, origin: account.session.originURL)
+    else { return nil }
+    return (link, account)
+  }
+
+  func showArtifact(_ route: ArtifactRoute, in account: Account) {
+    guard isCurrent(account) else { return }
+    if session?.origin != account.origin { show(account) }
+    var next = NavigationPath()
+    next.append(route)
+    path = next
+    tab = .agents
   }
 
   func open(_ route: AgentRoute) {
@@ -241,6 +371,7 @@ final class AppModel {
       await handleTap(tap)
     }
     await reconcileDelivered()
+    await refreshOtherCounts()
   }
 
   func didBecomeActive() async {
@@ -255,13 +386,13 @@ final class AppModel {
     await push.refresh()
     await reconcileDelivered()
     await refreshNeedsYou()
+    await refreshOtherCounts()
   }
 
   func loadMoreNeedsYou() async {
-    guard let api else { return }
-    let revision = loginRevision
+    guard let account = selectedAccount, let api else { return }
     await needsYou.loadMore(
-      api: needsYouBackend(api), onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      api: needsYouBackend(api), onUnauthorized: { [weak self] in self?.expire(account) })
   }
 
   func refreshNeedsYou() async {
@@ -301,42 +432,104 @@ final class AppModel {
   }
 
   private func runNeedsYouRefresh(revision: Int, model: NeedsYouModel, reload: Bool) async {
-    guard let api, revision == loginRevision, model === needsYou else { return }
+    guard let account = selectedAccount, let api, revision == loginRevision, model === needsYou else { return }
     let backend = needsYouBackend(api)
+    let expire: () -> Void = { [weak self] in self?.expire(account) }
     let count =
       reload
-      ? await model.reload(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
-      : await model.refreshCount(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      ? await model.reload(api: backend, onUnauthorized: expire)
+      : await model.refreshCount(api: backend, onUnauthorized: expire)
     guard let count, revision == loginRevision, model === needsYou else { return }
-    reconciler.tray.setBadge(count)
+    setCount(count, for: account)
     guard reload, count > 0, needsYouOnScreen else { return }
-    let seen = await model.markSeen(
-      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    let seen = await model.markSeen(api: backend, onUnauthorized: expire)
     guard seen, revision == loginRevision, model === needsYou else { return }
-    let after = await model.refreshCount(
-      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    let after = await model.refreshCount(api: backend, onUnauthorized: expire)
     guard let after, revision == loginRevision, model === needsYou else { return }
-    reconciler.tray.setBadge(after)
+    setCount(after, for: account)
+  }
+
+  private func setCount(_ count: Int, for account: Account) {
+    guard isCurrent(account) else { return }
+    counts[account.origin] = max(0, count)
+    reconciler.tray.setBadge(badgeTotal)
+  }
+
+  func refreshOtherCounts() async {
+    let selected = session?.origin
+    await refreshCounts(of: accounts.filter { $0.origin != selected })
+  }
+
+  private enum CountOutcome: Sendable {
+    case count(Int)
+    case unauthorized
+    case unknown
+  }
+
+  private func refreshCounts(of targets: [Account]) async {
+    var pending = targets.compactMap { account in
+      Self.api(for: account).map { (account, needsYouBackend($0)) }
+    }[...]
+    guard !pending.isEmpty else { return }
+    await withTaskGroup(of: (Account, CountOutcome).self) { group in
+      func launch() {
+        guard let (account, backend) = pending.popFirst() else { return }
+        group.addTask {
+          do {
+            guard let count = try await backend.needsYouNewCount() else { return (account, .unknown) }
+            return (account, .count(count))
+          } catch APIError.unauthorized {
+            return (account, .unauthorized)
+          } catch {
+            return (account, .unknown)
+          }
+        }
+      }
+      for _ in 0..<Self.countConcurrency { launch() }
+      while let (account, outcome) = await group.next() {
+        switch outcome {
+        case .count(let count) where account.origin != session?.origin:
+          setCount(count, for: account)
+        case .unauthorized:
+          expire(account)
+        default:
+          break
+        }
+        launch()
+      }
+    }
   }
 
   var needsYouOnScreen: Bool {
     session != nil && sceneActive && tab == .needsYou && needsYouListShowing && !push.explainerVisible
   }
 
-  func setNeedsYouListShowing(_ showing: Bool) {
+  func setNeedsYouListShowing(_ showing: Bool, revision: Int? = nil) {
+    guard revision == nil || revision == loginRevision else { return }
     needsYouListShowing = showing
   }
 
+  private func account(for target: PushRegistrar.Target) -> Account? {
+    accounts.first { $0.origin == target.origin && $0.credential == target.credential }
+  }
+
   func retract(_ payload: RetractPayload) async {
-    await reconciler.retract(payload, settled: settledCheck())
+    if phase == .locked {
+      await reconciler.retractDirectly(payload)
+      return
+    }
+    guard let target = push.target(for: payload), let account = account(for: target) else { return }
+    await reconciler.retract(payload, binding: target.binding, settled: settledCheck(Self.api(for: account)))
   }
 
   private func reconcileDelivered() async {
-    guard session != nil else { return }
-    await reconciler.reconcile(settled: settledCheck())
+    for account in accounts {
+      guard let binding = push.bindings[account.origin], isCurrent(account) else { continue }
+      await reconciler.reconcile(binding: binding, settled: settledCheck(Self.api(for: account)))
+    }
   }
 
-  private func settledCheck() -> NotificationReconciler.SettledCheck {
+  private func settledCheck(_ api: AgnesAPI?) -> NotificationReconciler.SettledCheck {
     guard let api else { return { _ in false } }
     return { sessionID in
       do {
@@ -349,6 +542,14 @@ final class AppModel {
     }
   }
 
+  func visibilityReporter() -> (String, Bool) -> Void {
+    let revision = loginRevision
+    return { [weak self] sessionID, visible in
+      guard let self, self.loginRevision == revision else { return }
+      self.setSessionVisible(sessionID, visible)
+    }
+  }
+
   func setSessionVisible(_ sessionID: String, _ visible: Bool) {
     if visible {
       visibleSessionID = sessionID
@@ -357,9 +558,14 @@ final class AppModel {
     }
   }
 
-  func showsBanner(for payload: PushPayload) -> Bool {
-    guard let session, push.accepts(payload, session: session) else { return false }
-    return payload.sessionID != visibleSessionID
+  func presentAlert(_ payload: PushPayload) -> Bool {
+    guard let target = push.target(for: payload), let account = account(for: target) else { return false }
+    if account.origin == session?.origin {
+      Task { await refreshNeedsYou() }
+      return payload.sessionID != visibleSessionID
+    }
+    Task { await refreshCounts(of: [account]) }
+    return true
   }
 
   func handleTap(_ payload: PushPayload) async {
@@ -367,7 +573,8 @@ final class AppModel {
       pendingTap = payload
       return
     }
-    guard let session, push.accepts(payload, session: session) else { return }
+    guard let target = push.target(for: payload), let account = account(for: target) else { return }
+    if account.origin != session?.origin { show(account) }
     await openConversation(sessionID: payload.sessionID)
   }
 
@@ -400,8 +607,7 @@ final class AppModel {
       guard revision == loginRevision else { return }
       say(PhoneText.notificationUnavailable)
     } catch APIError.unauthorized {
-      guard revision == loginRevision else { return }
-      expire()
+      expire(rejecting: api)
     } catch let apiError as APIError {
       guard revision == loginRevision else { return }
       say(apiError.userMessage)

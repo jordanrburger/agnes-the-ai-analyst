@@ -35,10 +35,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
     guard let payload = PushPayload(userInfo: notification.request.content.userInfo) else { return [] }
-    let shows = await MainActor.run {
-      Task { await model.refreshNeedsYou() }
-      return model.showsBanner(for: payload)
-    }
+    let shows = await MainActor.run { model.presentAlert(payload) }
     return shows ? [.banner, .list, .sound] : []
   }
 
@@ -72,6 +69,12 @@ struct AgnesPhoneApp: App {
   }
 }
 
+struct RootKey: Hashable {
+  let origin: String
+  let credential: String?
+  let revision: Int
+}
+
 struct RootView: View {
   @Environment(AppModel.self) private var app
 
@@ -83,8 +86,8 @@ struct RootView: View {
     case .signedOut(let notice):
       SignInView(notice: notice)
     case .signedIn(let session):
-      MainTabView(session: session)
-        .id(session.tokenID)
+      MainTabView(session: session, revision: app.loginRevision)
+        .id(RootKey(origin: session.origin, credential: app.selectedAccount?.credential, revision: app.loginRevision))
     }
   }
 }

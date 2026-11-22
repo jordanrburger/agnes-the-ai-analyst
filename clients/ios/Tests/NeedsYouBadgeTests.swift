@@ -87,7 +87,7 @@ final class NeedsYouBadgeTests: XCTestCase {
       store: FakePushStore(), environment: "sandbox",
       defaults: UserDefaults(suiteName: "NeedsYouBadgeTests-\(UUID().uuidString)")!)
     let model = AppModel(
-      push: push, reconciler: NotificationReconciler(tray: tray), sessions: FakeSessionStore(session: nil),
+      push: push, reconciler: NotificationReconciler(tray: tray), accounts: FakeAccountStore(),
       teardown: { _, _ in true }, needsYouBackend: { _ in backend })
     model.adopt(session)
     model.sceneActive = true

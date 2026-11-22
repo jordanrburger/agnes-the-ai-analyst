@@ -5,6 +5,7 @@ import UIKit
 struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
+  var revision: Int? = nil
   @State private var path: [ArtifactRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
@@ -36,16 +37,16 @@ struct NeedsYouView: View {
     }
     .environment(\.pushArtifact) { route in path.append(route) }
     .tint(Paper.action)
-    .onAppear { app.setNeedsYouListShowing(path.isEmpty) }
+    .onAppear { app.setNeedsYouListShowing(path.isEmpty, revision: revision) }
     .onChange(of: path.isEmpty) { _, empty in
-      app.setNeedsYouListShowing(empty)
+      app.setNeedsYouListShowing(empty, revision: revision)
       if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
     }
     .onDisappear {
-      app.setNeedsYouListShowing(false)
+      app.setNeedsYouListShowing(false, revision: revision)
       opener.cancel()
     }
   }

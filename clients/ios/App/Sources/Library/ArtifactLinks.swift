@@ -111,6 +111,23 @@ enum ArtifactLinkResolver {
   }
 }
 
+enum LinkAccounts {
+  static func origin(for url: URL, accounts: [String], readerHosts: [String: Set<String>]) -> String? {
+    guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+    if let match = accounts.first(where: { origin in
+      URL(string: origin).map { RedirectGuard.sameOrigin(url, $0) } == true
+    }) {
+      return match
+    }
+    let parts = url.path.split(separator: "/")
+    guard parts.count >= 2, parts[0] == "p" else { return nil }
+    let owners = accounts.filter { readerHosts[$0]?.contains(host) == true }
+    if owners.count == 1 { return owners[0] }
+    if owners.isEmpty, accounts.count == 1 { return accounts[0] }
+    return nil
+  }
+}
+
 @MainActor
 @Observable
 final class ArtifactLinkOpener {
@@ -118,10 +135,14 @@ final class ArtifactLinkOpener {
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
 
-  func open(_ link: ArtifactLink, url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void) {
+  func open(
+    _ link: ArtifactLink, url: URL, in account: Account? = nil, app: AppModel,
+    push: @escaping (ArtifactRoute) -> Void
+  ) {
     task?.cancel()
     generation += 1
-    guard let api = app.api else {
+    guard let target = account ?? app.selectedAccount, app.isCurrent(target), let api = AppModel.api(for: target)
+    else {
       resolving = false
       UIApplication.shared.open(url)
       return
@@ -136,16 +157,19 @@ final class ArtifactLinkOpener {
       } catch {
         outcome = .failure(error)
       }
+      if case .failure(APIError.unauthorized) = outcome { app.expire(rejecting: api) }
       guard let self, !Task.isCancelled, self.generation == current,
-        app.loginRevision == revision, app.session != nil
+        app.loginRevision == revision, app.session != nil, app.isCurrent(target)
       else { return }
       self.resolving = false
       self.task = nil
       switch outcome {
-      case .success(let route):
+      case .success(let route) where target.origin == app.session?.origin:
         push(route)
+      case .success(let route):
+        app.showArtifact(route, in: target)
       case .failure(APIError.unauthorized):
-        app.expire(rejecting: api)
+        return
       case .failure:
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
       }
@@ -192,10 +216,10 @@ private struct ArtifactLinkHandling: ViewModifier {
       .environment(
         \.openURL,
         OpenURLAction { url in
-          guard let push, let link = ArtifactLink.classify(url, origin: app.api?.origin) else {
+          guard let push, let target = app.linkTarget(for: url) else {
             return .systemAction
           }
-          opener.open(link, url: url, app: app, push: push)
+          opener.open(target.link, url: url, in: target.account, app: app, push: push)
           return .handled
         }
       )
