@@ -151,7 +151,7 @@ describe('Designer conversations', () => {
     expect(src(region)).not.toContain('fresh')
   })
 
-  it('sends the first message of a new workflow in its first frame only', async () => {
+  it('sends the first message of a new workflow in its first frame and never puts it back', async () => {
     handFirstAsk(WF_ID, 'Every Monday, tell finance')
     renderAt(PAGE, EDITING)
     const region = await screen.findByRole('dialog', { name: 'Designer' })
@@ -160,6 +160,7 @@ describe('Designer conversations', () => {
     expect(params().get('send')).toBe('1')
     fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
     expect(params().get('send')).toBeNull()
+    expect(params().get('q')).toBeNull()
     expect(params().get('fresh')).toBe('1')
   })
 

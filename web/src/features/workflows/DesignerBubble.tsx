@@ -209,7 +209,7 @@ export function DesignerBubble({
                 key={frameKey}
                 src={proposeChatSrc(
                   artifactId,
-                  want === 'earlier' ? null : ask?.text,
+                  want === 'earlier' || (ask?.send === true && !sendAsk) ? null : ask?.text,
                   want,
                   sendAsk,
                 )}
