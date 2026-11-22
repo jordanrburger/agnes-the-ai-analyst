@@ -29,13 +29,23 @@ export const fetchAgentDetail = (queryClient: QueryClient, api: ApiClient, agent
 export const forgetAgentDetail = (queryClient: QueryClient, agentId: string) =>
   queryClient.removeQueries({ queryKey: agentDetailKey(agentId) })
 
-const AGENT_PATH = /^\/api\/(?:v1|admin)\/agents\/([^/]+)/
+const AGENT_PATH = /^\/api\/(?:v1|admin)\/agents\/([^/]+)(?:\/([^/]+))?/
+
+const KEEPS_AGENT = new Set([
+  'conversation',
+  'topics',
+  'threads',
+  'tasks',
+  'share-preview',
+  'duplicate',
+  'template',
+])
 
 export const refreshAgentOnWrite = (queryClient: QueryClient): Middleware => ({
   onResponse: ({ request, response }) => {
     if (request.method === 'GET' || request.method === 'HEAD' || !response.ok) return undefined
-    const id = AGENT_PATH.exec(new URL(request.url).pathname)?.[1]
-    if (!id) return undefined
+    const [, id, sub] = AGENT_PATH.exec(new URL(request.url).pathname) ?? []
+    if (!id || (sub && KEEPS_AGENT.has(sub))) return undefined
     const agentId = decodeURIComponent(id)
     forgetAgentDetail(queryClient, agentId)
     void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
