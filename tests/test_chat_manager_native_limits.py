@@ -625,7 +625,7 @@ def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("runtime_home", ["co_session", "computer", "computer_target"])
+@pytest.mark.parametrize("runtime_home", ["co_session", "computer"])
 def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_plugins(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
@@ -669,12 +669,6 @@ def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_p
                     "get_session",
                     lambda chat_id: _with_sandbox(original(chat_id), computer_ref),
                 )
-            else:
-
-                async def computer_for(session, **kwargs):
-                    return {"id": "agent-box"}
-
-                monkeypatch.setattr(manager, "_computer_for_session", computer_for)
             state.access["subscriptions"] = set()
             with caplog.at_level("WARNING", logger="app.chat.manager"):
                 with pytest.raises(RuntimeError, match="start a new conversation") as caught:
@@ -687,6 +681,64 @@ def test_a_paused_chat_whose_runtime_home_survives_respawn_still_refuses_stale_p
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("resume", ["live", "row"])
+def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    monkeypatch,
+    resume,
+):
+    from app.marketplace_server.packager import invalidate_etag_cache
+
+    state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        fresh = FakeHandle()
+        fresh.sandbox_id = "fresh-sbx"
+        computer = SimpleNamespace(spawn=AsyncMock())
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            manager._provider.pause = AsyncMock()
+            manager._provider.resume = AsyncMock(return_value=state.handle)
+            manager._provider.destroy = AsyncMock()
+            await manager._pause_live(live)
+
+            async def computer_for(session, **kwargs):
+                return {"id": "agent-box", "status": "running"}
+
+            monkeypatch.setattr(manager, "_computer_provider", computer)
+            monkeypatch.setattr(manager, "_computer_for_session", computer_for)
+            state.access["subscriptions"] = set()
+            invalidate_etag_cache()
+            manager._provider.spawn.return_value = fresh
+            if resume == "live":
+                await manager._resume_live(live)
+                current = live
+            else:
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+                await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+                manager._live.pop(session.id)
+                current = await manager._resume_from_row(manager._repo.get_session(session.id))
+            computer.spawn.assert_not_awaited()
+            assert current.handle is fresh
+            assert not manager.__dict__.get("_docker_only_spawns")
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+            fresh.emit_eof()
 
     asyncio.run(run())
 

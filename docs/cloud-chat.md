@@ -1764,18 +1764,19 @@ all deliberate:
   including a runner a gateway left running when it exited) finds the record
   missing, bound to another sandbox, or behind the person's current fingerprint
   (a nightly marketplace sync or a release changes it), the old sandbox is
-  destroyed, as the old-protocol branch already does, and a fresh one starts with
-  the current plugins and the restored transcript; the conversation stays
-  writable. The live verdict is taken after the companion check and before lease
-  renewal, so the lease is fresh when the sandbox is destroyed; the restart
-  verdict is taken on the row left after ownership preparation. A session still
-  refuses with `session_plugins_changed` where a fresh process would keep state
-  the snapshot does not cover: a co-session (its intersection-filtered skills stay
-  in the reused directory), and a session whose old or replacement runner is on a
-  Computer (the runner's `HOME`, where plugins are installed, survives a respawn).
-  A live runner that has not paused is not replaced: a message to it is refused
-  when its snapshot is stale, as is any failure of the check itself (no
-  marketplace identity, an unreadable record or fingerprint).
+  destroyed and its broker tickets revoked, and a fresh one starts with the
+  current plugins and the restored transcript; the conversation stays writable.
+  That replacement is pinned to a Docker sandbox even when the agent has a
+  Computer, because a Computer's `HOME`, where plugins are installed, survives a
+  respawn. The live verdict is taken after the companion check; the lease is
+  renewed before acting on it, refusal included. The restart verdict is taken on
+  the row left after ownership preparation. A session still refuses with
+  `session_plugins_changed` where a fresh process would keep state the snapshot
+  does not cover: a co-session (its intersection-filtered skills stay in the
+  reused directory) and a session whose old runner is on a Computer. A live runner
+  that has not paused is not replaced: a message to it is refused when its
+  snapshot is stale, as is any failure of the check itself (no marketplace
+  identity, an unreadable record, a stored fingerprint that is not a string).
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a

@@ -6267,16 +6267,21 @@ class ChatManager:
             return False
         if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
             return False
-        if (
-            session.is_co_session
-            or self._is_computer_session(None, session)
-            or await self._computer_for_session(session) is not None
-        ):
+        if session.is_co_session or self._is_computer_session(None, session):
             logger.warning(
                 "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
             )
             raise SessionPluginsChanged(session.id)
         return True
+
+    @contextlib.contextmanager
+    def _docker_only_spawn(self, chat_id: str):
+        pinned = self.__dict__.setdefault("_docker_only_spawns", set())
+        pinned.add(chat_id)
+        try:
+            yield
+        finally:
+            pinned.discard(chat_id)
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6334,8 +6339,14 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+            plugins_refusal: SessionPluginsChanged | None = None
+            try:
+                plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+            except SessionPluginsChanged as exc:
+                plugins_stale, plugins_refusal = False, exc
             await self._durable.renew_for_resume(live)
+            if plugins_refusal is not None:
+                raise plugins_refusal
             handoff = self._foreign_runtime_ref(session) if session is not None else None
             if (
                 session is None
@@ -6365,8 +6376,12 @@ class ChatManager:
                 # though the old sandbox is gone. (Devin review on #851)
                 if not refs_cleared:
                     self._revoke_native_tickets(live.chat_id)
-                await self._respawn_fresh(live)
-                if plugins_stale:
+                if not plugins_stale:
+                    await self._respawn_fresh(live)
+                    return
+                with self._docker_only_spawn(live.chat_id):
+                    await self._respawn_fresh(live)
+                if self._live.get(live.chat_id) is live and live.handle is not None:
                     self._retry_auto_title_if_untitled(live)
                 return
             if session.sandbox_id is None or session.runner_pid is None:
@@ -6737,11 +6752,19 @@ class ChatManager:
                     return None
                 session = refreshed
             return await self._spawn_live(session)
-        if (
-            await self._retained_marketplace_snapshot_stale(session)
-            or self._action_resume_rejected(session)
-            or getattr(session, "channel_thread_id", None)
-        ):
+        if await self._retained_marketplace_snapshot_stale(session):
+            refs_cleared = await self._destroy_old_sandbox(session)
+            if not refs_cleared:
+                self._repo.clear_sandbox_ref(session.id)
+                self._revoke_native_tickets(session.id)
+            elif _requires_verified_retirement(session):
+                refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
+                if refreshed is None:
+                    return None
+                session = refreshed
+            with self._docker_only_spawn(session.id):
+                return await self._spawn_live(session)
+        if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
@@ -7809,6 +7832,8 @@ class ChatManager:
         from src.computers.errors import ComputerError
         from src.computers.runner_client import ComputersRunnerUnavailable
 
+        if session.id in self.__dict__.get("_docker_only_spawns", ()):
+            return None
         try:
             computer = await self._computer_for_session(session, raise_resolver_errors=True)
         except ComputerError as exc:
