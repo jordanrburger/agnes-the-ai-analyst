@@ -47,6 +47,12 @@ The designer builds a workflow that is your own. It does not use the Computer
 browser and does not run code to design a workflow. When something is refused,
 it says in one sentence what that means for you and what you can do.
 
+On a service workflow, which only admins change, the designer works the same
+way with one difference: a chat never gets admin rights, so the designer cannot
+read or check the workflow itself. It works from your unsaved copy and proposes
+changes, and the page checks and applies them with your own sign-in. Any problem
+shows in the diagram, and you save as usual.
+
 In other chats, the designer saves versions itself, after you approve it as
 described below.
 

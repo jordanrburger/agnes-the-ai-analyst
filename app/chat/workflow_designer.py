@@ -7,6 +7,12 @@ from app.chat.artifact_companion import CompanionRefused
 from app.chat.profiles import WORKFLOW_DESIGNER_SLUG, ChatProfile, get_profile
 
 SENDER_MISMATCH = "companion_sender_mismatch"
+SERVICE_WORKFLOW_NOTE = (
+    " It is a service workflow, which runs as Agnes. The credential of this chat cannot read, check or save it, so "
+    "workflow_show, workflow_validate, workflow_update and workflow_readiness are refused: work from the working copy "
+    "in each message and propose every change with workflow_edit_preview, which answers handed_to_page. The page "
+    "checks and applies your operations with the signed-in admin's own session and shows any problem in the diagram."
+)
 
 
 class _DesignerContext:
@@ -39,16 +45,19 @@ def require_designer_access(artifact_id: str, user: dict[str, Any]) -> dict[str,
 
 def _context_text(pub: dict[str, Any]) -> str:
     from src.repositories import workflow_activations_repo, workflows_repo
+    from src.workflows import exposure
 
     head = workflows_repo().latest_version(pub["id"])
     active = workflow_activations_repo().get_active(pub["id"])
     head_number = head["version_number"] if head else None
     active_number = active["version_number"] if active else None
-    return (
+    text = (
         f"This conversation is the designer panel of the workflow with id {pub['id']} "
-        f"(head version {head_number}, active version {active_number if active_number else 'none'}). "
-        "Start by reading it with workflow_show."
+        f"(head version {head_number}, active version {active_number if active_number else 'none'})."
     )
+    if exposure.is_instance_workflow(workflows_repo().get(pub["id"])):
+        return text + SERVICE_WORKFLOW_NOTE
+    return text + " Start by reading it with workflow_show."
 
 
 def render_context(context: dict[str, Any], user: dict[str, Any]) -> str:

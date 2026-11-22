@@ -16,6 +16,10 @@
   `brief` and `contracts`), builds a workflow of your own, never tries a
   service workflow's instance mode from a chat, never uses the Computer browser
   to design one, and says a refusal in one plain sentence.
+- **An admin can build a service workflow with the designer.** The designer
+  in the diagram proposes changes to a service workflow, and the page checks
+  and applies them with the admin's own sign-in, as for a hand edit. The chat
+  itself still gets no admin rights.
 
 ### Fixed
 - **No stray "Restore version N" above the diagram.** With the designer open

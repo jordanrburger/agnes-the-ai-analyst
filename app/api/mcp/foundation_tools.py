@@ -79,6 +79,22 @@ def _self_call_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
 
 
+SERVICE_WORKFLOW_PROPOSAL = (
+    "This is a service workflow, and the credential of this chat cannot check or change it. When this chat is "
+    "the workflow's designer panel, the page checks these operations and applies them to the unsaved copy with "
+    "the signed-in admin's own session, and shows any problem in the diagram; nothing is saved. In any other "
+    "chat nothing happens: an admin changes it on the workflow's page."
+)
+
+
+def _refusal_reason(r: httpx.Response) -> str | None:
+    try:
+        detail = r.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    return detail.get("reason") if isinstance(detail, dict) else None
+
+
 def _with_unmatched_reasons(fn):
     from src.directory.unmatched import REASONS, words
 
@@ -21908,7 +21924,10 @@ def register_foundation_tools(
         its name never changes. In an ordinary chat you may then save the returned ``definition`` with
         ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
         operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
-        preview and do not save: the page applies the operations and the person saves.
+        preview and do not save: the page applies the operations and the person saves. On a service workflow
+        a chat's credential cannot check anything: the answer is ``{"handed_to_page": true, "checked": false}``,
+        and when this chat is the workflow's designer panel the page checks and applies the operations with the
+        signed-in admin's own session.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
@@ -21935,7 +21954,22 @@ def register_foundation_tools(
             "made_on": made_on,
         }
         payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
-        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/workflows/{_path_segment(artifact_id)}/edits/preview",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+        if r.status_code == 403 and _refusal_reason(r) == "stack_surface_credential":
+            return {
+                "handed_to_page": True,
+                "checked": False,
+                "ops": len(ops),
+                "message": SERVICE_WORKFLOW_PROPOSAL,
+            }
+        _raise_for_status_with_detail(r)
+        return r.json()
 
     @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
