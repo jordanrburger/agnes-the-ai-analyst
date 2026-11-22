@@ -9766,6 +9766,7 @@ class TestAssistantFrameStampingIsFailSoft:
 
         manager = self._manager(SimpleNamespace(list_recent_messages=fail))
         frame = self._frame()
+        frame["sources"] = {"claims": [{"kind": "table", "ref": "stale"}]}
         asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
         assert frame["content"] == "hi"
         assert "sources" not in frame
@@ -9779,11 +9780,10 @@ class TestAssistantFrameStampingIsFailSoft:
 
         manager._attach_record_sources = fail
         frame = self._frame()
-        frame["content"] = "answer\n```sources\ntable: orders\nmemory: km_1\n```"
+        frame["content"] = "answer\n```sources\ntable: orders\nmemory: km_1\ndecision: dec_1\nartifact: art_1\n```"
         asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
         kinds = {c["kind"] for c in frame["sources"]["claims"]}
-        assert "table" in kinds
-        assert "memory" not in kinds
+        assert kinds == {"table"}
         assert frame["artifacts"] == []
 
     def test_a_failing_document_link_lookup_does_not_skip_artifact_stamping(self):
