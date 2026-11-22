@@ -34,7 +34,7 @@ final class SpaceIndexTests: XCTestCase {
     let reports = page?.groups.first?.items ?? []
     XCTAssertEqual(reports.map(\.id), ["a1", "a2"])
     XCTAssertEqual(reports.first?.summary, "Monthly revenue")
-    XCTAssertEqual(reports.first?.coverURL, "/api/artifacts/a1/cover?w=480")
+    XCTAssertEqual(reports.first?.coverURL, "/api/artifacts/a1/cover?w=480&v=abc")
     XCTAssertNil(reports.last?.coverURL)
     XCTAssertFalse(reports.first?.locked ?? true)
     XCTAssertNil(reports.first?.requestAccessURL)
@@ -97,7 +97,9 @@ final class SpaceIndexTests: XCTestCase {
     XCTAssertNotEqual(before, after)
     XCTAssertEqual(SpaceIndexItem.coverPath("a1"), "/api/artifacts/a1/cover?w=480")
     let thumb: JSONValue = .object(["sha": .object(["480": .string("abc"), "240": .string("def")])])
-    XCTAssertEqual(SpaceIndexItem.coverVersion(thumb), "def.abc")
+    XCTAssertEqual(SpaceIndexItem.coverVersion(thumb), "abc")
+    let wide: JSONValue = .object(["sha": .object(["240": .string("s"), "960": .string("w")])])
+    XCTAssertEqual(SpaceIndexItem.coverVersion(wide), "w")
     XCTAssertNil(SpaceIndexItem.coverVersion(.object(["widths": .array([])])))
   }
 }

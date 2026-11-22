@@ -131,8 +131,8 @@ struct SpaceIndexItem: Identifiable, Equatable, Sendable {
 
   static func coverVersion(_ thumb: JSONValue?) -> String? {
     guard let shas = thumb?["sha"]?.objectValue, !shas.isEmpty else { return nil }
-    let joined = shas.keys.sorted().compactMap { shas[$0]?.stringValue }.joined(separator: ".")
-    return joined.isEmpty ? nil : String(joined.prefix(64))
+    let widest = shas.keys.max { (Int($0) ?? 0) < (Int($1) ?? 0) }
+    return (shas["480"] ?? widest.flatMap { shas[$0] })?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
   }
 
   static func coverPath(_ id: String, version: String? = nil) -> String {
