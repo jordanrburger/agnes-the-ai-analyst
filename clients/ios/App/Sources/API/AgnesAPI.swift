@@ -74,6 +74,12 @@ protocol PushBackend: Sendable {
   func deletePushDevice(id: String) async throws
 }
 
+protocol NeedsYouBackend: Sendable {
+  func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage
+  func needsYouNewCount() async throws -> Int?
+  func markNeedsYouSeen() async throws
+}
+
 protocol ConversationBackend: Sendable {
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage
   func ticket(sessionID: String) async throws -> ChatTicket
@@ -117,7 +123,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: ConversationBackend, PushBackend {
+struct AgnesAPI: ConversationBackend, PushBackend, NeedsYouBackend {
   let origin: URL
   let token: String?
   let session: URLSession
@@ -398,8 +404,12 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     return NeedsYouPage.decode(try await send("GET", "/api/notifications", query: query))
   }
 
-  func needsYouCount() async throws -> Int? {
-    try await send("GET", "/api/notifications/unread-count")["needs_you"]?.intValue
+  func needsYouNewCount() async throws -> Int? {
+    NeedsYouCount.newItems(try await send("GET", "/api/notifications/unread-count"))
+  }
+
+  func markNeedsYouSeen() async throws {
+    _ = try await send("POST", "/api/notifications/seen")
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {

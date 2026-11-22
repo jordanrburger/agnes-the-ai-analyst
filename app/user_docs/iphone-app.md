@@ -82,7 +82,9 @@ locked takes only that notification with it; the others stay.
 The **Needs you** tab is the first one. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
-number on the tab and on the app icon is how many items wait on you.
+number on the tab and on the app icon counts only the items that arrived or
+came back since you last opened the tab, like the bell on the web, so it
+clears when you open **Needs you** while the items stay listed.
 
 - An item that only points to an artifact to read opens the artifact in the app.
 - Everything you have to act on - a question from an agent, a request for

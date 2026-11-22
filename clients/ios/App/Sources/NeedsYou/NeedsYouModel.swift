@@ -33,6 +33,12 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   }
 }
 
+enum NeedsYouCount {
+  static func newItems(_ value: JSONValue) -> Int? {
+    value["needs_you_new"]?.intValue.map { max($0, 0) }
+  }
+}
+
 struct NeedsYouPage: Equatable, Sendable {
   let items: [NeedsYouItem]
   let nextCursor: String?
@@ -81,6 +87,8 @@ final class NeedsYouModel {
   }
 
   static let maxEmptyPages = 5
+  static let pageSize = 100
+  static let seenAttempts = 2
 
   private(set) var items: [NeedsYouItem] = []
   private(set) var phase: Phase = .loading
@@ -88,22 +96,20 @@ final class NeedsYouModel {
   private(set) var loadingMore = false
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var countSerial = 0
 
   var hasMore: Bool { nextCursor != nil }
 
-  func reload(api: AgnesAPI, onUnauthorized: () -> Void) async -> Int? {
+  func reload(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
     generation += 1
     let current = generation
     loadingMore = false
     do {
-      let page = try await api.needsYou()
-      let total = try? await api.needsYouCount()
+      let page = try await api.needsYou(before: nil, limit: Self.pageSize)
       guard current == generation else { return nil }
       items = page.items
       nextCursor = page.nextCursor
-      count = max(total ?? page.items.count, 0)
       phase = .loaded
-      return count
     } catch APIError.unauthorized {
       guard current == generation else { return nil }
       onUnauthorized()
@@ -114,9 +120,44 @@ final class NeedsYouModel {
       if items.isEmpty || phase != .loaded { phase = .failed(apiError.userMessage) }
       return nil
     }
+    return await refreshCount(api: api, onUnauthorized: onUnauthorized)
   }
 
-  func loadMore(api: AgnesAPI, onUnauthorized: () -> Void) async {
+  func markSeen(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+    var latest: Int?
+    for _ in 0..<Self.seenAttempts {
+      do {
+        try await api.markNeedsYouSeen()
+      } catch APIError.unauthorized {
+        onUnauthorized()
+        return latest
+      } catch {
+        return latest
+      }
+      latest = await refreshCount(api: api, onUnauthorized: onUnauthorized)
+      guard let remaining = latest, remaining > 0 else { return latest }
+    }
+    return latest
+  }
+
+  private func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+    countSerial += 1
+    let current = countSerial
+    do {
+      let total = try await api.needsYouNewCount()
+      guard current == countSerial, let total else { return nil }
+      count = total
+      return total
+    } catch APIError.unauthorized {
+      guard current == countSerial else { return nil }
+      onUnauthorized()
+      return nil
+    } catch {
+      return nil
+    }
+  }
+
+  func loadMore(api: any NeedsYouBackend, onUnauthorized: () -> Void) async {
     guard phase == .loaded, !loadingMore, nextCursor != nil else { return }
     let current = generation
     loadingMore = true
@@ -125,7 +166,7 @@ final class NeedsYouModel {
       for _ in 0..<Self.maxEmptyPages {
         guard let cursor = nextCursor else { return }
         let before = items.count
-        let page = try await api.needsYou(before: cursor)
+        let page = try await api.needsYou(before: cursor, limit: Self.pageSize)
         guard current == generation, nextCursor == cursor, !Task.isCancelled else { return }
         items = NeedsYouPage.appending(page.items, to: items)
         nextCursor = page.nextCursor == cursor ? nil : page.nextCursor

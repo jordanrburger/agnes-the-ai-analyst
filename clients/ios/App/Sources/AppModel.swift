@@ -51,6 +51,7 @@ final class AppModel {
   @ObservationIgnored private let sessions: SessionStoring
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
+  @ObservationIgnored private let needsYouBackend: (AgnesAPI) -> any NeedsYouBackend
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -59,7 +60,8 @@ final class AppModel {
 
   init(
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
-    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil
+    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
+    needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -67,6 +69,7 @@ final class AppModel {
     self.sessions = sessions ?? KeychainSessionStore()
     self.teardown = teardown ?? Self.networkTeardown
     self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
+    self.needsYouBackend = needsYouBackend ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     start(self.sessions.load())
@@ -252,16 +255,24 @@ final class AppModel {
   func loadMoreNeedsYou() async {
     guard let api else { return }
     let revision = loginRevision
-    await needsYou.loadMore(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    await needsYou.loadMore(
+      api: needsYouBackend(api), onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
   }
 
   func refreshNeedsYou() async {
     guard let api else { return }
+    let backend = needsYouBackend(api)
     let revision = loginRevision
     let model = needsYou
-    let count = await model.reload(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
-    guard let count, revision == loginRevision, model === needsYou else { return }
-    reconciler.tray.setBadge(count)
+    let count = await model.reload(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard revision == loginRevision, model === needsYou else { return }
+    if let count { reconciler.tray.setBadge(count) }
+    guard tab == .needsYou, model.count > 0 else { return }
+    let cleared = await model.markSeen(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard let cleared, revision == loginRevision, model === needsYou else { return }
+    reconciler.tray.setBadge(cleared)
   }
 
   func retract(_ payload: RetractPayload) async {
