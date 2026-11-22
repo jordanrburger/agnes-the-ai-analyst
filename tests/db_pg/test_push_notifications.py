@@ -161,6 +161,13 @@ def _run(delivery: dict):
     return run_push_deliver({"delivery_id": delivery["id"], "arm_generation": delivery["arm_generation"]})
 
 
+def _db_ms() -> int:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return int(conn.execute(sa.text("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")).scalar())
+
+
 def _sql(statement: str, **params) -> None:
     from src.db_pg import get_engine
 
@@ -328,7 +335,9 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
     assert needs_you_new == 2
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120)) == 1
+    before = _db_ms()
     assert _run(_one_delivery())["status"] == "sent"
+    after = _db_ms()
 
     request = apns_calls.calls[0]
     assert request.url.host == "api.sandbox.push.apple.com"
@@ -353,7 +362,7 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert set(body["aps"]["alert"]) == {"title", "body"}
     assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
     as_of = body["agnes_badge_as_of"]
-    assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and as_of > 0
+    assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and before <= as_of <= after
 
 
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):

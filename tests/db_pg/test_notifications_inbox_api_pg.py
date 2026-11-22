@@ -10,6 +10,15 @@ from app.auth.jwt import create_access_token
 _BASE = "/api/notifications"
 
 
+def _db_ms() -> int:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return int(conn.execute(sa.text("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")).scalar())
+
+
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -334,9 +343,11 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
     _add(env, env["analyst"], "artifact_access_request", "r1")
     _add(env, env["analyst"], "admin_queue", "q1")
     _add(env, env["analyst"], "artifact_mention", "m1")
+    before = _db_ms()
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
+    after = _db_ms()
     first = counts.pop("needs_you_new_as_of")
-    assert isinstance(first, int) and first > 0
+    assert isinstance(first, int) and before <= first <= after
     assert counts == {
         "count": 3,
         "needs_you": 2,
