@@ -114,7 +114,6 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import (
-    RUNNER_STDERR_TAIL_BYTES,
     RUNNER_UNREACHABLE_RC,
     SandboxCapacityError,
     SandboxHandle,
@@ -350,9 +349,7 @@ _CRASH_LOG_KINDS = frozenset(
         "turn_paused",
     }
 )
-_CREDENTIAL_LINE = re.compile(
-    r"(?im)^[^\n]{0,256}?[\"']?\b(?:set-cookie|cookie|proxy-authorization|authorization)[\"']?\s{0,8}[:=][^\n]*$"
-)
+_CREDENTIAL_LINE_KEYWORD = re.compile(r"(?i)cookie|authorization")
 _CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
@@ -1748,29 +1745,29 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
 
 _CREDENTIAL_LITERAL = re.compile(
     r"(?i)([\w-]{0,64}(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]{0,64}[\"']?)"
-    r"(\s{0,8}[:=]\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,()]{1,512})"
+    r"(\s{0,8}[:=]?\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,()]{1,512})"
 )
 _AUTH_SCHEME_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s,()\"']+")
 _TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
 
 
 def _redacted_for_log(text: str) -> str:
-    text = _CREDENTIAL_LINE.sub("[credential line removed]", text)
+    text = "\n".join(
+        "[credential line removed]" if _CREDENTIAL_LINE_KEYWORD.search(line) else line for line in text.split("\n")
+    )
     text = _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text)
     return _TOKEN_LIKE.sub("[hidden]", _AUTH_SCHEME_VALUE.sub(r"\1 [REDACTED]", text))
 
 
-def _runner_stderr_tail(handle: Any, limit: int) -> str:
+def _runner_stderr_tail(handle: Any) -> str:
     tail = getattr(getattr(handle, "stderr", None), "tail", None)
     if not callable(tail):
         return ""
     try:
-        data = tail(limit)
+        data = tail()
     except Exception:
         logger.debug("reading a crashed runner's stderr failed", exc_info=True)
         return ""
-    if len(data) >= limit:
-        data = data.split(b"\n", 1)[1] if b"\n" in data else b""
     return data.decode("utf-8", errors="replace").strip()
 
 
@@ -1780,7 +1777,7 @@ def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
     window = _RUNNER_CRASH_LOG_MESSAGE_CHARS * 4
     if len(message) > window:
         message = message[-window:]
-        message = message.split(None, 1)[1] if len(message.split(None, 1)) > 1 else ""
+        message = message.split("\n", 1)[1] if "\n" in message else ""
     message = export_text(_redacted_for_log(message))[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:] if message else ""
     stderr_tail = export_text(_redacted_for_log(stderr_tail)) if stderr_tail else ""
     return message, stderr_tail
@@ -10157,16 +10154,17 @@ class ChatManager:
         kind = kind if kind in _CRASH_LOG_KINDS else ("unknown" if kind else "")
         message = live.turn_error_message or ""
         had_message = bool(message)
-        if content_export_mode(workload="chat") == "off":
+        policy_off = content_export_mode(workload="chat") == "off"
+        if policy_off:
             message, stderr_tail = "", ""
         else:
-            stderr_tail = _runner_stderr_tail(handle, RUNNER_STDERR_TAIL_BYTES)
+            stderr_tail = _runner_stderr_tail(handle)
             message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
         logger.warning(
             "session %s: crashed runner's last error %s: %s",
             live.chat_id,
             kind or "none",
-            message or (_CRASH_DETAIL_WITHHELD if had_message else "(no message)"),
+            message or (_CRASH_DETAIL_WITHHELD if policy_off and had_message else "(no message to log)"),
         )
         if stderr_tail:
             logger.warning("session %s: crashed runner stderr tail:\n%s", live.chat_id, stderr_tail)

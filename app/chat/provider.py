@@ -50,20 +50,28 @@ class _StreamReaderAdapter:
         self._eof = False
         self._tail_bytes = tail_bytes
         self._tail = bytearray()
+        self._tail_cut_mid_line = False
 
     def feed(self, chunk: bytes) -> None:
         # Called from the provider's callback context. Non-blocking; the
         # queue is unbounded so a slow consumer never blocks the producer.
         self._queue.put_nowait(chunk)
         if self._tail_bytes:
-            self._tail.extend(chunk[-self._tail_bytes :])
-            del self._tail[: -self._tail_bytes]
+            self._tail.extend(chunk[-(self._tail_bytes + 1) :])
+            overflow = len(self._tail) - self._tail_bytes
+            if overflow > 0 or len(chunk) > self._tail_bytes:
+                cut_before = self._tail[overflow - 1 : overflow] if overflow > 0 else b""
+                self._tail_cut_mid_line = cut_before != b"\n"
+                del self._tail[: max(overflow, 0)]
 
     def feed_eof(self) -> None:
         self._queue.put_nowait(self._EOF)
 
-    def tail(self, limit: int) -> bytes:
-        return bytes(self._tail[-limit:])
+    def tail(self) -> bytes:
+        data = bytes(self._tail)
+        if self._tail_cut_mid_line:
+            data = data.split(b"\n", 1)[1] if b"\n" in data else b""
+        return data
 
     async def _pump(self) -> bool:
         """Consume one queue item; True if got data, False on EOF."""

@@ -4564,11 +4564,15 @@ MODEL_UNAVAILABLE_MESSAGE = (
 )
 
 
-async def _switch_model(client: Any, model: str | None) -> str | None:
+async def _switch_model(
+    client: Any, model: str | None, transport_errors: tuple[type[BaseException], ...] = ()
+) -> str | None:
     for attempt in range(2):
         try:
             await client.set_model(model)
             return None
+        except transport_errors:
+            raise
         except Exception as exc:  # noqa: BLE001
             if attempt == 0 and MODEL_UNCONFIRMED_ERROR in str(exc):
                 continue
@@ -4618,6 +4622,12 @@ async def _real_agent_loop(
         HookMatcher,
     )
 
+    try:
+        from claude_agent_sdk import ClaudeSDKError  # type: ignore[attr-defined]
+
+        sdk_transport_errors: tuple[type[BaseException], ...] = (ClaudeSDKError,)
+    except ImportError:
+        sdk_transport_errors = ()
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
         from claude_agent_sdk import StreamEvent  # type: ignore[attr-defined]
     except ImportError:
@@ -5007,7 +5017,7 @@ async def _real_agent_loop(
 
             requested_model = str(frame.get("model") or "").strip() or None
             if requested_model != current_model:
-                model_error = await _switch_model(client, requested_model)
+                model_error = await _switch_model(client, requested_model, sdk_transport_errors)
                 if model_error is not None:
                     print(f"set_model({requested_model!r}) failed: {model_error}", file=sys.stderr, flush=True)
                     current_model = _MODEL_UNKNOWN
