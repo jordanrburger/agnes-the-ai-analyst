@@ -3594,7 +3594,7 @@ def agent_computer_start(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Start the computer an agent works on: its assigned one, or your My computer (created when you have none)."""
+    """Start the computer an agent works on, or your My computer when it has none."""
     resp = api_post(f"{_agent_computer_path(slug)}/start", timeout=180.0)
     if resp.status_code != 200:
         _fail_computer(resp)
