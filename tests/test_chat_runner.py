@@ -1055,7 +1055,7 @@ def test_real_agent_loop_starts_on_the_spawn_model_and_survives_an_unconfirmed_s
         self.calls.append(("set_model", model))
         if unconfirmed and unconfirmed[0] == model:
             unconfirmed.pop(0)
-            raise RuntimeError(f'Couldn\'t confirm model "{model}" with the API.')
+            raise Exception(f'Couldn\'t confirm model "{model}" with the API.')
 
     monkeypatch.setattr(mod.ClaudeSDKClient, "set_model", set_model)
     monkeypatch.setenv("AGNES_RUNNER_MODEL", "spawn-model")
