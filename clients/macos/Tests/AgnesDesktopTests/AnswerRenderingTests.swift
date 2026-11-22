@@ -271,6 +271,34 @@ final class ToolStepPairingTests: XCTestCase {
     XCTAssertEqual(paired[1].result, .string("x-out"))
   }
 
+  func testAResultPairsWithItsCallAcrossTextInTheSameTurn() {
+    let text = TranscriptItem(id: "agent-1", kind: .agent, role: "assistant", text: "Looking…")
+    let blocks = ToolSteps.blocks(from: [step(ToolSteps.callRole, "A", "a"), text, step(ToolSteps.resultRole, "A", "a-out")])
+    XCTAssertEqual(blocks.count, 2)
+    guard case .steps(_, let paired) = blocks[0] else { return XCTFail("expected steps first") }
+    XCTAssertEqual(paired.map(\.result), [.string("a-out")])
+    XCTAssertEqual(blocks[1].id, "agent-1")
+  }
+
+  func testAnIDDoesNotPairAcrossTurns() {
+    let user = TranscriptItem(id: "user-1", kind: .user, role: "user", text: "Next")
+    let blocks = ToolSteps.blocks(from: [step(ToolSteps.callRole, "A", "a"), user, step(ToolSteps.resultRole, "A", "a-out")])
+    XCTAssertEqual(blocks.count, 3)
+    guard case .steps(_, let first) = blocks[0], case .steps(_, let last) = blocks[2] else {
+      return XCTFail("expected two step blocks")
+    }
+    XCTAssertNil(first[0].result)
+    XCTAssertEqual(last.map(\.result), [.string("a-out")])
+  }
+
+  func testAnUntaggedCallWithoutArgumentsStillTakesTheNextResult() {
+    let call = TranscriptItem(id: "call", kind: .activity, role: ToolSteps.callRole, text: "catalog", raw: nil)
+    let paired = steps([call, step(ToolSteps.resultRole, nil, "out")])
+    XCTAssertEqual(paired.count, 1)
+    XCTAssertNil(paired[0].call)
+    XCTAssertEqual(paired[0].result, .string("out"))
+  }
+
   func testFramesWithoutIDsStillPairByAdjacency() {
     let paired = steps([step(ToolSteps.callRole, nil, "a"), step(ToolSteps.resultRole, nil, "a-out")])
     XCTAssertEqual(paired.count, 1)

@@ -34,15 +34,17 @@ public enum ToolSteps {
   }
 
   public static func blocks(from items: [TranscriptItem]) -> [Block] {
+    let paired = pairByID(items)
     var blocks: [Block] = []
-    var run: [TranscriptItem] = []
+    var pending: [Step] = []
+    var pendingID: String?
 
     func flush() {
-      if let first = run.first {
-        let steps = pairedSteps(run)
-        if !steps.isEmpty { blocks.append(.steps(id: "steps-" + first.id, steps: steps)) }
+      if let pendingID, !pending.isEmpty {
+        blocks.append(.steps(id: pendingID, steps: pending))
       }
-      run = []
+      pending = []
+      pendingID = nil
     }
 
     for item in items {
@@ -51,52 +53,51 @@ public enum ToolSteps {
         blocks.append(.item(item))
         continue
       }
-      run.append(item)
+      if item.role == resultRole, paired.consumed.contains(item.id) { continue }
+      if pendingID == nil { pendingID = "steps-" + item.id }
+      let id = toolUseID(item)
+      if item.role == callRole {
+        pending.append(
+          Step(id: item.id, name: item.text, call: item.raw, result: paired.results[item.id] ?? nil, toolUseID: id))
+      } else if id == nil, let last = pending.indices.last, pending[last].result == nil,
+        pending[last].toolUseID == nil
+      {
+        pending[last].result = item.raw
+      } else {
+        pending.append(Step(id: item.id, name: item.text, call: nil, result: item.raw, toolUseID: id))
+      }
     }
     flush()
     return blocks
   }
 
-  static func pairedSteps(_ run: [TranscriptItem]) -> [Step] {
-    let callIDs = Set(run.compactMap { $0.role == callRole ? toolUseID($0) : nil })
-    var steps: [Step] = []
-    var stepForID: [String: Int] = [:]
-    var waiting: [String: TranscriptItem] = [:]
+  static func pairByID(_ items: [TranscriptItem]) -> (results: [String: JSONValue?], consumed: Set<String>) {
+    var results: [String: JSONValue?] = [:]
+    var consumed: Set<String> = []
+    var turn: [TranscriptItem] = []
 
-    func attach(_ result: TranscriptItem, to index: Int) {
-      steps[index].result = result.raw
+    func settle() {
+      var callForID: [String: String] = [:]
+      for item in turn where item.role == callRole {
+        if let id = toolUseID(item), callForID[id] == nil { callForID[id] = item.id }
+      }
+      for item in turn where item.role == resultRole {
+        guard let id = toolUseID(item), let call = callForID[id] else { continue }
+        results[call] = .some(item.raw)
+        consumed.insert(item.id)
+      }
+      turn = []
     }
 
-    for item in run {
-      let id = toolUseID(item)
-      if item.role == callRole {
-        steps.append(Step(id: item.id, name: item.text, call: item.raw, result: nil, toolUseID: id))
-        if let id {
-          stepForID[id] = steps.count - 1
-          if let result = waiting.removeValue(forKey: id) { attach(result, to: steps.count - 1) }
-        }
+    for item in items {
+      if item.kind == .user {
+        settle()
         continue
       }
-      if let id {
-        if let index = stepForID[id] {
-          attach(item, to: index)
-        } else if callIDs.contains(id) {
-          waiting[id] = item
-        } else {
-          steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw, toolUseID: id))
-        }
-        continue
-      }
-      if let last = steps.indices.last, steps[last].result == nil, steps[last].call != nil, steps[last].toolUseID == nil {
-        steps[last].result = item.raw
-      } else {
-        steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw))
-      }
+      if item.kind == .activity, item.role == callRole || item.role == resultRole { turn.append(item) }
     }
-    for (_, item) in waiting.sorted(by: { $0.key < $1.key }) {
-      steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw, toolUseID: toolUseID(item)))
-    }
-    return steps
+    settle()
+    return (results, consumed)
   }
 
   public static func awaitsOutput(_ items: [TranscriptItem], turnActive: Bool) -> Bool {
