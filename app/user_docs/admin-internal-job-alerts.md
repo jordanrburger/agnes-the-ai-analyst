@@ -1,6 +1,6 @@
 ---
-title: "Admin guide: alerts from built-in jobs"
-summary: Which built-in jobs tell admins in the Inbox when they fail, what the alert says, and when it closes.
+title: "Admin guide: built-in jobs"
+summary: The jobs Agnes runs on its own schedule, where admins see their last runs, and which ones alert in the Inbox when they fail.
 section: For admins
 order: 56
 audience: admin
@@ -9,6 +9,34 @@ audience: admin
 {{ brand }} runs built-in jobs that keep its knowledge and memory up to date.
 When one of these jobs fails, every admin gets one item in the Inbox. The item
 closes by itself on the job's next successful run.
+
+## The list of built-in jobs
+
+Each row shows the job's name (hover it for the scheduler's id), its schedule
+in your own clock, when it last ran, and its last failure with the start of
+its error. A row whose last run failed is marked **Failed**. When the job told
+the admins about the failure in the Inbox (see the alerts below), the row
+links to your Inbox item. A job whose feature is turned off on this
+server, such as the app jobs while apps are off, reads **Turned off** rather
+than failed. Filter by **Area** or by **Last run** to find the failing ones.
+
+The list is read-only: a built-in job's schedule is set by the server's
+configuration, and you cannot pause or start one here.
+
+How the list is filled: the scheduler writes what it runs and how each call
+ended to its status file in the server's data folder, at start, every minute
+and after each run. For a job that queues work, the result comes from the job
+itself. If the section says the scheduler has not reported, the scheduler is
+not running yet or does not share the data folder with the app. If the page
+says the scheduler last reported more than five minutes ago, check that the
+scheduler is running; an admin can restart it from the server settings.
+
+Admins see the list on every server. Where workflows are on, it is the
+**Built-in jobs** section of the **Service workflows** tab on the
+[Workflows](/workflows?view=service) page. Where workflows are off, the
+Workflows menu entry stays hidden, and [`/workflows`](/workflows) shows only
+**Built-in jobs**. The same list is `agnes admin jobs scheduled` on the command
+line.
 
 ## Which jobs alert
 

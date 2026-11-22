@@ -3,16 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 AREAS: tuple[str, ...] = (
-    "Data",
     "Knowledge",
     "Memory",
-    "Conversations",
-    "Agents and workflows",
+    "Data",
     "Apps",
+    "Agents and workflows",
+    "Conversations",
     "Artifacts",
     "Connections",
-    "Maintenance",
     "Other",
+    "Maintenance",
 )
 
 OTHER = "Other"

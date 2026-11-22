@@ -28,6 +28,7 @@ starting a built-in job (idea G); moving jobs into workflows.
       links to that item. A footer line says when the scheduler last reported.
 - **Not an admin:** no tabs, the list as today. They never saw instance
   workflows; `?view=service` falls back to Workflows. The API answers 403.
+  With workflows off the page is not found for them, as before.
 - **Icon:** a service workflow row and its runs carry one service icon.
 
 Archetype: `IndexPage` with `views` (`ViewTabs`); the service view passes
@@ -88,8 +89,18 @@ scheduler has not reported.
   rename Instance Workflow to Service Workflow; CLI and MCP keep `instance` in
   their command, flag and tool names, which are machine names.
 - **Rows:** every row the scheduler runs, each with a readable name and an
-  area; prunes, the health check and the reapers sit under Maintenance.
-- **Icon:** one new drawing in the Agnes icon set, before a service
-  workflow's name in the list, on its page header and on its runs.
-- **Workflows off:** the tab shows only where an admin sees the Workflows
-  page (`agent_workflows_engine` or `agent_workflows` on). No gate changes.
+  area. Knowledge, Memory, Data and Apps come first; prunes, the health check
+  and the reapers sit in a Maintenance group, last and collapsed. It opens by
+  itself while the list is searched or filtered, or when one of its jobs
+  failed. A row not in the catalogue shows under Other.
+- **Icon:** one new drawing in the Agnes icon set (a gear), before a service
+  workflow's name in the list, on its page header and on its run card.
+  Zdeněk confirmed the new icon over the Service app's one in this session
+  after the coordinator relayed the other choice.
+- **Workflows off:** admins see the built-in jobs on every instance. With
+  `agent_workflows` off the page `/workflows` (new page guard
+  `workflows_page`: workflows on, or an admin) shows only **Built-in jobs**,
+  titled so, without tabs, the Service workflows section or any workflow
+  call. The Workflows menu entry stays hidden; admins reach the page from the
+  built-in job alerts guide and by its address. With only the engine on, the
+  service view shows without tabs.

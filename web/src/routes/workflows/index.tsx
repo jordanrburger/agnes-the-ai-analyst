@@ -8,7 +8,12 @@ import { BUILT_IN_JOBS_KEY, LIST_KEY } from '../../features/workflows/keys'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
-import { jobGroups, jobSearchText } from '../../features/workflows/builtInJobs'
+import {
+  MAINTENANCE,
+  jobFailed,
+  jobGroups,
+  jobSearchText,
+} from '../../features/workflows/builtInJobs'
 import { workflowState } from '../../features/workflows/present'
 import {
   BUILT_IN_JOBS_DOC,
@@ -59,6 +64,9 @@ function validateSearch(raw: Record<string, unknown>): WorkflowsSearch {
   }
 }
 
+const NONE_COLLAPSED: ReadonlySet<string> = new Set()
+const MAINTENANCE_COLLAPSED: ReadonlySet<string> = new Set([MAINTENANCE])
+
 function split(value: string | undefined): string[] {
   return value ? value.split(',').filter(Boolean) : []
 }
@@ -80,7 +88,6 @@ function WorkflowsRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
-  const workflows = useQuery({ queryKey: LIST_KEY, queryFn: client.list })
   const viewer = useMemo(
     () => ({
       id: bootstrap.user.id,
@@ -90,7 +97,9 @@ function WorkflowsRoute() {
     [bootstrap.user],
   )
   const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
-  const service = viewer.isAdmin && (search.view === 'service' || !canAuthor)
+  const workflowsOn = bootstrap.flags?.guards.agent_workflows !== false
+  const service = viewer.isAdmin && (search.view === 'service' || !canAuthor || !workflowsOn)
+  const workflows = useQuery({ queryKey: LIST_KEY, queryFn: client.list, enabled: workflowsOn })
   const jobs = useQuery({
     queryKey: BUILT_IN_JOBS_KEY,
     queryFn: client.builtInJobs,
@@ -119,29 +128,38 @@ function WorkflowsRoute() {
     [workflows.data],
   )
   const jobRows = jobs.data?.rows
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string> | null>(null)
+  const narrowed = Boolean(search.q || search.area || search.result || search.state)
+  const maintenanceFailed = jobRows?.some((row) => row.area === MAINTENANCE && jobFailed(row))
+  const shownCollapsed: ReadonlySet<string> = narrowed
+    ? NONE_COLLAPSED
+    : (collapsed ?? (maintenanceFailed ? NONE_COLLAPSED : MAINTENANCE_COLLAPSED))
 
   const header = {
-    title: 'Workflows',
+    title: workflowsOn ? 'Workflows' : 'Built-in jobs',
     count: 'auto' as const,
-    subtitle: service
-      ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
-      : 'Processes written down as steps, checked before they can run and run with one person’s rights.',
+    subtitle: !workflowsOn
+      ? 'The jobs Agnes runs on its own schedule. Workflows are off on this server.'
+      : service
+        ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
+        : 'Processes written down as steps, checked before they can run and run with one person’s rights.',
   }
-  const views = viewer.isAdmin && canAuthor ? (
-    <ViewTabs
-      views={[
-        { id: 'people', label: 'Workflows', href: '/workflows' },
-        { id: 'service', label: 'Service workflows', href: '/workflows?view=service' },
-      ]}
-      activeId={service ? 'service' : 'people'}
-      onSelect={(id) =>
-        void navigate({
-          resetScroll: false,
-          search: id === 'service' ? { view: 'service' } : {},
-        })
-      }
-    />
-  ) : undefined
+  const views =
+    viewer.isAdmin && canAuthor && workflowsOn ? (
+      <ViewTabs
+        views={[
+          { id: 'people', label: 'Workflows', href: '/workflows' },
+          { id: 'service', label: 'Service workflows', href: '/workflows?view=service' },
+        ]}
+        activeId={service ? 'service' : 'people'}
+        onSelect={(id) =>
+          void navigate({
+            resetScroll: false,
+            search: id === 'service' ? { view: 'service' } : {},
+          })
+        }
+      />
+    ) : undefined
   const dialogs = (
     <>
       {canAuthor ? (
@@ -192,7 +210,7 @@ function WorkflowsRoute() {
         header={header}
         views={views}
         primaryAction={
-          canInstance
+          canInstance && workflowsOn
             ? { label: 'New service workflow', onClick: () => setSettingUp({ goal: '' }) }
             : undefined
         }
@@ -210,13 +228,17 @@ function WorkflowsRoute() {
         }
         sharedToolbar={{
           search: {
-            label: 'Search service workflows and built-in jobs',
+            label: workflowsOn
+              ? 'Search service workflows and built-in jobs'
+              : 'Search built-in jobs',
             placeholder: 'Search by name or area',
             value: search.q ?? '',
             onChange: (next) => update({ q: next.trim() === '' ? undefined : next }),
           },
           facets: {
-            label: 'Filter service workflows and built-in jobs',
+            label: workflowsOn
+              ? 'Filter service workflows and built-in jobs'
+              : 'Filter built-in jobs',
             selection,
             onChange: (next: FacetSelection) =>
               update({
@@ -226,17 +248,21 @@ function WorkflowsRoute() {
               }),
           },
           sections: [
-            sharedSection<WorkflowListItem>({
-              id: 'workflows',
-              name: 'Service workflows',
-              noun: 'service workflow',
-              rows: serviceRows,
-              isPending: workflows.isPending,
-              isError: workflows.isError,
-              refetch: workflows.refetch,
-              facets: [STATE_FACET],
-              searchText,
-            }),
+            ...(workflowsOn
+              ? [
+                  sharedSection<WorkflowListItem>({
+                    id: 'workflows',
+                    name: 'Service workflows',
+                    noun: 'service workflow',
+                    rows: serviceRows,
+                    isPending: workflows.isPending,
+                    isError: workflows.isError,
+                    refetch: workflows.refetch,
+                    facets: [STATE_FACET],
+                    searchText,
+                  }),
+                ]
+              : []),
             sharedSection<BuiltInJob>({
               id: 'built-in-jobs',
               name: 'Built-in jobs',
@@ -252,29 +278,31 @@ function WorkflowsRoute() {
         }}
         sections={
           <>
-            <IndexSection
-              title="Service workflows"
-              sectionId="workflows"
-              query={{
-                data: serviceRows,
-                isPending: workflows.isPending,
-                isError: workflows.isError,
-                error: workflows.error,
-              }}
-              empty={<StateView state="empty" message={serviceWorkflowsEmpty(canInstance)} />}
-              nothingFound="No service workflows match your search or filters."
-              body={{
-                columns: serviceColumns,
-                rowKey: (row) => row.artifact_id,
-                messages: {
-                  loading: 'Loading service workflows…',
-                  empty: '',
-                  failed: workflows.error
-                    ? 'Failed to load: ' + humanError(workflows.error)
-                    : undefined,
-                },
-              }}
-            />
+            {workflowsOn ? (
+              <IndexSection
+                title="Service workflows"
+                sectionId="workflows"
+                query={{
+                  data: serviceRows,
+                  isPending: workflows.isPending,
+                  isError: workflows.isError,
+                  error: workflows.error,
+                }}
+                empty={<StateView state="empty" message={serviceWorkflowsEmpty(canInstance)} />}
+                nothingFound="No service workflows match your search or filters."
+                body={{
+                  columns: serviceColumns,
+                  rowKey: (row) => row.artifact_id,
+                  messages: {
+                    loading: 'Loading service workflows…',
+                    empty: '',
+                    failed: workflows.error
+                      ? 'Failed to load: ' + humanError(workflows.error)
+                      : undefined,
+                  },
+                }}
+              />
+            ) : null}
             <IndexSection
               title="Built-in jobs"
               sectionId="built-in-jobs"
@@ -290,6 +318,8 @@ function WorkflowsRoute() {
                 columns: jobColumns,
                 rowKey: (row) => row.name,
                 groups: jobGroups,
+                collapsed: shownCollapsed,
+                onCollapsedChange: setCollapsed,
                 messages: {
                   loading: 'Loading built-in jobs…',
                   empty: '',

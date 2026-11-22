@@ -2,7 +2,10 @@ import { clock, pluralize, type IndexGroup } from '../../patterns'
 import { scheduleText } from './present'
 import type { BuiltInJob } from './types'
 
+export const MAINTENANCE = 'Maintenance'
+
 const EVERY = /^every (\d+)([mh])$/
+const CRON_DAILY = /^cron (\d{1,2}) (\d{1,2}) \* \* \*$/
 const DAILY = /^daily ((?:\d{1,2}:\d{2})(?:,\s*\d{1,2}:\d{2})*)$/
 
 function utcClock(time: string, now: Date): string {
@@ -33,6 +36,11 @@ export function jobScheduleText(schedule: string, now: Date = new Date()): strin
   if (daily) {
     const times = daily[1]!.split(',').map((t) => utcClock(t.trim(), now))
     return `Every day at ${joined(times)}`
+  }
+  const cronDaily = CRON_DAILY.exec(text)
+  if (cronDaily) {
+    const minute = cronDaily[1]!.padStart(2, '0')
+    return `Every day at ${utcClock(`${cronDaily[2]}:${minute}`, now)}`
   }
   if (text.startsWith('cron ')) {
     const words = scheduleText(text)

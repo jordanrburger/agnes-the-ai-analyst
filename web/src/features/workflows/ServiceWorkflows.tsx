@@ -4,7 +4,8 @@ import { failureText, jobFailed, jobScheduleText } from './builtInJobs'
 import type { BuiltInJob } from './types'
 
 export const SERVICE_WORKFLOW = 'Service workflow'
-export const BUILT_IN_JOBS_DOC = '/documentation/admin-instance-workflows#built-in-jobs'
+export const BUILT_IN_JOBS_DOC =
+  '/documentation/admin-internal-job-alerts#the-list-of-built-in-jobs'
 const TURNED_OFF = 'Turned off'
 
 function jobOutcome(row: BuiltInJob): string {

@@ -47,32 +47,14 @@ instance, in two sections under one search and Filter:
   **New service workflow** creates one.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
-  They are grouped by area, with Maintenance last. A person who is not an
+  They are grouped by area; the Maintenance group (prunes, the health check,
+  cleanups) comes last and starts collapsed. A person who is not an
   admin does not see the tab. While only `agent_workflows_engine` is on,
   people's workflows do not exist, so admins see these two sections without
   tabs.
 
-### Built-in jobs
-
-Each row shows the job's name (hover it for the scheduler's id), its schedule
-in your own clock, when it last ran, and its last failure with the start of
-its error. A row whose last run failed is marked **Failed**. When the job told
-the admins about the failure in the Inbox (see
-[alerts from built-in jobs](/documentation/admin-internal-job-alerts)), the
-row links to your Inbox item. A job whose feature is turned off on this
-server, such as the app jobs while apps are off, reads **Turned off** rather
-than failed. Filter by **Area** or by **Last run** to find the failing ones.
-
-The list is read-only: a built-in job's schedule is set by the server's
-configuration, and you cannot pause or start one here.
-
-How the list is filled: the scheduler writes what it runs and how each call
-ended to its status file in the server's data folder, at start, every minute
-and after each run. For a job that queues work, the result comes from the job
-itself. If the section says the scheduler has not reported, the scheduler is
-not running yet or does not share the data folder with the app. If the page
-says the scheduler last reported more than five minutes ago, check that the
-scheduler is running; an admin can restart it from the server settings.
+How the list is filled and what each column means: [Admin guide: built-in
+jobs](/documentation/admin-internal-job-alerts#the-list-of-built-in-jobs).
 
 ## Set one up in the web
 
