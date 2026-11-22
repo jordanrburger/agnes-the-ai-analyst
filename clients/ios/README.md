@@ -136,7 +136,9 @@ App/
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/
     pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
-Entitlements/                       aps-environment: development (Debug), production (Release)
+NotificationService/                the notification service extension: applies agnes_badge to the badge store
+Shared/                             compiled into the app and the extension: SQLite badge store, push badge parsing
+Entitlements/                       aps-environment: development (Debug), production (Release); App Group on the app and the extension
 Tests/                              AgnesPhoneTests
 ```
 
@@ -274,6 +276,64 @@ request and chat is removed). The icon badge is the sum of the latest known new 
 of all signed-in servers, refreshed on every foreground with bounded
 concurrency; the **Needs you** tab shows the selected server's count, and only
 the selected server is marked seen, while its list is on screen.
+
+The icon badge also stays current while the app is closed. Every alert push
+carries `agnes_badge` (that server's new Needs you count) and
+`agnes_badge_as_of` (the database time the count was read, epoch
+milliseconds) with `mutable-content: 1`, and the notification service
+extension `AgnesNotificationService` (bundle id
+`com.keboola.agnes.ios.notification-service`, embedded in the app) applies it
+to a small badge store before iOS shows the alert. The store is SQLite in the
+App Group container `group.com.keboola.agnes.ios`, shared by the app and the
+extension (`Shared/BadgeStore.swift`, compiled into both), with one row per
+push binding: registration id, generation, account origin, count, `as_of`
+and a tombstone flag; the count stays unknown until the first reading arrives.
+No tokens or other secrets go there. Each operation opens its own connection in
+WAL mode with a busy timeout, runs in one `BEGIN IMMEDIATE` transaction and
+closes, so the app and the extension never lose each other's writes. Every
+store call of the app runs inside a background task assertion (ended by its
+expiration handler at the latest), so iOS does not
+suspend the app in the middle of a transaction while it holds the file lock
+(which iOS punishes by terminating it); when the app is already in the
+background with less than two seconds left, the call is skipped. A count is
+applied only when its `as_of` is newer than the stored one and the binding is
+not tombstoned; the icon is the sum over active bindings with a known count.
+The extension is network-free. For a known, active binding it applies the
+count and sets the notification's badge to the new sum. For an unknown or
+tombstoned binding, or a push without the fields (an older server), it does
+not apply anything but still sets the badge to the current sum, so a late push
+of a signed-out server cannot put its own `aps.badge` on the icon. Only when
+the store cannot be opened or written, or the extension runs out of time
+(`serviceExtensionTimeWillExpire`), does the original content go through and
+iOS shows that server's `aps.badge`. The app activates a binding in the store
+when a push registration succeeds, seeding the count from its latest reading
+of that server (with its `as_of`) and tombstoning the older bindings of the
+same account; a binding loaded from the Keychain at launch is added if it is
+missing but never brought back from a tombstone (only the server confirming the
+same registration and generation again, which it does only for the same
+person, does that). It tombstones a binding before it removes it locally on
+sign-out, expiry or replacement, so a push still in flight cannot bring the
+count back. A failed store write is retried once and then logged without
+blocking sign-out; at launch and on every foreground the app tombstones every
+active row that is not a current binding, which repairs a lost tombstone, and
+again reactivates a binding the server confirmed in this run when that write
+was skipped or failed. A store call is also skipped when the app is not active
+and iOS refuses the background task. The
+app applies its foreground counts from `GET /api/notifications/unread-count`
+(`needs_you_new`, `needs_you_new_as_of`) through the same rule. Removing a
+delivered notification never lowers a count; a retract carries none. An
+account without an active push binding (for example on a server with push
+off) gets a count-only row keyed by its origin, written only by the app from
+its foreground readings with the same `as_of` rule, counted in the store total
+the extension shows, tombstoned on sign-out and expiry, and retired in the same
+transaction that activates the account's first binding, which takes over its
+count and `as_of` unless the app's own reading is newer, so an account is never
+counted twice; signing in again to the same server starts the row from an
+unknown count. The extension never writes a count-only row. An account whose
+row has no count yet adds its in-memory count. The app opens the store lazily,
+on its first guarded call, never when it is constructed. When the App Group container is unavailable (for example a
+build signed without the entitlement), the app falls back to the in-memory sum
+and the extension changes nothing.
 
 A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
@@ -439,7 +499,13 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. Everything else is verified by running the app.
+opens. `BadgeStoreTests` covers the badge store: an older count is ignored, a
+tombstoned binding stays ignored, the icon sums active bindings only, an
+unknown, tombstoned or incomplete push shows the store total instead of its own
+badge, an unseeded row stays out of the sum and is seeded on activation, a
+stored binding does not undo a tombstone while a registration does, the
+foreground repair of a lost tombstone, the fallback without the App Group
+container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
 ## TestFlight
 
@@ -462,10 +528,20 @@ runs for a pull request.
    invalidates the App ID's existing provisioning profiles; the workflow's
    cloud signing (`-allowProvisioningUpdates`) creates new ones on the next
    build, and a local Xcode build with automatic signing does the same.
-3. **Team API key.** In App Store Connect, Users and Access, Integrations, App
+3. **Notification extension and App Group.** Register the App Group
+   `group.com.keboola.agnes.ios` (Identifiers, App Groups), the explicit App ID
+   `com.keboola.agnes.ios.notification-service`, and enable **App Groups** with
+   that group on both App IDs. Cloud signing can create a missing App ID and
+   switch the capability on, but it is not reliable at creating a new group
+   container and assigning it, so do this by hand once before the first
+   archive with the extension. The workflow checks that the archive embeds
+   `AgnesNotificationService.appex` and that the app and the extension are
+   both signed with the group, and stops otherwise. The export uses automatic
+   signing, which provisions every embedded bundle.
+4. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
-4. **GitHub environment.** In the repository settings create the environment
+5. **GitHub environment.** In the repository settings create the environment
    `ios-testflight`, restrict deployment to the `main` branch and `v*` tags,
    and add the secrets `IOS_ASC_KEY_P8_BASE64` (`base64 -i AuthKey_XXXX.p8`),
    `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` and `IOS_TEAM_ID` (the 10-character

@@ -65,9 +65,11 @@ replaces that sign-in.
 Notifications arrive from every server you are signed in to. Tapping one
 switches to its server and opens the conversation. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
-you** tab counts only the server on screen. The app refreshes the other
-servers' numbers each time you open it, so between two openings the icon
-can lag behind. A link to an artifact opens in the app for the server it
+you** tab counts only the server on screen. The icon stays current while
+the app is closed: each notification brings its server's latest number, and
+the icon adds it to the others. A notification that never reaches the phone
+cannot update it, so the app also refreshes every server's number each time
+you open it. A link to an artifact opens in the app for the server it
 belongs to, switching to it if needed; a link the app cannot place opens in
 Safari.
 

@@ -92,6 +92,13 @@ protocol NeedsYouBackend: Sendable {
   func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage
   func needsYouNewCount() async throws -> Int?
   func markNeedsYouSeen() async throws
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading?
+}
+
+extension NeedsYouBackend {
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    try await needsYouNewCount().map { NeedsYouCountReading(count: $0) }
+  }
 }
 
 protocol ConversationBackend: Sendable {
@@ -419,7 +426,11 @@ struct AgnesAPI: ConversationBackend, PushBackend, NeedsYouBackend {
   }
 
   func needsYouNewCount() async throws -> Int? {
-    NeedsYouCount.newItems(try await send("GET", "/api/notifications/unread-count"))
+    try await needsYouNewCountReading()?.count
+  }
+
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    NeedsYouCount.reading(try await send("GET", "/api/notifications/unread-count"))
   }
 
   func markNeedsYouSeen() async throws {
