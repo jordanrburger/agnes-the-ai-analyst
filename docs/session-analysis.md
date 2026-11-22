@@ -1399,10 +1399,14 @@ attached by link.
   state (`readOnlyHint: false` on the `agnes` or `agnes-foundation` MCP
   server, or `mutating` on a tool-registry row either server serves) and that
   returned `unattended_denied` is dropped from that conversation's
-  `unattended_denied` and `not_declared_read_only` tool lists before grouping,
-  and one error is taken off its per-tool error count for the refusal, so
-  another call of the same tool that genuinely failed still counts. A code left
-  with no tool no longer keys the conversation. A lookup gated the
+  `unattended_denied` and `not_declared_read_only` tool lists and from its
+  per-tool error counts before grouping, and a code left with no tool no
+  longer keys the conversation. `failure_signatures` names each tool once per
+  code, not once per refused call, so the whole tool is dropped: a write
+  refused several times leaves no stray errors behind, and the price is that
+  another call of the same tool that genuinely failed in that same
+  conversation is not counted there. A tool that keeps failing for real still
+  files from the conversations where it was not also refused. A lookup gated the
   same way (one declared read-only, or not declared at all) still counts,
   because its missing declaration is the bug. A `capability_gap` without
   a filing code is not filed: the data, access or skill a person lacked is the
