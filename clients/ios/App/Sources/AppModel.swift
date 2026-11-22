@@ -308,11 +308,16 @@ final class AppModel {
     await openConversation(sessionID: payload.sessionID)
   }
 
-  func openConversation(sessionID: String) async {
+  func openConversation(sessionID: String, webURL: URL? = nil) async {
     guard let api else { return }
     let revision = loginRevision
     do {
-      let rows = try await api.agentConversations()
+      let rows: [AgentConversationRow]
+      do {
+        rows = try await api.agentConversations()
+      } catch let apiError as APIError where PushRouting.lookupUnavailable(apiError) {
+        rows = []
+      }
       guard revision == loginRevision else { return }
       routeSerial += 1
       if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
@@ -322,7 +327,7 @@ final class AppModel {
       }
       _ = try await api.turnState(sessionID: sessionID)
       guard revision == loginRevision else { return }
-      if let url = PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
+      if let url = webURL ?? PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
         notice = nil
         openExternal(url)
       } else {

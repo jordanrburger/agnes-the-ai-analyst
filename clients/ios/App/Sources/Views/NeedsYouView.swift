@@ -89,7 +89,8 @@ struct NeedsYouView: View {
     case .web(let url):
       UIApplication.shared.open(url)
     case .conversation(let sessionID):
-      Task { await app.openConversation(sessionID: sessionID) }
+      let webURL = item.url.flatMap(api.resolve)
+      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
     case .unavailable:
       return
     }

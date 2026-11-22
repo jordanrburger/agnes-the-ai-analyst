@@ -307,6 +307,21 @@ final class PushRegistrarTests: XCTestCase {
     XCTAssertNil(PushRouting.route(for: "closed-topic", in: rows, nonce: 6))
   }
 
+  func testAnUnavailableConversationLookupFallsBackToTheWebButASignOutDoesNot() {
+    XCTAssertTrue(PushRouting.lookupUnavailable(.conversationsDisabled))
+    XCTAssertTrue(PushRouting.lookupUnavailable(.agentsDisabled))
+    XCTAssertTrue(PushRouting.lookupUnavailable(.requiresPostgres))
+    XCTAssertTrue(PushRouting.lookupUnavailable(.server(status: 404, code: nil, message: nil)))
+    XCTAssertTrue(PushRouting.lookupUnavailable(.server(status: 403, code: "forbidden", message: nil)))
+    XCTAssertTrue(
+      PushRouting.lookupUnavailable(
+        APIError.normalize(
+          status: 409, body: Data(#"{"detail":{"code":"agent_conversations_disabled"}}"#.utf8), retryAfter: nil)))
+    XCTAssertFalse(PushRouting.lookupUnavailable(.unauthorized))
+    XCTAssertFalse(PushRouting.lookupUnavailable(.server(status: 500, code: nil, message: nil)))
+    XCTAssertFalse(PushRouting.lookupUnavailable(.transport("offline")))
+  }
+
   func testAPlainWebChatOpensItsExactSessionOnTheWeb() {
     let origin = URL(string: "https://agnes.example.com")!
     XCTAssertEqual(
