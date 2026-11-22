@@ -45,7 +45,11 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
       ? [
           {
             label: 'Live',
-            description: 'read-only',
+            description: session.liveDeployed ? 'read-only' : 'not deployed yet',
+            disabled: !session.liveDeployed,
+            disabledReason: session.liveDeployed
+              ? undefined
+              : 'Nothing is live yet: this app has not been deployed.',
             onSelect: () => session.setViewing({ kind: 'live' }),
           } satisfies OverflowMenuItem,
         ]

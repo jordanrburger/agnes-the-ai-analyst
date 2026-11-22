@@ -1,9 +1,9 @@
-import { FileDiff } from '@keboola/design/icons'
+import { FileDiff, Minimize2 } from '@keboola/design/icons'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { StatusMark, type ViewerPageProps } from '../../patterns'
+import { AppLink, IconButton, StatusMark, type ViewerPageProps } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
@@ -22,7 +22,7 @@ export type CodePage = Omit<ViewerPageProps<DataAppDetail>, 'loading' | 'notFoun
 
 function appHref(slug: string, path: string): string {
   const base = `/apps/detail/${encodeURIComponent(slug)}`
-  return path ? `${base}?file=${encodeURIComponent(path)}` : base
+  return path ? `${base}?file=${encodeURIComponent(path)}#code` : base
 }
 
 export function useCodePage({
@@ -76,6 +76,13 @@ export function useCodePage({
       marks: session.isDraft && changed > 0 ? <StatusMark tone="unpublished" /> : undefined,
       secondaryAction:
         session.viewing.kind === 'mine' ? <CloneButton session={session} /> : undefined,
+      tools: (
+        <IconButton label="Exit full screen" variant="invisible" size="icon-sm" asChild>
+          <AppLink href={appHref(app.slug, session.openPath)}>
+            <Minimize2 aria-hidden size={16} />
+          </AppLink>
+        </IconButton>
+      ),
       primaryAction: (
         <PublishControl
           session={session}

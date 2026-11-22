@@ -324,13 +324,19 @@ editing needs the owner, a collaborator or an admin. A file you edit is never
 changed on the running app: your edits go into a **draft** of the app, and the
 live app changes only when you publish.
 
-- **Where things are.** The bar above the files holds whose code you are looking
-  at, Code and Changes, **Clone…**, **Full screen** (the arrows icon) and **Publish**. The files are
-  on the left, and the open file is on the right with its name, Save and a ⋯ menu.
-  In a narrow pane, **Files** switches between the list of files and the open file.
-- **Full screen** (the arrows icon) opens the code on its own page: the files on the left, the
-  open file across the rest of the screen, and **Changes** in a panel you open
-  from the bar. The back arrow returns to the app's page.
+- **Where things are.** On the app's page the Code section starts closed, with
+  how many files the app has and how many changed in your draft; **Open the
+  code** opens it and **Hide code** closes it again. The bar above the files
+  holds whose code you are looking at, Code and Changes, **Clone…**, **Full
+  screen** (the arrows icon) and **Publish**. The files are on the left, and the
+  open file is on the right with its name, Save and a ⋯ menu. In a narrow pane,
+  **Files** switches between the list of files and the open file.
+- **Full screen** (the arrows icon) opens the code on its own page: the files on
+  the left, the open file across the rest of the screen, and **Changes** in a
+  panel you open from the bar. **Exit full screen** (the inward arrows) returns
+  to the app's page with the same file open.
+- **Live** in the draft menu shows the deployed code read-only. Until the app has
+  been deployed there is nothing live to show, and the menu says so.
 - **Save** (⌘S) stores your edits in your draft. The first save on a live app
   creates your draft and takes you to it. In the file's ⋯ menu, **Discard edits
   to this file** drops the edits you have not saved, and **Revert file** puts one

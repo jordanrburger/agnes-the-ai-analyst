@@ -1,15 +1,17 @@
+import { Button } from '@keboola/design'
+import { Code } from '@keboola/design/icons'
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { readBootstrap } from '../../bootstrap'
-import { AppLink, Note, Segmented } from '../../patterns'
+import { AppLink, Note, Segmented, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
-import { useCodeSession } from './useCodeSession'
+import { useCodeSession, type CodeSession } from './useCodeSession'
 
 function safeRepoLink(url: string | null | undefined): string | null {
   if (!url) return null
@@ -37,6 +39,35 @@ function ExternalCode({ app }: { app: DataAppDetail }) {
         'its own git repository'
       )}
     </Note>
+  )
+}
+
+function CodeSummary({
+  session,
+  onOpen,
+  children,
+}: {
+  session: CodeSession
+  onOpen: () => void
+  children: ReactNode
+}) {
+  const files = session.tree.data?.entries.filter((entry) => entry.status !== 'D').length
+  const changed = session.isDraft ? (session.changes.data?.files.length ?? 0) : 0
+  const facts = [
+    files === undefined ? null : pluralize(files, 'file'),
+    changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
+  ].filter(Boolean)
+  return (
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+      <Button variant="secondary" size="small" onClick={onOpen}>
+        <Code aria-hidden size={16} />
+        Open the code
+      </Button>
+      {facts.length > 0 ? (
+        <span className="tw:text-sm tw:text-muted-foreground">{facts.join(' · ')}</span>
+      ) : null}
+      <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">{children}</div>
+    </div>
   )
 }
 
@@ -83,8 +114,24 @@ function InternalCode({
     ? app.drafts?.find((draft) => isMyDraftBranch(draft.branch, email))
     : undefined
   const [view, setView] = useState<'code' | 'changes'>('code')
+  const [editorOpen, setEditorOpen] = useState(Boolean(initialPath))
+  const root = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!initialPath || window.location.hash !== '#code') return
+    const section = root.current?.closest<HTMLElement>('div[id="code"]') ?? root.current
+    section?.scrollIntoView({ block: 'start' })
+  }, [initialPath])
+  const publish = (
+    <PublishControl
+      session={session}
+      onPublished={(result) => {
+        if (result.draft_removed)
+          void navigate({ to: '/apps/detail/$slug', params: { slug: session.liveSlug } })
+      }}
+    />
+  )
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
+    <div ref={root} className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
       <LeaveGuard
         dirty={session.dirty}
         copy={{
@@ -104,39 +151,43 @@ function InternalCode({
           You have a draft of this app: {myDraft.slug}
         </Note>
       ) : null}
-      <CodeWorkspace
-        session={session}
-        view={view}
-        isDraft={Boolean(app.is_draft) || session.slug !== app.slug}
-        onOpenFile={() => setView('code')}
-        askAgnes={{ kind: 'link', href: `/chat?data_app=${encodeURIComponent(session.slug)}` }}
-        switcher={
-          <Segmented
-            type="single"
-            size="small"
-            aria-label="Code or changes"
-            value={view}
-            onValueChange={(value) => {
-              if (value === 'code' || value === 'changes') setView(value)
-            }}
-          >
-            <Segmented.Item value="code">Code</Segmented.Item>
-            <Segmented.Item value="changes">Changes</Segmented.Item>
-          </Segmented>
-        }
-        actions={
-          <>
-            <FullScreenLink slug={session.slug} path={session.openPath} />
-            <PublishControl
-              session={session}
-              onPublished={(result) => {
-                if (result.draft_removed)
-                  void navigate({ to: '/apps/detail/$slug', params: { slug: session.liveSlug } })
+      {editorOpen ? (
+        <CodeWorkspace
+          session={session}
+          view={view}
+          isDraft={Boolean(app.is_draft) || session.slug !== app.slug}
+          onOpenFile={() => setView('code')}
+          askAgnes={{ kind: 'link', href: `/chat?data_app=${encodeURIComponent(session.slug)}` }}
+          switcher={
+            <Segmented
+              type="single"
+              size="small"
+              aria-label="Code or changes"
+              value={view}
+              onValueChange={(value) => {
+                if (value === 'code' || value === 'changes') setView(value)
               }}
-            />
-          </>
-        }
-      />
+            >
+              <Segmented.Item value="code">Code</Segmented.Item>
+              <Segmented.Item value="changes">Changes</Segmented.Item>
+            </Segmented>
+          }
+          actions={
+            <>
+              <Button variant="invisible" size="small" onClick={() => setEditorOpen(false)}>
+                Hide code
+              </Button>
+              <FullScreenLink slug={session.slug} path={session.openPath} />
+              {publish}
+            </>
+          }
+        />
+      ) : (
+        <CodeSummary session={session} onOpen={() => setEditorOpen(true)}>
+          <FullScreenLink slug={session.slug} path={session.openPath} />
+          {publish}
+        </CodeSummary>
+      )}
     </div>
   )
 }

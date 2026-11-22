@@ -132,6 +132,7 @@ describe('CodeSection', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     client.setQueryData(DETAIL_QUERY_KEY('demo--zs'), { slug: 'demo--zs', state: 'stopped' })
     const router = mount({}, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the code' }))
     const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
     await userEvent.type(editor, 'y')
     await userEvent.keyboard('{Meta>}s{/Meta}')
@@ -155,6 +156,7 @@ describe('CodeSection', () => {
     const link = await screen.findByRole('link', { name: 'Open your draft' })
     expect(link.getAttribute('href')).toContain('/apps/detail/demo--draft')
     expect(screen.getByText('You have a draft of this app: demo--draft')).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the code' }))
     const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
     await userEvent.type(editor, 'y')
     await userEvent.keyboard('{Meta>}s{/Meta}')
@@ -183,6 +185,7 @@ describe('CodeSection', () => {
     mount({
       drafts: [{ id: 'd1', slug: 'demo--draft', branch: 'draft', state: 'ready', url: '/x' }],
     })
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the code' }))
     await screen.findByRole('textbox', { name: 'Code of public/app.js' })
     await userEvent.click(screen.getByRole('button', { name: 'Actions for public/app.js' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))

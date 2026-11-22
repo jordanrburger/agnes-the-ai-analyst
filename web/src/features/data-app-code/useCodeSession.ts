@@ -63,6 +63,7 @@ export interface CodeSession {
   setCompare: (key: string) => void
   draftRefs: DraftRef[]
   mainAhead: boolean
+  liveDeployed: boolean
   mineChanges: UseQueryResult<CodeChanges>
   theirChanges: UseQueryResult<CodeChanges>
   summaries: Record<string, DraftSummary>
@@ -253,6 +254,8 @@ export function useCodeSession({
     }))
   }, [app?.is_draft, app?.drafts, parent.data, onDraft, activeSlug, myEmail])
   const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
+  const liveApp = app?.is_draft ? parent.data : app
+  const liveDeployed = liveApp ? Boolean(liveApp.deployed_sha) : true
   const compareChoices = useMemo(
     () =>
       compareOptions(viewing, {
@@ -261,8 +264,9 @@ export function useCodeSession({
         behind: Boolean(mineChanges.data?.behind),
         mainAhead,
         onDraft,
+        liveDeployed,
       }),
-    [viewing, draftRefs, deploymentsQuery.data, mineChanges.data, mainAhead, onDraft],
+    [viewing, draftRefs, deploymentsQuery.data, mineChanges.data, mainAhead, onDraft, liveDeployed],
   )
   const compare = resolveCompare(compareChoices, compareKey)
   const compareBase = compare.ref || undefined
@@ -735,6 +739,7 @@ export function useCodeSession({
     setCompare,
     draftRefs,
     mainAhead,
+    liveDeployed,
     mineChanges,
     theirChanges,
     summaries,
