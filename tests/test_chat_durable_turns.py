@@ -278,6 +278,24 @@ def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_p
     assert (turn["outcome"], turn["evidence"]) == ("failed", "unverified")
 
 
+def test_a_prepared_row_taken_by_another_gateway_is_fenced_before_destructive_recovery(tmp_path, durable, server):
+    mgr = _manager(tmp_path, VerifyingProvider())
+    fake = durable(mgr._repo)
+
+    async def run():
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        await mgr._durable.prepare(session.id)
+        await mgr._durable.renew_prepared(session.id)
+        fake.owners[session.id]["lease_live"] = False
+        server["id"] = "gw-b"
+        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
+        server["id"] = "gw-a"
+        with pytest.raises(ChatOwnedElsewhere):
+            await mgr._durable.renew_prepared(session.id)
+
+    asyncio.run(run())
+
+
 def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server):
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)

@@ -1770,7 +1770,8 @@ all deliberate:
   Computer, because a Computer's `HOME`, where plugins are installed, survives a
   respawn. The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
-  the row left after ownership preparation. A session still refuses with
+  the row left after ownership preparation, and the prepared ownership is renewed
+  (`renew_prepared`) before the old sandbox is destroyed or a refusal is raised. A session still refuses with
   `session_plugins_changed` where a fresh process would keep state the snapshot
   does not cover: a co-session (its intersection-filtered skills stay in the
   reused directory) and a session whose old runner is on a Computer. A live runner

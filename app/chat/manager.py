@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -6276,12 +6276,14 @@ class ChatManager:
 
     @contextlib.contextmanager
     def _docker_only_spawn(self, chat_id: str):
-        pinned = self.__dict__.setdefault("_docker_only_spawns", set())
-        pinned.add(chat_id)
+        pinned = self.__dict__.setdefault("_docker_only_spawns", Counter())
+        pinned[chat_id] += 1
         try:
             yield
         finally:
-            pinned.discard(chat_id)
+            pinned[chat_id] -= 1
+            if pinned[chat_id] <= 0:
+                del pinned[chat_id]
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6381,8 +6383,6 @@ class ChatManager:
                     return
                 with self._docker_only_spawn(live.chat_id):
                     await self._respawn_fresh(live)
-                if self._live.get(live.chat_id) is live and live.handle is not None:
-                    self._retry_auto_title_if_untitled(live)
                 return
             if session.sandbox_id is None or session.runner_pid is None:
                 await self._respawn_fresh(live)
@@ -6752,11 +6752,20 @@ class ChatManager:
                     return None
                 session = refreshed
             return await self._spawn_live(session)
-        if await self._retained_marketplace_snapshot_stale(session):
+        plugins_refusal: SessionPluginsChanged | None = None
+        try:
+            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+        except SessionPluginsChanged as exc:
+            plugins_stale, plugins_refusal = False, exc
+        if plugins_stale or plugins_refusal is not None:
+            await self._durable.renew_prepared(session.id)
+        if plugins_refusal is not None:
+            raise plugins_refusal
+        if plugins_stale:
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
-                self._repo.clear_sandbox_ref(session.id)
-                self._revoke_native_tickets(session.id)
+                await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
+                await asyncio.to_thread(self._revoke_native_tickets, session.id)
             elif _requires_verified_retirement(session):
                 refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
                 if refreshed is None:

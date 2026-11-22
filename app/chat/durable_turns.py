@@ -377,6 +377,17 @@ class DurableTurns:
             and int(owner["generation"]) == live.owner_generation
         )
 
+    async def renew_prepared(self, chat_id: str) -> None:
+        generation = self._owned.get(chat_id)
+        if not enabled() or generation is None:
+            return
+        renewed = await asyncio.wait_for(
+            asyncio.to_thread(self._repo().renew_owner, chat_id, _gateway(), generation, owner_lease_seconds()),
+            timeout=OPERATION_TIMEOUT_SECONDS,
+        )
+        if not renewed:
+            raise ChatOwnedElsewhere(chat_id)
+
     async def renew_for_resume(self, live: LiveSession) -> None:
         if not self.active(live):
             return
