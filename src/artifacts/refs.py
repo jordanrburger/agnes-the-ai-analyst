@@ -76,11 +76,7 @@ def parse_artifact_ref(ref: str) -> tuple[str, str]:
 
 
 def parse_argument_ref(ref: str) -> tuple[str, str]:
-    """:func:`parse_artifact_ref` for a value a person or an agent passes as
-    the artifact argument: a bare token that is a readable link's four words
-    (``aloha-good-femur-thing``) is the ``words`` kind, which it is in
-    practice, because an agent often hands over only the last segment of a
-    ``/a/<four-words>`` link."""
+    """:func:`parse_artifact_ref` for an artifact argument; bare link words are ``words``."""
     kind, token = parse_artifact_ref(ref)
     if kind == "bare":
         words = normalize(token)

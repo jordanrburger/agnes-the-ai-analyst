@@ -1,6 +1,3 @@
-"""An agent often passes only the four words of a readable link
-(`agnes artifact show aloha-good-femur-thing`); they resolve as that link."""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -44,4 +41,5 @@ def test_a_token_that_is_not_four_link_words_stays_an_id(monkeypatch):
 
     monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
     CliRunner().invoke(app, ["artifact", "show", "5Zro-AX-h6tttXAIArwc18ke"])
+    assert calls, "the CLI made no request"
     assert not any("/by-code/" in path for path in calls), calls
