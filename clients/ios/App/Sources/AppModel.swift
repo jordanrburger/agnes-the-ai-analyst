@@ -268,6 +268,7 @@ final class AppModel {
   }
 
   private func resetSelectedState() {
+    MessageImageCache.shared.reset()
     loginRevision += 1
     notice = nil
     noticeKind = nil
@@ -293,6 +294,7 @@ final class AppModel {
   }
 
   private func removeLocally(_ account: Account) -> PushBinding? {
+    MessageImageCache.shared.reset()
     let binding = push.end(origin: account.origin)
     counts[account.origin] = nil
     readerHosts[account.origin] = nil

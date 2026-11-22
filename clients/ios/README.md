@@ -124,13 +124,18 @@ App/
       AgnesAPI.swift                REST client (URLSession, async/await, bearer token)
       APIError.swift                typed errors and their normalization
       LibraryModels.swift           artifact, Page and app rows, decoded tolerantly
+      SessionFiles.swift            authenticated download of a file the agent made, for the share sheet
     Library/
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
-    Views/                          SwiftUI screens, the compact Markdown renderer, cards, palette
+      AnswerExtras.swift            sources, files, artifact cards and suggestion blanks read from frames and history
+    Views/                          SwiftUI screens, cards, palette
+      Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
+  Resources/
+    pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
 Entitlements/                       aps-environment: development (Debug), production (Release)
 Tests/                              AgnesPhoneTests
 ```
@@ -141,7 +146,20 @@ The transport-independent chat code is shared with the macOS app through the
 `InteractiveCardDecoder`, `AgentConversationRow`/`AgentThreadRow`,
 `AgentMarkdownParser`, `Vocabulary` and `AgnesPalette`. The macOS
 `AgentMarkdownView` is AppKit-flavoured and not shared; the app renders
-`AgentMarkdownParser` blocks with its own small SwiftUI renderer.
+`AgentMarkdownParser` blocks with its own SwiftUI renderer.
+
+An agent answer goes through the same steps as the web's `AnswerMarkdown`:
+`AnswerText.prepared` strips trailer fences, repairs icon tokens, turns a
+standalone raw `<svg>` document into an `svg` fence and, while streaming,
+holds back an open diagram or trailer fence; `AgentMarkdownParser.parse(_:rich:)`
+then adds pictures, images, task lists and nested list and quote blocks
+(macOS keeps the plain parse). SVG is reduced by `SvgSanitizer` (SVG elements
+only, no scripts, `foreignObject`, styles, animation, event handlers or
+non-fragment links, ids scoped) and drawn in a `WKWebView` with JavaScript
+off, no base URL and a `default-src 'none'` content security policy. Mermaid
+is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
+no network) and its SVG goes through the same sanitizer. Flint charts are
+drawn natively with Swift Charts.
 
 The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`

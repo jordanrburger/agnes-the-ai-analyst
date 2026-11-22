@@ -19,6 +19,10 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - "Resources/**"
+      - path: App/Resources
+        buildPhase: resources
     dependencies:
       - package: AgnesDesktop
         product: AgnesCore

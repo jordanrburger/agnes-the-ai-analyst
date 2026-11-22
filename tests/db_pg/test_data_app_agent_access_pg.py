@@ -10,7 +10,7 @@ from src.repositories.users_pg import UsersPgRepository
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _PREV = "0601_artifact_reader_drafts"
-_THIS = "0630_data_app_agent_access"
+_THIS = "0631_data_app_agent_access"
 
 
 def _cfg(db_url: str):
