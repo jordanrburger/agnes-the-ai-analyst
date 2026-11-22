@@ -60,7 +60,8 @@ struct ArtifactScreen: View {
             },
             onRefused: refused,
             onPage: showPage,
-            onArtifact: openArtifact
+            onArtifact: openArtifact,
+            routesInApp: { app.linkTarget(for: $0)?.link }
           )
           .opacity(webLoaded ? 1 : 0)
         }
@@ -175,7 +176,7 @@ struct ArtifactScreen: View {
       UIApplication.shared.open(url)
       return
     }
-    opener.open(link, url: url, app: app, push: push)
+    opener.open(url, app: app, push: push)
   }
 
   private func refused(status: Int, signIn: Bool) {
@@ -232,6 +233,7 @@ struct ArtifactScreen: View {
         async let listed = pagesOrEmpty()
         async let index = indexOrAuthored()
         info = try await detail
+        app.noteReaderURL(info?.readerURL, from: api)
         pages = await listed
         homeIsIndex = await index
       }
@@ -318,11 +320,12 @@ struct ReaderWebView: UIViewRepresentable {
   let onRefused: (Int, Bool) -> Void
   let onPage: (String?, String?, Int?, URL) -> Void
   let onArtifact: (ArtifactLink, URL) -> Void
+  var routesInApp: (URL) -> ArtifactLink? = { _ in nil }
 
   func makeCoordinator() -> Coordinator {
     Coordinator(
       policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage,
-      onArtifact: onArtifact)
+      onArtifact: onArtifact, routesInApp: routesInApp)
   }
 
   func makeUIView(context: Context) -> WKWebView {
@@ -343,6 +346,7 @@ struct ReaderWebView: UIViewRepresentable {
     context.coordinator.onRefused = onRefused
     context.coordinator.onPage = onPage
     context.coordinator.onArtifact = onArtifact
+    context.coordinator.routesInApp = routesInApp
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     context.coordinator.refusing = false
@@ -362,13 +366,14 @@ struct ReaderWebView: UIViewRepresentable {
     var onRefused: (Int, Bool) -> Void
     var onPage: (String?, String?, Int?, URL) -> Void
     var onArtifact: (ArtifactLink, URL) -> Void
+    var routesInApp: (URL) -> ArtifactLink?
     var loaded: URL?
     var refusing = false
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
       onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL) -> Void,
-      onArtifact: @escaping (ArtifactLink, URL) -> Void
+      onArtifact: @escaping (ArtifactLink, URL) -> Void, routesInApp: @escaping (URL) -> ArtifactLink?
     ) {
       self.policy = policy
       self.onFinish = onFinish
@@ -376,6 +381,7 @@ struct ReaderWebView: UIViewRepresentable {
       self.onRefused = onRefused
       self.onPage = onPage
       self.onArtifact = onArtifact
+      self.routesInApp = routesInApp
     }
 
     func webView(
@@ -409,7 +415,11 @@ struct ReaderWebView: UIViewRepresentable {
         onArtifact(link, url)
         return .cancel
       case .openOutside(let target):
-        UIApplication.shared.open(target, options: [:], completionHandler: nil)
+        if request.userActivated, let link = routesInApp(target) {
+          onArtifact(link, target)
+        } else {
+          UIApplication.shared.open(target, options: [:], completionHandler: nil)
+        }
         return .cancel
       }
     }
