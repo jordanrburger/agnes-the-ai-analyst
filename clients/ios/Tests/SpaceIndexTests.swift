@@ -89,4 +89,15 @@ final class SpaceIndexTests: XCTestCase {
     XCTAssertTrue(api.isOnInstance(path))
     XCTAssertFalse(api.isOnInstance("https://hub.example.com/p/s1/cover.webp"))
   }
+
+  func testAReplacedCoverGetsANewImageKey() {
+    let before = SpaceIndexItem.coverPath("a1", version: "sha-1")
+    let after = SpaceIndexItem.coverPath("a1", version: "sha-2")
+    XCTAssertEqual(before, "/api/artifacts/a1/cover?w=480&v=sha%2D1")
+    XCTAssertNotEqual(before, after)
+    XCTAssertEqual(SpaceIndexItem.coverPath("a1"), "/api/artifacts/a1/cover?w=480")
+    let thumb: JSONValue = .object(["sha": .object(["480": .string("abc"), "240": .string("def")])])
+    XCTAssertEqual(SpaceIndexItem.coverVersion(thumb), "def.abc")
+    XCTAssertNil(SpaceIndexItem.coverVersion(.object(["widths": .array([])])))
+  }
 }
