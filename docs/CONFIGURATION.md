@@ -1173,6 +1173,40 @@ so the ingress must keep a WebSocket open for longer than
 
 ---
 
+### iPhone push notifications
+
+Push notifications to the Agnes iPhone app through Apple's push service: an
+answer is ready, an approval or question card waits, and a silent retract once
+that card is answered. User guide: `app/user_docs/push-notifications.md`;
+design: [`architecture.md` → *iPhone push and human decisions*](architecture.md#iphone-push-and-human-decisions).
+Postgres-only. Every key is in the `push` section of `/admin/server-config`; a
+save needs no restart. The switch, the team ID, the key IDs and the signing keys
+are read on every send. The topic, the device cap and the registration rate are
+read when a phone registers: a phone keeps the topic it registered with, so a
+changed `push.apns.topic` reaches a phone only once it registers again.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `push_notifications` switch) | `push.apns.enabled` | `false` | `apns_enabled()` |
+| Apple team ID that owns the key | `push.apns.team_id` | empty (nothing is sent) | `apns_config()` |
+| Bundle ID of the app build (the APNs topic) | `push.apns.topic` | `com.keboola.agnes.ios` | `apns_config()` |
+| Key ID for production (Release builds: TestFlight, App Store) and sandbox (Debug builds) | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (a phone of that environment is refused with `503 push_not_enabled`; the other environment is unaffected) | `apns_config()` |
+| Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
+| Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+
+The `.p8` signing key of each environment is a vault row,
+`push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set
+through the write-only `/api/admin/push-secrets/{environment}`
+(`agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`).
+The two environments are independent: either one key enabled for Sandbox &
+Production, with the same key ID in both settings and the same file in both
+vault rows, or a separate key per environment, which is Apple's default for a
+new key. A key serves every instance that pushes to the same app; each instance
+stores its own copy. The resolvers live in
+`src/push/config.py`.
+
+---
+
 ### Session telemetry required by group
 
 | Knob | `instance.yaml` path | Default | Resolver |
