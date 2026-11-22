@@ -9,12 +9,21 @@ export const agentDetailKey = (agentId: string) => ['agent-detail', agentId] as 
 
 export const agentReachKey = (agentId: string) => ['agent-reach', agentId] as const
 
+export const AGENT_REACH_FRESH_MS = 5_000
+
+export const agentReachQuery = <T>(agentId: string, queryFn: () => Promise<T>) => ({
+  queryKey: agentReachKey(agentId),
+  queryFn,
+  staleTime: AGENT_REACH_FRESH_MS,
+})
+
 export const fetchAgentDetail = (queryClient: QueryClient, api: ApiClient, agentId: string) =>
   queryClient.fetchQuery({
     queryKey: agentDetailKey(agentId),
     queryFn: () =>
       unwrap(api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } })),
     staleTime: AGENT_OPEN_FRESH_MS,
+    retry: false,
   })
 
 export const forgetAgentDetail = (queryClient: QueryClient, agentId: string) =>
@@ -22,11 +31,14 @@ export const forgetAgentDetail = (queryClient: QueryClient, agentId: string) =>
 
 const AGENT_PATH = /^\/api\/(?:v1|admin)\/agents\/([^/]+)/
 
-export const forgetAgentDetailOnWrite = (queryClient: QueryClient): Middleware => ({
+export const refreshAgentOnWrite = (queryClient: QueryClient): Middleware => ({
   onResponse: ({ request, response }) => {
     if (request.method === 'GET' || request.method === 'HEAD' || !response.ok) return undefined
     const id = AGENT_PATH.exec(new URL(request.url).pathname)?.[1]
-    if (id) forgetAgentDetail(queryClient, decodeURIComponent(id))
+    if (!id) return undefined
+    const agentId = decodeURIComponent(id)
+    forgetAgentDetail(queryClient, agentId)
+    void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
     return undefined
   },
 })

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
@@ -368,23 +367,32 @@ def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
 
 
 PROBE_CACHE_SIZE = 256
-_probe_cache: OrderedDict[str, tuple[frozenset[str], dict[str, str]]] = OrderedDict()
-_probe_cache_lock = threading.Lock()
+
+
+class _Listing:
+    __slots__ = ("digest", "entries")
+
+    def __init__(self, entries: list[dict[str, Any]]) -> None:
+        self.digest = hashlib.sha256(json.dumps(entries, sort_keys=True, default=str).encode()).hexdigest()
+        self.entries: list[dict[str, Any]] = entries
+
+    def __hash__(self) -> int:
+        return hash(self.digest)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Listing) and other.digest == self.digest
+
+
+@functools.lru_cache(maxsize=PROBE_CACHE_SIZE)
+def _probe_outcome(listing: _Listing) -> tuple[frozenset[str], tuple[tuple[str, str], ...]]:
+    entries, listing.entries = listing.entries, []
+    registered, rejected = _run_probe(entries)
+    return registered, tuple(rejected.items())
 
 
 def _probe_registration(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
-    key = hashlib.sha256(json.dumps(entries, sort_keys=True, default=str).encode()).hexdigest()
-    with _probe_cache_lock:
-        cached = _probe_cache.get(key)
-        if cached is not None:
-            _probe_cache.move_to_end(key)
-            return cached[0], dict(cached[1])
-    outcome = _run_probe(entries)
-    with _probe_cache_lock:
-        _probe_cache[key] = outcome
-        while len(_probe_cache) > PROBE_CACHE_SIZE:
-            _probe_cache.popitem(last=False)
-    return outcome[0], dict(outcome[1])
+    registered, rejected = _probe_outcome(_Listing(entries))
+    return registered, dict(rejected)
 
 
 def _run_probe(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:

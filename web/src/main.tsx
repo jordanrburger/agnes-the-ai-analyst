@@ -6,7 +6,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
-import { forgetAgentDetailOnWrite } from './features/agents-list/agentQueries'
+import { refreshAgentOnWrite } from './features/agents-list/agentQueries'
 import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
 import { watchSessionExpiry } from './api/sessionExpiry'
@@ -42,7 +42,7 @@ if (bootstrap.version)
     }),
   )
 const queryClient = createQueryClient()
-api.use(forgetAgentDetailOnWrite(queryClient))
+api.use(refreshAgentOnWrite(queryClient))
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
 window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
