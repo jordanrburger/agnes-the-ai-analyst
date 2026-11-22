@@ -78,6 +78,8 @@ struct ChartPlot: View {
   let spec: AnswerChartSpec
   let height: CGFloat
 
+  static func stacksSeries(_ kind: AnswerChartSpec.Kind) -> Bool { kind == .stacked }
+
   static let palette: [Color] = [
     Paper.action, Paper.assistant, Paper.successInk, Paper.warnInk, Paper.infoInk, Paper.dangerInk,
     Paper.kindPageMark, Paper.kindAppMark,
@@ -135,16 +137,19 @@ struct ChartPlot: View {
       .chartYAxis { valueAxis }
     case .area:
       Chart(points) { point in
-        AreaMark(x: .value(xName, point.x), y: .value(point.series, point.value))
-          .foregroundStyle(by: .value("Series", point.series))
-          .opacity(0.8)
+        AreaMark(
+          x: .value(xName, point.x), y: .value(point.series, point.value),
+          stacking: Self.stacksSeries(spec.kind) ? .standard : .unstacked
+        )
+        .foregroundStyle(by: .value("Series", point.series))
+        .opacity(Self.stacksSeries(spec.kind) ? 0.8 : 0.45)
           .accessibilityLabel("\(point.series), \(point.x)")
           .accessibilityValue(format(point.value))
       }
       .chartYAxis { valueAxis }
     case .bar, .stacked:
       Chart(points) { point in
-        if spec.kind == .bar, spec.series.count > 1 {
+        if !Self.stacksSeries(spec.kind), spec.series.count > 1 {
           BarMark(x: .value(xName, point.x), y: .value(point.series, point.value))
             .foregroundStyle(by: .value("Series", point.series))
             .position(by: .value("Series", point.series))

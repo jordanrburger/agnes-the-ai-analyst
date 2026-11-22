@@ -34,6 +34,8 @@ public enum SvgSanitizer {
 
   static let linkAttributes: Set<String> = ["href", "xlink:href"]
   static let maxClonedNodes = 20_000
+  public static let maxDimension = 100_000.0
+  public static let maxElements = 20_000
 
   public static func sanitize(_ svg: String, mode: Mode = .fence, extraStyle: String = "") -> SanitizedSvg? {
     guard let root = SvgTree.parse(svg), root.localName == "svg" else { return nil }
@@ -168,7 +170,8 @@ public enum SvgSanitizer {
   static func makeResponsive(_ root: SvgElement, extraStyle: String) -> (width: Double, height: Double)? {
     var size: (width: Double, height: Double)?
     if let box = root.attribute("viewBox")?.split(whereSeparator: { $0 == " " || $0 == "," || $0.isNewline || $0 == "\t" })
-      .compactMap({ Double($0) }), box.count == 4, box[2] > 0, box[3] > 0
+      .compactMap({ Double($0) }), box.count == 4, box.allSatisfy(\.isFinite), isDimension(box[2]),
+      isDimension(box[3])
     {
       size = (box[2], box[3])
     } else if let width = pixelLength(root.attribute("width")), let height = pixelLength(root.attribute("height")) {
@@ -194,9 +197,13 @@ public enum SvgSanitizer {
     guard var text = value?.trimmingCharacters(in: .whitespaces).lowercased(), !text.isEmpty else { return nil }
     if text.hasSuffix("px") { text.removeLast(2) }
     guard text.range(of: "^(\\d+(\\.\\d+)?|\\.\\d+)$", options: .regularExpression) != nil,
-      let number = Double(text), number > 0
+      let number = Double(text), isDimension(number)
     else { return nil }
     return number
+  }
+
+  static func isDimension(_ value: Double) -> Bool {
+    value.isFinite && value > 0 && value <= maxDimension
   }
 
   static func format(_ value: Double) -> String {
@@ -361,7 +368,7 @@ enum SvgTree {
     var root: SvgElement?
     var stack: [SvgElement] = []
     var failed = false
-    let maxElements = 200_000
+    let maxElements = SvgSanitizer.maxElements
     var count = 0
 
     func parser(

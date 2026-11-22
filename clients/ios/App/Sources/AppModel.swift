@@ -206,6 +206,7 @@ final class AppModel {
   }
 
   private func invalidatePushRouting() -> PushBinding? {
+    MessageImageCache.shared.reset()
     loginRevision += 1
     pendingTap = nil
     notice = nil

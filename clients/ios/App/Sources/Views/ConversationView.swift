@@ -12,6 +12,8 @@ struct ConversationView: View {
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
   @State private var atBottom = true
+  @State private var sentinelY: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
 
   var body: some View {
     VStack(spacing: 0) {
@@ -75,17 +77,28 @@ struct ConversationView: View {
             Color.clear
               .frame(height: 1)
               .id(Self.bottomID)
-              .onAppear {
-                atBottom = true
-                model.setNewestVisible(true)
-              }
-              .onDisappear {
-                atBottom = false
-                model.setNewestVisible(false)
-              }
+              .background(
+                GeometryReader { geometry in
+                  Color.clear.preference(
+                    key: BottomEdgeKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).minY)
+                })
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
+        }
+        .coordinateSpace(name: Self.scrollSpace)
+        .background(
+          GeometryReader { geometry in
+            Color.clear
+              .onAppear { viewportHeight = geometry.size.height }
+              .onChange(of: geometry.size.height) { _, height in
+                viewportHeight = height
+                updateAtBottom()
+              }
+          })
+        .onPreferenceChange(BottomEdgeKey.self) { value in
+          sentinelY = value
+          updateAtBottom()
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
@@ -137,6 +150,14 @@ struct ConversationView: View {
   }
 
   private static let bottomID = "transcript-bottom"
+  private static let scrollSpace = "transcript-scroll"
+  private static let bottomSlack: CGFloat = 24
+
+  private func updateAtBottom() {
+    let value = viewportHeight > 0 && sentinelY <= viewportHeight + Self.bottomSlack
+    if value != atBottom { atBottom = value }
+    model.setNewestVisible(value)
+  }
 
   private var tailKey: String {
     guard let last = model.items.last else { return "empty" }
@@ -148,6 +169,14 @@ struct ConversationView: View {
     guard !model.loadingEarlier, model.nextCursor != nil else { return }
     await model.loadEarlier()
     if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+  }
+}
+
+private struct BottomEdgeKey: PreferenceKey {
+  static let defaultValue = CGFloat.infinity
+
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = min(value, nextValue())
   }
 }
 

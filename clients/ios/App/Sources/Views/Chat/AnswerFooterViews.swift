@@ -306,8 +306,8 @@ struct FileChipsView: View {
     error = nil
     Task {
       do {
-        let data = try await api.sessionFileData(sessionID: sessionID, path: file.path)
-        shared = SharedFile(url: try AgnesAPI.shareableFile(named: file.name, data: data))
+        let url = try await api.downloadSessionFile(sessionID: sessionID, path: file.path, name: file.name)
+        shared = SharedFile(url: url)
       } catch {
         self.error = ChatText.downloadFailed
       }

@@ -36,15 +36,73 @@ final class SanitizedSvgCache: @unchecked Sendable {
   private let cache: NSCache<NSString, Entry> = {
     let cache = NSCache<NSString, Entry>()
     cache.countLimit = 60
+    cache.totalCostLimit = 16 * 1024 * 1024
     return cache
   }()
 
-  func sanitize(_ source: String, mode: SvgSanitizer.Mode = .fence, extraStyle: String = "") -> SanitizedSvg? {
-    let key = "\(mode == .diagram ? "d" : "f")|\(extraStyle)|\(source)" as NSString
-    if let entry = cache.object(forKey: key) { return entry.value }
-    let value = SvgSanitizer.sanitize(source, mode: mode, extraStyle: extraStyle)
-    cache.setObject(Entry(value), forKey: key)
+  private static func key(_ source: String, mode: SvgSanitizer.Mode, extraStyle: String) -> NSString {
+    "\(mode == .diagram ? "d" : "f")|\(extraStyle)|\(source)" as NSString
+  }
+
+  func cached(_ source: String, mode: SvgSanitizer.Mode, extraStyle: String) -> SanitizedSvg?? {
+    cache.object(forKey: Self.key(source, mode: mode, extraStyle: extraStyle)).map(\.value)
+  }
+
+  func sanitize(_ source: String, mode: SvgSanitizer.Mode = .fence, extraStyle: String = "") async -> SanitizedSvg? {
+    if let hit = cached(source, mode: mode, extraStyle: extraStyle) { return hit }
+    let value = await Task.detached(priority: .userInitiated) {
+      SvgSanitizer.sanitize(source, mode: mode, extraStyle: extraStyle)
+    }.value
+    cache.setObject(
+      Entry(value), forKey: Self.key(source, mode: mode, extraStyle: extraStyle), cost: value?.markup.utf8.count ?? 1)
     return value
+  }
+}
+
+struct SvgPlaceholder: View {
+  var body: some View {
+    ProgressView()
+      .frame(maxWidth: .infinity, minHeight: 160)
+      .background(RoundedRectangle(cornerRadius: 8).fill(Paper.surfaceMuted))
+      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Paper.border))
+  }
+}
+
+struct SvgBlock: View {
+  let source: String
+  let copyText: String
+  let label: String
+  var mode: SvgSanitizer.Mode = .fence
+  var extraStyle: String = ""
+  var fallbackLanguage = "svg"
+  var fallbackContent: String?
+
+  @State private var result: (key: String, value: SanitizedSvg?)?
+
+  private var key: String { "\(extraStyle)|\(source)" }
+
+  private var current: SanitizedSvg?? {
+    if let result, result.key == key { return .some(result.value) }
+    return SanitizedSvgCache.shared.cached(source, mode: mode, extraStyle: extraStyle)
+  }
+
+  var body: some View {
+    Group {
+      switch current {
+      case .some(.some(let svg)):
+        SvgFigure(svg: svg, source: copyText, label: label)
+      case .some(.none):
+        CodeBlockView(language: fallbackLanguage, content: fallbackContent ?? source)
+      case .none:
+        SvgPlaceholder()
+      }
+    }
+    .task(id: key) {
+      let requested = key
+      let value = await SanitizedSvgCache.shared.sanitize(source, mode: mode, extraStyle: extraStyle)
+      guard !Task.isCancelled else { return }
+      result = (requested, value)
+    }
   }
 }
 
@@ -109,7 +167,7 @@ struct SvgFigure: View {
 
   var body: some View {
     SvgWebView(html: SvgPage.html(svg.markup, fullScreen: false), interactive: false)
-      .aspectRatio(CGFloat(svg.aspectRatio ?? 1.6), contentMode: .fit)
+      .aspectRatio(CGFloat(min(max(svg.aspectRatio ?? 1.6, 0.2), 8)), contentMode: .fit)
       .frame(maxWidth: svg.width.map { CGFloat($0) } ?? .infinity)
       .frame(maxWidth: .infinity)
       .padding(12)

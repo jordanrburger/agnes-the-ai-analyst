@@ -27,7 +27,7 @@ public enum AgentMarkdownBlock: Equatable, Sendable {
   case table(headers: [String], rows: [[String]])
   case divider
   case svg(String)
-  case image(alt: String, source: String)
+  case image(alt: String, source: String, link: String?)
   case quoteBlocks([AgentMarkdownBlock])
 }
 
@@ -413,35 +413,148 @@ extension AgentMarkdownParser {
     return .svg(svg)
   }
 
-  private static let linkedImage = try? NSRegularExpression(
-    pattern: "\\[!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)\\]\\([^)]*\\)")
-  private static let image = try? NSRegularExpression(
-    pattern: "!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
+  enum InlinePiece: Equatable {
+    case text(String)
+    case image(alt: String, source: String, link: String?)
+  }
+
+  static func inlinePieces(_ text: String) -> [InlinePiece] {
+    let characters = Array(text)
+    var pieces: [InlinePiece] = []
+    var plain = ""
+    var index = 0
+    func runLength(_ from: Int) -> Int {
+      var end = from
+      while end < characters.count, characters[end] == "`" { end += 1 }
+      return end - from
+    }
+    while index < characters.count {
+      let character = characters[index]
+      if character == "\\", index + 1 < characters.count {
+        plain.append(character)
+        plain.append(characters[index + 1])
+        index += 2
+        continue
+      }
+      if character == "`" {
+        let size = runLength(index)
+        var probe = index + size
+        var close: Int?
+        while probe < characters.count {
+          if characters[probe] == "`" {
+            let length = runLength(probe)
+            if length == size {
+              close = probe
+              break
+            }
+            probe += length
+          } else {
+            probe += 1
+          }
+        }
+        let end = close.map { $0 + size } ?? index + size
+        plain += String(characters[index..<end])
+        index = end
+        continue
+      }
+      if character == "[", index + 1 < characters.count, characters[index + 1] == "!",
+        let image = image(in: characters, at: index + 1), image.end < characters.count, characters[image.end] == "]",
+        let target = destination(in: characters, at: image.end + 1)
+      {
+        if !plain.isEmpty { pieces.append(.text(plain)) }
+        plain = ""
+        pieces.append(.image(alt: image.alt, source: image.source, link: target.value))
+        index = target.end
+        continue
+      }
+      if character == "!", let image = image(in: characters, at: index) {
+        if !plain.isEmpty { pieces.append(.text(plain)) }
+        plain = ""
+        pieces.append(.image(alt: image.alt, source: image.source, link: nil))
+        index = image.end
+        continue
+      }
+      plain.append(character)
+      index += 1
+    }
+    if !plain.isEmpty { pieces.append(.text(plain)) }
+    return pieces
+  }
+
+  private static func image(in characters: [Character], at start: Int) -> (alt: String, source: String, end: Int)? {
+    guard start + 1 < characters.count, characters[start] == "!", characters[start + 1] == "[" else { return nil }
+    var index = start + 2
+    var alt = ""
+    while index < characters.count, characters[index] != "]" {
+      if characters[index] == "[" || characters[index].isNewline { return nil }
+      alt.append(characters[index])
+      index += 1
+    }
+    guard index < characters.count, let target = destination(in: characters, at: index + 1) else { return nil }
+    return (alt, target.value, target.end)
+  }
+
+  private static func destination(in characters: [Character], at start: Int) -> (value: String, end: Int)? {
+    guard start < characters.count, characters[start] == "(" else { return nil }
+    var index = start + 1
+    while index < characters.count, characters[index] == " " { index += 1 }
+    var value = ""
+    if index < characters.count, characters[index] == "<" {
+      index += 1
+      while index < characters.count, characters[index] != ">" {
+        if characters[index].isNewline { return nil }
+        value.append(characters[index])
+        index += 1
+      }
+      guard index < characters.count else { return nil }
+      index += 1
+    } else {
+      while index < characters.count, characters[index] != ")", !characters[index].isWhitespace {
+        value.append(characters[index])
+        index += 1
+      }
+    }
+    while index < characters.count, characters[index] == " " { index += 1 }
+    if index < characters.count, characters[index] == "\"" || characters[index] == "'" {
+      let quote = characters[index]
+      index += 1
+      while index < characters.count, characters[index] != quote { index += 1 }
+      guard index < characters.count else { return nil }
+      index += 1
+      while index < characters.count, characters[index] == " " { index += 1 }
+    }
+    guard index < characters.count, characters[index] == ")", !value.isEmpty else { return nil }
+    return (value, index + 1)
+  }
 
   static func splitImages(_ text: String) -> [AgentMarkdownBlock] {
-    guard text.contains("!["), let linkedImage, let image else { return [.paragraph(text)] }
-    let range = NSRange(text.startIndex..., in: text)
-    var matches = linkedImage.matches(in: text, range: range)
-    let linkedRanges = matches.map(\.range)
-    matches += image.matches(in: text, range: range).filter { match in
-      !linkedRanges.contains { NSIntersectionRange($0, match.range).length > 0 }
+    guard text.contains("![") else { return [.paragraph(text)] }
+    let pieces = inlinePieces(text)
+    guard pieces.contains(where: { if case .image = $0 { return true } else { return false } }) else {
+      return [.paragraph(text)]
     }
-    matches.sort { $0.range.location < $1.range.location }
-    guard !matches.isEmpty else { return [.paragraph(text)] }
-    var blocks: [AgentMarkdownBlock] = []
-    var cursor = text.startIndex
-    for match in matches {
-      guard let whole = Range(match.range, in: text), let altRange = Range(match.range(at: 1), in: text),
-        let sourceRange = Range(match.range(at: 2), in: text)
-      else { continue }
-      let before = text[cursor..<whole.lowerBound].trimmingCharacters(in: .whitespaces)
-      if !before.isEmpty { blocks.append(.paragraph(before)) }
-      blocks.append(.image(alt: String(text[altRange]), source: String(text[sourceRange])))
-      cursor = whole.upperBound
+    return pieces.compactMap { piece in
+      switch piece {
+      case .text(let value):
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : .paragraph(trimmed)
+      case .image(let alt, let source, let link):
+        return .image(alt: alt, source: source, link: link)
+      }
     }
-    let rest = text[cursor...].trimmingCharacters(in: .whitespaces)
-    if !rest.isEmpty { blocks.append(.paragraph(rest)) }
-    return blocks
+  }
+
+  private static func withImages(_ item: AgentMarkdownListItem) -> AgentMarkdownListItem {
+    let blocks = splitImages(item.text)
+    guard blocks != [.paragraph(item.text)] else { return item }
+    var text = ""
+    var rest = blocks
+    if case .paragraph(let first)? = blocks.first {
+      text = first
+      rest.removeFirst()
+    }
+    return AgentMarkdownListItem(
+      level: item.level, ordinal: item.ordinal, text: text, checked: item.checked, children: rest + item.children)
   }
 
   private static func taskItem(_ item: AgentMarkdownListItem) -> AgentMarkdownListItem {
@@ -549,7 +662,7 @@ extension AgentMarkdownParser {
       if !childLines.isEmpty {
         item.children = parse(childLines.joined(separator: "\n"), rich: true)
       }
-      items.append(item)
+      items.append(withImages(item))
     }
 
     return (.list(ordered: firstItem.ordered, items: items), index)

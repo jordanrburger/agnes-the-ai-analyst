@@ -429,6 +429,7 @@ final class ConversationModel {
     }
     loaded = true
     loadError = nil
+    if let artifacts = AnswerExtras.conversationArtifacts(page.artifacts) { conversationArtifacts = artifacts }
     if let seq = page.agentPostSeq { snapshotSeq = seq }
     acknowledgeIfShown()
   }

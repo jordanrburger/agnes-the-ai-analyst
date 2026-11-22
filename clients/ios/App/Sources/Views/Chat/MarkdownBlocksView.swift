@@ -102,13 +102,9 @@ struct MarkdownBlockView: View {
     case .divider:
       Divider()
     case .svg(let source):
-      if let sanitized = SanitizedSvgCache.shared.sanitize(source) {
-        SvgFigure(svg: sanitized, source: source, label: ChatText.picture)
-      } else {
-        CodeBlockView(language: "svg", content: source)
-      }
-    case .image(let alt, let source):
-      MarkdownImageView(alt: alt, source: source)
+      SvgBlock(source: source, copyText: source, label: ChatText.picture)
+    case .image(let alt, let source, let link):
+      MarkdownImageView(alt: alt, source: source, link: link)
     }
   }
 
@@ -197,21 +193,43 @@ final class MessageImageCache {
   private let cache: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
     cache.countLimit = 100
+    cache.totalCostLimit = 64 * 1024 * 1024
     return cache
   }()
   private var failed: Set<String> = []
+  private var identity: String?
+  private var generation = 0
 
-  func cached(_ key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+  func reset() {
+    cache.removeAllObjects()
+    failed.removeAll()
+    identity = nil
+    generation += 1
+  }
+
+  private func adopt(_ api: AgnesAPI) {
+    let current = api.credentialIdentity
+    guard identity != current else { return }
+    reset()
+    identity = current
+  }
+
+  func cached(_ raw: String, api: AgnesAPI) -> UIImage? {
+    adopt(api)
+    return cache.object(forKey: raw as NSString)
+  }
 
   func load(_ raw: String, api: AgnesAPI) async -> UIImage? {
-    let key = api.origin.absoluteString + "|" + raw
-    if let image = cached(key) { return image }
-    guard !failed.contains(key), api.isOnInstance(raw) else { return nil }
-    guard let data = try? await api.imageData(raw), let image = UIImage(data: data) else {
-      if !Task.isCancelled { failed.insert(key) }
+    if let image = cached(raw, api: api) { return image }
+    guard !failed.contains(raw), api.isOnInstance(raw) else { return nil }
+    let started = generation
+    let data = try? await api.chatImageData(raw)
+    guard started == generation, identity == api.credentialIdentity else { return nil }
+    guard let data, let image = UIImage(data: data) else {
+      if !Task.isCancelled { failed.insert(raw) }
       return nil
     }
-    cache.setObject(image, forKey: key as NSString)
+    cache.setObject(image, forKey: raw as NSString, cost: data.count)
     return image
   }
 }
@@ -219,12 +237,35 @@ final class MessageImageCache {
 struct MarkdownImageView: View {
   let alt: String
   let source: String
+  let link: String?
   @Environment(\.chat) private var chat
+  @Environment(\.openURL) private var openURL
+
+  var body: some View {
+    if let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+      Button {
+        openURL(url)
+      } label: {
+        ImageContent(alt: alt, source: source, api: chat.api, linked: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(.isLink)
+    } else {
+      ImageContent(alt: alt, source: source, api: chat.api, linked: false)
+    }
+  }
+}
+
+struct ImageContent: View {
+  let alt: String
+  let source: String
+  let api: AgnesAPI?
+  let linked: Bool
   @State private var image: UIImage?
   @State private var failed = false
 
   var body: some View {
-    if let api = chat.api, api.isOnInstance(source) {
+    if let api, api.isOnInstance(source) {
       Group {
         if let image {
           Image(uiImage: image)
@@ -243,12 +284,18 @@ struct MarkdownImageView: View {
         }
       }
       .task(id: source) {
+        if let cached = MessageImageCache.shared.cached(source, api: api) {
+          image = cached
+          return
+        }
         let loaded = await MessageImageCache.shared.load(source, api: api)
         guard !Task.isCancelled else { return }
         image = loaded
         failed = loaded == nil
       }
-    } else if let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+    } else if !linked, let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+      scheme == "https" || scheme == "http"
+    {
       Link(alt.isEmpty ? source : alt, destination: url)
         .font(.body)
     } else {

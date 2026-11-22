@@ -31,10 +31,12 @@ struct HistoryPage: Equatable, Sendable {
   let agentPostSeq: Int?
   var parts: [String: [JSONValue]] = [:]
   var extras: [String: JSONValue] = [:]
+  var artifacts: JSONValue?
 
   static func decode(_ value: JSONValue) -> HistoryPage {
     var parts: [String: [JSONValue]] = [:]
     var extras: [String: JSONValue] = [:]
+    var newestArtifacts: (createdAt: String, value: JSONValue)?
     let messages = (value["messages"]?.arrayValue ?? []).enumerated().map { index, message in
       let id = message["id"]?.stringValue ?? "history-\(index)"
       if let list = message["parts"]?.arrayValue { parts[id] = list }
@@ -42,6 +44,10 @@ struct HistoryPage: Equatable, Sendable {
       if let sources = message["sources"], !sources.isNull { extra["sources"] = sources }
       if let files = message["files"], !files.isNull { extra["files"] = files }
       if !extra.isEmpty { extras[id] = .object(extra) }
+      if message["role"]?.stringValue == "assistant", let list = message["artifacts"], list.arrayValue != nil {
+        let createdAt = message["created_at"]?.stringValue ?? ""
+        if newestArtifacts == nil || createdAt >= newestArtifacts!.createdAt { newestArtifacts = (createdAt, list) }
+      }
       return ChatHistoryMessage(
         id: id,
         role: message["role"]?.stringValue ?? "",
@@ -55,7 +61,8 @@ struct HistoryPage: Equatable, Sendable {
       nextCursor: value["next_cursor"]?.stringValue,
       agentPostSeq: value["agent_post_seq"]?.intValue,
       parts: parts,
-      extras: extras)
+      extras: extras,
+      artifacts: newestArtifacts?.value)
   }
 }
 
