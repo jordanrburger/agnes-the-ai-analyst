@@ -1769,8 +1769,10 @@ all deliberate:
   current plugins and the restored transcript; the conversation stays writable.
   That replacement is pinned to a Docker sandbox even when the agent has a
   Computer, because a Computer's `HOME`, where plugins are installed, survives a
-  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker written
-  once the old sandbox has been stopped (a refused retirement writes none), read by
+  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
+  a placement requirement, not a confirmed stop: it is written once retirement
+  returns (ordinary Docker retirement requests removal and only logs a failure;
+  verified retirement confirms termination; a refused retirement writes none), read by
   `_computer_for_session` (so composer preparation honours it too) and kept from
   then on, so a failed replacement,
   a gateway restart or a later respawn of that conversation stays on Docker, where
