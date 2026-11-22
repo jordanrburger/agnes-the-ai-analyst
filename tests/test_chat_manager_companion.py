@@ -814,6 +814,8 @@ def test_the_owning_consumer_writes_only_the_first_of_two_forwarded_answers_and_
         live = _fake_live(manager, s.id, FakeWS())
         live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
 
+        published: list[int] = []
+
         async def _publish():
             for key in ("web", "phone", "web"):
                 await inbound.publish_control(
@@ -826,9 +828,11 @@ def test_the_owning_consumer_writes_only_the_first_of_two_forwarded_answers_and_
                         "idempotency_key": key,
                     },
                 )
+            published.append(await asyncio.to_thread(inbound.peek_seq, s.id))
 
-        await _run_consumer_until(manager, live, _publish, lambda: bool(_approvals_written(live.handle)))
-        await asyncio.sleep(0.2)
+        await _run_consumer_until(
+            manager, live, _publish, lambda: bool(published) and live.inbound_last_seq >= published[0]
+        )
         assert _approvals_written(live.handle) == [
             {"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}
         ]

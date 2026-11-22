@@ -50,13 +50,14 @@ def push_env(seeded_app_both, monkeypatch):
     _reset_ephemeral_key_for_tests()
     overlay = {
         "push": {
+            "registrations_per_hour": 1000,
             "apns": {
                 "enabled": True,
                 "team_id": TEAM,
                 "topic": TOPIC,
                 "sandbox_key_id": KEY_ID,
                 "production_key_id": KEY_ID,
-            }
+            },
         }
     }
     path = _state_dir() / "instance.yaml"

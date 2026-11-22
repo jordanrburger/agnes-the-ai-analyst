@@ -8020,9 +8020,15 @@ def test_a_cancelled_runner_watcher_keeps_the_hold_so_a_retry_is_not_written(man
         card = (s.id, "approval", "appr-1")
         await manager._card_answers.answer(card, sender="u@x", key=None, fingerprint="1", deliver=sent_unconfirmed)
         runner = live.handle
-        live.handle = SimpleNamespace(wait=asyncio.Event().wait, stdin=runner.stdin)
+        waiting = asyncio.Event()
+
+        async def wait_forever():
+            waiting.set()
+            await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(wait=wait_forever, stdin=runner.stdin)
         watcher = asyncio.create_task(manager._wait_for_exit_and_respawn(live, tmp_path))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(waiting.wait(), timeout=5)
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
