@@ -99,6 +99,9 @@ struct NeedsYouView: View {
       opener.open(link, url: url, app: app) { route in path.append(route) }
     case .web(let url):
       UIApplication.shared.open(url)
+    case .conversation(let sessionID):
+      let webURL = item.url.flatMap(api.resolve)
+      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
     case .unavailable:
       return
     }
@@ -128,7 +131,7 @@ struct NeedsYouRowView: View {
             .foregroundStyle(Paper.textSecondary)
             .lineLimit(3)
         }
-        Text(metaLine([item.reason, RelativeStamp.text(item.createdAt)]))
+        Text(metaLine([kindLabel, item.reason, RelativeStamp.text(item.createdAt)]))
           .font(.system(size: 13))
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)
@@ -147,9 +150,18 @@ struct NeedsYouRowView: View {
     .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
   }
 
+  private var kindLabel: String? {
+    switch item.kind {
+    case NeedsYouItem.chatApprovalKind: PhoneText.needsYouChatApproval
+    case NeedsYouItem.chatQuestionKind: PhoneText.needsYouChatQuestion
+    default: nil
+    }
+  }
+
   private var symbol: String {
     switch item.kind {
-    case NeedsYouItem.questionKind: "questionmark.bubble"
+    case NeedsYouItem.questionKind, NeedsYouItem.chatQuestionKind: "questionmark.bubble"
+    case NeedsYouItem.chatApprovalKind: "hand.raised"
     case "workflow_approval": "checkmark.seal"
     case "workflow_task", "workflow_consent_request": "flowchart"
     case let kind where kind.hasPrefix("artifact_"): "doc.text"

@@ -67,6 +67,9 @@ enum PhoneText {
   static let needsYouEmptyBody =
     "Questions from agents, approvals and other work waiting on you appear here. Handling it clears it; reading it does not."
 
+  static let needsYouChatApproval = "Approval in chat"
+  static let needsYouChatQuestion = "Question in chat"
+
   static let artifactsTitle = Vocabulary.railArtifacts
   static let appsTitle = "Apps"
   static let searchArtifacts = "Search artifacts"

@@ -70,6 +70,14 @@ enum PushRouting {
     return components.url
   }
 
+  static func lookupUnavailable(_ error: APIError) -> Bool {
+    switch error {
+    case .agentsDisabled, .conversationsDisabled, .requiresPostgres: true
+    case .server(let status, _, _): status == 403 || status == 404
+    default: false
+    }
+  }
+
   static func route(for sessionID: String, in rows: [AgentConversationRow], nonce: Int) -> AgentRoute? {
     for row in rows {
       let name = row.displayName
