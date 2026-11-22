@@ -1,0 +1,24 @@
+### Changed
+- **New workflow opens an empty workflow in the diagram with the designer
+  building it.** Describe the process (or pick an example) and choose
+  **Start**: the workflow is created as an empty draft, its diagram opens with
+  the designer beside it, and your description is the designer's first
+  message, so you watch the steps appear and can add your own with **+**. You
+  save the first version yourself. Before, Start only put "Make this a
+  workflow: …" into the general chat, which often built nothing. The dialog no
+  longer offers **Write YAML instead** or **Run an app job**; YAML stays in the
+  editor (**Show as YAML**, **Edit as YAML**). A workflow may now have no steps
+  yet: it saves, and its readiness check blocks activating or test-running it
+  until it has one. See [Workflows](/documentation/workflows).
+- **The workflow designer reads less and stays on your workflow.** It reads the
+  language as a short index and then only the actions it uses
+  (`agnes workflow dsl --brief`, `--contract <name>`, MCP `workflow_dsl`
+  `brief` and `contracts`), builds a workflow of your own, never tries a
+  service workflow's instance mode from a chat, never uses the Computer browser
+  to design one, and says a refusal in one plain sentence.
+
+### Fixed
+- **No stray "Restore version N" above the diagram.** With the designer open
+  on a workflow with several versions, the button showed even though the
+  designer had saved nothing. It now shows only right after the designer itself
+  saved a version, to take you back to the one before.

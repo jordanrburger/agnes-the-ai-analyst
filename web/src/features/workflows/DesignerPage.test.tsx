@@ -6,7 +6,12 @@ import {
   WORKFLOW_SESSIONS_MESSAGE,
   WORKFLOW_WORKING_COPY_MESSAGE,
 } from '../chat/workflowPropose'
-import { stepAsk, WORKFLOW_TURN_END_MESSAGE } from './designer'
+import {
+  handFirstAsk,
+  stepAsk,
+  WORKFLOW_SAVED_MESSAGE,
+  WORKFLOW_TURN_END_MESSAGE,
+} from './designer'
 import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
@@ -146,6 +151,18 @@ describe('Designer conversations', () => {
     expect(src(region)).not.toContain('fresh')
   })
 
+  it('sends the first message of a new workflow in its first frame only', async () => {
+    handFirstAsk(WF_ID, 'Every Monday, tell finance')
+    renderAt(PAGE, EDITING)
+    const region = await screen.findByRole('dialog', { name: 'Designer' })
+    const params = () => new URL(src(region) ?? '', window.location.origin).searchParams
+    expect(params().get('q')).toBe('Every Monday, tell finance')
+    expect(params().get('send')).toBe('1')
+    fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
+    expect(params().get('send')).toBeNull()
+    expect(params().get('fresh')).toBe('1')
+  })
+
   it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
     const { region } = await openFrame()
     expect(within(region).queryByRole('button', { name: 'Show earlier conversation' })).toBeNull()
@@ -258,12 +275,25 @@ describe('Designer bridge', () => {
 describe('Restore version K', () => {
   const RESTORE = `/api/workflows/${WF_ID}/versions/1/restore`
   const withTarget = () => json({ ...SHOW, undo_target: 1 })
+  const designerSaved = (frame: HTMLIFrameElement) =>
+    act(() => post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }))
+
+  it('is offered only after the designer saved the head version', async () => {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+      [`GET /api/workflows/${WF_ID}`]: withTarget,
+    })
+    await screen.findByRole('button', { name: /Minimize the designer/ })
+    expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
+    designerSaved(frame)
+    expect(await screen.findByRole('button', { name: 'Restore version 1' })).toBeTruthy()
+  })
 
   it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
-    await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
+    designerSaved(frame)
     fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
     expect(
       await screen.findByText('Someone saved a newer version; look at it before going back.'),
@@ -273,7 +303,7 @@ describe('Restore version K', () => {
   })
 
   it('lists the problems of a version that no longer validates and saves nothing', async () => {
-    await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () =>
         json(
@@ -288,6 +318,7 @@ describe('Restore version K', () => {
           422,
         ),
     })
+    designerSaved(frame)
     fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
     expect(await screen.findByText(/do\.0: No such action/)).toBeTruthy()
   })

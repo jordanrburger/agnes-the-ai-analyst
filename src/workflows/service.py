@@ -265,15 +265,22 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     )
 
 
-def dsl_description(*, instance: bool = False) -> dict[str, Any]:
-    schema = workflow_json_schema()
+_BRIEF_KEYS = ("name", "title", "effect", "description")
+
+
+def dsl_description(*, instance: bool = False, names: list[str] | None = None, brief: bool = False) -> dict[str, Any]:
     contracts = contract_registry.list_contracts()
-    return {
+    wanted = set(names or ())
+    shown = [c.public() for c in contracts if not wanted or c.name in wanted]
+    out: dict[str, Any] = {
         "dsl_version": DSL_VERSION,
-        "json_schema": schema,
-        "contracts": [c.public() for c in contracts],
-        "editor": editor_catalogue(contracts, _unavailable_actions(instance=instance)),
+        "contracts": [{key: c[key] for key in _BRIEF_KEYS} for c in shown] if brief else shown,
     }
+    if not wanted:
+        out["json_schema"] = workflow_json_schema()
+    if not wanted and not brief:
+        out["editor"] = editor_catalogue(contracts, _unavailable_actions(instance=instance))
+    return out
 
 
 def _unavailable_actions(*, instance: bool) -> list[tuple[contract_registry.ActionContract, str]]:

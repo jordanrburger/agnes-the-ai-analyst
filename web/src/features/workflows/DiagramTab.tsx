@@ -27,6 +27,7 @@ import { UndoControl } from './UndoControl'
 
 export interface DesignerRequest {
   text: string | null
+  send?: boolean
 }
 
 function text(value: unknown): string {
@@ -144,17 +145,17 @@ export function DiagramTab({
     ask: DesignerQuestion | null
   }>({ view: 'closed', ask: null })
   const openDesigner = useCallback(
-    (text: string | null) =>
+    (text: string | null, send = false) =>
       setDesigner((prev) => ({
         view: 'open',
-        ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1 } : prev.ask,
+        ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1, send } : prev.ask,
       })),
     [],
   )
   useEffect(() => {
     if (!designerRequest) return
     onDesignerRequestTaken?.()
-    if (designable) openDesigner(designerRequest.text)
+    if (designable) openDesigner(designerRequest.text, designerRequest.send === true)
   }, [designerRequest, designable, onDesignerRequestTaken, openDesigner])
   const minimizeDesigner = useCallback(
     () => setDesigner((prev) => ({ ...prev, view: 'minimized' })),
@@ -175,7 +176,8 @@ export function DiagramTab({
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
   }, [router])
-  const designerSaved = useCallback(
+  const [designerSave, setDesignerSave] = useState<number | null>(null)
+  const refreshSaved = useCallback(
     (version: number | null) => {
       void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
       void queryClient.invalidateQueries({ queryKey: [...ALL_OF(id), 'version'] })
@@ -186,6 +188,20 @@ export function DiagramTab({
       setPick({ version, basis: `${active}:${version}` })
     },
     [queryClient, id, active],
+  )
+  const designerSaved = useCallback(
+    (version: number | null) => {
+      setDesignerSave(version)
+      refreshSaved(version)
+    },
+    [refreshSaved],
+  )
+  const restored = useCallback(
+    (version: number) => {
+      setDesignerSave(null)
+      refreshSaved(version)
+    },
+    [refreshSaved],
   )
   const designing = designable && designer.view !== 'closed'
   const surface = useDiagramEditor({
@@ -455,7 +471,9 @@ export function DiagramTab({
           onDismiss={() => setSaved(null)}
         />
       )}
-      {designing && <UndoControl api={api} show={show} onRestored={designerSaved} />}
+      {designing && designerSave !== null && designerSave === listed && (
+        <UndoControl api={api} show={show} onRestored={restored} />
+      )}
       {picker}
       {content}
       {surface.dialogs}

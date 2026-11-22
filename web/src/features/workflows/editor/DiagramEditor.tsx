@@ -210,7 +210,7 @@ export function useDiagramEditor({
     retry: false,
     enabled: live || target !== null,
   })
-  const catalogue = dsl.data?.editor
+  const catalogue = dsl.data?.editor ?? undefined
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
   const preview = editor.preview
   const fresh = preview !== null && preview.base_version === editor.base
@@ -233,7 +233,7 @@ export function useDiagramEditor({
     definition,
     editor,
     isOwner,
-    schema: dsl.data?.json_schema,
+    schema: dsl.data?.json_schema ?? undefined,
   })
   const appNames = useServiceAppNames(client, instance)
   const actions = useMemo(

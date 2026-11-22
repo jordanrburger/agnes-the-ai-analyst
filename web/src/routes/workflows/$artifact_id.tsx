@@ -7,6 +7,7 @@ import {
   canDesign,
   designerHref,
   designerRequested,
+  takeFirstAsk,
   withoutDesigner,
 } from '../../features/workflows/designer'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
@@ -159,6 +160,10 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
+  useEffect(() => {
+    const first = takeFirstAsk(id)
+    if (first) setDesignerRequest({ text: first, send: true })
+  }, [id])
   useEffect(() => {
     if (!wantsDesigner || !show || activateRaw !== null) return
     const { pathname, searchStr: current } = router.state.location

@@ -3,6 +3,7 @@ import type { WorkingCopy } from '../../api/chatFrames'
 export const PROPOSE_PARAM = 'propose'
 export const FRESH_PARAM = 'fresh'
 export const EARLIER_PARAM = 'earlier'
+export const SEND_PARAM = 'send'
 export const WORKFLOW_FRAME_READY_MESSAGE = 'agnes:workflow-frame-ready'
 export const WORKFLOW_WORKING_COPY_MESSAGE = 'agnes:workflow-working-copy'
 export const WORKFLOW_PROPOSED_MESSAGE = 'agnes:workflow-proposed'
@@ -40,11 +41,13 @@ export function proposeChatSrc(
   artifactId: string,
   question?: string | null,
   conversation: DesignerConversation = 'current',
+  send = false,
 ): string {
   const params = new URLSearchParams({ embedded: '1', workflow: artifactId, [PROPOSE_PARAM]: '1' })
   if (conversation === 'new') params.set(FRESH_PARAM, '1')
   if (conversation === 'earlier') params.set(EARLIER_PARAM, '1')
   if (question) params.set('q', question)
+  if (question && send) params.set(SEND_PARAM, '1')
   return `/chat?${params.toString()}`
 }
 

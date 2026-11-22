@@ -16,6 +16,7 @@ export type DesignerView = 'closed' | 'open' | 'minimized'
 export interface DesignerQuestion {
   text: string
   seq: number
+  send?: boolean
 }
 
 const IGNORE = () => undefined
@@ -59,6 +60,7 @@ export function DesignerBubble({
   })
   const want = pick.base === base ? pick.want : 'current'
   const frameKey = `${base}:${pick.seq}`
+  const sendAsk = ask?.send === true && want === 'current' && attempt === 0 && pick.seq === 0
   const [hasEarlier, setHasEarlier] = useState(false)
   const [reported, setReported] = useState<{ key: string; earlier: boolean } | null>(null)
   const viewingEarlier = reported?.key === frameKey ? reported.earlier : want === 'earlier'
@@ -205,7 +207,12 @@ export function DesignerBubble({
             ) : (
               <FramedPage
                 key={frameKey}
-                src={proposeChatSrc(artifactId, want === 'earlier' ? null : ask?.text, want)}
+                src={proposeChatSrc(
+                  artifactId,
+                  want === 'earlier' ? null : ask?.text,
+                  want,
+                  sendAsk,
+                )}
                 title="Workflow designer chat"
                 onLocation={IGNORE}
                 onEscape={onMinimize}

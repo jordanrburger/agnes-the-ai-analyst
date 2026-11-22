@@ -7,7 +7,6 @@ import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/
 import { LIST_KEY } from '../../features/workflows/keys'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
-import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import { workflowState } from '../../features/workflows/present'
 import type { WorkflowListItem } from '../../features/workflows/types'
 import { IndexPage, Note, type FacetSelection } from '../../patterns'
@@ -65,7 +64,6 @@ function WorkflowsRoute() {
     })
   const selection: FacetSelection = { state: split(search.state), owner: split(search.owner) }
   const [creating, setCreating] = useState(false)
-  const [writing, setWriting] = useState<{ goal: string } | null>(null)
   const [settingUp, setSettingUp] = useState<{ goal: string } | null>(null)
   const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
   const canInstance = bootstrap.flags?.guards.agent_workflows_instance_authoring === true
@@ -155,29 +153,7 @@ function WorkflowsRoute() {
       }}
     >
       {canAuthor ? (
-        <>
-          <NewWorkflowDialog
-            open={creating}
-            client={client}
-            email={bootstrap.user.email ?? ''}
-            canInstance={canInstance}
-            onClose={() => setCreating(false)}
-            onWrite={(goal) => {
-              setCreating(false)
-              setWriting({ goal })
-            }}
-            onInstance={(goal) => {
-              setCreating(false)
-              setSettingUp({ goal })
-            }}
-          />
-          <WriteWorkflowDialog
-            open={writing !== null}
-            client={client}
-            goal={writing?.goal ?? ''}
-            onClose={() => setWriting(null)}
-          />
-        </>
+        <NewWorkflowDialog open={creating} client={client} onClose={() => setCreating(false)} />
       ) : null}
       {canInstance ? (
         <InstanceWorkflowDialog

@@ -407,9 +407,9 @@ class WorkflowEditorCatalogue(BaseModel):
 
 class DslOut(BaseModel):
     dsl_version: int
-    json_schema: dict[str, Any]
+    json_schema: dict[str, Any] | None = Field(default=None, description="Absent when contract is given.")
     contracts: list[dict[str, Any]]
-    editor: WorkflowEditorCatalogue
+    editor: WorkflowEditorCatalogue | None = Field(default=None, description="Absent when contract or brief is given.")
 
 
 def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
@@ -470,11 +470,22 @@ def _not_a_workflow() -> HTTPException:
 @router.get("/dsl", response_model=DslOut)
 def get_dsl(
     instance: bool = Query(default=False, description="Read it for an instance workflow (admins only)."),
+    contract: list[str] | None = Query(
+        default=None,
+        max_length=30,
+        description="Only these action contracts, in full, by name (repeat it), without the JSON Schema and the "
+        "editor catalogue.",
+    ),
+    brief: bool = Query(
+        default=False,
+        description="The JSON Schema and each action as its name, title, effect and description, without the editor "
+        "catalogue; read the actions you use with contract.",
+    ),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue."""
     _require_authoring(user, instance=instance)
-    return workflows.dsl_description(instance=instance)
+    return workflows.dsl_description(instance=instance, names=contract, brief=brief)
 
 
 class WorkflowTemplateOut(BaseModel):

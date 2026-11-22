@@ -18,6 +18,7 @@ type ChatSearch = DiscussSearch & {
   channel_thread?: string
   workflow?: string
   propose?: string
+  send?: string
   fresh?: string
   earlier?: string
 }
@@ -38,6 +39,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'channel_thread',
   'workflow',
   'propose',
+  'send',
   'fresh',
   'earlier',
 ]
@@ -131,6 +133,7 @@ function ChatRoute() {
       api={api}
       workflow={workflow}
       proposeEdits={proposing}
+      sendQuestion={proposing && search.send === '1'}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       readOnlyReason={
         workflow && designer.status === 'ready' && designer.viewing === 'earlier'
@@ -149,7 +152,7 @@ function ChatRoute() {
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: pane, replace: true })}
       onClearQuestion={() =>
-        void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
+        void navigate({ search: (prev) => withoutKeys(prev, ['q', 'send']), replace: true })
       }
       onClearAgent={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['agent', 'q']), replace: true })

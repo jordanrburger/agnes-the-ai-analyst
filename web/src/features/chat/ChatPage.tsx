@@ -205,6 +205,7 @@ export interface ChatPageProps {
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
+  sendQuestion?: boolean
   readOnlyReason?: string
   sessionTitle?: string
   onCannotContinue?: () => void
@@ -329,6 +330,7 @@ export const ChatPage = ({
   link,
   workflow,
   proposeEdits = false,
+  sendQuestion = false,
   readOnlyReason,
   sessionTitle,
   onCannotContinue,
@@ -1363,6 +1365,7 @@ export const ChatPage = ({
     chatId,
     ready: !session.loading,
     question: link.q,
+    sendQuestion: proposeEdits && sendQuestion && !hasTurns,
     holdQuestion: linkedAgent !== null,
     value: draft.value,
     setValue: setDraft,

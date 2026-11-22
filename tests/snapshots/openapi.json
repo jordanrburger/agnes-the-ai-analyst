@@ -64151,19 +64151,33 @@
             "type": "integer"
           },
           "editor": {
-            "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when contract or brief is given."
           },
           "json_schema": {
-            "additionalProperties": true,
-            "title": "Json Schema",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when contract is given.",
+            "title": "Json Schema"
           }
         },
         "required": [
           "dsl_version",
-          "json_schema",
-          "contracts",
-          "editor"
+          "contracts"
         ],
         "title": "DslOut",
         "type": "object"
@@ -322018,6 +322032,40 @@
               "default": false,
               "description": "Read it for an instance workflow (admins only).",
               "title": "Instance",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only these action contracts, in full, by name (repeat it), without the JSON Schema and the editor catalogue.",
+            "in": "query",
+            "name": "contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 30,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these action contracts, in full, by name (repeat it), without the JSON Schema and the editor catalogue.",
+              "title": "Contract"
+            }
+          },
+          {
+            "description": "The JSON Schema and each action as its name, title, effect and description, without the editor catalogue; read the actions you use with contract.",
+            "in": "query",
+            "name": "brief",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "The JSON Schema and each action as its name, title, effect and description, without the editor catalogue; read the actions you use with contract.",
+              "title": "Brief",
               "type": "boolean"
             }
           },

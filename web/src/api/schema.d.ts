@@ -37094,10 +37094,10 @@ export interface components {
                 [key: string]: unknown;
             }[];
             dsl_version: number;
-            editor: components["schemas"]["WorkflowEditorCatalogue"];
-            json_schema: {
+            editor?: components["schemas"]["WorkflowEditorCatalogue"] | null;
+            json_schema?: {
                 [key: string]: unknown;
-            };
+            } | null;
         };
         DuplicatedAgentOut: {
             dropped?: components["schemas"]["DroppedKind"][];
@@ -142039,6 +142039,8 @@ export interface operations {
         parameters: {
             query?: {
                 instance?: boolean;
+                contract?: string[] | null;
+                brief?: boolean;
             };
             header?: {
                 authorization?: string | null;

@@ -37,8 +37,18 @@ a new version** when you are happy with it. In a step's panel, **Ask the
 designer** opens the designer with a message about that step in the message
 box; it is not sent until you finish it and send it.
 
-In other chats, for example when you start a new workflow, the designer saves
-versions itself, after you approve it as described below.
+A new workflow from **Workflows → New workflow** opens empty in the diagram
+with the designer, and what you typed is its first message. The designer builds
+the steps in your unsaved copy, so you see them appear, and asks at most a couple
+of questions about what it could not work out. You save the first version
+yourself.
+
+The designer builds a workflow that is your own. It does not use the Computer
+browser and does not run code to design a workflow. When something is refused,
+it says in one sentence what that means for you and what you can do.
+
+In other chats, the designer saves versions itself, after you approve it as
+described below.
 
 ## What you approve
 
