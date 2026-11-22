@@ -424,6 +424,10 @@ point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
 
+With durable answers on, an answer whose sandbox stops does not continue by
+itself: it ends as interrupted, the conversation starts a new sandbox, and you
+can ask again.
+
 ### If {{ brand }} restarts while an answer is being written
 
 When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.

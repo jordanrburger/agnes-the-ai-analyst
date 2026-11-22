@@ -9961,7 +9961,7 @@ class ChatManager:
             )
             if not will_respawn:
                 live.state = SessionState.DEAD
-                await self._end_turn_lost_with_runner(live, "runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", save_partial=True)
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
                     await self._end_headless_waiters(live)
@@ -10073,8 +10073,10 @@ class ChatManager:
             # Loop back to wait on the new handle.
 
     async def _end_turn_lost_with_runner(
-        self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None
+        self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None, save_partial: bool = False
     ) -> None:
+        if save_partial:
+            await self._save_durable_partial_before_ending(live)
         lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
         head = lost[0] if lost else None
         self._close_turn(live, {"type": "done"}, turn_id=head, reason=reason)
@@ -10101,6 +10103,14 @@ class ChatManager:
                 logger.warning(
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
+
+    async def _save_durable_partial_before_ending(self, live: LiveSession) -> None:
+        if not live.turn_in_flight or live.turn_interrupted_notice_persisted:
+            return
+        if not self._durable.tracks(live, self._interrupted_turn_id(live)):
+            return
+        partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+        await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial)
 
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
