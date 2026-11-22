@@ -77,16 +77,14 @@ def render_context(context: dict[str, Any], user: dict[str, Any]) -> str:
 
 
 def _session_owner(session: Any) -> dict[str, Any] | None:
-    from app.auth.access import is_user_admin
-    from app.auth.elevation import elevation_paused
+    from app.auth.elevation import admin_reach
     from src.repositories import users_repo
 
     owner_email = getattr(session, "user_email", None)
     user = users_repo().get_by_email(owner_email) if owner_email else None
     if not user:
         return None
-    admin = is_user_admin(str(user["id"])) and not elevation_paused(str(user["id"]))
-    return {**user, "is_admin": admin}
+    return {**user, "is_admin": admin_reach(user)}
 
 
 def check_session(session: Any, sender: str | None = None) -> dict[str, Any]:
