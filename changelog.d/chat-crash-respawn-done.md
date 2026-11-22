@@ -12,6 +12,5 @@
   running and kept its slot until the session's time limit. With durable chat
   turns on (the default on the managed fleet), the turn now ends as interrupted
   and the sandbox can pause as usual. A restart that fails or is given up after
-  three crashes now ends the turn too. The server log records the
-  crashed runner's last error, with its text and error output included only
-  where the instance's content export policy allows chat content.
+  three crashes now ends the turn too. The server log records the kind of the
+  crashed runner's last error, without its text.

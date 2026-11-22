@@ -326,7 +326,6 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
-_RUNNER_CRASH_LOG_MESSAGE_CHARS = 500
 _CRASH_LOG_KINDS = frozenset(
     {
         "runner_exception",
@@ -349,8 +348,6 @@ _CRASH_LOG_KINDS = frozenset(
         "turn_paused",
     }
 )
-_CREDENTIAL_LINE_KEYWORD = re.compile(r"(?i)cookie|authorization|password|passwd|secret|api[_-]?key|bearer")
-_CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -1741,48 +1738,6 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
     if all(getattr(m, "turn_id", None) is None for m in users):
         return users[0].content
     return None
-
-
-_CREDENTIAL_LITERAL = re.compile(
-    r"(?i)([\w-]{0,64}(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]{0,64}[\"']?)"
-    r"(\s{0,8}[:=]?\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,]{1,512})"
-)
-_AUTH_SCHEME_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s,()\"']+")
-_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
-
-
-def _redacted_for_log(text: str) -> str:
-    text = "\n".join(
-        "[credential line removed]" if _CREDENTIAL_LINE_KEYWORD.search(line) else line for line in text.split("\n")
-    )
-    text = _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text)
-    return _TOKEN_LIKE.sub("[hidden]", _AUTH_SCHEME_VALUE.sub(r"\1 [REDACTED]", text))
-
-
-def _runner_stderr_tail(handle: Any) -> str:
-    tail = getattr(getattr(handle, "stderr", None), "tail", None)
-    if not callable(tail):
-        return ""
-    try:
-        data = tail()
-    except Exception:
-        logger.debug("reading a crashed runner's stderr failed", exc_info=True)
-        return ""
-    return data.decode("utf-8", errors="replace").strip()
-
-
-def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
-    from src.observability.content_policy import export_text
-
-    window = _RUNNER_CRASH_LOG_MESSAGE_CHARS * 4
-    if len(message) > window:
-        starts_mid_line = message[-window - 1] != "\n"
-        message = message[-window:]
-        if starts_mid_line:
-            message = message.split("\n", 1)[1] if "\n" in message else ""
-    message = export_text(_redacted_for_log(message))[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:] if message else ""
-    stderr_tail = export_text(_redacted_for_log(stderr_tail)) if stderr_tail else ""
-    return message, stderr_tail
 
 
 def _outstanding_turn_ids(live: LiveSession) -> list[str]:
@@ -9979,7 +9934,7 @@ class ChatManager:
             await self._save_crashed_lifetime(
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
-            await self._log_runner_crash_detail(live, waited_handle)
+            self._log_runner_crash_detail(live)
             if self._shutting_down:
                 return
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
@@ -10151,27 +10106,13 @@ class ChatManager:
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
 
-    async def _log_runner_crash_detail(self, live: LiveSession, handle: Any) -> None:
-        from src.observability.content_policy import content_export_mode
-
+    def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
-        kind = kind if kind in _CRASH_LOG_KINDS else ("unknown" if kind else "")
-        message = live.turn_error_message or ""
-        had_message = bool(message)
-        policy_off = content_export_mode(workload="chat") == "off"
-        if policy_off:
-            message, stderr_tail = "", ""
-        else:
-            stderr_tail = _runner_stderr_tail(handle)
-            message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
         logger.warning(
-            "session %s: crashed runner's last error %s: %s",
+            "session %s: crashed runner's last error kind: %s",
             live.chat_id,
-            kind or "none",
-            message or (_CRASH_DETAIL_WITHHELD if policy_off and had_message else "(no message to log)"),
+            (kind if kind in _CRASH_LOG_KINDS else "unknown") if kind else "none",
         )
-        if stderr_tail:
-            logger.warning("session %s: crashed runner stderr tail:\n%s", live.chat_id, stderr_tail)
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
         """Emit one ``chat.message`` usage event per user chat turn.
@@ -10892,14 +10833,15 @@ class ChatManager:
                 original_text,
                 self._turn_actor_email(live, sender_email),
             )
-        if not live.turn_in_flight:
-            live.turn_buffer.clear()
-            live.live_activity = None
-            live.unpaired_approvals.clear()
-            live.unpaired_timeout_actions.clear()
-            live.turn_interrupted_notice_persisted = False
-        live.turn_in_flight = True
-        live.turn_started_mono = time.monotonic()
+        if queued_turn_id is None or queued_turn_id in live.turns_undone:
+            if not live.turn_in_flight:
+                live.turn_buffer.clear()
+                live.live_activity = None
+                live.unpaired_approvals.clear()
+                live.unpaired_timeout_actions.clear()
+                live.turn_interrupted_notice_persisted = False
+            live.turn_in_flight = True
+            live.turn_started_mono = time.monotonic()
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
