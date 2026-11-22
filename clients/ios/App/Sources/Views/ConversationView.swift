@@ -16,6 +16,20 @@ struct ConversationView: View {
     VStack(spacing: 0) {
       if let readOnly = model.readOnly {
         ReadOnlyNotice(text: readOnly, wayForward: wayForward)
+        if let error = model.loadError {
+          HStack(spacing: 8) {
+            Text(error)
+              .font(.footnote)
+              .foregroundStyle(Paper.dangerInk)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Button(PhoneText.retry) { model.retry() }
+              .font(.footnote.weight(.semibold))
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 8)
+          .background(Paper.dangerBackground)
+          .accessibilityElement(children: .combine)
+        }
       } else {
         ConnectionBanner(model: model)
       }

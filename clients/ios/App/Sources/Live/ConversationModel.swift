@@ -107,7 +107,11 @@ final class ConversationModel {
   }
 
   func retry() {
-    guard readOnly == nil else { return }
+    guard readOnly == nil else {
+      let current = generation
+      Task { await loadHistoryAfterHalt(generation: current) }
+      return
+    }
     stopped = nil
     reconnectTask?.cancel()
     reconnectTask = nil
@@ -691,6 +695,17 @@ final class ConversationModel {
     }
     closeSocket()
     connection = permanent ? .idle : .closed(text)
+    let current = generation
+    Task { await self.loadHistoryAfterHalt(generation: current) }
+  }
+
+  private func loadHistoryAfterHalt(generation current: Int) async {
+    do {
+      try await reloadHistory(replacingAll: !loaded, generation: current)
+    } catch {
+      guard current == generation else { return }
+      handleFailure(error)
+    }
   }
 
   func adoptDraft(from previous: ConversationModel?) {

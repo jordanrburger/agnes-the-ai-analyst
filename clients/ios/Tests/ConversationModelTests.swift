@@ -385,6 +385,35 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(other.draft, "")
   }
 
+  func testARefusalKeepsTheHistoryAlreadyOnScreen() async {
+    for kind in ["session_plugins_changed", "session_runtime_unavailable"] {
+      let model = model(FakeServer(immediate: page(["earlier answer"])))
+      await model.reconcile()
+      model.handle(frame(#"{"type":"error","kind":"\#(kind)","persisted":false}"#))
+      await settle()
+      XCTAssertEqual(model.items.map(\.text), ["earlier answer"], kind)
+      XCTAssertTrue(model.loaded, kind)
+    }
+  }
+
+  func testARefusalArrivingWhileHistoryLoadsStillShowsTheHistory() async {
+    for kind in ["session_plugins_changed", "session_runtime_unavailable"] {
+      let server = FakeServer()
+      let model = model(server)
+      model.activate()
+      while await server.waitingCount() < 1 { await Task.yield() }
+      model.handle(frame(#"{"type":"error","kind":"\#(kind)","persisted":false}"#))
+      while await server.waitingCount() < 2 { await Task.yield() }
+      await server.answer(0, with: page(["earlier answer"]))
+      await server.answer(1, with: page(["earlier answer"]))
+      let shown = await eventually { model.items.map(\.text) == ["earlier answer"] }
+      XCTAssertTrue(shown, kind)
+      XCTAssertTrue(model.loaded, kind)
+      XCTAssertTrue(model.readOnly != nil || model.stopped != nil, kind)
+      model.suspend()
+    }
+  }
+
   func testARefusalMidTurnEndsTheTurnAndKeepsTheMessage() {
     let model = model(FakeServer())
     let sent = model.beginSubmission(text: "hello")
