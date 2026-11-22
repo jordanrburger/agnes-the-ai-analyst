@@ -405,12 +405,12 @@ def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_
     from app.auth import super_admin
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    monkeypatch.setattr(super_admin, "super_admin_mode", lambda: True)
-    monkeypatch.setattr(super_admin, "is_super_admin_in_mode", lambda user_id: user_id == "admin1")
+    monkeypatch.setattr(super_admin, "_switch_on", lambda: True)
+    monkeypatch.setattr(super_admin, "listed_super_admin_emails", lambda: frozenset({"admin@test.com"}))
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 200
-    monkeypatch.setattr(super_admin, "is_super_admin_in_mode", lambda user_id: False)
+    monkeypatch.setattr(super_admin, "listed_super_admin_emails", lambda: frozenset({"other@test.com"}))
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
-    monkeypatch.setattr(super_admin, "super_admin_mode", lambda: False)
+    monkeypatch.setattr(super_admin, "_switch_on", lambda: False)
     admin_group = user_groups_repo().get_by_name("Admin")["id"]
     assert user_group_members_repo().remove_member("admin1", admin_group)
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
