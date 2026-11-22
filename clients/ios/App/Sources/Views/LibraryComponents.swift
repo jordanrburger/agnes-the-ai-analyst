@@ -195,12 +195,33 @@ struct AccountToolbar: ToolbarContent {
         Section(session.email) {
           Text(session.displayHost)
         }
+        Section(PhoneText.servers) {
+          ForEach(app.accounts) { account in
+            Button {
+              app.select(account.origin)
+            } label: {
+              Label {
+                Text(account.session.displayHost)
+                Text(PhoneText.serverStatus(email: account.session.email, newCount: app.counts[account.origin]))
+              } icon: {
+                Image(systemName: account.origin == session.origin ? "checkmark" : "server.rack")
+              }
+            }
+          }
+          Button {
+            app.beginAddingServer()
+          } label: {
+            Label(PhoneText.addServer, systemImage: "plus")
+          }
+        }
         if app.push.canEnable {
           Button(PhoneText.enableNotifications) {
             Task { await app.push.enableNotifications() }
           }
         }
-        Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
+        Button(
+          app.accounts.count > 1 ? PhoneText.signOutOf(session.displayHost) : PhoneText.signOut, role: .destructive
+        ) { confirmingSignOut = true }
       } label: {
         Image(systemName: "person.crop.circle")
           .accessibilityLabel(PhoneText.account)
@@ -215,8 +236,13 @@ struct SignOutConfirmation: ViewModifier {
   @Binding var confirming: Bool
   @Binding var signingOut: Bool
 
+  private var title: String {
+    guard app.accounts.count > 1, let session = app.session else { return PhoneText.signOutConfirm }
+    return PhoneText.signOutServerConfirm(session.displayHost)
+  }
+
   func body(content: Content) -> some View {
-    content.confirmationDialog(PhoneText.signOutConfirm, isPresented: $confirming, titleVisibility: .visible) {
+    content.confirmationDialog(title, isPresented: $confirming, titleVisibility: .visible) {
       Button(PhoneText.signOut, role: .destructive) {
         signingOut = true
         Task {

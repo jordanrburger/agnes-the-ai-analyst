@@ -22,6 +22,7 @@ enum FeatureState: Equatable {
 struct MainTabView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
+  let revision: Int
   @State private var artifacts: FeatureState = .unknown
   @State private var apps: FeatureState = .unknown
   @State private var loader: CoverLoader?
@@ -29,7 +30,7 @@ struct MainTabView: View {
   var body: some View {
     @Bindable var app = app
     TabView(selection: $app.tab) {
-      NeedsYouView(session: session)
+      NeedsYouView(session: session, revision: revision)
         .tabItem { Label(PhoneText.needsYouTitle, systemImage: "bell.badge") }
         .badge(app.needsYou.count)
         .tag(MainTab.needsYou)
@@ -70,6 +71,9 @@ struct MainTabView: View {
     .sheet(isPresented: .constant(app.push.explainerVisible)) {
       PushExplainerView()
         .interactiveDismissDisabled()
+    }
+    .sheet(isPresented: $app.addingServer) {
+      SignInView(notice: nil, adding: true)
     }
     .task { await probe() }
   }

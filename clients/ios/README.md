@@ -107,19 +107,19 @@ App/
   Info.plist, Assets.xcassets      display name "Agnes", URL scheme, app icon
   Sources/
     AgnesPhoneApp.swift             entry point, RootView (signed out / signed in)
-    AppModel.swift                  session state, sign-in, sign-out, 401 handling, tab and navigation path, push routing
+    AppModel.swift                  signed-in servers and the selected one, sign-in, sign-out, 401 handling, tab and navigation path, push routing, badge sum
     Push/
-      PushRegistrar.swift           permission flow, token registration with bounded retries, the binding in the Keychain
+      PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
-      PushBindingKeychain.swift     the registration binding next to the session
+      PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
     Auth/
       SignInCallback.swift          PKCE, the sign-in attempt, typed-instance and callback validation
       WebSignIn.swift               ASWebAuthenticationSession wrapper
-      SessionKeychain.swift         the session in the Keychain (this device only)
+      SessionKeychain.swift         one account per server origin in the Keychain (this device only), the one-time move of the old single session
     API/
       AgnesAPI.swift                REST client (URLSession, async/await, bearer token)
       APIError.swift                typed errors and their normalization
@@ -171,14 +171,34 @@ in Safari** and rows that open instance pages (Settings, Inbox, Library,
 Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
 path resolved against the origin and `https` only, and **Sign out**.
 
-`AppModel` is the one place where a session starts (`signIn`) and ends
-(`signOut`, `expire`), a login revision guards every async result, the
-selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
+`AppModel` is the one place where an account starts (`signIn`, also from
+**Add server** in the profile menu) and ends (`signOut`, `expire`). The app can
+be signed in to several servers; an account is a canonical origin, its session
+and a credential generation (a UUID, new on every sign-in), stored as one
+Keychain item per origin, and the selected origin is remembered across
+launches. The old single `session` item and its push binding move into this
+layout once, on the first launch of this build, without signing out. Only the
+selected account has a UI: switching rebuilds the whole signed-in view tree
+(its identity is origin, credential generation and login revision), so view
+state, cover caches and sockets of the previous server are dropped, and a login
+revision guards every async result of the UI. Background work (push
+registration, badge counts, teardown, 401) carries its own account and
+credential generation instead: a `401` expires only the account whose token got
+it, and nothing of an old credential touches a new sign-in of the same server.
+The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
 path of `AgentRoute` (agent slug, name, optional topic id) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
-notifications hook in there: `AppModel` starts a `PushRegistrar` for each
-login, invalidates it at once on sign-out and 401, and turns a tapped
-notification into an `AgentRoute`. When the Keychain cannot be read because
+notifications hook in there: one `PushRegistrar` owns the permission and the
+device token for the whole app and keeps one registration and binding per
+account; a tapped notification is routed by its `registration_id` and
+`registration_generation`, which must match an active binding exactly (an
+unknown or stale one is ignored without any network call), switches to that
+server when needed and becomes an `AgentRoute`. A link to an artifact opens in
+the account of its server: the link's origin, or for a `/p/<share>` reader
+link the account whose reader origin (`origin` of `GET /api/page-data/artifacts`)
+it is on, or else a reader host seen in that account's artifacts for exactly
+one account; anything else opens in Safari. Every entry point (links in
+answers, artifacts and Needs you) resolves the account first. When the Keychain cannot be read because
 the phone is locked (`errSecInteractionNotAllowed`, for instance when a silent
 push cold-starts the app), the app waits in a locked phase: it neither signs
 out nor clears notifications, and reads the session again at launch, on
@@ -204,8 +224,9 @@ it.
    Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
    to the old device token even when the server delete fails offline (the
    next sign-in registers again), and says so when the server did not confirm
-   the revocation. A `401`
-   from any call signs the app out and offers to sign in again.
+   the revocation. Sign-out removes only the selected server; the app then
+   shows another signed-in server, or the first sign-in after the last one.
+   A `401` from any call expires only the account whose token got it.
 
 ### Push notifications
 
@@ -228,9 +249,31 @@ counts it toward the hourly registration quota), and at once when the device
 token or the login changed, unless one is already in flight, so a registration
 of a previous account that the server committed late is still overwritten.
 
-Sign-out and 401 first drop the local binding, the delivered notifications and
-the app icon badge, then, independently, `DELETE /api/v1/me/push-devices/{id}`
-and revoke the token; a failed delete never blocks the revocation.
+Sign-out and 401 of one server first drop its local binding and its badge
+count, then, independently, `DELETE /api/v1/me/push-devices/{id}` and revoke
+the token (a failed delete never blocks the revocation), then remove only the
+delivered notifications issued under that binding (or, when a new sign-in to the
+same server got the same registration and generation back, only the older
+ones). When neither the delete nor the revocation reaches the server, the
+binding and the old token are kept, best effort, in a Keychain record per
+origin, registration and token, written before the account is removed; if it
+cannot be written, sign-out does not proceed and the app says so. The app
+retries only on launch, foreground and device-token change (there is no timer
+while it stays open), no earlier than the
+record's next attempt time (`Retry-After`, otherwise exponential backoff from
+30 seconds up to an hour), until the server confirms or answers 401 or 404, and
+then clears that binding's delivered notifications. Only one retry run is in
+flight at a time, it reloads each record before attempting it, and it only
+removes its own record. Only the last sign-out calls
+`unregisterForRemoteNotifications` and clears every delivered notification and
+the badge. A new device token is registered with every signed-in server
+independently. Delivered cards are reconciled per server with that server's
+API, and a retract push is applied only when its binding is active (while the
+Keychain is locked, only the card with the same registration ID, generation,
+request and chat is removed). The icon badge is the sum of the latest known new Needs you counts
+of all signed-in servers, refreshed on every foreground with bounded
+concurrency; the **Needs you** tab shows the selected server's count, and only
+the selected server is marked seen, while its list is on screen.
 
 A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
