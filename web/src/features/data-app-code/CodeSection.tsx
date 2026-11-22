@@ -1,10 +1,10 @@
 import { Button } from '@keboola/design'
-import { Code } from '@keboola/design/icons'
+import { ChevronUp, Code } from '@keboola/design/icons'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { readBootstrap } from '../../bootstrap'
-import { AppLink, Note, Segmented, pluralize } from '../../patterns'
+import { AppLink, IconButton, Note, Segmented, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
@@ -53,10 +53,12 @@ function CodeSummary({
 }) {
   const files = session.tree.data?.entries.filter((entry) => entry.status !== 'D').length
   const changed = session.isDraft ? (session.changes.data?.files.length ?? 0) : 0
-  const facts = [
-    files === undefined ? null : pluralize(files, 'file'),
-    changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
-  ].filter(Boolean)
+  const facts = session.tree.isError
+    ? ["Couldn't list the files. Open the code to try again."]
+    : [
+        files === undefined ? null : pluralize(files, 'file'),
+        changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
+      ].filter(Boolean)
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
       <Button variant="secondary" size="small" onClick={onOpen}>
@@ -174,9 +176,14 @@ function InternalCode({
           }
           actions={
             <>
-              <Button variant="invisible" size="small" onClick={() => setEditorOpen(false)}>
-                Hide code
-              </Button>
+              <IconButton
+                label="Hide code"
+                variant="invisible"
+                size="icon-sm"
+                onClick={() => setEditorOpen(false)}
+              >
+                <ChevronUp aria-hidden size={16} />
+              </IconButton>
               <FullScreenLink slug={session.slug} path={session.openPath} />
               {publish}
             </>
