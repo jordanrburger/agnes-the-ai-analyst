@@ -13,9 +13,11 @@ from src.push.service import (
     CARD_KINDS,
     COALESCE_S,
     KIND_ANSWER,
+    KIND_RETRACT,
     MAX_ATTEMPTS,
     RATE_LIMIT_RETRY_S,
     SERVER_RETRY_S,
+    enqueue_retract,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,8 @@ def _preflight(
     expires_at = _aware(row.get("expires_at"))
     if expires_at is not None and now >= expires_at:
         return Verdict(ledger.EXPIRED, "expired"), device, user
+    if row["kind"] == KIND_RETRACT:
+        return None, device, user
     if row["kind"] in CARD_KINDS and not presence.is_card_pending(row["session_id"], row["target_id"] or ""):
         return Verdict(ledger.SUPPRESSED_RESOLVED, "not_pending"), device, user
     if presence.is_present(row["session_id"], email):
@@ -188,37 +192,72 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    title = _agent_title(user, row["session_id"])
+    title = "" if row["kind"] == KIND_RETRACT else _agent_title(user, row["session_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            return _send_claimed(scope, config, title)
+            result = _send_claimed(scope, config, title)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
             )
             scope.settle(ledger.FAILED, last_reason="internal_error")
             return {"status": ledger.FAILED}
+    if (
+        isinstance(result, dict)
+        and result.get("status") == ledger.SENT
+        and row["kind"] in CARD_KINDS
+        and not presence.is_card_pending(row["session_id"], row["target_id"] or "")
+    ):
+        enqueue_retract(row["session_id"], row["target_id"] or "")
+    return result
 
 
 def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict:
     claimed, device = scope.row, scope.device
     kind = claimed["kind"]
+    expiration = int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0
+    if kind == KIND_RETRACT:
+        request = apns.ApnsRequest(
+            device_token=device["device_token"],
+            topic=device["topic"],
+            payload=apns.build_retract_payload(
+                thread_id=apns.card_thread_id(claimed["session_id"], claimed["target_id"] or ""),
+                session_id=claimed["session_id"],
+                request_id=claimed["target_id"] or "",
+                registration_id=device["id"],
+                registration_generation=device["binding_generation"],
+            ),
+            collapse_id="",
+            expiration=expiration,
+            push_type="background",
+            priority=5,
+        )
+        response = apns.gateway().send(_credentials(config, device["environment"]), request)
+        _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
+        return _handle_response(scope, response, datetime.now(UTC))
+    card = kind in CARD_KINDS
+    thread_id = (
+        apns.card_thread_id(claimed["session_id"], claimed["target_id"] or "") if card else claimed["session_id"]
+    )
     request = apns.ApnsRequest(
         device_token=device["device_token"],
         topic=device["topic"],
         payload=apns.build_payload(
             title=title,
             body=BODIES[kind],
-            thread_id=claimed["session_id"],
+            thread_id=thread_id,
             session_id=claimed["session_id"],
             kind=kind,
             registration_id=device["id"],
             registration_generation=device["binding_generation"],
+            request_id=claimed["target_id"] if card else None,
         ),
-        collapse_id=apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
-        expiration=int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0,
+        collapse_id=apns.collapse_id_for("card", thread_id)
+        if card
+        else apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
+        expiration=expiration,
     )
     response = apns.gateway().send(_credentials(config, device["environment"]), request)
     _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)

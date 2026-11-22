@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0628_decision_idempotency"
+  ],
+  "stamp": "0630_nav_pins"
+}

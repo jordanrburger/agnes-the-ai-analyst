@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0627_directory_absences"
+    "0627_directory_absences",
+    "0628_decision_idempotency"
   ],
-  "stamp": "0628_data_app_agent_access"
+  "stamp": "0629_data_app_agent_access"
 }

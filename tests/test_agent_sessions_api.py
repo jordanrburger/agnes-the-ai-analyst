@@ -869,19 +869,32 @@ class _AnsweringManager(FakeManager):
         self.delivery = delivery if delivery is not None else Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
+        self.keys: list[str | None] = []
 
     async def deliver_approval_decision(
-        self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+        self,
+        chat_id,
+        request_id,
+        decision,
+        *,
+        sender_email=None,
+        by_person=False,
+        by_agent=False,
+        idempotency_key=None,
     ):
         from app.chat.manager import Delivery, DeliveryOutcome
 
         if by_agent:
             return Delivery(DeliveryOutcome.FAILED, "person_required")
         self.approvals.append((chat_id, request_id, decision, sender_email))
+        self.keys.append(idempotency_key)
         return self.delivery
 
-    async def deliver_question_answer(self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None):
+    async def deliver_question_answer(
+        self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+    ):
         self.questions.append((chat_id, request_id, answers, dismissed, sender_email))
+        self.keys.append(idempotency_key)
         return self.delivery
 
 
@@ -990,6 +1003,26 @@ def test_approval_route_never_returns_409_for_a_second_answer(env, monkeypatch):
         )
         assert r.status_code == 202
     assert len(manager.approvals) == 2
+
+
+def test_answer_routes_thread_the_idempotency_key_and_refuse_a_reused_one_with_409(env, monkeypatch):
+    from app.chat.manager import Delivery, DeliveryOutcome
+
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "k-1"}
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1", json={"decision": "allow"}, headers=headers
+    )
+    assert r.status_code == 202
+    assert manager.keys == ["k-1"]
+
+    manager.delivery = Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
+    for path, body in (("approvals/appr-1", {"decision": "deny"}), ("questions/ques-1", {"dismissed": True})):
+        r = env["client"].post(f"/api/v1/sessions/{session_id}/{path}", json=body, headers=headers)
+        assert r.status_code == 409, path
+        assert r.json()["detail"]["code"] == "idempotency_key_reused"
 
 
 def test_question_route_accepts_answers(env, monkeypatch):

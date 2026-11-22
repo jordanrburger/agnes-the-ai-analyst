@@ -111,6 +111,18 @@ class PushDeliveriesPgRepository:
                 apns_id=apns_id,
             )
 
+    def sent_cards(self, session_id: str, target_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id, device_id, binding_generation FROM push_deliveries "
+                    "WHERE event_key = :ek AND session_id = :s AND kind IN ('approval', 'question') "
+                    "AND status = :sent"
+                ),
+                {"ek": f"card:{target_id}", "s": session_id, "sent": SENT},
+            ).fetchall()
+        return [dict(r._mapping) for r in rows]
+
     def list_stranded(self, *, limit: int, queued_after_s: int) -> list[dict[str, Any]]:
         now = datetime.now(UTC)
         with self._engine.connect() as conn:
