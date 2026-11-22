@@ -323,6 +323,9 @@ DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent d
 _ROUTING_READY_TIMEOUT_SEC = 30.0
 _RUNNER_CRASH_LOG_MESSAGE_CHARS = 500
 _RUNNER_CRASH_LOG_STDERR_BYTES = 4000
+_RUNNER_CRASH_LOG_KIND_CHARS = 64
+_LOG_SAFE_KIND = re.compile(r"[^a-z0-9_]")
+_CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -1735,7 +1738,25 @@ def _runner_stderr_tail(handle: Any, limit: int) -> str:
     except Exception:
         logger.debug("reading a crashed runner's stderr failed", exc_info=True)
         return ""
-    return _redacted_for_log(data.decode("utf-8", errors="replace")).strip()
+    return data.decode("utf-8", errors="replace").strip()
+
+
+def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
+    from src.observability.content_policy import content_export_mode, export_text
+
+    if content_export_mode(workload="chat") == "off":
+        return "", ""
+    return (
+        export_text(_redacted_for_log(message)) if message else "",
+        export_text(_redacted_for_log(stderr_tail)) if stderr_tail else "",
+    )
+
+
+def _outstanding_turn_ids(live: LiveSession) -> list[str]:
+    turns = list(live.turns_undone)
+    if live.turn_in_flight and live.turn_id and live.turn_id not in turns:
+        turns.append(live.turn_id)
+    return turns
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -7760,6 +7781,10 @@ class ChatManager:
 
         if tool_search_enabled():
             env["AGNES_TOOL_SEARCH"] = "1"
+        if getattr(self._config, "harness", "claude-code") != "copilot" and self._is_kai_session(session) is not True:
+            spawn_model = await asyncio.to_thread(runner_model, getattr(session, "agent_id", None))
+            if spawn_model:
+                env[runner.RUNNER_MODEL_ENV] = spawn_model
         if is_action_mode_session(session):
             require_enforcing_provider(self._runtime_for_session(session).provider)
             validate_action_session(session)
@@ -9906,25 +9931,22 @@ class ChatManager:
                 self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
                 if live.turn_in_flight:
                     await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
-                    await self._end_turn_lost_with_runner(live, crash_recovery.RESTART_REASON)
+                    self._close_turn(live, {"type": "done"}, reason=crash_recovery.RESTART_REASON)
+                    live.turn_in_flight = False
                     self._publish_status(live, state="idle")
                 return
             runner_outage = rc == RUNNER_UNREACHABLE_RC
             logger.warning(
-                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3, last error %s: %s)",
+                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
                 live.chat_id,
                 rc,
                 getattr(live.handle, "sandbox_id", None),
                 live.crash_count + 1,
-                live.turn_error_kind,
-                _redacted_for_log((live.turn_error_message or "")[:_RUNNER_CRASH_LOG_MESSAGE_CHARS]),
             )
-            stderr_tail = _runner_stderr_tail(waited_handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
-            if stderr_tail:
-                logger.warning("session %s: crashed runner stderr tail:\n%s", live.chat_id, stderr_tail)
             await self._save_crashed_lifetime(
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
+            await self._log_runner_crash_detail(live, waited_handle)
             if self._shutting_down:
                 return
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
@@ -9946,6 +9968,7 @@ class ChatManager:
             )
             if not will_respawn:
                 live.state = SessionState.DEAD
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
                     await self._end_headless_waiters(live)
@@ -9957,7 +9980,6 @@ class ChatManager:
                 # `LiveSession`, which nothing reads again after this
                 # return. Unlike a pause, this turn is not continuing
                 # anywhere, so it is a real failure.
-                await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -9981,6 +10003,7 @@ class ChatManager:
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
+            settled_by_recovery = [turn for turn in _outstanding_turn_ids(live) if turn in live.durable_turns]
             try:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
@@ -9993,6 +10016,9 @@ class ChatManager:
                 await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
+            if settled_by_recovery:
+                await self._end_turn_lost_with_runner(live, "runner_respawned", turn_ids=settled_by_recovery)
+                self._publish_status(live, outcome="error", state="idle")
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             if self._shutting_down:
@@ -10056,29 +10082,44 @@ class ChatManager:
             live.tasks.append(new_pump)
             with contextlib.suppress(ChatTurnQuiescing):
                 await self._redeliver_pending_question(live)
-            if live.turn_in_flight and not live.turns_undone:
-                await self._end_turn_lost_with_runner(live, "runner_gone")
-                self._publish_status(live, outcome="error", state="idle")
             # Loop back to wait on the new handle.
 
-    async def _end_turn_lost_with_runner(self, live: LiveSession, reason: str) -> None:
-        turn_id = _executing_turn_id(live)
-        frame: dict[str, Any] = {"type": "done"}
-        self._close_turn(live, frame, turn_id=turn_id, reason=reason)
-        if not live.turn_in_flight:
-            return
-        self._note_turn_outcome(live, "error")
-        live.turn_in_flight = False
-        live.turn_buffer.clear()
-        live.live_activity = None
-        if turn_id:
-            frame["turn_id"] = turn_id
-        try:
-            await self._broadcast(live, frame)
-        except Exception:
-            logger.warning(
-                "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
-            )
+    async def _end_turn_lost_with_runner(
+        self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None
+    ) -> None:
+        lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
+        self._close_turn(live, {"type": "done"}, turn_id=lost[0] if lost else None, reason=reason)
+        for turn_id in lost:
+            if turn_id in live.turns_undone:
+                live.turns_undone.remove(turn_id)
+            live.deferred_turn_opens.pop(turn_id, None)
+        if live.turn_in_flight:
+            self._note_turn_outcome(live, "error")
+            self._record_answer_ended(live, lost[0] if lost else None)
+            live.turn_in_flight = False
+        publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+        for turn_id in lost:
+            try:
+                await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
+            except Exception:
+                logger.warning(
+                    "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
+                )
+
+    async def _log_runner_crash_detail(self, live: LiveSession, handle: Any) -> None:
+        kind = _LOG_SAFE_KIND.sub("_", str(live.turn_error_kind or ""))[:_RUNNER_CRASH_LOG_KIND_CHARS]
+        message = (live.turn_error_message or "")[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:]
+        stderr_tail = _runner_stderr_tail(handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
+        had_message = bool(message)
+        message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
+        logger.warning(
+            "session %s: crashed runner's last error %s: %s",
+            live.chat_id,
+            kind or "none",
+            message or (_CRASH_DETAIL_WITHHELD if had_message else "(no message)"),
+        )
+        if stderr_tail:
+            logger.warning("session %s: crashed runner stderr tail:\n%s", live.chat_id, stderr_tail)
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
         """Emit one ``chat.message`` usage event per user chat turn.

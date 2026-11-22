@@ -160,6 +160,11 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "subprocess_crashed",
         "the sandbox crashed and was not respawned, so this turn ended without an answer",
     ),
+    "runner_respawned": (
+        "failed",
+        "subprocess_crashed",
+        "the sandbox crashed mid-turn and was restarted, but this turn could not continue, so it ended without an answer",
+    ),
 }
 
 

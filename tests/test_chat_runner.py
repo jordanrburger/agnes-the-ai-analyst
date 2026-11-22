@@ -806,6 +806,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         ("env", object, dataclasses.field(default=None)),
         ("settings", object, dataclasses.field(default=None)),
         ("hooks", object, dataclasses.field(default=None)),
+        ("model", object, dataclasses.field(default=None)),
     ]
     if with_stream_event:
         option_fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
@@ -1044,6 +1045,38 @@ def test_real_agent_loop_applies_server_model_before_each_turn(monkeypatch):
         ("set_model", None),
         ("query", "three"),
     ]
+
+
+def test_real_agent_loop_starts_on_the_spawn_model_and_survives_an_unconfirmed_switch(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    unconfirmed = ["other-model", "other-model", "retried-model"]
+
+    async def set_model(self, model):
+        self.calls.append(("set_model", model))
+        if unconfirmed and unconfirmed[0] == model:
+            unconfirmed.pop(0)
+            raise RuntimeError(f'Couldn\'t confirm model "{model}" with the API.')
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "set_model", set_model)
+    monkeypatch.setenv("AGNES_RUNNER_MODEL", "spawn-model")
+    frames = [
+        {"type": "user_msg", "text": "one", "model": "spawn-model", "turn_id": "t1"},
+        {"type": "user_msg", "text": "two", "model": "other-model", "turn_id": "t2"},
+        {"type": "user_msg", "text": "three", "model": "retried-model", "turn_id": "t3"},
+    ]
+    emitted, client = _run_real_agent_turn(monkeypatch, mod, [], frames)
+    assert client.options.model == "spawn-model"
+    assert [call for call in client.calls if call[0] in {"set_model", "query"}] == [
+        ("query", "one"),
+        ("set_model", "other-model"),
+        ("set_model", "other-model"),
+        ("set_model", "retried-model"),
+        ("set_model", "retried-model"),
+        ("query", "three"),
+    ]
+    errors = [f for f in emitted if f["type"] == "error"]
+    assert [f["kind"] for f in errors] == ["model_unavailable"]
+    assert [f["type"] for f in emitted].count("done") == 3
 
 
 def test_real_agent_loop_falls_back_to_block_tokens_without_stream_event(monkeypatch):
