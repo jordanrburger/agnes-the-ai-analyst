@@ -654,6 +654,9 @@ class ArtifactByShareResponse(_Out):
     share_url: str | None = Field(
         default=None, description="Readable link on the main host; null before the first published version."
     )
+    origin_checked: bool | None = Field(
+        default=None, description="True when the request's `origin` matched this instance's public URL."
+    )
 
 
 # ---------------------------------------------------------------------------

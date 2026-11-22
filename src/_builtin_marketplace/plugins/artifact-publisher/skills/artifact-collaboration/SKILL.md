@@ -54,9 +54,7 @@ public reader URLs for existing Artifact Pages. See the publisher's
 1. **Read it through the Agnes tools or the CLI, never by fetching the
    link.** The link names the artifact; it is not a page to download. In a
    chat sandbox the reader host is not reachable at all, and a large
-   artifact does not fit in one download anyway. In chat, prefer the tools:
-   the CLI there refuses a four-word link (`https://<agnes>/a/<four-words>`)
-   as another instance's, and the tools do not.
+   artifact does not fit in one download anyway.
    - Start with `artifact_knowledge(<link>)` (load it with tool search if it
      is deferred) or `agnes artifact knowledge <link> --json`: one bounded
      map of status, Pages, space members, versions, outline, decisions and
