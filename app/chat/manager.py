@@ -1719,14 +1719,16 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
 
 
 _CREDENTIAL_LITERAL = re.compile(
-    r"(?i)([\w-]*(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization)[\w-]*)"
-    r"(\s*[:=]?\s*)('[^']*'|\"[^\"]*\"|[^\s,()]+)"
+    r"(?i)([\w-]*(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]*[\"']?)"
+    r"(\s*[:=]?\s*)((?:bearer|basic|token)\s+\S+|'[^']*'|\"[^\"]*\"|[^\s,()]+)"
 )
+_AUTH_SCHEME_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s,()\"']+")
 _TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
 
 
 def _redacted_for_log(text: str) -> str:
-    return _TOKEN_LIKE.sub("[hidden]", _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text))
+    text = _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text)
+    return _TOKEN_LIKE.sub("[hidden]", _AUTH_SCHEME_VALUE.sub(r"\1 [REDACTED]", text))
 
 
 def _runner_stderr_tail(handle: Any, limit: int) -> str:
@@ -1742,10 +1744,8 @@ def _runner_stderr_tail(handle: Any, limit: int) -> str:
 
 
 def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
-    from src.observability.content_policy import content_export_mode, export_text
+    from src.observability.content_policy import export_text
 
-    if content_export_mode(workload="chat") == "off":
-        return "", ""
     return (
         export_text(_redacted_for_log(message)) if message else "",
         export_text(_redacted_for_log(stderr_tail)) if stderr_tail else "",
@@ -10003,7 +10003,11 @@ class ChatManager:
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
-            settled_by_recovery = [turn for turn in _outstanding_turn_ids(live) if turn in live.durable_turns]
+            settled_by_recovery = (
+                [turn for turn in _outstanding_turn_ids(live) if turn in live.durable_turns]
+                if self._durable.active(live)
+                else []
+            )
             try:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
@@ -10017,7 +10021,7 @@ class ChatManager:
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if settled_by_recovery:
-                await self._end_turn_lost_with_runner(live, "runner_respawned", turn_ids=settled_by_recovery)
+                await self._end_turn_lost_with_runner(live, "runner_lost", turn_ids=settled_by_recovery)
                 self._publish_status(live, outcome="error", state="idle")
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
@@ -10088,18 +10092,22 @@ class ChatManager:
         self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None
     ) -> None:
         lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
-        self._close_turn(live, {"type": "done"}, turn_id=lost[0] if lost else None, reason=reason)
+        head = lost[0] if lost else None
+        self._close_turn(live, {"type": "done"}, turn_id=head, reason=reason)
         for turn_id in lost:
             if turn_id in live.turns_undone:
                 live.turns_undone.remove(turn_id)
             live.deferred_turn_opens.pop(turn_id, None)
         if live.turn_in_flight:
             self._note_turn_outcome(live, "error")
-            self._record_answer_ended(live, lost[0] if lost else None)
             live.turn_in_flight = False
+        self._record_answer_ended(live, head)
+        live.turn_buffer.clear()
+        live.live_activity = None
         publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
         for turn_id in lost:
             try:
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
                 await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
             except Exception:
                 logger.warning(
@@ -10107,11 +10115,16 @@ class ChatManager:
                 )
 
     async def _log_runner_crash_detail(self, live: LiveSession, handle: Any) -> None:
+        from src.observability.content_policy import content_export_mode
+
         kind = _LOG_SAFE_KIND.sub("_", str(live.turn_error_kind or ""))[:_RUNNER_CRASH_LOG_KIND_CHARS]
         message = (live.turn_error_message or "")[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:]
-        stderr_tail = _runner_stderr_tail(handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
         had_message = bool(message)
-        message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
+        if content_export_mode(workload="chat") == "off":
+            message, stderr_tail = "", ""
+        else:
+            stderr_tail = _runner_stderr_tail(handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
+            message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
         logger.warning(
             "session %s: crashed runner's last error %s: %s",
             live.chat_id,

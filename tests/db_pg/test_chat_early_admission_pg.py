@@ -1026,6 +1026,17 @@ def test_a_crash_respawn_that_finds_the_turn_settled_ends_it_for_the_client(admi
         admission_service, tmp_path, monkeypatch, announce=True
     )
 
+    redelivered = asyncio.Event()
+    redeliver = manager._redeliver_pending_question
+
+    async def tracked_redeliver(live):
+        try:
+            await redeliver(live)
+        finally:
+            redelivered.set()
+
+    monkeypatch.setattr(manager, "_redeliver_pending_question", tracked_redeliver)
+
     async def run():
         sink = FakeWS()
         await manager.attach(chat.id, sink)
@@ -1040,7 +1051,7 @@ def test_a_crash_respawn_that_finds_the_turn_settled_ends_it_for_the_client(admi
         old.emit_eof()
         old.killed = True
         assert await _wait_until(lambda: len(provider.spawned) == 2 and live.handle is provider.spawned[1])
-        assert await _wait_until(lambda: any(frame.get("type") == "done" for frame in sink.sent))
+        await asyncio.wait_for(redelivered.wait(), 15)
         row = chat_turns_repo().get_turn(chat.id, "crashing")
         assert (row["outcome"], row["outcome_reason"]) == ("interrupted", "runner_lost")
         done = [frame for frame in sink.sent if frame.get("type") == "done"]

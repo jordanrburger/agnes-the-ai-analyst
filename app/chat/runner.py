@@ -4557,6 +4557,7 @@ class RunFacts:
 
 
 RUNNER_MODEL_ENV = "AGNES_RUNNER_MODEL"
+_MODEL_UNKNOWN = object()
 MODEL_UNCONFIRMED_ERROR = "Couldn't confirm model"
 MODEL_UNAVAILABLE_MESSAGE = (
     "The model for this chat could not be confirmed, so this message was not run. Send it again."
@@ -4913,7 +4914,7 @@ async def _real_agent_loop(
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
         merge = TurnMerge()
-        current_model: str | None = spawn_model
+        current_model: object = spawn_model
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -5004,6 +5005,17 @@ async def _real_agent_loop(
                 _emit({"type": "done"})
                 continue
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                model_error = await _switch_model(client, requested_model)
+                if model_error is not None:
+                    print(f"set_model({requested_model!r}) failed: {model_error}", file=sys.stderr, flush=True)
+                    current_model = _MODEL_UNKNOWN
+                    _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
+                    _emit({"type": "done"})
+                    continue
+                current_model = requested_model
+
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
@@ -5019,21 +5031,6 @@ async def _real_agent_loop(
             turn_active = True
             facts.begin_turn(running_turn_id)
 
-            requested_model = str(frame.get("model") or "").strip() or None
-            if requested_model != current_model:
-                model_error = await _switch_model(client, requested_model)
-                if model_error is not None:
-                    print(f"set_model({requested_model!r}) failed: {model_error}", file=sys.stderr, flush=True)
-                    _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
-                    facts.emit_end(crashed=True)
-                    _emit({"type": "done"})
-                    for _absorbed in follow_ups:
-                        _emit({"type": "turn_merged"})
-                        _emit({"type": "done"})
-                    turn_active = False
-                    running_turn_id = None
-                    continue
-                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps
