@@ -294,17 +294,21 @@ _CRASH_PUMP_DRAIN_SEC = 5.0
 _DOCUMENT_LINK_BUDGET_SEC = 2.0
 
 
+def _owner_by_email(user_email: str) -> dict | None:
+    return users_repo().get_by_email(user_email)
+
+
 async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: str) -> dict | None:
-    owner = await asyncio.to_thread(users_repo().get_by_email, user_email)
+    deadline = time.monotonic() + _DOCUMENT_LINK_BUDGET_SEC
+    owner = await asyncio.to_thread(_owner_by_email, user_email)
     if not owner:
         return None
-    deadline = time.monotonic() + _DOCUMENT_LINK_BUDGET_SEC
     try:
         urls = await asyncio.wait_for(
             asyncio.to_thread(resolve_document_claim_urls, sources, owner, None, deadline),
-            timeout=_DOCUMENT_LINK_BUDGET_SEC,
+            timeout=max(deadline - time.monotonic(), 0.0),
         )
-    except TimeoutError:
+    except asyncio.TimeoutError:
         logger.warning(
             "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
         )
@@ -8526,8 +8530,6 @@ class ChatManager:
         return logins.scrub_data(frame, values) if values else frame
 
     def _stamp_assistant_sources(self, live: LiveSession, frame: dict) -> tuple[list[Any], list[Any]]:
-        frame["parts"] = build_message_parts(live.turn_buffer)
-        frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
         prior_tool_calls: list[Any] = []
         prior_tool_results: list[Any] = []
         recent_messages = self._repo.list_recent_messages(live.chat_id)
@@ -8762,6 +8764,8 @@ class ChatManager:
                 # ``live.pending_confirmation is frame`` for the same race.
                 live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
+                frame["parts"] = build_message_parts(live.turn_buffer)
+                frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
                 recent_messages, prior_parts = await asyncio.to_thread(self._stamp_assistant_sources, live, frame)
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
