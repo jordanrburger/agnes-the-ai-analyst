@@ -1,2 +1,2 @@
 ### Changed
-- **Access keeps service-managed groups in a separate tab.** Open **Service-managed** to inspect groups owned by service accounts, including their members and grants.
+- **Access separates service-managed groups when owned groups are enabled.** Open **Service-managed** to inspect groups owned by service accounts, including their members and grants.
