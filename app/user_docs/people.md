@@ -67,8 +67,11 @@ the reason and the unit. On the Org chart, a Highlight opens the
 way to them. On the Org chart the search lists matching people, units and
 groups as you type; on the List it lists units and groups and your words narrow
 the rows. Use the arrow keys and Enter to pick one. Picking a unit sets Who,
-picking a group colours it. Your choices are in the address, so a copied link opens
-the same chart or list.
+picking a group colours it. Press `/` to jump to the search, unless you are
+typing in another field. When nobody on the List matches, **Clear search and
+filters** (or **Clear search**, **Clear filters**) empties the search and puts
+Display back to its defaults, as **Reset to default** does. Your choices are in
+the address, so a copied link opens the same chart or list.
 
 ### The Org chart
 
@@ -117,7 +120,10 @@ around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
 shows where you are and a click on it moves there. **Export…** opens a dialog:
 PNG or SVG, the whole chart as it is open, only what is on screen, or the branch
 from the selected card, with or without agents and photos, only the highlighted
-cards with the path to them, and a transparent background for a PNG. A choice
+cards with the path to them, and a transparent background for a PNG. With
+**Groups** lit, the picture keeps each card's group dots in their places and adds
+a key under the chart that names the group of each colour with its member count,
+so a printed or shared copy says which colour is which. A choice
 that cannot run says why (a chart too large for a PNG, a branch with nobody
 selected); to get a PDF, print the SVG.
 
@@ -185,8 +191,11 @@ agents.
 A person's **Groups** row lists the access groups they are in, as chips, on
 their panel, on their profile and on the hover card: up to three, then **+N**
 for the rest. A chip opens the **group page**: the group's name, where it comes
-from (a manual group, a directory sync or an identity provider) and its members
-as People rows. **Groups** in the **⋯** menu of People opens the list of every
+from (a manual group, a directory sync, an identity provider or, for a group
+made from a unit, **Directory**) and its members as People rows. A group made
+from a unit also says which unit it follows, "Sales and below" or "Sales only",
+and links to that unit in the List; see [Admin guide: people, groups and
+access](/documentation/admin-access). **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
 reached from the chips. **Groups** under **Light up** in **Display** colours groups on both tabs. On
 the Org chart each person's card shows a dot per coloured group they belong to
@@ -206,7 +215,8 @@ keep their colours. At most eight groups are coloured at once:
 **Add a group…** says so when eight are on, and a ninth picked in the search
 shows a message instead. To begin with they are your own groups; if you are in
 no group, nothing is coloured until you add one. A very large group colours its
-first 1,000 members and says so ("first 1,000 of 3,214 members"). On the List,
+first 2,000 members and says so ("first 2,000 of 3,214 members"), and the List
+count then ends in **+**. On the List,
 the Groups highlight keeps only the members of the coloured groups and adds a
 **Groups** column. The groups are in the address (`?hl=groups&groups=ID,ID`).
 

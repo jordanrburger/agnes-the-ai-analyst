@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { IndexPageBase, IndexPageSections } from '../../patterns'
 import { OrgChartReserve } from '../../patterns/OrgChart'
 import { StateView } from '../../patterns'
@@ -44,6 +44,7 @@ export function usePeopleChartPage({
       resetScroll: false,
     })
   const [hovered, setHovered] = useState<string | undefined>(undefined)
+  const searchRef = useRef<HTMLInputElement | null>(null)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
   const groups = effectiveHighlight(search, isAdmin) === 'groups'
   const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
@@ -99,6 +100,7 @@ export function usePeopleChartPage({
         search={search}
         isAdmin={isAdmin}
         layer={layer}
+        searchRef={searchRef}
         hovered={lit}
         onHover={setHovered}
         onFindPerson={(focus) =>
@@ -108,6 +110,7 @@ export function usePeopleChartPage({
       />
     ),
     aside,
+    searchRef,
     sections: waiting ? (
       <OrgChartReserve>
         <StateView state="loading" message="Loading the org chart" />

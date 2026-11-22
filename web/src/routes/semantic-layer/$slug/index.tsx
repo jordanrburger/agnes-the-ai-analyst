@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { ConfirmAction, IndexPage, SectionTabs } from '../../../patterns'
+import { ConfirmAction, IndexPage, Note, SectionTabs } from '../../../patterns'
 import { semanticOverviewApi } from '../../../features/semantic-model-overview/api'
 import {
   modelActions,
@@ -200,14 +200,28 @@ function SemanticModelOverviewRoute() {
           nothingFound: emptyMessage,
           failed: overview.error ? `Failed to load: ${overview.error.message}` : undefined,
         },
-        footer:
-          shown === 'constraints' && rows && rows.length > 0 ? (
-            <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
-              Only <code>required_filter</code> constraints are statically checkable today — an
-              error-severity constraint of any other type is advisory only, exactly like a warning,
-              until <code>validate-query</code> gains a checker for it.
-            </p>
-          ) : undefined,
+        footer: (
+          <>
+            {shown === 'constraints' && rows && rows.length > 0 && (
+              <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
+                Only <code>required_filter</code> constraints are statically checkable today — an
+                error-severity constraint of any other type is advisory only, exactly like a
+                warning, until <code>validate-query</code> gains a checker for it.
+              </p>
+            )}
+            {shown === 'relationships' && (data?.import_notes?.length ?? 0) > 0 && (
+              <div className="tw:mt-3">
+                <Note tone="neutral">
+                  <ul>
+                    {data?.import_notes.map((note, i) => (
+                      <li key={i}>{note}</li>
+                    ))}
+                  </ul>
+                </Note>
+              </div>
+            )}
+          </>
+        ),
       }}
     >
       <ConfirmAction

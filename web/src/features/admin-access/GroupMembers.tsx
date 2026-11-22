@@ -16,12 +16,13 @@ import {
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { outsideDomainRefusal } from '../admin-users/refusals'
-import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
-import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
+import { MEMBERS_KEY, type AccessApi, type GroupMember } from './api'
+import { canEditMembers, isAdminGroup, memberSource, syncLabel, type AccessGroup } from './groups'
 import { groupName } from './model'
+import { isUnitGroup, unitFollowText } from './unitGroups'
 
 export interface GroupMembersProps {
-  group: OverviewGroup
+  group: AccessGroup
   client: AccessApi
   accountTotal: number
   refresh: () => Promise<unknown>
@@ -197,6 +198,12 @@ export function GroupMembers({
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
         />
+      ) : isUnitGroup(group) ? (
+        <Note tone="neutral">
+          Members follow the directory: {unitFollowText(group)}. People join and leave as the
+          directory changes, so there is nothing to add or remove by hand; what this group can use
+          is still yours to set below.
+        </Note>
       ) : group.super_admin_only ? (
         <Note tone="neutral">
           Only a super admin changes who is in {name}. What this group can use is still yours to set
@@ -238,7 +245,9 @@ export function GroupMembers({
           }
           messages={{
             loading: 'Loading members',
-            empty: editable ? 'Nobody yet. Add people above.' : 'Nobody yet.',
+            empty: editable
+              ? 'Nobody yet. Add people above.'
+              : 'Nobody in the unit has an account yet.',
             nothingFound: 'Nobody matches your search.',
           }}
           onClear={() => setTerm('')}

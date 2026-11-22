@@ -64,5 +64,18 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
     }, [])
     .flatMap((segment) => (segment.kind === 'gap' ? [] : [segment]))
 
+export const resultSegments = (segments: readonly Segment[]): Segment[] => {
+  const lastSteps = segments.reduce(
+    (last, segment, index) => (segment.kind === 'steps' ? index : last),
+    -1,
+  )
+  const lastText = segments.reduce(
+    (last, segment, index) => (segment.kind === 'text' ? index : last),
+    -1,
+  )
+  const keep = lastText > lastSteps ? lastSteps : lastText - 1
+  return segments.filter((segment, index) => segment.kind !== 'text' || index > keep)
+}
+
 export const messageText = (parts: readonly MessagePart[]) =>
   parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')

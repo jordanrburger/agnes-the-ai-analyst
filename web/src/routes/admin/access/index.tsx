@@ -9,6 +9,7 @@ import { BUILD_APPS } from '../../../features/admin-access/BuildApps'
 type Dialog = 'new' | 'edit' | 'grant'
 type AccessSearch = {
   open?: string
+  view?: 'service-managed'
   q?: string
   dialog?: Dialog
   capability?: string
@@ -29,6 +30,7 @@ function validateSearch(raw: Record<string, unknown>): AccessSearch {
   return {
     elsewhere: elsewhere || undefined,
     open: text(raw.open) ?? text(raw.group),
+    view: raw.view === 'service-managed' ? raw.view : undefined,
     q: text(raw.q),
     dialog: dialog && DIALOGS.has(dialog) ? (dialog as Dialog) : undefined,
     capability: text(raw.capability) === BUILD_APPS ? BUILD_APPS : undefined,
@@ -50,10 +52,13 @@ function AccessRoute() {
   const view = useAccessByGroup({
     api,
     open: search.open,
+    view: search.view,
     term: search.q ?? '',
     dialog: search.dialog,
     buildApps: search.capability === BUILD_APPS,
     ownedGroups: bootstrap.switches?.owned_groups === true,
+    unitGroups:
+      bootstrap.switches?.unit_groups === true && bootstrap.flags?.guards.people !== false,
     onSearch: (next, push) =>
       void navigate({
         search: (prev) => validateSearch({ ...prev, ...next }),

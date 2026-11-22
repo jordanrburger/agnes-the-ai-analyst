@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import type { RefObject } from 'react'
 import { peopleApi, unitsKey } from './api'
 import { GroupsKey } from './GroupsKey'
 import { PeopleDisplay } from './PeopleDisplay'
@@ -17,11 +18,13 @@ export function PeopleToolbar({
   onHover,
   onFindPerson,
   onGroup,
+  searchRef,
 }: {
   view: PeopleViewId
   search: PeopleSearch
   isAdmin: boolean
   layer: GroupsLayer
+  searchRef: RefObject<HTMLInputElement | null>
   hovered?: string
   onHover?: (id: string | undefined) => void
   onFindPerson: (email: string) => void
@@ -43,6 +46,7 @@ export function PeopleToolbar({
           q={search.q}
           people={view === 'chart'}
           units={units.data?.units ?? []}
+          inputRef={searchRef}
           onQuery={(q) => go({ q: q || undefined })}
           onPerson={(email) => onFindPerson(email)}
           onUnit={(unit) => go({ who: 'unit', unit, q: undefined })}

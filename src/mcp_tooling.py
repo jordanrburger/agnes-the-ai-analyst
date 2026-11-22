@@ -1237,6 +1237,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "workflow_form": "Show A Workflow Form",
     "workflow_form_submit": "Run A Workflow From Its Form",
     "workflow_form_runs": "List Workflow Form Submissions",
+    "workflow_run_offer": "Show A Run Card For A Workflow In Chat",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",

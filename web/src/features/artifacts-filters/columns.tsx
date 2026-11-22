@@ -3,8 +3,6 @@ import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
-  Bell,
-  BellRing,
   Bot,
   Building2,
   Calendar,
@@ -185,6 +183,16 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
+function serviceAppFlag(row: ArtifactRowData): ReactNode[] {
+  const account = row.app?.service_account
+  if (!account) return []
+  return [
+    <Badge key="service" color="teal-inverse">
+      {`Service app · Runs as ${account.name ?? 'a service account'}`}
+    </Badge>,
+  ]
+}
+
 export function rowFlags(
   row: ArtifactRowData,
   me: string | null,
@@ -200,6 +208,7 @@ export function rowFlags(
         New
       </Badge>,
     )
+  flags.push(...serviceAppFlag(row))
   const verifiable = row.verifiable_numbers ?? 0
   if (verifiable > 0)
     flags.push(
@@ -356,6 +365,7 @@ function TitleLine({
   lead,
   wrap = false,
   showFlags = true,
+  showKindFlags = false,
   status,
 }: {
   row: ArtifactRowData
@@ -364,9 +374,14 @@ function TitleLine({
   lead?: ReactNode
   wrap?: boolean
   showFlags?: boolean
+  showKindFlags?: boolean
   status?: ReactNode
 }) {
-  const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = showFlags
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : showKindFlags
+      ? serviceAppFlag(row)
+      : []
   const opens = opensInNewTab(row, ctx)
   const link = opens
     ? {
@@ -536,6 +551,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         row={row}
         ctx={ctx}
         showFlags={seen(ctx, 'marks')}
+        showKindFlags
         status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
       />
       <ChipLine
@@ -729,15 +745,15 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
-    <Tooltip tooltip={watching ? 'Following. Select to stop.' : 'Follow'} triggerAsChild>
+    <Tooltip tooltip={watching ? 'Watching. Select to stop.' : 'Watch'} triggerAsChild>
       <Toggle
         size="small"
         variant="ghost"
-        aria-label={`Follow ${title}`}
+        aria-label={`Watch ${title}`}
         pressed={watching}
         disabled={ctx.watchPendingId === row.id}
         onPressedChange={() => ctx.onWatch(row)}
-        icon={watching ? <BellRing aria-hidden size={16} /> : <Bell aria-hidden size={16} />}
+        icon={<Eye aria-hidden size={16} />}
         style={watching ? undefined : { color: T.textMuted }}
       />
     </Tooltip>
@@ -1273,7 +1289,9 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 
 function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = seen(ctx, 'marks')
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : serviceAppFlag(row)
   if (!status && flags.length === 0) return null
   return (
     <span className="card-badges">
@@ -1475,7 +1493,9 @@ export function ArtifactCard({
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = seen(ctx, 'marks')
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : serviceAppFlag(row)
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [

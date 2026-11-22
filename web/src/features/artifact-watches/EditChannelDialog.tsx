@@ -116,7 +116,7 @@ export function EditChannelDialog({
     <DialogShell
       open
       title={`Edit ${channel.name ?? 'channel'}`}
-      body="Every artifact that uses this channel follows the change. What you follow through it and its signing secret stay."
+      body="Every artifact that uses this channel follows the change. Its watches and signing secret stay."
       error={error ?? undefined}
       onDismiss={onClose}
       actions={

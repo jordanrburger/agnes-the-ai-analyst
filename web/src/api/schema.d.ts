@@ -8447,6 +8447,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/unit-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_unit_groups_api_admin_unit_groups_get"];
+        put?: never;
+        post: operations["create_unit_group_api_admin_unit_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_unit_group_api_admin_unit_groups_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/unit-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_unit_group_api_admin_unit_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["repoint_unit_group_api_admin_unit_groups__group_id__patch"];
+        trace?: never;
+    };
     "/api/admin/upgrade-freeze": {
         parameters: {
             query?: never;
@@ -26079,6 +26127,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/edits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_workflow_edits_api_workflows__artifact_id__edits_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/event-webhook": {
         parameters: {
             query?: never;
@@ -26249,6 +26313,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resume_api_workflows__artifact_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/run-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["workflow_run_card_api_workflows__artifact_id__run_card_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -27673,6 +27753,7 @@ export interface components {
             origin?: unknown;
             owner?: string | null;
             owner_id?: string | null;
+            service_managed: boolean;
             super_admin_only: boolean;
         };
         AccessOverviewResource: {
@@ -34607,6 +34688,12 @@ export interface components {
             secret?: string | null;
             verifier: string;
         };
+        CreateUnitGroupRequest: {
+            description?: string | null;
+            include_below: boolean;
+            name: string;
+            unit_path: string[];
+        };
         CreateUserRequest: {
             confirm_outside_domain: boolean;
             email: string;
@@ -35977,7 +36064,7 @@ export interface components {
             at: string;
             before?: unknown | null;
             email: string;
-            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned" | "group_joined" | "group_left";
             name?: string | null;
             source?: string | null;
         };
@@ -36529,6 +36616,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             dsl_version: number;
+            editor: components["schemas"]["WorkflowEditorCatalogue"];
             json_schema: {
                 [key: string]: unknown;
             };
@@ -38380,6 +38468,7 @@ export interface components {
             display_name: string;
             grant_count: number;
             id: string;
+            include_below?: boolean | null;
             is_google_managed: boolean;
             is_system: boolean;
             mapped_email?: string | null;
@@ -38389,6 +38478,7 @@ export interface components {
             owner?: string | null;
             owner_id?: string | null;
             super_admin_only: boolean;
+            unit_path?: string[] | null;
         };
         GuardRailAnswerBody: {
             decision: "allow" | "refuse";
@@ -39120,16 +39210,6 @@ export interface components {
             oldest_pending_at: string | null;
             pending_bytes: number;
             pending_rows: number;
-        };
-        IndicatorAssessment: {
-            evidence?: string[];
-            explanation: string;
-            headline: string;
-            indicator_id: string;
-            material_change: boolean;
-            material_change_reason: string;
-            severity: "info" | "warning" | "critical";
-            status: "attention" | "okay" | "unknown";
         };
         IndicatorInput: {
             name: string;
@@ -40707,7 +40787,6 @@ export interface components {
             allowed_domains: string[];
             error: string | null;
             google_url: string | null;
-            hidden_features: string[];
             logo_svg: string;
             next: string;
             operator: string;
@@ -42442,6 +42521,16 @@ export interface components {
             limit: number;
             total: number;
         };
+        MonitoringAssessmentOut: {
+            evidence?: string[];
+            explanation: string;
+            headline: string;
+            indicator_id: string;
+            material_change: boolean;
+            material_change_reason: string;
+            severity: "info" | "warning" | "critical";
+            status: "attention" | "okay" | "unknown";
+        };
         MonitoringBriefOut: {
             attention_count: number;
             data: components["schemas"]["MonitoringSetOut"][];
@@ -42541,6 +42630,7 @@ export interface components {
         MonitoringObservationOut: {
             error?: string | null;
             evidence?: string[];
+            good?: ("up" | "down") | null;
             indicator_id: string;
             name: string;
             period?: string | null;
@@ -42556,7 +42646,7 @@ export interface components {
         };
         MonitoringResultOut: {
             agent_id: string;
-            assessments: components["schemas"]["IndicatorAssessment"][];
+            assessments: components["schemas"]["MonitoringAssessmentOut"][];
             evaluated_at: string;
             evidence: components["schemas"]["MonitoringEvidenceOut"][];
             observations: components["schemas"]["MonitoringObservationOut"][];
@@ -44078,11 +44168,13 @@ export interface components {
         PeopleGroupDetail: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             members: components["schemas"]["PeopleGroupMembers"];
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleGroupList: {
@@ -44113,10 +44205,12 @@ export interface components {
         PeopleGroupRow: {
             description?: string | null;
             id: string;
+            include_below?: boolean | null;
             label: string;
             member_count: number;
             name: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PeopleSearchResponse: {
@@ -44211,8 +44305,10 @@ export interface components {
         };
         PersonGroupOut: {
             id: string;
+            include_below?: boolean | null;
             label: string;
-            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes" | "directory";
+            unit_path?: string[] | null;
             unlisted: boolean;
         };
         PersonOut: {
@@ -46051,6 +46147,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             takes_over?: components["schemas"]["RerunStepOut"][];
             trigger_kind: string;
@@ -46467,6 +46564,20 @@ export interface components {
             items: components["schemas"]["RunCard"][];
             live: boolean;
         };
+        RunCardRefusal: {
+            code: "instance_admin_only" | "not_activated" | "workflow_paused" | "needs_reactivation" | "deputy_cannot_start" | "not_owner";
+            message: string;
+        };
+        RunCardRight: {
+            allowed: boolean;
+            reason?: string | null;
+        };
+        RunCardRun: {
+            href: string;
+            id: string;
+            mode: string;
+            state: string;
+        };
         RunCardTask: {
             outcome?: string | null;
             state: string;
@@ -46516,6 +46627,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
         };
@@ -46599,6 +46711,7 @@ export interface components {
             rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
+            started_from?: "jira" | null;
             state: string;
             trigger_kind: string;
         };
@@ -46661,6 +46774,7 @@ export interface components {
             source?: string | null;
         };
         RunStart: {
+            expected_activation_id?: string | null;
             idempotency_key?: string | null;
         };
         RunTranscriptMessageOut: {
@@ -47006,6 +47120,8 @@ export interface components {
             secret_card: components["schemas"]["SecretCardOut"];
         };
         SecretValueBody: {
+            token_kind?: ("service" | "personal") | null;
+            token_owner?: string | null;
             value: string;
         };
         SecretsRequest: {
@@ -47527,6 +47643,7 @@ export interface components {
             detach_available: boolean;
             detached_at?: string | null;
             glossary: components["schemas"]["SemanticOverviewGlossaryTerm"][];
+            import_notes: string[];
             is_imported: boolean;
             metrics: components["schemas"]["SemanticOverviewMetric"][];
             model_id?: string | null;
@@ -51420,6 +51537,60 @@ export interface components {
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
         };
+        UnitGroupCreated: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupOut: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            id: string;
+            include_below: boolean;
+            member_count: number;
+            name: string;
+            unit_path: string[];
+            without_account: number;
+        };
+        UnitGroupPreview: {
+            bare_unit_only: number;
+            include_below: boolean;
+            people: number;
+            sample: string[];
+            unit_path: string[];
+            without_account: number;
+            would_join: number;
+        };
+        UnitGroupPreviewRequest: {
+            include_below: boolean;
+            unit_path: string[];
+        };
+        UnitGroupRepointed: {
+            bare_unit_only: number;
+            created_at?: string | null;
+            created_by?: string | null;
+            description?: string | null;
+            dry_run: boolean;
+            id: string;
+            include_below: boolean;
+            joined: number;
+            left: number;
+            member_count: number;
+            name: string;
+            preview?: components["schemas"]["UnitGroupPreview"] | null;
+            unit_path: string[];
+            without_account: number;
+        };
         UnitLead: {
             candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
@@ -51748,6 +51919,11 @@ export interface components {
             payload_filter?: unknown[] | null;
             prompt_template?: string | null;
             rate_limit_per_hour?: number | null;
+        };
+        UpdateUnitGroupRequest: {
+            dry_run: boolean;
+            include_below?: boolean | null;
+            unit_path?: string[] | null;
         };
         UpdateUserRequest: {
             active?: boolean | null;
@@ -52501,7 +52677,7 @@ export interface components {
         WatchChannelCreate: {
             agent?: string | null;
             auth_header?: components["schemas"]["AuthHeaderIn"] | null;
-            deliver_to: "agnes" | "telegram" | "slack";
+            deliver_to: "agnes" | "telegram" | "slack" | "google_chat";
             digest_minutes: number;
             instruction?: string | null;
             is_default: boolean;
@@ -52521,7 +52697,7 @@ export interface components {
         WatchChannelUpdate: {
             active?: boolean | null;
             auth_header?: components["schemas"]["AuthHeaderIn"] | null;
-            deliver_to?: ("agnes" | "telegram" | "slack") | null;
+            deliver_to?: ("agnes" | "telegram" | "slack" | "google_chat") | null;
             digest_minutes?: number | null;
             instruction?: string | null;
             is_default?: boolean | null;
@@ -52543,11 +52719,13 @@ export interface components {
         };
         WatchSurfaceStatus: {
             agnes: string;
+            google_chat?: string | null;
             slack: string;
             telegram: string;
         };
         WatchSurfaces: {
             agnes: boolean;
+            google_chat?: boolean | null;
             slack: boolean;
             telegram: boolean;
         };
@@ -52716,6 +52894,7 @@ export interface components {
         WorkflowCheckOut: {
             code: string;
             fix_actor?: string | null;
+            fix_in_definition?: boolean;
             fix_link?: string | null;
             fix_text?: string | null;
             fix_url: string;
@@ -52815,6 +52994,213 @@ export interface components {
             granted_at: string;
             granted_by?: string | null;
         };
+        WorkflowEditAddBranch: {
+            branch: string;
+            kind?: ("agent" | "call" | "human" | "workflow" | "by" | "switch" | "fork" | "for" | "rework" | "do") | null;
+            op: "add_branch";
+            step: string;
+        };
+        WorkflowEditAddCase: {
+            at?: number | null;
+            op: "add_case";
+            step: string;
+            when?: string | boolean | null;
+        };
+        WorkflowEditChanges: {
+            other: string[];
+            steps: components["schemas"]["WorkflowEditStepChange"][];
+        };
+        WorkflowEditDelete: {
+            op: "delete";
+            step: string;
+        };
+        WorkflowEditInsert: {
+            kind: "agent" | "call" | "human" | "workflow" | "by" | "switch" | "fork" | "for" | "rework" | "do";
+            name?: string | null;
+            op: "insert";
+            slot: components["schemas"]["WorkflowEditSlot"];
+            title?: string | null;
+        };
+        WorkflowEditList: {
+            owner?: string | null;
+            part: string;
+        };
+        WorkflowEditMadeOn: {
+            count: number;
+            version: number;
+        };
+        WorkflowEditMove: {
+            op: "move";
+            slot: components["schemas"]["WorkflowEditSlot"];
+            step: string;
+        };
+        WorkflowEditOpResult: {
+            applied: boolean;
+            index: number;
+            name?: string | null;
+            reason?: string | null;
+        };
+        WorkflowEditOperationOut: {
+            description: string;
+            fields: string[];
+            op: string;
+        };
+        WorkflowEditPreviewIn: {
+            base_version?: number | null;
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            made_on?: components["schemas"]["WorkflowEditMadeOn"] | null;
+            ops?: (components["schemas"]["WorkflowEditSet"] | components["schemas"]["WorkflowEditSetBinding"] | components["schemas"]["WorkflowEditRemoveBinding"] | components["schemas"]["WorkflowEditInsert"] | components["schemas"]["WorkflowEditMove"] | components["schemas"]["WorkflowEditDelete"] | components["schemas"]["WorkflowEditAddCase"] | components["schemas"]["WorkflowEditRemoveCase"] | components["schemas"]["WorkflowEditAddBranch"] | components["schemas"]["WorkflowEditRemoveBranch"])[];
+            scope_for?: string[];
+            yaml?: string | null;
+        };
+        WorkflowEditPreviewOut: {
+            base_version: number;
+            changes: components["schemas"]["WorkflowEditChanges"];
+            definition: {
+                [key: string]: unknown;
+            };
+            errors: components["schemas"]["IssueOut"][];
+            head_version: number;
+            ops: components["schemas"]["WorkflowEditOpResult"][];
+            scope: {
+                [key: string]: components["schemas"]["WorkflowEditScope"] | null;
+            };
+            valid: boolean;
+            warnings: components["schemas"]["IssueOut"][];
+            yaml: string;
+        };
+        WorkflowEditRemoveBinding: {
+            name: string;
+            op: "remove_binding";
+        };
+        WorkflowEditRemoveBranch: {
+            branch: string;
+            op: "remove_branch";
+            step: string;
+        };
+        WorkflowEditRemoveCase: {
+            index: number;
+            op: "remove_case";
+            step: string;
+        };
+        WorkflowEditScope: {
+            bindings: components["schemas"]["WorkflowEditScopeBinding"][];
+            loop: components["schemas"]["WorkflowEditScopeEntry"][];
+            rework: boolean;
+            run: components["schemas"]["WorkflowEditScopeEntry"][];
+            steps: components["schemas"]["WorkflowEditScopeEntry"][];
+        };
+        WorkflowEditScopeBinding: {
+            kind: string;
+            name: string;
+        };
+        WorkflowEditScopeEntry: {
+            fields: string[];
+            name: string;
+        };
+        WorkflowEditSet: {
+            field: string;
+            op: "set";
+            step?: string | null;
+            value: unknown;
+        };
+        WorkflowEditSetBinding: {
+            name: string;
+            op: "set_binding";
+            value: {
+                [key: string]: unknown;
+            };
+        };
+        WorkflowEditSlot: {
+            after?: string | null;
+            list: components["schemas"]["WorkflowEditList"];
+        };
+        WorkflowEditStepChange: {
+            change: "added" | "removed" | "changed";
+            name: string;
+        };
+        WorkflowEditorActionGroup: {
+            actions: string[];
+            description: string;
+            icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
+            label: string;
+        };
+        WorkflowEditorCatalogue: {
+            action_groups?: components["schemas"]["WorkflowEditorActionGroup"][];
+            insertable: components["schemas"]["WorkflowEditorInsertable"][];
+            kinds: {
+                [key: string]: components["schemas"]["WorkflowEditorKind"];
+            };
+            operations?: components["schemas"]["WorkflowEditOperationOut"][];
+            slot?: string;
+            unavailable_actions?: components["schemas"]["WorkflowEditorUnavailableAction"][];
+            workflow: components["schemas"]["WorkflowEditorPart"];
+        };
+        WorkflowEditorField: {
+            binding_kinds?: string[] | null;
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job";
+            help: string;
+            key: string;
+            label: string;
+            limits?: components["schemas"]["WorkflowEditorLimits"] | null;
+            options?: components["schemas"]["WorkflowEditorOption"][] | null;
+            required: boolean;
+        };
+        WorkflowEditorInsertable: {
+            category: string;
+            description: string;
+            icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
+            kind: string;
+            label: string;
+        };
+        WorkflowEditorKey: {
+            key: string;
+            label: string;
+        };
+        WorkflowEditorKind: {
+            fields: components["schemas"]["WorkflowEditorField"][];
+            label: string;
+            structure: components["schemas"]["WorkflowEditorStructure"][];
+            yaml_only: components["schemas"]["WorkflowEditorKey"][];
+        };
+        WorkflowEditorLimits: {
+            exclusive_minimum?: boolean | null;
+            integer?: boolean | null;
+            max_items?: number | null;
+            max_length?: number | null;
+            maximum?: number | null;
+            min_items?: number | null;
+            min_length?: number | null;
+            minimum?: number | null;
+            pattern?: string | null;
+        };
+        WorkflowEditorOption: {
+            group?: string | null;
+            label: string;
+            unavailable?: string | null;
+            value: string;
+        };
+        WorkflowEditorPart: {
+            fields: components["schemas"]["WorkflowEditorField"][];
+            structure: components["schemas"]["WorkflowEditorStructure"][];
+            yaml_only: components["schemas"]["WorkflowEditorKey"][];
+        };
+        WorkflowEditorStructure: {
+            key: string;
+            label: string;
+            limits?: components["schemas"]["WorkflowEditorLimits"] | null;
+            operations: string[];
+        };
+        WorkflowEditorUnavailableAction: {
+            description: string;
+            label: string;
+            name: string;
+            reason: string;
+            service: string;
+            service_icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
+        };
         WorkflowHandoverBody: {
             new_owner_user_id: string;
         };
@@ -52864,6 +53250,7 @@ export interface components {
         };
         WorkflowListResponse: {
             data: components["schemas"]["WorkflowListItem"][];
+            note?: string | null;
             truncated: boolean;
         };
         WorkflowPauseOut: {
@@ -52897,6 +53284,31 @@ export interface components {
             restored_from: number;
             version_number: number;
             warnings: components["schemas"]["IssueOut"][];
+        };
+        WorkflowRunCardOut: {
+            activation_id?: string | null;
+            artifact_id: string;
+            budget_usd?: string | null;
+            delivery: "card" | "link";
+            expired: boolean;
+            expires_at: string;
+            fields?: {
+                [key: string]: unknown;
+            } | null;
+            href: string;
+            instance: boolean;
+            link?: string | null;
+            live: components["schemas"]["RunCardRight"];
+            offer_id: string;
+            owner_name?: string | null;
+            refusal?: components["schemas"]["RunCardRefusal"] | null;
+            started_live?: components["schemas"]["RunCardRun"] | null;
+            started_test?: components["schemas"]["RunCardRun"] | null;
+            summary?: string | null;
+            test: components["schemas"]["RunCardRight"];
+            title: string;
+            version?: number | null;
+            yours: boolean;
         };
         WorkflowSaved: {
             artifact_id: string;
@@ -81805,6 +82217,227 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiPreviewSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unit_groups_api_admin_unit_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_unit_group_api_admin_unit_groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupCreated"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_unit_group_api_admin_unit_groups_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnitGroupPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupPreview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_unit_group_api_admin_unit_groups__group_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    repoint_unit_group_api_admin_unit_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUnitGroupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGroupRepointed"];
                 };
             };
             401: {
@@ -139809,6 +140442,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                q?: string | null;
+                active?: boolean | null;
+                mine?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -140599,6 +141235,53 @@ export interface operations {
             };
         };
     };
+    preview_workflow_edits_api_workflows__artifact_id__edits_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowEditPreviewIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowEditPreviewOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     show_event_webhook_api_workflows__artifact_id__event_webhook_get: {
         parameters: {
             query?: never;
@@ -141250,6 +141933,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowPauseOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workflow_run_card_api_workflows__artifact_id__run_card_get: {
+        parameters: {
+            query?: {
+                offer?: string | null;
+                activation?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunCardOut"];
                 };
             };
             401: {

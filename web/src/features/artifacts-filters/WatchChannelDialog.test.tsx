@@ -111,6 +111,31 @@ const AGENT = {
 }
 
 describe('WatchChannelDialog', () => {
+  it('offers Google Chat only while it is on, and says why it cannot be picked', async () => {
+    const withGoogleChat = (state: string) => () =>
+      json({
+        data: [],
+        default_channel_id: null,
+        manager_events: false,
+        ...SURFACES,
+        surfaces: { ...SURFACES.surfaces, google_chat: state === 'ready' },
+        surface_status: { ...SURFACES.surface_status, google_chat: state },
+      })
+    mount()
+    await screen.findByRole('radio', { name: /^Agnes/ })
+    expect(screen.queryByRole('radio', { name: /Google Chat/ })).toBeNull()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('not_reachable') })
+    const unreachable = await screen.findByRole('radio', { name: /Google Chat/ })
+    expect(unreachable).toBeDisabled()
+    expect(screen.getByText(/can't reach you in Google Chat/)).toBeInTheDocument()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('ready') })
+    expect(await screen.findByRole('radio', { name: /Google Chat/ })).toBeEnabled()
+  })
+
   it('creates a first URL channel and watches through it, the server making it the default', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
@@ -131,7 +156,7 @@ describe('WatchChannelDialog', () => {
       screen.getByRole('textbox', { name: 'Receiver URL' }),
       'https://example.com/hooks/agnes',
     )
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith('ch-new', true, ['version', 'comment'], 'url'),
     )
@@ -152,7 +177,7 @@ describe('WatchChannelDialog', () => {
       'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
     })
     await user.click(await screen.findByRole('checkbox', { name: /New comment/ }))
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version'], 'url'))
     expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
@@ -193,12 +218,12 @@ describe('WatchChannelDialog', () => {
         json({ detail: { error: 'watch_exists', message: 'Already watched' } }, 409),
     })
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Follow this artifact' })).not.toHaveAttribute(
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
         'aria-disabled',
         'true',
       ),
     )
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() => expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(1))
     expect(onWatched).not.toHaveBeenCalled()
     expect(defaultChanges()).toHaveLength(0)
@@ -213,7 +238,7 @@ describe('WatchChannelDialog', () => {
         json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
     })
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Follow this artifact' })).not.toHaveAttribute(
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
         'aria-disabled',
         'true',
       ),
@@ -224,7 +249,7 @@ describe('WatchChannelDialog', () => {
       'true',
     )
     await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
     )
@@ -248,14 +273,14 @@ describe('WatchChannelDialog', () => {
     })
     const retry = await screen.findByRole('button', { name: 'Try again' })
     expect(screen.getByRole('combobox', { name: 'Where changes go' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(0)
     lookupFails = false
     await user.click(retry)
     await waitFor(() =>
       expect(screen.getByRole('combobox', { name: 'Where changes go' })).toBeEnabled(),
     )
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(sent('POST', '/api/artifacts/a1/watches').map((r) => r.body)).toEqual([
         { channel: 'ch-2', events: ['version', 'comment'] },
@@ -282,14 +307,14 @@ describe('WatchChannelDialog', () => {
         json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
     })
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Follow this artifact' })).not.toHaveAttribute(
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
         'aria-disabled',
         'true',
       ),
     )
     await user.click(screen.getByRole('combobox', { name: 'Where changes go' }))
     await user.click(await screen.findByRole('option', { name: /Artifact watcher/ }))
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
     )
@@ -313,7 +338,7 @@ describe('WatchChannelDialog', () => {
     const { onWatched } = mount(withSwitch, true)
     await user.click(await screen.findByRole('checkbox', { name: /Read/ }))
     await user.click(screen.getByRole('checkbox', { name: /Expiry/ }))
-    await user.click(screen.getByRole('button', { name: 'Follow this artifact' }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith(
         'ch-1',
@@ -341,7 +366,7 @@ describe('WatchChannelDialog', () => {
       ),
     ).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: /New comment/ })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Follow' }))
+    await user.click(screen.getByRole('button', { name: 'Watch' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version', 'comment'], 'url'),
     )
@@ -360,6 +385,6 @@ describe('WatchChannelDialog', () => {
     )
     await user.click(await screen.findByRole('button', { name: 'More options' }))
     expect(await screen.findByRole('checkbox', { name: /New comment/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Follow' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Watch' })).toBeTruthy()
   })
 })

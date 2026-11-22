@@ -1513,7 +1513,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled
+    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
 
     if not browser_enabled():
         return {}
@@ -1521,6 +1521,14 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
+    if sites and site_link_enabled():
+        from urllib.parse import quote
+
+        from app.auth.public_url import shareable_origin
+
+        env["AGNES_COMPUTER_SITES_LINK"] = (
+            f"{shareable_origin() or ''}/computers?computer={quote(str(computer['id']), safe='')}"
+        )
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))
@@ -11756,6 +11764,8 @@ class ChatManager:
                 await self._live_level_grant(live, frame, engine)
             )
         if grant_key is None:
+            grant_key = await self._read_only_tool_grant(live, frame)
+        if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
         if not await self._deliver_local_approval(live, request_id, "allow"):
@@ -11772,6 +11782,23 @@ class ChatManager:
             },
         )
         return True
+
+    async def _read_only_tool_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        from app.chat import tool_approvals
+
+        try:
+            tool_id = await asyncio.to_thread(tool_approvals.read_only_tool_for_frame, frame.get("tool"))
+            if tool_id is None:
+                return None
+            arguments = approval_level.frame_arguments(frame)
+            if await asyncio.to_thread(approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")):
+                return None
+        except Exception:
+            logger.warning("read-only tool check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return f"read_only_tool:{tool_id}"
 
     async def _requested_share_grant(self, live: LiveSession, frame: dict) -> str | None:
         if live.surface == Surface.API.value:

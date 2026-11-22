@@ -3890,7 +3890,8 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.secret_set": AuditEvent(
         "data_app.secret_set",
         "mutation",
-        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+        "One secret of a hosted data app was set or rotated; params carry the name, whether a stored value was "
+        "replaced (`rotated`) and, when given, whose token it is (`token_kind`, `token_owner`), never the value.",
     ),
     "data_app.secret_unset": AuditEvent(
         "data_app.secret_unset",
@@ -5034,6 +5035,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
+    "workflow.run_card.view": AuditEvent(
+        "workflow.run_card.view",
+        "read",
+        "A chat agent showed a person a Run card for a workflow, or the card reloaded; nothing was started.",
+    ),
     "workflow.run.finish": AuditEvent(
         "workflow.run.finish",
         "mutation",
@@ -5530,6 +5536,15 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "directory.main_source_preview": AuditEvent(
         "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
+    ),
+    "unit_group.created": AuditEvent(
+        "unit_group.created", "mutation", "An admin created an access group that follows a unit of the directory."
+    ),
+    "unit_group.repointed": AuditEvent(
+        "unit_group.repointed", "mutation", "An admin pointed a unit group at another unit of the directory."
+    ),
+    "unit_group.previewed": AuditEvent(
+        "unit_group.previewed", "read", "An admin previewed who a unit group for a unit of the directory would hold."
     ),
     "directory.main_source_set": AuditEvent(
         "directory.main_source_set", "mutation", "An admin changed the directory's main source."

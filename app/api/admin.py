@@ -12368,6 +12368,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next page load."
             ),
         },
+        "chat_views": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_views", False),
+            "hint": (
+                "Interactive chat answers: the chat prompt teaches the model to draw work-with answers as interactive "
+                "views. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "answer_card": {
             "kind": "bool",
             "default": _flag_default("features", "answer_card", False),
@@ -12399,6 +12407,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "chat_passthrough_read_only_autoallow": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
+            "hint": (
+                "Connected-service tools an admin marked read-only run without an approval card in chat and "
+                "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
         "settings_follow_approval_level": {
@@ -12836,6 +12852,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Draft memory checks for applied items that have none, one item per re-check tick within the "
                 "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
+            ),
+        },
+        "memory_check_measured_estimate": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_measured_estimate", False),
+            "hint": (
+                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
+                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
+                "budget recovery on. Takes effect on the next check run."
             ),
         },
         "admin_pause_covers_reads": {
@@ -25116,8 +25141,12 @@ def run_knowledge_digests(
         params=audit_params,
     )
 
+    from app.services.internal_job_problems import report_outcome
+
     if job_error is not None:
+        report_outcome("knowledge-digests", error=audit_params["unhandled_error"])
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
+    report_outcome("knowledge-digests", result=summary)
 
     return {"ok": not summary.get("errors"), "details": summary}
 

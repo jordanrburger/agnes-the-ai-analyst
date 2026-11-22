@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.data_apps import (
     REACHABLE_STATES,
@@ -23,11 +24,26 @@ from src.repositories import data_apps_repo
 
 router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
 
+_SHORTEST_VALUE_TO_MATCH = 6
+
 _VAULT_KEY_MISSING = "vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets"
+
+
+TokenOwner = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")
+]
 
 
 class SecretValueBody(BaseModel):
     value: str = Field(min_length=1)
+    token_kind: Literal["service", "personal"] | None = Field(
+        default=None,
+        description="Whose token the value is: `service` (a team's or a technical account's) or `personal` (one person's). Recorded in the audit log only.",
+    )
+    token_owner: TokenOwner | None = Field(
+        default=None,
+        description="Who owns the token: the person, team or technical account. Recorded in the audit log only, never stored with the secret.",
+    )
 
 
 class DataAppSecretOut(BaseModel):
@@ -106,9 +122,14 @@ def set_data_app_secret(
 
     The value is write-only: no endpoint ever returns it. A running app keeps
     the previous value until it is redeployed (``redeploy_required``).
+    ``token_kind`` and ``token_owner`` say whose token the value is; the audit
+    entry records them with the name and whether a stored value was replaced,
+    never the value. ``422 token_owner_contains_secret`` when the owner field
+    holds the value.
     """
     row = _authorised_row(slug, user)
     _validated_name(name)
+    token = _token_params(payload)
     holder = require_op_lease(slug)
     try:
         row = data_apps_repo().get_by_slug(slug) or row
@@ -118,14 +139,32 @@ def set_data_app_secret(
             secret_blob.check_capacity(values, name)
         except SettingsError as exc:
             raise HTTPException(status_code=422, detail=exc.code) from exc
+        rotated = name in values
         stamp = datetime.now(UTC).isoformat()
         values[name] = payload.value
         updated[name] = stamp
         _store(row, values, updated)
     finally:
         release_op_lease(slug, holder)
-    log_safe(user_id=user["id"], action="data_app.secret_set", resource=f"data_app:{slug}", params={"name": name})
+    log_safe(
+        user_id=user["id"],
+        action="data_app.secret_set",
+        resource=f"data_app:{slug}",
+        params={"name": name, "rotated": rotated, **token},
+    )
     return {"name": name, "updated_at": stamp, "redeploy_required": row.get("state") in REACHABLE_STATES}
+
+
+def _token_params(payload: SecretValueBody) -> dict[str, str]:
+    owner = payload.token_owner
+    if owner and len(payload.value) >= _SHORTEST_VALUE_TO_MATCH and payload.value in owner:
+        raise HTTPException(status_code=422, detail="token_owner_contains_secret")
+    params: dict[str, str] = {}
+    if payload.token_kind:
+        params["token_kind"] = payload.token_kind
+    if owner:
+        params["token_owner"] = owner
+    return params
 
 
 @router.delete("/{slug}/secrets/{name}", response_model=DataAppSecretUnsetOut)

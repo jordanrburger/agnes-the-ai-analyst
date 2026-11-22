@@ -2188,6 +2188,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2222,6 +2223,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity

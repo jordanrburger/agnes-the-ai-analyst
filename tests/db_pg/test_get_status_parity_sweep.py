@@ -59,6 +59,9 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/unit-groups": (
+        "unit_groups_repo() is Postgres-only (0624_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "GET /api/v1/monitoring/sets": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
     "GET /api/v1/monitoring/selection": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
     "GET /api/v1/monitoring/brief": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
