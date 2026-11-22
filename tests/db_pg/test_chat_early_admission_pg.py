@@ -1017,3 +1017,37 @@ def test_routed_recovery_settles_an_unredelivered_turn_and_tells_the_person(admi
         await manager.shutdown(budget_s=2)
 
     _run_routed(provider, run)
+
+
+def test_a_crash_respawn_that_finds_the_turn_settled_ends_it_for_the_client(admission_service, tmp_path, monkeypatch):
+    from tests.chat_fakes import FakeWS, _wait_until
+
+    repo, manager, provider, chat, _ready_at_write = _routed_copilot_world(
+        admission_service, tmp_path, monkeypatch, announce=True
+    )
+
+    async def run():
+        sink = FakeWS()
+        await manager.attach(chat.id, sink)
+        live = manager._live[chat.id]
+        await asyncio.wait_for(live.routing_ready.wait(), 5)
+        old = live.handle
+        await asyncio.wait_for(
+            manager.send_user_message(chat.id, "crashing question", sender_email=chat.user_email, turn_id="crashing"),
+            5,
+        )
+        assert live.turn_in_flight
+        old.emit_eof()
+        old.killed = True
+        assert await _wait_until(lambda: len(provider.spawned) == 2 and live.handle is provider.spawned[1])
+        assert await _wait_until(lambda: any(frame.get("type") == "done" for frame in sink.sent))
+        row = chat_turns_repo().get_turn(chat.id, "crashing")
+        assert (row["outcome"], row["outcome_reason"]) == ("interrupted", "runner_lost")
+        done = [frame for frame in sink.sent if frame.get("type") == "done"]
+        assert [(frame.get("turn_id"), frame.get("completion")) for frame in done] == [("crashing", "unverified")]
+        assert live.turn_in_flight is False
+        assert not live.turns_undone
+        assert _user_turns(provider.spawned[1]) == []
+        await manager.shutdown(budget_s=2)
+
+    _run_routed(provider, run)

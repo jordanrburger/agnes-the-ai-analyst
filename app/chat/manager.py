@@ -321,6 +321,8 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
+_RUNNER_CRASH_LOG_MESSAGE_CHARS = 500
+_RUNNER_CRASH_LOG_STDERR_BYTES = 4000
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -1711,6 +1713,29 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
     if all(getattr(m, "turn_id", None) is None for m in users):
         return users[0].content
     return None
+
+
+_CREDENTIAL_LITERAL = re.compile(
+    r"(?i)([\w-]*(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization)[\w-]*)"
+    r"(\s*[:=]?\s*)('[^']*'|\"[^\"]*\"|[^\s,()]+)"
+)
+_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
+
+
+def _redacted_for_log(text: str) -> str:
+    return _TOKEN_LIKE.sub("[hidden]", _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text))
+
+
+def _runner_stderr_tail(handle: Any, limit: int) -> str:
+    tail = getattr(getattr(handle, "stderr", None), "tail", None)
+    if not callable(tail):
+        return ""
+    try:
+        data = tail(limit)
+    except Exception:
+        logger.debug("reading a crashed runner's stderr failed", exc_info=True)
+        return ""
+    return _redacted_for_log(data.decode("utf-8", errors="replace")).strip()
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -9881,18 +9906,22 @@ class ChatManager:
                 self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
                 if live.turn_in_flight:
                     await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
-                    self._close_turn(live, {"type": "done"}, reason=crash_recovery.RESTART_REASON)
-                    live.turn_in_flight = False
+                    await self._end_turn_lost_with_runner(live, crash_recovery.RESTART_REASON)
                     self._publish_status(live, state="idle")
                 return
             runner_outage = rc == RUNNER_UNREACHABLE_RC
             logger.warning(
-                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
+                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3, last error %s: %s)",
                 live.chat_id,
                 rc,
                 getattr(live.handle, "sandbox_id", None),
                 live.crash_count + 1,
+                live.turn_error_kind,
+                _redacted_for_log((live.turn_error_message or "")[:_RUNNER_CRASH_LOG_MESSAGE_CHARS]),
             )
+            stderr_tail = _runner_stderr_tail(waited_handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
+            if stderr_tail:
+                logger.warning("session %s: crashed runner stderr tail:\n%s", live.chat_id, stderr_tail)
             await self._save_crashed_lifetime(
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
@@ -9928,7 +9957,7 @@ class ChatManager:
                 # `LiveSession`, which nothing reads again after this
                 # return. Unlike a pause, this turn is not continuing
                 # anywhere, so it is a real failure.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -9937,7 +9966,7 @@ class ChatManager:
                 # to make — and with it no redelivery, which is what would
                 # otherwise have closed a turn still in flight on its way to
                 # opening the replacement.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 return
             try:
                 # A companion whose binding no longer holds ENDS here: no
@@ -9947,7 +9976,7 @@ class ChatManager:
             except CompanionRefused as refused:
                 await self._broadcast(live, companion_refusal_frame(refused.reason))
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if refreshed_dir is not None:
@@ -9956,12 +9985,12 @@ class ChatManager:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if session is None:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
@@ -9988,10 +10017,10 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
-                self._publish_status(live, outcome="error", state="idle")
                 if runner_outage:
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
+                await self._end_turn_lost_with_runner(live, "runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
                 raise
             await self._install_runner(live, new_handle, fresh_runner=True)
             live.tool_set_fingerprint = tool_fingerprint
@@ -10027,7 +10056,29 @@ class ChatManager:
             live.tasks.append(new_pump)
             with contextlib.suppress(ChatTurnQuiescing):
                 await self._redeliver_pending_question(live)
+            if live.turn_in_flight and not live.turns_undone:
+                await self._end_turn_lost_with_runner(live, "runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
             # Loop back to wait on the new handle.
+
+    async def _end_turn_lost_with_runner(self, live: LiveSession, reason: str) -> None:
+        turn_id = _executing_turn_id(live)
+        frame: dict[str, Any] = {"type": "done"}
+        self._close_turn(live, frame, turn_id=turn_id, reason=reason)
+        if not live.turn_in_flight:
+            return
+        self._note_turn_outcome(live, "error")
+        live.turn_in_flight = False
+        live.turn_buffer.clear()
+        live.live_activity = None
+        if turn_id:
+            frame["turn_id"] = turn_id
+        try:
+            await self._broadcast(live, frame)
+        except Exception:
+            logger.warning(
+                "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
+            )
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
         """Emit one ``chat.message`` usage event per user chat turn.

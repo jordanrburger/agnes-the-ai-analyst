@@ -54,6 +54,17 @@ class _StreamReaderAdapter:
     def feed_eof(self) -> None:
         self._queue.put_nowait(self._EOF)
 
+    def tail(self, limit: int) -> bytes:
+        while not self._queue.empty():
+            item = self._queue.get_nowait()
+            if item is self._EOF:
+                self._eof = True
+                continue
+            self._buf.extend(item)
+            if len(self._buf) > limit:
+                del self._buf[:-limit]
+        return bytes(self._buf[-limit:])
+
     async def _pump(self) -> bool:
         """Consume one queue item; True if got data, False on EOF."""
         item = await self._queue.get()
