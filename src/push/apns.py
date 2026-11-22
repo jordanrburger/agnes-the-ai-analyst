@@ -105,16 +105,9 @@ def card_thread_id(session_id: str, request_id: str) -> str:
 
 
 def build_retract_payload(
-    *,
-    thread_id: str,
-    session_id: str,
-    request_id: str,
-    registration_id: str,
-    registration_generation: int,
-    badge: int | None = None,
-    badge_as_of: int | None = None,
+    *, thread_id: str, session_id: str, request_id: str, registration_id: str, registration_generation: int
 ) -> dict:
-    payload: dict[str, Any] = {
+    return {
         "aps": {"content-available": 1, "thread-id": thread_id},
         "agnes_kind": "retract",
         "request_id": request_id,
@@ -124,10 +117,6 @@ def build_retract_payload(
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }
-    if badge is not None and badge_as_of is not None:
-        payload["agnes_badge"] = badge
-        payload["agnes_badge_as_of"] = badge_as_of
-    return payload
 
 
 def collapse_id_for(bucket: str, session_id: str) -> str:

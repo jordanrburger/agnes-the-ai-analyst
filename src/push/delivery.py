@@ -205,7 +205,7 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
     title = "" if row["kind"] == KIND_RETRACT else _agent_title(user, row["session_id"])
-    badge = _badge(row["user_id"])
+    badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
@@ -242,8 +242,6 @@ def _send_claimed(scope: Any, config: ApnsConfig, title: str, badge: tuple[int, 
                 request_id=claimed["target_id"] or "",
                 registration_id=device["id"],
                 registration_generation=device["binding_generation"],
-                badge=count,
-                badge_as_of=as_of,
             ),
             collapse_id="",
             expiration=expiration,

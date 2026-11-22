@@ -473,8 +473,7 @@ def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_whil
     assert body["aps"] == {"content-available": 1, "thread-id": alert["aps"]["thread-id"]}
     assert body["agnes_kind"] == "retract" and body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["registration_id"] == device_id
-    needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
-    assert body["agnes_badge"] == needs_you_new and body["agnes_badge_as_of"] >= alert["agnes_badge_as_of"]
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
 
 
 def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(pg_only, store_key, apns_calls):
