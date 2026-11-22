@@ -629,8 +629,11 @@ final class AppModel {
     guard isCurrent(account) else { return }
     counts[account.origin] = max(0, reading.count)
     readings[account.origin] = reading
-    if let key = push.activeBadgeKey(origin: account.origin) {
-      _ = push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
+    let bound = push.activeBadgeKey(origin: account.origin).flatMap { key in
+      push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
+    }
+    if bound == nil || bound == .unknown {
+      push.applyAccountBadge(origin: account.origin, reading: BadgeSeed(count: reading.count, asOf: reading.asOf))
     }
     reconciler.tray.setBadge(iconBadge)
   }

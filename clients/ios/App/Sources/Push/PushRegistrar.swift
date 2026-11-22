@@ -93,6 +93,9 @@ final class PushRegistrar {
 
   func begin(_ account: Account) {
     let origin = account.origin
+    if let earlier = contexts[origin], earlier.session.tokenID != account.session.tokenID {
+      tombstoneAccountBadge(origin)
+    }
     stop(origin)
     epoch += 1
     contexts[origin] = Context(session: account.session, credential: account.credential)
@@ -120,7 +123,7 @@ final class PushRegistrar {
 
   func retainCurrentBadges() {
     guard let badges else { return }
-    let current = Set(bindings.values.map(\.badgeKey))
+    let current = Set(bindings.values.map(\.badgeKey) + contexts.keys.map(BadgeKey.account))
     persistBadge("retain") { badges.tombstoneAll(except: current) }
     for binding in bindings.values {
       activateBadge(binding, reactivate: pendingReactivation[binding.origin] == binding.badgeKey)
@@ -144,6 +147,18 @@ final class PushRegistrar {
     }
   }
 
+  func applyAccountBadge(origin: String, reading: BadgeSeed) {
+    guard let badges, contexts[origin] != nil else { return }
+    persistBadge("account") {
+      badges.applyAccount(origin, count: reading.count, asOf: reading.asOf) != .failed
+    }
+  }
+
+  private func tombstoneAccountBadge(_ origin: String) {
+    guard let badges else { return }
+    persistBadge("tombstone") { badges.tombstone(BadgeKey.account(origin), account: origin) }
+  }
+
   private func tombstoneBadge(_ binding: PushBinding) {
     if pendingReactivation[binding.origin] == binding.badgeKey { pendingReactivation[binding.origin] = nil }
     guard let badges else { return }
@@ -159,6 +174,7 @@ final class PushRegistrar {
 
   func end(origin: String) -> PushBinding? {
     for binding in [bindings[origin], store.load(origin: origin)].compactMap({ $0 }) { tombstoneBadge(binding) }
+    tombstoneAccountBadge(origin)
     let removed = bindings.removeValue(forKey: origin)
     stop(origin)
     epoch += 1
@@ -173,6 +189,7 @@ final class PushRegistrar {
     guard contexts[origin] == nil else { return nil }
     let stored = store.load(origin: origin)
     if let stored { tombstoneBadge(stored) }
+    tombstoneAccountBadge(origin)
     store.wipe(origin: origin)
     return stored
   }

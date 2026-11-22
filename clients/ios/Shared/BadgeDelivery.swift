@@ -8,6 +8,7 @@ struct BadgePush: Equatable, Sendable {
 
   init?(userInfo: [AnyHashable: Any]) {
     guard let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+      !registrationID.hasPrefix(BadgeKey.accountPrefix),
       let generation = Self.integer(userInfo["registration_generation"]),
       let count = Self.integer(userInfo["agnes_badge"]), count >= 0,
       let asOf = Self.integer(userInfo["agnes_badge_as_of"]), asOf > 0

@@ -7,8 +7,16 @@ enum BadgeGroup {
 }
 
 struct BadgeKey: Hashable, Sendable {
+  static let accountPrefix = "account:"
+
   let registrationID: String
   let generation: Int
+
+  static func account(_ origin: String) -> BadgeKey {
+    BadgeKey(registrationID: accountPrefix + origin, generation: 0)
+  }
+
+  var isAccountOnly: Bool { registrationID.hasPrefix(Self.accountPrefix) }
 }
 
 struct BadgeRow: Equatable, Sendable {
@@ -36,6 +44,7 @@ protocol BadgeStoring: AnyObject, Sendable {
   func tombstone(_ key: BadgeKey, account: String) -> Bool
   func tombstoneAll(except keep: Set<BadgeKey>) -> Bool
   func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult
+  func applyAccount(_ origin: String, count: Int, asOf: Int64?) -> BadgeApplyResult
   func activeRows() -> [BadgeRow]?
   func row(_ key: BadgeKey) -> BadgeRow?
 }
@@ -232,6 +241,27 @@ final class SQLiteBadgeStore: BadgeStoring {
 
   func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult {
     transaction { db in write(db, key, count: count, asOf: asOf) } ?? .failed
+  }
+
+  func applyAccount(_ origin: String, count: Int, asOf: Int64?) -> BadgeApplyResult {
+    let key = BadgeKey.account(origin)
+    return transaction { db -> BadgeApplyResult? in
+      let bound = """
+        SELECT COUNT(*) FROM badge_bindings
+        WHERE account = ? AND tombstoned = 0 AND NOT (registration_id = ? AND generation = ?)
+        """
+      let id = Value.text(key.registrationID)
+      let generation = Value.int(Int64(key.generation))
+      guard let active = query(db, bound, [.text(origin), id, generation], row: { sqlite3_column_int64($0, 0) })?.first
+      else { return nil }
+      guard active == 0 else { return .unknown }
+      let upsert = """
+        INSERT INTO badge_bindings (registration_id, generation, account) VALUES (?, ?, ?)
+        ON CONFLICT (registration_id, generation) DO UPDATE SET tombstoned = 0
+        """
+      guard run(db, upsert, [id, generation, .text(origin)]) else { return nil }
+      return write(db, key, count: count, asOf: asOf)
+    } ?? .failed
   }
 
   func activeRows() -> [BadgeRow]? {

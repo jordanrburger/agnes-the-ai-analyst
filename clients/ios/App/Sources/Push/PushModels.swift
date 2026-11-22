@@ -232,7 +232,9 @@ enum BadgeTotal {
     guard let stored else { return sum(counts, accounts: accounts) }
     let active = Dictionary(stored.map { ($0.key, $0.count) }, uniquingKeysWith: { first, _ in first })
     return accounts.reduce(0) { total, origin in
-      if let key = keys[origin], let stored = active[key], let count = stored { return total + max(0, count) }
+      for key in [keys[origin], BadgeKey.account(origin)].compactMap({ $0 }) {
+        if let stored = active[key], let count = stored { return total + max(0, count) }
+      }
       return total + max(0, counts[origin] ?? 0)
     }
   }

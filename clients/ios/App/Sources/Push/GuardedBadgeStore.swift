@@ -6,20 +6,21 @@ private final class BackgroundTaskBox {
   var identifier: UIBackgroundTaskIdentifier = .invalid
 }
 
-final class GuardedBadgeStore: BadgeStoring {
+final class GuardedBadgeStore: BadgeStoring, @unchecked Sendable {
   static let minimumBackgroundSeconds: TimeInterval = 2
 
-  private let inner: BadgeStoring
+  private let open: () -> BadgeStoring?
+  private var opened: BadgeStoring?
 
-  init(_ inner: BadgeStoring) {
-    self.inner = inner
+  init(open: @escaping () -> BadgeStoring?) {
+    self.open = open
   }
 
-  static func appGroup() -> GuardedBadgeStore? {
-    SQLiteBadgeStore.appGroup().map(GuardedBadgeStore.init)
+  static func appGroup() -> GuardedBadgeStore {
+    GuardedBadgeStore(open: { SQLiteBadgeStore.appGroup() })
   }
 
-  private func guarded<T>(_ skipped: T, _ body: () -> T) -> T {
+  private func guarded<T>(_ skipped: T, _ body: (BadgeStoring) -> T) -> T {
     MainActor.assumeIsolated {
       let application = UIApplication.shared
       if application.applicationState == .background,
@@ -40,31 +41,37 @@ final class GuardedBadgeStore: BadgeStoring {
           box.identifier = .invalid
         }
       }
-      return body()
+      if opened == nil { opened = open() }
+      guard let inner = opened else { return skipped }
+      return body(inner)
     }
   }
 
   func activate(_ key: BadgeKey, account: String, seed: BadgeSeed?, reactivate: Bool) -> Bool {
-    guarded(false) { inner.activate(key, account: account, seed: seed, reactivate: reactivate) }
+    guarded(false) { $0.activate(key, account: account, seed: seed, reactivate: reactivate) }
   }
 
   func tombstone(_ key: BadgeKey, account: String) -> Bool {
-    guarded(false) { inner.tombstone(key, account: account) }
+    guarded(false) { $0.tombstone(key, account: account) }
   }
 
   func tombstoneAll(except keep: Set<BadgeKey>) -> Bool {
-    guarded(false) { inner.tombstoneAll(except: keep) }
+    guarded(false) { $0.tombstoneAll(except: keep) }
   }
 
   func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult {
-    guarded(.failed) { inner.apply(key, count: count, asOf: asOf) }
+    guarded(.failed) { $0.apply(key, count: count, asOf: asOf) }
+  }
+
+  func applyAccount(_ origin: String, count: Int, asOf: Int64?) -> BadgeApplyResult {
+    guarded(.failed) { $0.applyAccount(origin, count: count, asOf: asOf) }
   }
 
   func activeRows() -> [BadgeRow]? {
-    guarded(nil) { inner.activeRows() }
+    guarded(nil) { $0.activeRows() }
   }
 
   func row(_ key: BadgeKey) -> BadgeRow? {
-    guarded(nil) { inner.row(key) }
+    guarded(nil) { $0.row(key) }
   }
 }

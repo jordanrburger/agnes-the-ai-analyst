@@ -186,6 +186,41 @@ final class BadgeStoreTests: XCTestCase {
     XCTAssertEqual(store.total(), 0)
   }
 
+  func testTheSumIncludesAnAccountWithoutAPushBindingAndTheExtensionNeverWritesIt() {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertEqual(store.apply(keyA, count: 2, asOf: 1_000), .applied(total: 2))
+
+    XCTAssertEqual(store.applyAccount("https://b.invalid", count: 3, asOf: 1_000), .applied(total: 5))
+    XCTAssertEqual(store.applyAccount("https://b.invalid", count: 9, asOf: 900), .stale(total: 5))
+    XCTAssertEqual(
+      BadgeTotal.icon(
+        stored: store.activeRows(), keys: ["https://a.invalid": keyA], counts: [:],
+        accounts: ["https://a.invalid", "https://b.invalid"]), 5)
+
+    let accountOnly = BadgeKey.account("https://b.invalid")
+    let delivered = BadgeDelivery.content(content(payload(accountOnly, count: 8, asOf: 2_000)), store: store)
+    XCTAssertEqual(delivered.badge, 5)
+    XCTAssertEqual(store.row(accountOnly)?.count, 3)
+  }
+
+  func testAnAccountIsNotCountedTwiceOnceItGetsAPushBinding() {
+    let store = makeStore()
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 4, asOf: 1_000), .applied(total: 4))
+
+    XCTAssertTrue(
+      store.activate(keyA, account: "https://a.invalid", seed: BadgeSeed(count: 4, asOf: 1_000), reactivate: true))
+
+    XCTAssertEqual(store.total(), 4)
+    XCTAssertEqual(store.row(BadgeKey.account("https://a.invalid"))?.tombstoned, true)
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 6, asOf: 2_000), .unknown)
+    XCTAssertEqual(store.apply(keyA, count: 6, asOf: 2_000), .applied(total: 6))
+    XCTAssertEqual(
+      BadgeTotal.icon(
+        stored: store.activeRows(), keys: ["https://a.invalid": keyA], counts: ["https://a.invalid": 6],
+        accounts: ["https://a.invalid"]), 6)
+  }
+
   func testWithoutTheAppGroupContainerTheIconFallsBackToTheInMemorySum() {
     XCTAssertNil(SQLiteBadgeStore(directory: nil))
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("badges-file-\(UUID().uuidString)")

@@ -322,8 +322,14 @@ and iOS refuses the background task. The
 app applies its foreground counts from `GET /api/notifications/unread-count`
 (`needs_you_new`, `needs_you_new_as_of`) through the same rule. Removing a
 delivered notification never lowers a count; a retract carries none. An
-account without a push binding, or whose row has no count yet, adds its
-in-memory count. When the App Group container is unavailable (for example a
+account without an active push binding (for example on a server with push
+off) gets a count-only row keyed by its origin, written only by the app from
+its foreground readings with the same `as_of` rule, counted in the store total
+the extension shows, tombstoned on sign-out and expiry, and retired in the same
+transaction that activates the account's first binding, so an account is never
+counted twice; the extension never writes a count-only row. An account whose
+row has no count yet adds its in-memory count. The app opens the store lazily,
+on its first guarded call, never when it is constructed. When the App Group container is unavailable (for example a
 build signed without the entitlement), the app falls back to the in-memory sum
 and the extension changes nothing.
 
