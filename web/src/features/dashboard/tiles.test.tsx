@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
@@ -102,14 +102,14 @@ describe('Add a number', () => {
       },
     ])
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: 'Pick one' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await userEvent.click(
       await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true }),
     )
     expect(api.unpin).toHaveBeenCalledWith('pin-1')
   })
 
-  it('asks Agnes to build a number straight from the tile, and offers only Pick one without chat', async () => {
+  it('opens the picker from the whole Add tile and from the header, with asking Agnes inside', async () => {
     const pinned = [
       {
         id: 'pin-1',
@@ -122,16 +122,12 @@ describe('Add a number', () => {
       },
     ]
     const onTrack = renderTiles(vi.fn(), client(pinned))
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Ask Agnes to track a number/ }))
     expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <QueryClientProvider client={queries}>
-        <Tiles client={client(pinned)} brand="Agnes" />
-      </QueryClientProvider>,
-    )
-    expect(await screen.findByRole('button', { name: /^Add a number/ })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Add numbers' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
   it('pins a number from its card and keeps the dialog open to pick more', async () => {
@@ -754,6 +750,63 @@ describe('Monitoring review regressions', () => {
     await userEvent.click(screen.getByRole('button', { name: /^costs:/ }))
     await screen.findByRole('dialog', { name: 'Gross margin' })
     expect(opened).toEqual(['costs'])
+  })
+
+  it('lists number sets to follow without typing, hides your own Home set and marks followed ones', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url)
+      const path = url.pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief())
+      if (path === '/api/me/home/pins')
+        return json({
+          pins: [
+            {
+              id: 'p1',
+              kind: 'metric',
+              artifact_id: '',
+              query_name: 'metric1',
+              query_description: 'Metric 1',
+              available: true,
+              position: 0,
+            },
+          ],
+          limit: 8,
+        })
+      if (path.startsWith('/api/me/home/metrics/'))
+        return json({ columns: ['value'], rows: [[42]], refreshed_at: new Date().toISOString() })
+      if (path === '/api/me/home/tile-candidates')
+        return json({ candidates: [], usage: [], metrics: [] })
+      if (path === '/api/v1/monitoring/sets')
+        return json({
+          data: [
+            { id: 'iset_home_abc', name: 'Your numbers', scope: 'personal' },
+            { id: 'pulse', name: 'Business pulse', scope: 'shared' },
+            { id: 'costs', name: 'Cloud costs', scope: 'shared' },
+          ],
+          total: 3,
+          has_more: false,
+        })
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['iset_home_abc', 'costs'], indicator_ids: [] })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{}} onQuery={() => undefined}>
+          <Tiles client={homeDashboardApi(api)} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Add numbers' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Follow number sets' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Follow number sets' })
+    expect(await within(dialog).findByText('Business pulse')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cloud costs')).toBeInTheDocument()
+    expect(within(dialog).getByText('Shared · Following')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Your numbers')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/Type at least/)).not.toBeInTheDocument()
   })
 
   it('keeps the suggested report actionable without an empty-result action', async () => {

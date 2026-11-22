@@ -3,6 +3,7 @@ import { RotateCw } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -35,6 +36,7 @@ import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus, type MetricTileState } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
+import { SHARING_LABEL } from '../../patterns/sharing'
 import { TileFigure, periodLabel, periodName, rangeOf } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
@@ -367,6 +369,8 @@ function PanelChart({
   )
 }
 
+const HOME_SET_PREFIX = 'iset_home_'
+
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
 
@@ -552,8 +556,13 @@ export function MonitoringHome({
   const sets = useQuery({
     queryKey: [...MONITORING_KEY, 'available'],
     enabled: enabled && adding,
-    queryFn: async () =>
-      unwrap(api.GET('/api/v1/monitoring/sets', { params: { query: { limit: 100 } } })),
+    queryFn: async () => {
+      const [list, selection] = await Promise.all([
+        unwrap(api.GET('/api/v1/monitoring/sets', { params: { query: { limit: 100 } } })),
+        unwrap(api.GET('/api/v1/monitoring/selection')).catch(() => null),
+      ])
+      return { ...list, following: new Set(selection?.set_ids ?? []) }
+    },
   })
   const mutation = useMutation({
     mutationFn: async (action: {
@@ -643,44 +652,46 @@ export function MonitoringHome({
       }),
     ).catch(() => undefined)
   }, [api, opened?.finding])
-  const kinds = useMemo(
-    () => [
+  const kinds = useMemo(() => {
+    const pickable = (row: { id: string; name: string; scope: string }) => ({
+      id: row.id,
+      kind: 'set',
+      name: row.name,
+      meta: row.scope === 'shared' ? 'Shared' : SHARING_LABEL.private,
+    })
+    const ownHome = (row: { id: string }) => row.id.startsWith(HOME_SET_PREFIX)
+    return [
       {
         key: 'set',
-        label: 'Indicator sets',
+        label: 'Number sets',
         glyph: 'metric' as const,
-        items: (sets.data?.data ?? []).map((row) => ({
-          id: row.id,
-          kind: 'set',
-          name: row.name,
-          meta: row.scope,
-        })),
-        search: async (term: string, offset = 0) => {
-          const result = await unwrap(
-            api.GET('/api/v1/monitoring/sets', {
-              params: {
-                query: {
-                  query: term,
-                  limit: 25,
-                  ...(offset ? { cursor: btoa(String(offset)) } : {}),
-                },
-              },
-            }),
-          )
-          return {
-            items: result.data.map((row) => ({
-              id: row.id,
-              kind: 'set',
-              name: row.name,
-              meta: row.scope,
-            })),
-            total: result.total,
-            nextOffset: result.has_more ? offset + result.data.length : null,
-          }
-        },
+        items: (sets.data?.data ?? []).filter((row) => !ownHome(row)).map(pickable),
+        search: sets.data?.has_more
+          ? async (term: string, offset = 0) => {
+              const result = await unwrap(
+                api.GET('/api/v1/monitoring/sets', {
+                  params: {
+                    query: {
+                      query: term,
+                      limit: 25,
+                      ...(offset ? { cursor: btoa(String(offset)) } : {}),
+                    },
+                  },
+                }),
+              )
+              return {
+                items: result.data.filter((row) => !ownHome(row)).map(pickable),
+                total: result.total,
+                nextOffset: result.has_more ? offset + result.data.length : null,
+              }
+            }
+          : undefined,
       },
-    ],
-    [api, sets.data],
+    ]
+  }, [api, sets.data])
+  const alreadyFollowed = useCallback(
+    (item: { id: string }) => (sets.data?.following.has(item.id) ? 'Following' : null),
+    [sets.data],
   )
   const groups = new Map<string, Entry[]>()
   for (const set of brief.data?.data ?? [])
@@ -1335,13 +1346,20 @@ export function MonitoringHome({
           title="Follow number sets"
           kinds={kinds}
           submitLabel={(count) => `Follow ${count}`}
+          unavailable={alreadyFollowed}
           onSubmit={async (chosen) => {
             for (const item of chosen)
               await mutation.mutateAsync({ kind: 'follow', id: item.id, selected: true })
             setAdding(false)
           }}
           onDismiss={() => setAdding(false)}
-          empty={`No accessible indicator sets yet. Ask ${brand} to create one.`}
+          empty={
+            sets.isPending
+              ? 'Loading number sets…'
+              : sets.isError
+                ? 'Number sets couldn’t be loaded. Close this and try again.'
+                : `No number sets are shared with you yet. Ask ${brand} to create one.`
+          }
         />
       )}
       {enabled && detailOpen && (
