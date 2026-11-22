@@ -279,10 +279,14 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 COMPUTER_SANDBOX_PREFIX = "computer:"
-COMPUTER_FALLBACK_NOTICE = (
-    "Your computer is unavailable right now, so this conversation runs in a temporary sandbox "
-    "without its files and services."
-)
+
+
+def computer_fallback_notice(message: str) -> str:
+    return (
+        "This conversation runs in a temporary sandbox, not in the person's computer, so the computer's files "
+        f"and services are not here. The person sees this in the chat: {message}"
+    )
+
 
 _CRASH_PUMP_DRAIN_SEC = 5.0
 
@@ -877,8 +881,8 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
     def __init__(self, chat_id: str) -> None:
         self.chat_id = chat_id
         super().__init__(
-            "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
-            "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
+            "This conversation can't continue because its plugins could not be matched to your current plugin access. "
+            "Its history and saved files remain readable; start a new conversation to keep working."
         )
 
 
@@ -6244,19 +6248,39 @@ class ChatManager:
                 return False
         return session.relay_protocol_version in (RELAY_PROTOCOL_VERSION, COPILOT_ROUTING_PROTOCOL_VERSION)
 
-    async def _require_retained_marketplace_snapshot(self, session: ChatSession | None) -> None:
+    async def _marketplace_snapshot_stale(self, session: ChatSession, sandbox_id: str | None) -> bool:
+        from app.chat.workdir import MarketplaceSnapshotStale
+
+        try:
+            await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, sandbox_id)
+        except MarketplaceSnapshotStale as exc:
+            logger.info("session plugins: %s for %s; replacing its sandbox", exc, session.id)
+            return True
+        except Exception as exc:
+            logger.warning("session plugins: snapshot check refused %s: %s", session.id, exc)
+            raise SessionPluginsChanged(session.id) from exc
+        return False
+
+    async def _retained_marketplace_snapshot_stale(self, session: ChatSession | None) -> bool:
         if (
             session is None
             or not session.sandbox_id
             or self._is_kai_session(session)
             or is_action_mode_session(session)
-            or not (self._workdir_mgr._data_dir / "native_runtime" / f"{session.id}.json").is_file()
         ):
-            return
-        try:
-            await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id)
-        except Exception as exc:
-            raise SessionPluginsChanged(session.id) from exc
+            return False
+        if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
+            return False
+        if session.is_co_session or self._is_computer_session(None, session):
+            logger.warning(
+                "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
+            )
+            raise SessionPluginsChanged(session.id)
+        return True
+
+    def _retire_native_refs(self, chat_id: str) -> None:
+        self._revoke_native_tickets(chat_id)
+        self._repo.clear_sandbox_ref(chat_id)
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6306,7 +6330,6 @@ class ChatManager:
                 # waiting for the lock — nothing left to do.
                 return
             session = self._repo.get_session(live.chat_id)
-            await self._require_retained_marketplace_snapshot(session)
             if session is not None and session.relay_protocol_version in (4, 5):
                 live.expected_runner_protocol = session.relay_protocol_version
                 live.fixed_credentials_ready.clear()
@@ -6315,11 +6338,19 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
+            plugins_refusal: SessionPluginsChanged | None = None
+            try:
+                plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+            except SessionPluginsChanged as exc:
+                plugins_stale, plugins_refusal = False, exc
             await self._durable.renew_for_resume(live)
+            if plugins_refusal is not None:
+                raise plugins_refusal
             handoff = self._foreign_runtime_ref(session) if session is not None else None
             if (
                 session is None
                 or handoff is not None
+                or plugins_stale
                 or not self._is_current_protocol(session)
                 or self._action_resume_rejected(session)
                 or getattr(session, "channel_thread_id", None)
@@ -6334,6 +6365,8 @@ class ChatManager:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6351,13 +6384,6 @@ class ChatManager:
                 return
             import time as _t
 
-            if self._current_runtime() == "docker" and not is_action_mode_session(session):
-                try:
-                    await asyncio.to_thread(
-                        self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id
-                    )
-                except Exception as exc:
-                    raise SessionPluginsChanged(session.id) from exc
             try:
                 handle = await self._runtime_for_session(live).provider.resume(
                     sandbox_id=session.sandbox_id,
@@ -6685,7 +6711,6 @@ class ChatManager:
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
-        await self._require_retained_marketplace_snapshot(session)
         # Post-restart companion: validated BEFORE any reconnect (B6). On
         # refusal nothing is resumed, nothing is registered. The validated
         # profile is kept to re-materialize the overlay into the resumed
@@ -6701,7 +6726,8 @@ class ChatManager:
             lambda: self._prepare_resume_persona(prepared_session, slug, context),
             threaded=True,
         )
-        if await self._durable.prepare(session.id) is not None:
+        prepared = await self._durable.prepare(session.id)
+        if prepared is not None:
             refreshed = self._repo.get_session(session.id)
             if refreshed is None:
                 raise SessionNotFound(session.id)
@@ -6716,6 +6742,27 @@ class ChatManager:
             refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
+            elif _requires_verified_retirement(session):
+                refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
+                if refreshed is None:
+                    return None
+                session = refreshed
+            return await self._spawn_live(session)
+        plugins_refusal: SessionPluginsChanged | None = None
+        try:
+            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+        except SessionPluginsChanged as exc:
+            plugins_stale, plugins_refusal = False, exc
+        await self._durable.renew_prepared(session.id, prepared)
+        if plugins_refusal is not None:
+            raise plugins_refusal
+        if plugins_stale:
+            from app.chat.critical_threads import critical_thread
+
+            refs_cleared = await self._destroy_old_sandbox(session)
+            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
+            if not refs_cleared:
+                await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
                 refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
                 if refreshed is None:
@@ -6751,13 +6798,6 @@ class ChatManager:
 
         emails = []
         native_workspace = self._is_kai_session(session) is not True
-        if native_workspace and not is_action_mode_session(session):
-            try:
-                await asyncio.to_thread(
-                    self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id
-                )
-            except Exception as exc:
-                raise SessionPluginsChanged(session.id) from exc
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             emails = [p.user_email for p in parts if p.left_at is None]
@@ -7825,6 +7865,7 @@ class ChatManager:
             )
             from app.chat.workspace_prompt import computer_rail
 
+            self.__dict__.get("_computer_fallbacks", {}).pop(session.id, None)
             self._computer_notices[session.id] = computer_rail(
                 server_url,
                 browser=bool(browser),
@@ -7848,6 +7889,8 @@ class ChatManager:
             or self._current_runtime() != "docker"
         ):
             return None
+        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
+            return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
 
@@ -7865,19 +7908,30 @@ class ChatManager:
             if raise_resolver_errors:
                 raise
             logger.warning("computer lookup failed for %s", session.id, exc_info=True)
-        except Exception:
+        except Exception as exc:
             logger.warning("computer lookup failed for %s; using the docker sandbox", session.id, exc_info=True)
+            if raise_resolver_errors:
+                raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
     async def _computer_fallback(self, session: ChatSession, computer_id: str | None, code: str) -> None:
+        from src.computers.service import fallback_message
+
         logger.warning("computer unavailable for %s (%s); falling back to docker", session.id, code)
-        self._computer_notices[session.id] = COMPUTER_FALLBACK_NOTICE
+        message = await asyncio.to_thread(fallback_message, code)
+        self._computer_notices[session.id] = computer_fallback_notice(message)
+        self.__dict__.setdefault("_computer_fallbacks", {})[session.id] = (code, message)
         await asyncio.to_thread(
             write_audit,
             user_email=session.user_email,
             action="computer.fallback",
             details={"session_id": session.id, "computer_id": computer_id, "reason": code},
         )
+
+    async def _tell_computer_fallback(self, live: LiveSession) -> None:
+        told = self.__dict__.get("_computer_fallbacks", {}).pop(live.chat_id, None)
+        if told is not None:
+            await self._broadcast(live, {"type": "computer_fallback", "reason": told[0], "message": told[1]})
 
     def _file_stager(self, handle):
         """An ``async (path, data) -> None`` staging callable for ``handle``,
@@ -10303,6 +10357,7 @@ class ChatManager:
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
         except Exception as exc:
+            logger.warning("session plugins: snapshot check refused %s: %s", live.chat_id, exc)
             raise SessionPluginsChanged(live.chat_id) from exc
 
     async def _deliver_local_user_message(
@@ -10585,6 +10640,7 @@ class ChatManager:
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
+                    await self._tell_computer_fallback(live)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
                     await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
@@ -14598,6 +14654,7 @@ class ChatManager:
         self._known_protocol_sessions.discard(chat_id)
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
+        self.__dict__.get("_computer_fallbacks", {}).pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the

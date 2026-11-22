@@ -143312,7 +143312,7 @@
         "type": "object"
       },
       "SessionRuntimeUnavailableError": {
-        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.",
+        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.",
         "properties": {
           "detail": {
             "$ref": "#/components/schemas/SessionRuntimeUnavailableDetail"
@@ -246723,7 +246723,7 @@
     },
     "/api/chat/sessions/{chat_id}/prepare": {
       "post": {
-        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nA pre-warm that cannot happen is still 202: a provider that cannot\npre-warm, an engine build without the route and a pre-warm that simply\nerrors all answer ``{\"started\": false}`` and leave the next message to pay\nwhat it would have paid anyway. The refusals are 404 for an unknown\nsession or someone else's, and 409 when the conversation's runtime can no\nlonger start at all (``session_plugins_changed`` when its plugin access\nchanged since it began) \u2014 the composer then offers a new conversation.",
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nA pre-warm that cannot happen is still 202: a provider that cannot\npre-warm, an engine build without the route and a pre-warm that simply\nerrors all answer ``{\"started\": false}`` and leave the next message to pay\nwhat it would have paid anyway. The refusals are 404 for an unknown\nsession or someone else's, and 409 when the conversation's runtime can no\nlonger start at all \u2014 the composer then offers a new conversation. A\nplugin check that runs in the background preparation instead surfaces\nas ``session_plugins_changed`` on attach or on the next message.",
         "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
         "parameters": [
           {
@@ -298918,7 +298918,7 @@
     },
     "/api/v1/agents/{slug}/computer": {
       "get": {
-        "description": "The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (it has none of its own yet and works on \"My computer\" until its first run creates one) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.",
+        "description": "The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (no computer assigned; it works on your \"My computer\", which agents share by default) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.",
         "operationId": "get_agent_computer_api_v1_agents__slug__computer_get",
         "parameters": [
           {
@@ -299048,7 +299048,7 @@
     },
     "/api/v1/agents/{slug}/computer/start": {
       "post": {
-        "description": "Start the computer an agent you own works on, creating its own computer first when it has none (named after the agent). `409 computer_capacity` when every running slot is taken; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.",
+        "description": "Start the computer an agent you own works on: its assigned computer, or your \"My computer\" (created when you have none). `409 computer_capacity` when the server already runs as many computers as `computers.max_running` allows; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.",
         "operationId": "start_agent_computer_api_v1_agents__slug__computer_start_post",
         "parameters": [
           {

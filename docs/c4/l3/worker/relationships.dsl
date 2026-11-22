@@ -33,7 +33,7 @@ wkRuntime -> coordination "Per-job leases such as artifacts-refresh" "in-process
 wkRuntime -> wkProductJobs "agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs" "in-process"
 wkRuntime -> wkDeliveries "Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs" "in-process"
 wkRuntime -> wkPush "push-deliver jobs" "in-process"
-wkPush -> apns "One push request per device, signed with an ES256 provider token" "HTTPS"
+wkPush -> apns "One push request per device, alert or silent retract, signed with an ES256 provider token from the instance's own vault copy of the team APNs key" "HTTPS"
 wkPush -> appState "Devices, delivery ledger, PATs, sessions and the signing keys in the vault" "SQL"
 wkPush -> coordination "Reads presence and pending-card markers" "in-process or Redis"
 wkRuntime -> wkProductEventsJobs "product-events flush, prune and backfill jobs" "in-process"

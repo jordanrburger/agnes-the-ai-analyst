@@ -7669,23 +7669,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "disk_gb": {"kind": "int", "default": 20, "hint": "Disk per computer, in GiB. Read on every call."},
         "max_running": {
             "kind": "int",
-            "default": 5,
-            "hint": "Computers running at once on the instance; a start beyond it is refused. Read on every call.",
+            "default": 0,
+            "hint": (
+                "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
+                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
+                "says why. Read on every call."
+            ),
         },
         "max_per_owner": {
             "kind": "int",
-            "default": 10,
+            "default": 1,
             "hint": (
-                "Computers one person may have, their agents' computers included; an agent whose owner is at the "
-                "limit works on the owner's My computer. Read on every call."
+                "Computers one person may have, their agents' computers included. Agents share their owner's "
+                "computer; a second one isolates agents from each other. People over the limit keep their "
+                "computers but cannot add one. Read on every call."
             ),
         },
         "pool_min_free_gb": {
             "kind": "int",
             "default": 5,
             "hint": (
-                "Free space, in GiB, the host's storage pool keeps; below it no new agent computer is created and "
-                "the agent works on its owner's My computer. Read on every call."
+                "Free space, in GiB, the host's storage pool keeps; below it no computer of an agent's own is "
+                "created and asking for one is refused. Read on every call."
             ),
         },
         "idle_stop_minutes": {
@@ -12373,6 +12378,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
                 "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "texting_style": {
+            "kind": "bool",
+            "default": _flag_default("features", "texting_style", False),
+            "hint": (
+                "Agents talk like a colleague texting: short messages per turn, each a bubble that arrives whole in "
+                "the web chat, one pulsing status line in the agent's words while it works, and no list of "
+                "finished steps. OFF by default. Takes effect on the next conversation and the next page load."
             ),
         },
         "inline_agent_output": {

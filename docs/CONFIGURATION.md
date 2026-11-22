@@ -377,6 +377,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
 | Show a narrow panel of small collapsible cards beside an agent's chat on the Agents page, with an About card whose fields save as you leave them (Undo). Off: the wider tabbed panel. See [`feature-flags.md`](feature-flags.md) | — | `features.compact_agent_panel` | `false` | `get_compact_agent_panel_enabled()` |
+| Agents talk like a colleague texting: short messages that arrive whole, each in its own bubble in the web chat, and one pulsing status line in the agent's words while it works; finished steps are not listed. Off: one flat message per turn and the step display as before. See [`feature-flags.md`](feature-flags.md) | — | `features.texting_style` | `false` | `get_texting_style_enabled()` |
 | Keep agent work in the main chat: one progress line that replaces itself while the agent works and one summary line when it is done, no step list; on the Agents page your own agent's side panel opens closed with no Runs tab. Off: the step group and the Runs tab work as before. See [`feature-flags.md`](feature-flags.md) | — | `features.inline_agent_output` | `false` | `get_inline_agent_output_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
@@ -742,9 +743,9 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.cpus` | `2` | CPUs per machine. |
 | `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
 | `computers.disk_gb` | `20` | Disk per machine, in GiB. |
-| `computers.max_running` | `5` | Machines running at once on the instance. |
-| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
-| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.max_running` | `0` (no cap) | Host-safety cap on machines running at once on the instance, counted over everyone. A conversation whose computer cannot start because of it runs in a temporary sandbox and the chat says why. |
+| `computers.max_per_owner` | `1` | Computers one person may have, their agents' computers included. A person's agents share "My computer"; raise it to let people give an agent a computer of its own. Creating one beyond it answers `409 computer_limit_per_owner`; people already above it keep their computers. |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it a computer of an agent's own is refused with `409 computer_no_room`. |
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
@@ -1172,6 +1173,40 @@ TLS proxy, an alternate hostname) fails the check and every call is refused
 with `403`. The media stream is opened back to the same origin over `wss://`,
 so the ingress must keep a WebSocket open for longer than
 `voice.max_call_minutes`.
+
+---
+
+### iPhone push notifications
+
+Push notifications to the Agnes iPhone app through Apple's push service: an
+answer is ready, an approval or question card waits, and a silent retract once
+that card is answered. User guide: `app/user_docs/push-notifications.md`;
+design: [`architecture.md` → *iPhone push and human decisions*](architecture.md#iphone-push-and-human-decisions).
+Postgres-only. Every key is in the `push` section of `/admin/server-config`; a
+save needs no restart. The switch, the team ID, the key IDs and the signing keys
+are read on every send. The topic, the device cap and the registration rate are
+read when a phone registers: a phone keeps the topic it registered with, so a
+changed `push.apns.topic` reaches a phone only once it registers again.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `push_notifications` switch) | `push.apns.enabled` | `false` | `apns_enabled()` |
+| Apple team ID that owns the key | `push.apns.team_id` | empty (nothing is sent) | `apns_config()` |
+| Bundle ID of the app build (the APNs topic) | `push.apns.topic` | `com.keboola.agnes.ios` | `apns_config()` |
+| Key ID for production (Release builds: TestFlight, App Store) and sandbox (Debug builds) | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (a phone of that environment is refused with `503 push_not_enabled`; the other environment is unaffected) | `apns_config()` |
+| Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
+| Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+
+The `.p8` signing key of each environment is a vault row,
+`push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set
+through the write-only `/api/admin/push-secrets/{environment}`
+(`agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`).
+The two environments are independent: either one key enabled for Sandbox &
+Production, with the same key ID in both settings and the same file in both
+vault rows, or a separate key per environment, which is Apple's default for a
+new key. A key serves every instance that pushes to the same app; each instance
+stores its own copy. The resolvers live in
+`src/push/config.py`.
 
 ---
 

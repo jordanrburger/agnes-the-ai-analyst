@@ -119,7 +119,7 @@ flowchart TB
   e_agnes -->|"Notifications and verification codes"| e_telegram
   e_agnes -->|"Notifications as direct messages from the Agnes Chat app"| e_googleChat
   e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
-  e_agnes -->|"Push notifications to the iPhone app"| e_apns
+  e_agnes -->|"Push notifications and retracts to the iPhone app, signed with the team's APNs…"| e_apns
   e_agnes -->|"Sends email"| e_smtpRelay
   e_agnes -->|"Reads replies to workflow emails, read-only"| e_replyMailbox
   e_agnes -->|"Reads public pages named by a workflow, only from its bound domains or the…"| e_publicWeb
@@ -3174,7 +3174,7 @@ flowchart LR
   e_wkRuntime -->|"agent_run, agent-job-sweep, agent-schedule-result-post, support-sync…"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry, agent-job-deliveries…"| e_wkDeliveries
   e_wkRuntime -->|"push-deliver jobs [in-process]"| e_wkPush
-  e_wkPush -->|"One push request per device, signed with an ES256 provider token [HTTPS]"| e_apns
+  e_wkPush -->|"One push request per device, alert or silent retract, signed with an ES256…"| e_apns
   e_wkPush -->|"Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]"| e_appState
   e_wkPush -->|"Reads presence and pending-card markers [in-process or Redis]"| e_coordination
   e_wkRuntime -->|"product-events flush, prune and backfill jobs [in-process]"| e_wkProductEventsJobs

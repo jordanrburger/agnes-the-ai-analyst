@@ -214,6 +214,18 @@ the step in plain words while it runs, such as "Querying orders…", and folds
 into a one-line summary such as "Queried data 3 times · 2 more steps" when the
 answer is done. It does not open into a list of steps.
 
+Your administrator can also have {{ brand }} talk the way a colleague texts.
+It then writes short messages, each in its own bubble: a line when it finds
+something worth telling you, such as the table it picked, and a short answer
+last, with a card, chart or view under it when a number says it best. Each
+message arrives whole, not word by word. While it works, one pulsing line in
+its own words says what it is doing, such as "Calculating MRR", and changes
+with each step; it disappears when the answer arrives, and the steps are not
+listed afterwards. When the work ended on a step that failed, or a
+step came back with a warning about a definition, a line with the reason or
+warning stays. Sources, questions and requests for permission show as
+before.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -383,6 +395,17 @@ progress, is lost. For a short moment after the restart the page says
 answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
+
+### If your plugins change while a conversation waits
+
+A conversation you come back to after a while keeps working when the plugins
+you have were updated or changed in the meantime: {{ brand }} starts it on a
+fresh sandbox with your current plugins, and it continues where you left off.
+Files the conversation wrote are kept; software it installed may have to be
+installed again. A conversation stops and asks you to start a new one when its
+plugins cannot be matched to your current plugin access, for example when they
+change while it is still active, or when it runs on your computer or is
+co-driven with someone else.
 
 ### If the sandbox stops while an answer is being written
 

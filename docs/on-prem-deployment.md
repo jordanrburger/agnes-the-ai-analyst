@@ -1774,8 +1774,9 @@ Things the managed path provides that you now own:
 - **Push notifications to the iPhone app.** Unavailable until an operator
   signs an iPhone build with a bundle ID of their own, creates an Apple Push
   Notification service key for it, sets the team ID, the bundle ID and the key
-  IDs in `/admin/server-config` (`push.apns`), stores the key with `agnes admin
-  push-secret set` and turns on the `push_notifications` switch. The iPhone
+  IDs in `/admin/server-config` (`push.apns`), stores the key from its file with
+  `agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`
+  (and `sandbox` for Debug builds) and turns on the `push_notifications` switch. The iPhone
   build Keboola distributes carries a bundle ID that only its own signing keys
   can push to, so an instance that does not build and sign its own iPhone app
   has no push. Without all of that the feature is off: no push notification is queued, the

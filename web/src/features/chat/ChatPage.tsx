@@ -31,10 +31,9 @@ import {
   ComputerPane,
   ComputerPaneButton,
   STARTING_COMPUTER_LABEL,
-  computerIsStarting,
   usesTheBrowser,
 } from './ComputerPane'
-import { COMPUTERS_KEY, computersAvailable, useAgentComputer, useComputer } from '../computers/api'
+import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
 import { closeDock, useDockedComputer } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
@@ -609,6 +608,13 @@ export const ChatPage = ({
   })
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const pageAgent = parentPanel.agent
+  const seenTopicsVersion = useRef(parentPanel.topicsVersion)
+  useEffect(() => {
+    if (seenTopicsVersion.current === parentPanel.topicsVersion) return
+    seenTopicsVersion.current = parentPanel.topicsVersion
+    if (chatId !== null)
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'topic', chatId], exact: true })
+  }, [chatId, parentPanel.topicsVersion, queryClient])
   const embeddedIdentity = embeddedProfile ?? pageAgent ?? undefined
   const isDefault =
     row?.agent_is_default ??
@@ -705,8 +711,7 @@ export const ChatPage = ({
   const dockedComputer = useDockedComputer()
   const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
   const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
-  const chatComputerState = useComputer(conversationComputerId)
-  const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
+  const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
   const phone = useNarrow()
   const waitingKey = Object.values(session.state.decisions)
     .filter((card) => card.decision === null)

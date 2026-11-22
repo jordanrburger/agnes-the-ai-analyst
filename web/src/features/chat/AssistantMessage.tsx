@@ -1,7 +1,13 @@
-import { Fragment, useMemo } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
+import {
+  ChatAnswerFrame,
+  ChatProcess,
+  ChatSuggestions,
+  ChatThinking,
+  useLookNext,
+} from '../../patterns'
 import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
 import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
@@ -65,6 +71,8 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
+import { heldKey, liveStatus, textingStyleOn, updateKeys } from './textingStyle'
+import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -156,6 +164,11 @@ export const AssistantMessage = ({
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
+  const body = useRef<HTMLDivElement>(null)
+  const [bodyEmpty, setBodyEmpty] = useState(false)
+  useLayoutEffect(() => {
+    setBodyEmpty(body.current?.childElementCount === 0)
+  }, [message, decisions, paneErrored, fileChips])
   const live = message.streaming === true
   const viewSend = viewAsk?.send
   const viewFocus = viewAsk?.focus
@@ -185,6 +198,9 @@ export const AssistantMessage = ({
           messageText(message.parts),
         )
   }, [next, live, message.id, message.parts])
+  const texting = textingStyleOn()
+  const updates = texting ? updateKeys(segments) : new Set<string>()
+  const held = texting && live ? heldKey(segments) : null
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -242,7 +258,8 @@ export const AssistantMessage = ({
     ? ''
     : segments
         .flatMap((segment) => {
-          if (segment.kind === 'text') return [stripTrailerFences(segment.text).trim()]
+          if (segment.kind === 'text')
+            return updates.has(segment.key) ? [] : [stripTrailerFences(segment.text).trim()]
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
             extra.kind === 'documents'
@@ -368,6 +385,7 @@ export const AssistantMessage = ({
         </Fragment>
       )
     }
+    if (segment.key === held) return null
     if (card && index === cardSegment) {
       return (
         <ViewHostProvider key={segment.key} host={viewHost}>
@@ -382,220 +400,256 @@ export const AssistantMessage = ({
         </ViewHostProvider>
       )
     }
+    const Text = texting ? TextBubble : Fragment
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
-        <div data-answer-text>
-          <AnswerMarkdown
-            text={
-              linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-                .markdown
-            }
-            streaming={live && index === segments.length - 1}
-            rawSvg
-            components={ANSWER_COMPONENTS}
-          />
-        </div>
+        <Text>
+          <div data-answer-text>
+            <AnswerMarkdown
+              text={
+                linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
+                  .markdown
+              }
+              streaming={live && index === segments.length - 1}
+              rawSvg
+              components={ANSWER_COMPONENTS}
+            />
+          </div>
+        </Text>
       </ViewHostProvider>
     )
   }
+  const status = texting && live ? liveStatus(processSteps, held !== null) : null
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
-      <MessageBubble
-        variant="assistant"
-        createdAt={message.createdAt}
-        collapseAfterPx={
-          next
-            ? live || latest
-              ? Number.POSITIVE_INFINITY
-              : OLDER_COLLAPSE_AFTER_PX
-            : live
-              ? undefined
-              : COLLAPSE_AFTER_PX
-        }
-        footer={provenance && next ? provenance : undefined}
-        actions={
-          live ||
-          failed ||
-          (!copyText &&
-            segments.every((segment) => segment.kind === 'steps') &&
-            apps.length === 0 &&
-            chipFiles.length === 0 &&
-            !card &&
-            !message.producerRunId) ||
-          message.id.startsWith('local-') ||
-          message.agentHandoff?.permission ? undefined : (
-            <AnswerFooter
-              createdAt={message.createdAt}
-              copyText={copyText}
-              question={question}
-              canMakeAgent={!message.producerRunId}
-              onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
-              turnId={message.turnId}
-              onFeedback={onFeedback}
-              onAskAgain={onAskAgain}
-              pinToHome={
-                pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
-                  ? { candidate: pinCandidate, pin: pinToHome }
-                  : undefined
-              }
-              onBadAnswer={onBadAnswer}
-              canFix={canFix}
-              focusComposer={decisionHandlers.focusComposer}
-            />
-          )
-        }
-      >
-        <div className="tw:flex tw:flex-col tw:gap-3">
-          {processAt <= 0 && processBlock}
-          {segments.map((segment, index) => (
-            <Fragment key={`at-${segment.key}`}>
-              {index === processAt && index > 0 && processBlock}
-              {segmentView(segment, index)}
-              {index === connectAt && connectBlock}
-            </Fragment>
-          ))}
-          {timedOut.map((approval) => (
-            <TimedOutApprovalCard
-              key={approval.key}
-              title={approval.title}
-              onSend={suggest?.onSend}
-              disabled={suggest?.disabled}
-              disabledReason={suggest?.disabledReason}
-            />
-          ))}
-          {artifactCards &&
-            steps.flatMap((part) => {
-              const artifact = artifactResultOf(part, artifactCards.origin)
-              return artifact
-                ? [
-                    <ArtifactCard
-                      key={part.tool_use_id}
-                      artifact={artifact}
-                      artifacts={artifactCards.artifacts}
-                      undoable={message.persistedId === undefined}
-                    />,
-                  ]
-                : []
-            })}
-          {artifactCards &&
-            steps.flatMap((part) => {
-              const change = shareChangeOf(part)
-              return change
-                ? [
-                    <ShareChangeCard
-                      key={part.tool_use_id}
-                      change={change}
-                      artifacts={artifactCards.artifacts}
-                    />,
-                  ]
-                : []
-            })}
-          {steps.flatMap((part) => {
-            const agent = createdAgentOf(part)
-            return agent
-              ? [
-                  <CreatedAgentLink
-                    key={part.tool_use_id}
-                    agent={agent}
-                    client={conversationalAgents}
-                    madeAt={message.createdAt}
-                  />,
-                ]
-              : []
-          })}
-          {chatConnections &&
-            steps.flatMap((part) => {
-              const card = connectionCardOf(part)
-              return card
-                ? [
-                    <ConnectionOfferCard
-                      key={part.tool_use_id}
-                      card={card}
-                      client={chatConnections}
-                    />,
-                  ]
-                : []
-            })}
-          {workflowRunCards &&
-            steps.flatMap((part) => {
-              const card = runCardOf(part)
-              return card
-                ? [<WorkflowRunCard key={part.tool_use_id} card={card} client={workflowRunCards} />]
-                : []
-            })}
-          {scheduleProposals &&
-            steps.flatMap((part) => {
-              const proposal = scheduleProposalOf(part)
-              return proposal
-                ? [
-                    <ScheduleProposalCard
-                      key={part.tool_use_id}
-                      client={scheduleProposals}
-                      proposalId={proposal.id}
-                      confirmUrl={proposal.confirmUrl}
-                    />,
-                  ]
-                : []
-            })}
-          {settingsChanges &&
-            steps.flatMap((part) => {
-              const card = secretCardOf(part)
-              return card
-                ? [<SecretOfferCard key={part.tool_use_id} card={card} client={settingsChanges} />]
-                : []
-            })}
-          {settingsChanges &&
-            !live &&
-            settingsChangeIdsOf(messageText(message.parts)).map((changeId) => (
-              <SettingsChangeCard key={changeId} client={settingsChanges} changeId={changeId} />
+      {segments.map((segment) =>
+        segment.kind === 'text' && updates.has(segment.key) ? (
+          <MessageBubble key={`update-${segment.key}`} variant="assistant">
+            <TextBubble>
+              <div data-answer-text data-answer-update>
+                <AnswerMarkdown
+                  text={segment.text}
+                  streaming={false}
+                  components={ANSWER_COMPONENTS}
+                />
+              </div>
+            </TextBubble>
+          </MessageBubble>
+        ) : null,
+      )}
+      <div hidden={texting && bodyEmpty}>
+        <MessageBubble
+          variant="assistant"
+          createdAt={message.createdAt}
+          collapseAfterPx={
+            next
+              ? live || latest
+                ? Number.POSITIVE_INFINITY
+                : OLDER_COLLAPSE_AFTER_PX
+              : live
+                ? undefined
+                : COLLAPSE_AFTER_PX
+          }
+          footer={provenance && next ? provenance : undefined}
+          actions={
+            live ||
+            failed ||
+            (!copyText &&
+              segments.every((segment) => segment.kind === 'steps') &&
+              apps.length === 0 &&
+              chipFiles.length === 0 &&
+              !card &&
+              !message.producerRunId) ||
+            message.id.startsWith('local-') ||
+            message.agentHandoff?.permission ? undefined : (
+              <AnswerFooter
+                createdAt={message.createdAt}
+                copyText={copyText}
+                question={question}
+                canMakeAgent={!message.producerRunId}
+                onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
+                turnId={message.turnId}
+                onFeedback={onFeedback}
+                onAskAgain={onAskAgain}
+                pinToHome={
+                  pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
+                    ? { candidate: pinCandidate, pin: pinToHome }
+                    : undefined
+                }
+                onBadAnswer={onBadAnswer}
+                canFix={canFix}
+                focusComposer={decisionHandlers.focusComposer}
+              />
+            )
+          }
+        >
+          <div ref={body} className="tw:flex tw:flex-col tw:gap-3">
+            {processAt <= 0 && processBlock}
+            {segments.map((segment, index) => (
+              <Fragment key={`at-${segment.key}`}>
+                {index === processAt && index > 0 && processBlock}
+                {updates.has(segment.key) ? null : segmentView(segment, index)}
+                {index === connectAt && connectBlock}
+              </Fragment>
             ))}
-          {settingsChanges &&
-            steps.flatMap((part) => {
-              const changeId = settingsChangeOf(part)
-              return changeId
+            {timedOut.map((approval) => (
+              <TimedOutApprovalCard
+                key={approval.key}
+                title={approval.title}
+                onSend={suggest?.onSend}
+                disabled={suggest?.disabled}
+                disabledReason={suggest?.disabledReason}
+              />
+            ))}
+            {artifactCards &&
+              steps.flatMap((part) => {
+                const artifact = artifactResultOf(part, artifactCards.origin)
+                return artifact
+                  ? [
+                      <ArtifactCard
+                        key={part.tool_use_id}
+                        artifact={artifact}
+                        artifacts={artifactCards.artifacts}
+                        undoable={message.persistedId === undefined}
+                      />,
+                    ]
+                  : []
+              })}
+            {artifactCards &&
+              steps.flatMap((part) => {
+                const change = shareChangeOf(part)
+                return change
+                  ? [
+                      <ShareChangeCard
+                        key={part.tool_use_id}
+                        change={change}
+                        artifacts={artifactCards.artifacts}
+                      />,
+                    ]
+                  : []
+              })}
+            {steps.flatMap((part) => {
+              const agent = createdAgentOf(part)
+              return agent
                 ? [
-                    <SettingsChangeCard
+                    <CreatedAgentLink
                       key={part.tool_use_id}
-                      client={settingsChanges}
-                      changeId={changeId}
+                      agent={agent}
+                      client={conversationalAgents}
+                      madeAt={message.createdAt}
                     />,
                   ]
                 : []
             })}
-          {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
-          {apps.length > 0 && <DataAppRows apps={apps} onOpen={onOpenApp} />}
-          {!live && (
-            <DataAppNotes parts={message.parts} paneErrored={paneErrored} credentials={!next} />
-          )}
-          {!next && provenance}
-          {decisionHandlers.memory &&
-            !live &&
-            notesOf(message).map((note) => (
-              <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
-            ))}
-          {message.agentQuestion && (
-            <AgentQuestionCard
-              question={message.agentQuestion}
-              client={decisionHandlers.client}
-              identity={identity}
-            />
-          )}
-          {message.agentHandoff?.permission && (
-            <HandoffPermissionCard
-              handoffId={message.agentHandoff.handoff_id}
-              permission={message.agentHandoff.permission}
-              api={decisionHandlers.client.handoffs}
-            />
-          )}
-          {message.agentHandoff?.chain && (
-            <HandoffChainLine
-              chain={message.agentHandoff.chain}
-              api={decisionHandlers.client.handoffs}
-            />
-          )}
-        </div>
-      </MessageBubble>
+            {chatConnections &&
+              steps.flatMap((part) => {
+                const card = connectionCardOf(part)
+                return card
+                  ? [
+                      <ConnectionOfferCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={chatConnections}
+                      />,
+                    ]
+                  : []
+              })}
+            {workflowRunCards &&
+              steps.flatMap((part) => {
+                const card = runCardOf(part)
+                return card
+                  ? [
+                      <WorkflowRunCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={workflowRunCards}
+                      />,
+                    ]
+                  : []
+              })}
+            {scheduleProposals &&
+              steps.flatMap((part) => {
+                const proposal = scheduleProposalOf(part)
+                return proposal
+                  ? [
+                      <ScheduleProposalCard
+                        key={part.tool_use_id}
+                        client={scheduleProposals}
+                        proposalId={proposal.id}
+                        confirmUrl={proposal.confirmUrl}
+                      />,
+                    ]
+                  : []
+              })}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const card = secretCardOf(part)
+                return card
+                  ? [
+                      <SecretOfferCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={settingsChanges}
+                      />,
+                    ]
+                  : []
+              })}
+            {settingsChanges &&
+              !live &&
+              settingsChangeIdsOf(messageText(message.parts)).map((changeId) => (
+                <SettingsChangeCard key={changeId} client={settingsChanges} changeId={changeId} />
+              ))}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const changeId = settingsChangeOf(part)
+                return changeId
+                  ? [
+                      <SettingsChangeCard
+                        key={part.tool_use_id}
+                        client={settingsChanges}
+                        changeId={changeId}
+                      />,
+                    ]
+                  : []
+              })}
+            {fileChips && chipFiles.length > 0 && (
+              <FileChips files={chipFiles} context={fileChips} />
+            )}
+            {apps.length > 0 && <DataAppRows apps={apps} onOpen={onOpenApp} />}
+            {!live && (
+              <DataAppNotes parts={message.parts} paneErrored={paneErrored} credentials={!next} />
+            )}
+            {!next && provenance}
+            {decisionHandlers.memory &&
+              !live &&
+              notesOf(message).map((note) => (
+                <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
+              ))}
+            {message.agentQuestion && (
+              <AgentQuestionCard
+                question={message.agentQuestion}
+                client={decisionHandlers.client}
+                identity={identity}
+              />
+            )}
+            {message.agentHandoff?.permission && (
+              <HandoffPermissionCard
+                handoffId={message.agentHandoff.handoff_id}
+                permission={message.agentHandoff.permission}
+                api={decisionHandlers.client.handoffs}
+              />
+            )}
+            {message.agentHandoff?.chain && (
+              <HandoffChainLine
+                chain={message.agentHandoff.chain}
+                api={decisionHandlers.client.handoffs}
+              />
+            )}
+          </div>
+        </MessageBubble>
+      </div>
+      {status && <ChatThinking label={status.label} moment={status.moment} />}
     </ChatAnswerFrame>
   )
 }

@@ -3602,8 +3602,9 @@ async def prepare_session(
     errors all answer ``{"started": false}`` and leave the next message to pay
     what it would have paid anyway. The refusals are 404 for an unknown
     session or someone else's, and 409 when the conversation's runtime can no
-    longer start at all (``session_plugins_changed`` when its plugin access
-    changed since it began) — the composer then offers a new conversation.
+    longer start at all — the composer then offers a new conversation. A
+    plugin check that runs in the background preparation instead surfaces
+    as ``session_plugins_changed`` on attach or on the next message.
     """
     # Before anything subscripts `user`: a restricted principal arrives as a
     # frozen dataclass, so the ownership check below would raise TypeError and
@@ -4879,9 +4880,9 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
         return
     while not stop.is_set():
         wait = 0.5
-        if starting(chat_id):
+        if starting(chat_id) is True:
             try:
-                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True, "computer_starting": True})
             except Exception:
                 return
             wait = _COMPUTER_START_HEARTBEAT_S
@@ -5639,19 +5640,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        stop = asyncio.Event()
-        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
-        try:
-            await mgr.attach(chat_id_v, gate)
-        finally:
-            stop.set()
-            await heartbeat
+        await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    computer_stop = asyncio.Event()
+    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5689,6 +5686,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     except TakeoverDeferred:
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
+        computer_stop.set()
+        await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)
 
 

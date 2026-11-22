@@ -75,6 +75,16 @@ def parse_artifact_ref(ref: str) -> tuple[str, str]:
     )
 
 
+def parse_argument_ref(ref: str) -> tuple[str, str]:
+    """:func:`parse_artifact_ref` for an artifact argument; bare link words are ``words``."""
+    kind, token = parse_artifact_ref(ref)
+    if kind == "bare":
+        words = normalize(token)
+        if words is not None:
+            return "words", words
+    return kind, token
+
+
 def link_origin(ref: str) -> str:
     parts = urlsplit((ref or "").strip())
     if not parts.scheme or not parts.netloc:
@@ -82,4 +92,4 @@ def link_origin(ref: str) -> str:
     return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
 
 
-__all__ = ["ArtifactRefError", "link_origin", "parse_artifact_ref"]
+__all__ = ["ArtifactRefError", "link_origin", "parse_argument_ref", "parse_artifact_ref"]
