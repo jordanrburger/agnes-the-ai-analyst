@@ -1770,8 +1770,9 @@ all deliberate:
   That replacement is pinned to a Docker sandbox even when the agent has a
   Computer, because a Computer's `HOME`, where plugins are installed, survives a
   respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker written
-  before the old sandbox is stopped and removed only when the replacement's new
-  snapshot is saved, so a failed replacement or a gateway restart keeps it. The live verdict is taken after the companion check; the lease is
+  before the old sandbox is stopped and kept from then on, so a failed replacement,
+  a gateway restart or a later respawn of that conversation stays on Docker, where
+  it already ran. The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
   the row left after ownership preparation, and the generation `prepare` returned is
   renewed (`renew_prepared`) after every verdict, before any branch that stops the

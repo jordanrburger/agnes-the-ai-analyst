@@ -734,7 +734,7 @@ def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F81
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
             computer.spawn.assert_not_awaited()
             assert current.handle is fresh
-            assert state.workdirs.session_pinned_to_docker(session.id) is False
+            assert state.workdirs.session_pinned_to_docker(session.id) is True
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()

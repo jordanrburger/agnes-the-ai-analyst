@@ -6752,8 +6752,8 @@ class ChatManager:
             await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
-                await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
                 await asyncio.to_thread(self._revoke_native_tickets, session.id)
+                await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
             elif _requires_verified_retirement(session):
                 refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
                 if refreshed is None:

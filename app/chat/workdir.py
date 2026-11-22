@@ -979,10 +979,6 @@ class WorkdirManager:
             with os.fdopen(fd, "w") as stream:
                 json.dump({"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}, stream)
             os.replace(temporary, f"{chat_id}.json", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-            try:
-                os.unlink(f"{chat_id}.docker-only", dir_fd=parent_fd)
-            except FileNotFoundError:
-                pass
         finally:
             try:
                 os.unlink(temporary, dir_fd=parent_fd)

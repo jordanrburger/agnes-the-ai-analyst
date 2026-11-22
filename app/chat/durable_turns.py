@@ -382,11 +382,12 @@ class DurableTurns:
             return
         if self._owned.get(chat_id) != generation:
             raise ChatOwnedElsewhere(chat_id)
+        gateway = _gateway()
         renewed = await asyncio.wait_for(
-            asyncio.to_thread(self._repo().renew_owner, chat_id, _gateway(), generation, owner_lease_seconds()),
+            asyncio.to_thread(lambda: self._repo().renew_owner(chat_id, gateway, generation, owner_lease_seconds())),
             timeout=OPERATION_TIMEOUT_SECONDS,
         )
-        if not renewed:
+        if not renewed or self._owned.get(chat_id) != generation:
             raise ChatOwnedElsewhere(chat_id)
 
     async def renew_for_resume(self, live: LiveSession) -> None:
