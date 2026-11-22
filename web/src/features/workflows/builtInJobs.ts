@@ -6,8 +6,6 @@ export const MAINTENANCE = 'Maintenance'
 
 const EVERY = /^every (\d+)([mh])$/
 const CRON_WEEKLY = /^cron (\d{1,2}) (\d{1,2}) \* \* ([0-6])$/
-const SUNDAY_UTC = Date.UTC(2026, 0, 4)
-const DAY_MS = 86_400_000
 const CRON_DAILY = /^cron (\d{1,2}) (\d{1,2}) \* \* \*$/
 const DAILY = /^daily ((?:\d{1,2}:\d{2})(?:,\s*\d{1,2}:\d{2})*)$/
 
@@ -17,6 +15,13 @@ function utcClock(time: string, now: Date): string {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hours, minutes),
   )
   return clock(at)
+}
+
+function nextUtcWeekday(day: number, hours: number, minutes: number, now: Date): Date {
+  const ahead = (day - now.getUTCDay() + 7) % 7
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ahead, hours, minutes),
+  )
 }
 
 function joined(items: string[]): string {
@@ -47,11 +52,11 @@ export function jobScheduleText(schedule: string, now: Date = new Date()): strin
   }
   const cronWeekly = CRON_WEEKLY.exec(text)
   if (cronWeekly) {
-    const at = new Date(
-      SUNDAY_UTC +
-        Number(cronWeekly[3]) * DAY_MS +
-        Number(cronWeekly[2]) * 3_600_000 +
-        Number(cronWeekly[1]) * 60_000,
+    const at = nextUtcWeekday(
+      Number(cronWeekly[3]),
+      Number(cronWeekly[2]),
+      Number(cronWeekly[1]),
+      now,
     )
     return `Every ${weekday(at)} at ${clock(at)}`
   }

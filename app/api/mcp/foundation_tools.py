@@ -13362,9 +13362,14 @@ def register_foundation_tools(
         Each row has its readable ``label`` and ``area``, the scheduler's row id
         (``name``), its ``schedule`` (daily times are UTC), the queued job
         ``kind`` it starts, when the scheduler last fired it (``last_run_at``),
-        the ``last_result`` and ``last_failure`` (``state`` ok or failed, ``at``,
-        the start of the ``error``), and an open service ``problem`` the job
-        reported to the admins. ``reported`` is false until the scheduler has
+        the ``last_result`` and ``last_failure`` (``state`` ok, failed or off,
+        ``at``, the start of the ``error``), and an open service ``problem`` the
+        job reported to the admins. ``off`` means the job's feature is turned off
+        on this server: the app answered the scheduler so, or the job reported it
+        (App job schedules while App jobs are off). A call that found the
+        previous run still going counts as ok, and for a row that queues a job
+        the result is the newest finished run of that kind, whoever started it.
+        ``reported`` is false until the scheduler has
         written its status where the app can read it; ``stale`` is true when it
         has not reported for more than 5 minutes.
 
