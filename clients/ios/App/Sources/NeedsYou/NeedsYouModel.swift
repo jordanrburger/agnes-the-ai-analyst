@@ -11,8 +11,8 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   let reason: String?
   let createdAt: String?
   let waiting: Bool
-  let targetType: String?
-  let targetID: String?
+  var targetType: String? = nil
+  var targetID: String? = nil
 
   static let questionKind = "agent_question"
   static let chatApprovalKind = "chat_approval"
