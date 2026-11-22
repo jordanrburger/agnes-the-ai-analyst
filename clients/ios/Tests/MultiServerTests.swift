@@ -231,6 +231,7 @@ final class MultiServerTests: XCTestCase {
         identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
     ]
     await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
     let early = await script.calls
     XCTAssertEqual(early.count, 1)
     XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])

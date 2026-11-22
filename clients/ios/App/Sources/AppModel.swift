@@ -79,6 +79,7 @@ final class AppModel {
   @ObservationIgnored private var unregistering: Set<String> = []
   @ObservationIgnored private var retryRun: Task<Void, Never>?
   @ObservationIgnored private var sweeps: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var cardSweeps: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -408,13 +409,16 @@ final class AppModel {
       else { continue }
       _ = await attempt(pending)
     }
-    for pending in pendingStore.loadAll() where sweeps[pending.key] == nil {
-      Task { [weak self] in await self?.retireCards(of: pending.binding) }
+    for pending in pendingStore.loadAll() where sweeps[pending.key] == nil && cardSweeps[pending.key] == nil {
+      cardSweeps[pending.key] = Task { [weak self] in
+        await self?.retireCards(of: pending.binding)
+        self?.cardSweeps[pending.key] = nil
+      }
     }
   }
 
   func waitForSweeps() async {
-    for sweep in Array(sweeps.values) { await sweep.value }
+    for sweep in Array(sweeps.values) + Array(cardSweeps.values) { await sweep.value }
   }
 
   func retireCards(of old: PushBinding) async {
