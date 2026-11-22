@@ -39,7 +39,7 @@ struct NeedsYouView: View {
     .onAppear { app.setNeedsYouListShowing(path.isEmpty) }
     .onChange(of: path.isEmpty) { _, empty in app.setNeedsYouListShowing(empty) }
     .onChange(of: app.needsYouOnScreen) { _, showing in
-      if showing { Task { await app.refreshNeedsYou() } }
+      if showing { Task { await app.needsYouListShownAgain() } }
     }
     .onDisappear {
       app.setNeedsYouListShowing(false)

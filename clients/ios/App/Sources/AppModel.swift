@@ -55,6 +55,8 @@ final class AppModel {
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
   @ObservationIgnored private let needsYouBackend: (AgnesAPI) -> any NeedsYouBackend
   @ObservationIgnored private var needsYouRefresh: (revision: Int, model: NeedsYouModel, task: Task<Void, Never>)?
+  @ObservationIgnored private var needsYouFollowUp: Bool?
+  @ObservationIgnored private var needsYouRunSerial = 0
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -263,23 +265,47 @@ final class AppModel {
   }
 
   func refreshNeedsYou() async {
+    await startNeedsYouRefresh(reload: true)
+  }
+
+  func needsYouListShownAgain() async {
+    await startNeedsYouRefresh(reload: needsYou.phase != .loaded)
+  }
+
+  private func startNeedsYouRefresh(reload: Bool) async {
     let revision = loginRevision
     let model = needsYou
     if let running = needsYouRefresh, running.revision == revision, running.model === model {
+      needsYouFollowUp = (needsYouFollowUp ?? false) || reload
       await running.task.value
       return
     }
-    let task = Task { await self.runNeedsYouRefresh(revision: revision, model: model) }
+    needsYouRunSerial += 1
+    let serial = needsYouRunSerial
+    needsYouFollowUp = nil
+    let task = Task {
+      var next = reload
+      while true {
+        await self.runNeedsYouRefresh(revision: revision, model: model, reload: next)
+        guard serial == self.needsYouRunSerial, revision == self.loginRevision, model === self.needsYou,
+          let followUp = self.needsYouFollowUp
+        else { break }
+        self.needsYouFollowUp = nil
+        next = followUp
+      }
+      if serial == self.needsYouRunSerial { self.needsYouRefresh = nil }
+    }
     needsYouRefresh = (revision, model, task)
     await task.value
-    if let current = needsYouRefresh, current.task == task { needsYouRefresh = nil }
   }
 
-  private func runNeedsYouRefresh(revision: Int, model: NeedsYouModel) async {
-    guard let api else { return }
+  private func runNeedsYouRefresh(revision: Int, model: NeedsYouModel, reload: Bool) async {
+    guard let api, revision == loginRevision, model === needsYou else { return }
     let backend = needsYouBackend(api)
-    let count = await model.reload(
-      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    let count =
+      reload
+      ? await model.reload(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      : await model.refreshCount(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let count, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(count)
     guard count > 0, needsYouOnScreen else { return }

@@ -7,7 +7,8 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
   private var newCount: Int
   private let seenFails: Bool
   private let listFails: Bool
-  private let holdsCount: Bool
+  private var holdsCount: Bool
+  private var firstPage = ["n1"]
   private(set) var calls: [String] = []
   private var heldCount: CheckedContinuation<Int?, Never>?
 
@@ -19,16 +20,19 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
   }
 
   func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage {
-    calls.append("list")
+    calls.append(cursor == nil ? "list" : "more")
     if listFails { throw APIError.transport("offline") }
-    let item = NeedsYouItem(
-      id: "n1", kind: "workflow_task", title: "A", body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
-    return NeedsYouPage(items: [item], nextCursor: nil)
+    let items = (cursor == nil ? firstPage : ["n2"]).map {
+      NeedsYouItem(
+        id: $0, kind: "workflow_task", title: $0, body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
+    }
+    return NeedsYouPage(items: items, nextCursor: cursor == nil ? "c2" : nil)
   }
 
   func needsYouNewCount() async throws -> Int? {
     calls.append("count")
-    if holdsCount && heldCount == nil {
+    if holdsCount {
+      holdsCount = false
       return await withCheckedContinuation { heldCount = $0 }
     }
     return newCount
@@ -38,6 +42,11 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
     calls.append("seen")
     if seenFails { throw APIError.transport("offline") }
     newCount = 0
+  }
+
+  func arrive(_ id: String) {
+    firstPage.insert(id, at: 0)
+    newCount += 1
   }
 
   var isHoldingCount: Bool { heldCount != nil }
@@ -124,7 +133,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     XCTAssertNotEqual(model.needsYou.phase, .loaded)
   }
 
-  func testRefreshesThatOverlapOnForegroundLoadOnce() async {
+  func testRefreshesRequestedDuringARunningOneAddExactlyOneFollowUpThatLoadsTheNewItem() async {
     let backend = FakeNeedsYouBackend(newCount: 4, holdsCount: true)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
@@ -132,14 +141,16 @@ final class NeedsYouBadgeTests: XCTestCase {
     let first = Task { await model.refreshNeedsYou() }
     let held = await eventually { await backend.isHoldingCount }
     XCTAssertTrue(held)
-    let second = Task { await model.refreshNeedsYou() }
+    await backend.arrive("n3")
+    let later = (0..<3).map { _ in Task { await model.refreshNeedsYou() } }
     try? await Task.sleep(nanoseconds: 50_000_000)
     await backend.releaseCount(4)
     await first.value
-    await second.value
+    for task in later { await task.value }
 
     let calls = await backend.calls
-    XCTAssertEqual(calls, ["list", "count", "seen", "count"])
+    XCTAssertEqual(calls, ["list", "count", "seen", "count", "list", "count"])
+    XCTAssertEqual(model.needsYou.items.map(\.id), ["n3", "n1"])
     XCTAssertEqual(tray.badge, 0)
   }
 
@@ -229,5 +240,24 @@ final class NeedsYouBadgeTests: XCTestCase {
 
     XCTAssertNil(tray.badge)
     XCTAssertEqual(model.needsYou.count, 0)
+  }
+
+  func testReturningFromAnArtifactKeepsTheOlderPagesAndOnlyRefreshesTheCount() async {
+    let backend = FakeNeedsYouBackend(newCount: 4)
+    let tray = FakeTray()
+    let model = makeModel(backend: backend, tray: tray)
+    await model.refreshNeedsYou()
+    await model.loadMoreNeedsYou()
+    XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
+
+    model.setNeedsYouListShowing(false)
+    await backend.arrive("n3")
+    model.setNeedsYouListShowing(true)
+    await model.needsYouListShownAgain()
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count", "seen", "count", "more", "count", "seen", "count"])
+    XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
+    XCTAssertEqual(tray.badge, 0)
   }
 }
