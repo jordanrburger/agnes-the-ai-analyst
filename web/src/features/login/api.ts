@@ -14,6 +14,20 @@ export function useLoginOptions(api: ApiClient, next: string, error: string) {
   return useQuery(loginOptionsQuery(api, next, error))
 }
 
+export function signInName(options: { instance_name: string } | undefined) {
+  return options?.instance_name || 'Agnes'
+}
+
+export function useSignInBrand(api: ApiClient) {
+  const options = useLoginOptions(api, '', '')
+  return {
+    pending: options.isPending,
+    name: signInName(options.data),
+    logoSvg: options.data?.logo_svg ?? '',
+    otherWays: !options.data || options.data.providers.length > 1,
+  }
+}
+
 export function usePasswordLoginOptions(api: ApiClient, next: string, error: string) {
   return useQuery({
     ...loginOptionsQuery(api, next, error),

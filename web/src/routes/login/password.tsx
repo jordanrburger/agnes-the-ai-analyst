@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { usePasswordLoginOptions } from '../../features/login/api'
+import { signInName, usePasswordLoginOptions } from '../../features/login/api'
 import {
   PasswordSignIn,
   passwordFootnote,
@@ -31,10 +31,11 @@ function PasswordLoginRoute() {
   const target = options.data?.next ?? ''
   const head = requested
     ? { title: requested.title, description: requested.message }
-    : passwordHead(mode, bootstrap.instance.name || 'Agnes')
+    : passwordHead(mode, signInName(options.data))
   return (
     <SignInPage
       loading={options.isPending}
+      logoSvg={options.data?.logo_svg ?? ''}
       view={requested ? 'requested' : mode}
       title={head.title}
       description={head.description}

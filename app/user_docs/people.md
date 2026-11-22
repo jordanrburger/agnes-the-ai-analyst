@@ -49,8 +49,8 @@ default. Display holds, from the top:
   says so beside it. If you are in no unit, **My unit** on the List says so and
   offers **Show the whole company**.
 - **Light up** has a switch for each highlight: **Leads**, **Agents**,
-  **Groups**, **Agent questions**, **Coverage gaps** and, for an admin with admin
-  rights active, **Needs fixing**, each with a line on what it shows. One at a
+  **Groups**, **Agent questions**, **Coverage gaps**, **Away** and, for an admin
+  with admin rights active, **Needs fixing**, each with a line on what it shows. One at a
   time is on: turning one on turns the previous one off, and turning it off
   leaves nothing highlighted. With **Groups** on, the groups to colour open right
   under its switch (see [Groups](#groups)).
@@ -61,7 +61,7 @@ default. Display holds, from the top:
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
-asked, the gap, or what needs fixing. The Groups and Needs fixing lists are
+asked, the gap, until when someone is away, or what needs fixing. The Groups and Needs fixing lists are
 built from the groups and the reporting lines, so they show only the person,
 the reason and the unit. On the Org chart, a Highlight opens the
 way to them. On the Org chart the search lists matching people, units and
@@ -105,6 +105,13 @@ whom: an agent without a backup, an agent whose owner is no longer active (admin
 only), a person whose Responsibilities have no backup, and a person who is the
 only one holding a topic; each card and each List row says which. Both are for everyone and show
 only agents and Capabilities you may see.
+
+**Away** marks the people who are away today, from the approved absences your
+admin imports from the HR or leave system: each card says until when ("Away
+until Fri 28 Nov"), and on the List it keeps those people with an **Away until**
+column. Whatever the highlight, a card carries a small grey **Away** mark while
+the person is away today. Away says only that someone is away and until when,
+never why. People whose absences are not imported show nothing.
 
 The chart has its own bar: **Expand all** and **Collapse all** (which returns to your line) sit above the
 chart. **Expand all** opens branches level by level up to
@@ -159,8 +166,9 @@ this unit** at the top of the panel sets **Who** to that unit. The open unit is 
 ### The person panel
 
 A click on a person's card in the chart, or on a row in the List, opens their
-panel beside it instead of a new page: their unit, title and email, whom they
-report to, what colleagues can come to them for (their Responsibilities, right under the
+panel beside it instead of a new page: whether they are away ("Away until Fri
+28 Nov", their last day away, or "Away 1–5 Dec" for an absence in the next two
+weeks), their unit, title and email, whom they report to, what colleagues can come to them for (their Responsibilities, right under the
 details, or a line saying they have not written them yet), their Capabilities, who reports
 to them and who shares their manager (their colleagues, up to 20), and the agents they answer
 for; **Show all N** opens the rest of a list in place, and a list of more than six has a search
@@ -257,9 +265,9 @@ The whole row opens the person's page. Settled rows carry nothing; a row says
 
 ## A person's page
 
-The header says the title, whom they report to, how many people report to them,
-how many agents they run, and how many people their agents helped in the last
-ninety days. Below it:
+The header says the title, whether they are away and until when, whom they
+report to, how many people report to them, how many agents they run, and how
+many people their agents helped in the last ninety days. Below it:
 
 - **Job description**, written by the person, with an ⓘ that explains it and **Edit job
   description** on your own page: what they do, then **Ask ‹name› about** (on your own page
@@ -508,6 +516,7 @@ agnes directory search "refunds"
 agnes directory units
 agnes directory unit "Finance / Treasury"
 agnes directory search --view coverage
+agnes directory search --view away
 agnes directory reporting-lines --highlight operations
 agnes directory person someone@example.com
 agnes directory groups

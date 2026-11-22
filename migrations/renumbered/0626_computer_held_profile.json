@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0626_data_app_job_params"
+    "0626_data_app_job_params",
+    "0627_directory_absences"
   ],
-  "stamp": "0627_computer_held_profile"
+  "stamp": "0628_computer_held_profile"
 }

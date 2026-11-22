@@ -15,6 +15,7 @@ import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 import { agentKey, peopleApi, personKey, unitKey } from './api'
 import { AgentPanel, agentUse } from './AgentPanel'
+import { awayLine } from './away'
 import { CorrectionDialog } from './CorrectionDialog'
 import { GroupChips } from './GroupChips'
 import {
@@ -50,7 +51,7 @@ export function teamLine(person: DirectoryPerson): string | undefined {
 
 function details(person: DirectoryPerson, unitHref?: (path: readonly string[]) => string): Fact[] {
   const path = person.unit_path ?? (person.unit ? [person.unit] : [])
-  const status = personStatusLabel(person)
+  const status = [personStatusLabel(person), awayLine(person.away)].filter(Boolean).join(' · ')
   return [
     ...(status ? [{ label: 'Status', value: status }] : []),
     ...(person.in_directory ? [] : [{ label: 'Directory', value: 'Not in the directory' }]),

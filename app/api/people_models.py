@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -10,6 +10,17 @@ PersonStatus = Literal["active", "deactivated", "not_reported"]
 STATUS_DESCRIPTION = "`active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either."
 NOT_REPORTED_BY_DESCRIPTION = "With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace)."
 NOT_REPORTED_SINCE_DESCRIPTION = "With `status: not_reported`, when the provider stopped reporting them."
+AWAY_DESCRIPTION = "The absence the person is away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports; overlapping and back-to-back absences are joined. Null when there is none. Never carries a reason or a type of leave."
+
+
+class AwayOut(BaseModel):
+    start_date: date = Field(description="The first day away.")
+    end_date: date = Field(
+        description="The last day away; the person is back the day after, or that afternoon with `end_half_day`."
+    )
+    start_half_day: bool = Field(default=False, description="The absence starts at midday on `start_date`.")
+    end_half_day: bool = Field(default=False, description="The absence ends at midday on `end_date`.")
+    today: bool = Field(description="The person is away today; false for an absence that is still to come.")
 
 
 class PersonRefOut(BaseModel):
@@ -231,6 +242,7 @@ class PeopleSearchRow(BaseModel):
     coverage_detail: str | None = Field(
         default=None, description="With `coverage_reason=only_holder`, the Capability only they hold."
     )
+    away: AwayOut | None = Field(default=None, description=AWAY_DESCRIPTION + " Null on an agent row.")
 
 
 class PeopleViewCounts(BaseModel):
@@ -242,6 +254,7 @@ class PeopleViewCounts(BaseModel):
     coverage: int | None = Field(
         default=None, description="Only counted while `view=coverage`; null in every other view."
     )
+    away: int = Field(default=0, description="People who are away today.")
 
 
 class PeopleSearchResponse(BaseModel):
@@ -363,6 +376,7 @@ class ReportingLinesNode(BaseModel):
     coverage_detail: str | None = Field(
         default=None, description="With `coverage_reason=only_holder`, the Capability only this person holds."
     )
+    away: AwayOut | None = Field(default=None, description=AWAY_DESCRIPTION + " Null on an agent node.")
 
 
 class ReportingLines(BaseModel):

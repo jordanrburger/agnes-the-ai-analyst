@@ -108,9 +108,9 @@ export function usePeopleListPage({
     includeAgents: includeAgents(search),
   }
   const everyone = useQuery({
-    queryKey: [...peopleKey({ q: search.q }), 'outside', SEARCH_EVERY_BOUND],
+    queryKey: [...peopleKey({ q: search.q, view: scope.view }), 'outside', SEARCH_EVERY_BOUND],
     enabled: remote && outside,
-    queryFn: () => searchAll({ q: search.q }, SEARCH_EVERY_BOUND),
+    queryFn: () => searchAll({ q: search.q, view: scope.view }, SEARCH_EVERY_BOUND),
   })
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),

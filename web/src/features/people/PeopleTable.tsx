@@ -205,6 +205,7 @@ function ReportsTo({ row }: { row: PeopleSearchRow }) {
 export interface WhyColumn {
   header: string
   cell: (row: PeopleSearchRow) => ReactNode
+  width?: string
 }
 
 export type PeopleRowFacts = 'all' | 'placement'
@@ -220,7 +221,7 @@ export function peopleColumns(
     cell: (row) => <NameCell row={row} links={links} />,
   }
   const reason: Column<PeopleSearchRow>[] = why
-    ? [{ id: 'why', header: why.header, cell: why.cell, col: { width: '260px' } }]
+    ? [{ id: 'why', header: why.header, cell: why.cell, col: { width: why.width ?? '260px' } }]
     : []
   const unit: Column<PeopleSearchRow> = {
     id: 'unit',

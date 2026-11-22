@@ -35,8 +35,10 @@ A few things make it different from a general-purpose chatbot:
 Open your organization's {{ brand }} address and sign in with the method
 your organization set up — for example your work Google, Microsoft or Okta
 account, or a link sent to your email. The sign-in page shows the main ways
-in first and the others under **or**. If you are not sure which to use, ask
-whoever invited you, or the administrator the page names under **Need
+in first and the others under **or**; when your organization signs people in
+only with email and password, or only with an email link, it opens that page
+straight away. If you are not sure which to use,
+ask whoever invited you, or the administrator the page names under **Need
 access?**. An emailed link opens a page that shows your address; choose
 **Sign In** there to finish.
 

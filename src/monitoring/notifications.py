@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 KIND = "monitoring_finding"
 PREFIX = "monitoring:"
 TRACKING_PREFIX = "monitoring-revision:"
-TITLE = "A monitored indicator needs attention"
-BODY = "Open your indicators to review the current assessment."
+TITLE = "A number you follow needs attention"
+BODY = "Open it on Home to see what Agnes found."
 
 
 def _event_key(set_id: str, finding_id: str) -> str:
@@ -51,13 +51,13 @@ def _reconcile_one(user_id: str, set_id: str, finding_id: str) -> bool:
     with repo.notification_guard(user_id, finding_id):
         finding = repo.get_finding(finding_id)
         if not finding or finding["set_id"] != set_id:
-            inbox.resolve_for_user(user_id, key, "Indicator monitoring ended")
+            inbox.resolve_for_user(user_id, key, "Agnes stopped checking this number")
             counts.set(user_id, tracking_key, 0)
             return False
         revision = finding["attention_revision"]
         state = repo.finding_state(user_id, finding_id) or {}
         if finding["status"] == "resolved" or state.get("acknowledged_revision", 0) >= revision:
-            inbox.resolve_for_user(user_id, key, "Indicator attention handled")
+            inbox.resolve_for_user(user_id, key, "No longer needs attention")
             counts.set(user_id, tracking_key, revision)
             return False
         snoozed_until = state.get("snoozed_until")
@@ -66,11 +66,11 @@ def _reconcile_one(user_id: str, set_id: str, finding_id: str) -> bool:
             and snoozed_until is not None
             and snoozed_until > datetime.now(UTC)
         ):
-            inbox.resolve_for_user(user_id, key, "Indicator attention snoozed")
+            inbox.resolve_for_user(user_id, key, "Snoozed")
             counts.set(user_id, tracking_key, 0)
             return False
         if not _followed(repo, user_id, finding) or not _authorized(user_id, finding_id):
-            inbox.resolve_for_user(user_id, key, "Indicator attention unavailable")
+            inbox.resolve_for_user(user_id, key, "No longer available to you")
             counts.set(user_id, tracking_key, 0)
             return False
         if revision <= counts.get(user_id, tracking_key):

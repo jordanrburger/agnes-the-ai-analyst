@@ -78,6 +78,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
     "unit_groups": ["group_id"],
+    "directory_absences": ["source", "person_id", "start_date", "end_date"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],
