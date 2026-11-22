@@ -5640,6 +5640,11 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.scim_token_issue": AuditEvent(
         "directory.scim_token_issue", "mutation", "An admin issued a SCIM bearer token for a source."
     ),
+    "directory.absences_import": AuditEvent(
+        "directory.absences_import",
+        "mutation",
+        "An admin replaced the absences one source holds for the window around today, or counted what that would change.",
+    ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
     ),

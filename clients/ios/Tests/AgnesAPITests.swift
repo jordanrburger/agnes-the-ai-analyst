@@ -37,4 +37,13 @@ final class AgnesAPITests: XCTestCase {
     XCTAssertEqual(RedirectGuard.redirected(same, from: origin)?.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
     XCTAssertNil(RedirectGuard.redirected(URLRequest(url: URL(string: "http://agnes.example.com/x")!), from: origin))
   }
+
+  func testOnlyAFeatureOffOrNotASpaceAnswerMeansTheHomeIsNotAnIndex() {
+    XCTAssertTrue(AgnesAPI.noSpaceIndex(.server(status: 404, code: "artifact_space_reader_disabled", message: nil)))
+    XCTAssertTrue(AgnesAPI.noSpaceIndex(.server(status: 404, code: "artifact_knowledge_spaces_disabled", message: nil)))
+    XCTAssertTrue(AgnesAPI.noSpaceIndex(.server(status: 404, code: "not_found", message: "no such Space")))
+    XCTAssertFalse(AgnesAPI.noSpaceIndex(.server(status: 404, code: "artifact_not_found", message: nil)))
+    XCTAssertFalse(AgnesAPI.noSpaceIndex(.server(status: 404, code: "not_found", message: "no such artifact")))
+    XCTAssertFalse(AgnesAPI.noSpaceIndex(.server(status: 403, code: "insufficient_level", message: nil)))
+  }
 }

@@ -5,6 +5,9 @@ import SwiftUI
 struct ArtifactRoute: Hashable, Sendable {
   let id: String
   let title: String
+  var pageID: String?
+  var fragment: String?
+  var version: Int?
 }
 
 @MainActor
@@ -132,6 +135,7 @@ struct ArtifactListView: View {
         }
       }
     }
+    .environment(\.pushArtifact) { route in path.append(route) }
     .tint(Paper.action)
   }
 

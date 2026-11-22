@@ -84,6 +84,8 @@ export interface PeopleAgentFacts {
 
 export type PersonStatus = 'active' | 'deactivated' | 'not_reported'
 
+export type Away = components['schemas']['AwayOut']
+
 export type PersonGroup = components['schemas']['PersonGroupOut']
 export type PeopleGroupRow = components['schemas']['PeopleGroupRow']
 export type PeopleGroupList = components['schemas']['PeopleGroupList']
@@ -162,11 +164,19 @@ export interface PeopleSearchRow extends PersonStatusFields {
   operations_count?: number | null
   coverage_reason?: CoverageReason | null
   coverage_detail?: string | null
+  away?: Away | null
 }
 
 export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents' | 'operations' | 'coverage'
+export type PeopleView =
+  | 'everyone'
+  | 'my_unit'
+  | 'leads'
+  | 'agents'
+  | 'operations'
+  | 'coverage'
+  | 'away'
 
 export interface PeopleViewCounts {
   everyone: number
@@ -175,6 +185,7 @@ export interface PeopleViewCounts {
   agents: number
   operations?: number | null
   coverage?: number | null
+  away?: number
 }
 
 export interface PeopleSearchResponse {
@@ -247,6 +258,7 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   is_self: boolean
   capabilities?: CapabilityOut[]
   groups?: PersonGroup[]
+  away?: Away | null
 }
 
 export interface JobDescriptionIn {
