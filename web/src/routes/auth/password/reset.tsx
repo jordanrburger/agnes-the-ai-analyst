@@ -7,6 +7,7 @@ import {
 } from '../../../features/login/passwordForms'
 import { searchString } from '../../../features/password/api'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
+import { useSignInBrand } from '../../../features/login/api'
 
 export const Route = createFileRoute('/auth/password/reset')({
   component: PasswordResetRoute,
@@ -16,6 +17,7 @@ const BACK = '/login/password'
 
 function PasswordResetRoute() {
   const { api } = Route.useRouteContext()
+  const signIn = useSignInBrand(api)
   const search = Route.useSearch()
   const [done, setDone] = useState<PasswordOutcomeMessage | null>(null)
   const email = searchString(search, 'email')
@@ -41,6 +43,8 @@ function PasswordResetRoute() {
         }
   return (
     <SignInPage
+      loading={signIn.pending}
+      logoSvg={signIn.logoSvg}
       title={head.title}
       description={head.description}
       view={done ? 'done' : withLink ? 'choose' : 'request'}

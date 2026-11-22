@@ -303,8 +303,9 @@ git push origin HEAD:main
 **Copy commands** copies these lines with your push address already in place.
 Then choose **Deploy** at the top of the page. When the address has expired,
 get a new one and run `git remote set-url origin` with it in that folder.
-Each address you get is a new credential. The owner, a collaborator and an
-admin can get one; a collaborator's address pushes as the collaborator, and an
+Each address you get is a new credential. A push to the live app's own branch
+(`agnes-live`) is refused; push to `main`, or to a draft's branch to reload that
+draft. The owner, a collaborator and an admin can get one; a collaborator's address pushes as the collaborator, and an
 admin's address for an app someone else owns pushes as the app's owner.
 
 An admin's list shows every app on the instance, with owner and state; the ones
@@ -313,6 +314,81 @@ the admin sees only because they are an admin carry a "Visible as admin" mark.
 own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
+
+## Reading and changing an app's code
+
+The **Code** and **Changes** tabs on an app's page, and in the app pane next to
+the {{ brand }} chat, show the app's files and let you change them without a
+terminal. Anyone who can view the app can read its code and see what changed;
+editing needs the owner, a collaborator or an admin. A file you edit is never
+changed on the running app: your edits go into a **draft** of the app, and the
+live app changes only when you publish.
+
+- **Save** (⌘S) stores your edits in your draft. The first save on a live app
+  creates your draft and takes you to it. **Discard** drops the edits you have
+  not saved, and **Revert** puts one file back to how it was before your changes.
+  Reverting works per file, not per block.
+- **Files and folders.** The **+** menu adds a file or a folder; you can also
+  upload files or whole folders, or drop them on the tree. Before an upload,
+  **Add to draft** lists what will be added and skips `node_modules`, `.git`,
+  `.DS_Store` and `.env` files. Rename or move a file by editing its path, and
+  delete one from the tree. A file you cannot edit as text (too large or not
+  text) is listed and can be replaced or deleted but not opened.
+- **Clone…** shows the git commands for working on the draft in your own editor.
+  A push to a draft's git branch is picked up like a save.
+- **Add to Agnes context** on selected lines attaches those lines, with their
+  file and line numbers, to the chat message as a removable chip; you ask your
+  question in the chat box as usual. While Agnes is working the editor is
+  read-only. Edits you have not saved are saved before a chat message is sent,
+  and Agnes is told what you saved. After each turn the app pane says "Agnes
+  changed N files in her last turn", with **Review changes** and **Undo**.
+- **Changes** lists every file that differs between your draft and live, with
+  its lines added and removed, and the commits behind it. Choose **Compare with**
+  to compare against another draft or an earlier live version.
+
+Live versions are named by when they were deployed and their short commit
+(for example "Live, deployed 2 days ago, a1b2c3d"), never by a number.
+
+### Drafts, live and publishing
+
+The **Your draft** menu switches between your draft, live and other people's
+drafts. Another person's draft and live open read-only; someone the app is only
+shared with sees live and nothing else. A draft preview runs next to the live
+app and differs from it:
+
+| | Live app | Draft preview |
+|---|---|---|
+| Whose data it shows | the owner, the viewer, or a service account | the owner or the viewer, never a service account |
+| Jobs | run on their schedule and by hand | do not run on a deploy; run one by hand with **Run in draft** |
+| App-owned tables | the app's own | the draft's own, empty at first, removed with the draft |
+| Stored files | the app's own | the draft's own, empty at first |
+| Variables and secrets | the app's own | the draft's own, empty at first |
+
+**Copy from live** in a draft's **Variables & secrets** copies the names the
+live app has and the draft lacks, with their values, without showing any value.
+A name the draft already has keeps its own value. Restart the draft to use what
+was copied. Put secrets in Variables & secrets, never in code.
+
+**Run in draft** on a job asks first, because a draft job or page that uses
+these writes to the real systems they open. The run sets `AGNES_RUN_MODE=draft`
+so your code can tell it is a draft run; a draft job never runs as a service
+account.
+
+Each save restarts the draft, and the preview says **Restarting the draft**
+until it serves the saved code. A draft that is not running starts from the
+saved code the next time you deploy or open it.
+
+When live has moved on, the draft says **Draft is behind live**. Choose **Update
+draft from live** to bring live's changes in. A file changed on both sides is a
+conflict: for each one choose **Ask Agnes** to resolve it, **Keep mine**, **Take
+live**, or resolve it with git. **Publish** waits until the draft is up to date,
+so whoever publishes second updates their draft first and decides the lines you
+both changed.
+
+**Publish** makes the draft's code the live code, deploys it and removes the
+draft. If the deploy is still starting when you publish, the draft is kept until
+it is done. Pushes to the live app's own git branch (`agnes-live`) are refused;
+changes reach live only through a draft.
 
 ## Moving an app to trash
 
@@ -456,6 +532,61 @@ history is cleaned up, so that cleanup does not reopen an App job problem.
 
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
+
+### Params
+
+A job can take params, such as a dry run or the day to start from, so the
+same job does different things on different runs. Declare them as `params`
+in its entry of `jobs.json`, written the way a workflow writes a form's
+fields:
+
+```json
+[
+  {
+    "name": "sync",
+    "command": "python sync.py",
+    "schedule": "manual",
+    "params": {
+      "dry_run?": {"type": "bool", "help": "Report the changes, write nothing."},
+      "mode": ["full", "delta"],
+      "since?": "date",
+      "tables?": ["string"]
+    }
+  }
+]
+```
+
+Each param has a name (lowercase letters, digits and `_`, at most 32) and a
+type: `string` (text), `int` or `number`, `bool` (yes or no), a list of words
+to choose from (`["full", "delta"]`), `date` (written `YYYY-MM-DD`), a list
+(`["string"]`, `["int"]`, `["date"]`) or an object of named fields
+(`{"rows": "int"}`). A name ending in `?` is optional; the others are
+required. Write `{"type": ..., "help": "..."}` to give a param one line of
+help, which the run form and the workflow editor show beside the field. A job
+takes up to 20 params. A job with its own schedule may only have optional
+params, because a scheduled run passes none.
+
+**Run now** on a job with params opens a short form for them, `agnes app jobs
+run <app> <job> --param mode=full --param dry_run=true` passes them from the
+command line, and an [instance workflow](/documentation/admin-instance-workflows)
+passes them in its `app.run_job` step. A name the job does not declare, a
+missing required param or a value of the wrong type is refused before the run
+starts, and a workflow that passes an undeclared name or a wrong type is
+refused when it is saved.
+
+The job reads them in two ways:
+
+- `/data/params.json`, a JSON object of the params the run got (`{}` when it
+  got none); its path is also in `AGNES_JOB_PARAMS_FILE`;
+- one variable per param it got, named `AGNES_JOB_PARAM_` and the name in
+  capitals: `AGNES_JOB_PARAM_DRY_RUN=true`, `AGNES_JOB_PARAM_MODE=full`. Text,
+  words and dates are written as they are, yes and no as `true` and `false`,
+  numbers as numbers, and lists and objects as JSON. An optional param the run
+  did not get has no variable.
+
+Params are not secret: the run keeps them and shows them in its history, and
+whoever starts the job sees them. Keep passwords and tokens in the app's
+secrets.
 
 ## Query speed
 
@@ -732,6 +863,13 @@ agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
+agnes app code ls <slug>                        # the app's files (--ref for another version)
+agnes app code show <slug> src/app.py           # one file's text
+agnes app code diff <slug>                      # what a draft changes against live
+agnes app code put <draft-slug> ./src ./app.py  # save local files or folders into a draft (--to, -m)
+agnes app code update <draft-slug>              # update a draft from live (--take mine:PATH|live:PATH)
+agnes app draft publish <slug> <draft-slug>     # publish a draft: deploy it and remove the draft
+agnes app secrets copy-from-live <draft-slug>   # copy the names the draft lacks from live
 agnes app deploy <slug>                         # deploy the latest commit
 agnes app deploy <slug> --wait                  # ...and wait until the app is serving
 agnes app logs <slug>
@@ -751,6 +889,7 @@ agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 agnes app jobs list <slug>                      # the app's jobs and their last run
 agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs run <slug> <job> --param mode=full --param dry_run=true   # with params
 agnes app jobs runs <slug> <job>                # its recent runs
 agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores

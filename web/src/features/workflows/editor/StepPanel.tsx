@@ -63,6 +63,7 @@ function PanelForm({
   )
   const fields = useMemo(() => controls.flatMap((control) => control.fields), [controls])
   const values = useMemo(() => initialValues(controls, source), [controls, source])
+  const shape = fields.map((field) => field.name).join('|')
   useEffect(() => {
     if (!focus) return
     const prefix = `${sectionId.replace(/[^A-Za-z0-9_-]/g, '-')}__`
@@ -80,7 +81,7 @@ function PanelForm({
       onValuesChange,
       onSubmit: async () => {},
     },
-    sectionId,
+    `${sectionId}:${shape}`,
   )
 }
 

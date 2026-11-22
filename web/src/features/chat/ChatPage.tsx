@@ -10,6 +10,8 @@ import { StateView } from '../../patterns'
 import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
+import { withAskContext, type AskContext } from '../../patterns/askContext'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
@@ -35,7 +37,7 @@ import {
 import { COMPUTERS_KEY, computersAvailable, useAgentComputer, useComputer } from '../computers/api'
 import { closeDock, useDockedComputer } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
-import { AppPreviewPane } from './AppPreviewPane'
+import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
 import { CitationPanel } from './CitationPanel'
 import { DeckPane } from './DeckPane'
@@ -139,6 +141,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
+import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { lastUserText, transcriptReducer } from './transcriptReducer'
@@ -384,6 +387,9 @@ export const ChatPage = ({
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
   const appPreview = useAppPreview(client, chatId, sidePane)
+  const appPaneRef = useRef<AppPaneHandle | null>(null)
+  const [appPaneDirty, setAppPaneDirty] = useState(false)
+  const [codeAsk, setCodeAsk] = useState<AskContext | null>(null)
   const workflowBridge = useWorkflowBridge(workflow, proposeEdits)
   const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
@@ -815,6 +821,14 @@ export const ChatPage = ({
     if (stuck) onCannotContinue?.()
   }, [stuck, onCannotContinue])
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
+  const canConnectMine =
+    agentChatSetup &&
+    !canConnect &&
+    chatId !== null &&
+    (row?.agent_is_default ??
+      railRow?.is_default ??
+      (panelInParent ? pageAgent?.is_default : undefined)) === true &&
+    !readOnly
   const picked = usePickedConnections(agentChatSetup, chatId, session.state)
   useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
 
@@ -1236,15 +1250,17 @@ export const ChatPage = ({
   const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
-    const sendToAgent = () => {
+    const deliverToAgent = () => {
       recordAccept(text)
+      const asked = codeAsk
+      if (asked) setCodeAsk(null)
       const view =
         text.trimStart().startsWith('/') || splitViewContext(text)
           ? null
           : pendingViewContext(chatId)
       if (view || splitViewContext(text)) markViewContextSent(chatId)
       session.send(
-        withViewContext(text, view),
+        withViewContext(asked ? withAskContext(text, asked) : text, view),
         attachments.take(),
         composerContext.take(text.trim() !== '', text),
         reuse,
@@ -1252,6 +1268,18 @@ export const ChatPage = ({
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
+    }
+    const sendToAgent = () => {
+      const pane = appPaneRef.current
+      if (!pane?.hasUnsaved()) {
+        deliverToAgent()
+        return
+      }
+      void pane.flush().then((saved) => {
+        if (saved) toast.success('Saved your edits to the draft before sending')
+        else toast.warning("Couldn't save your edits to the draft before sending")
+        deliverToAgent()
+      })
     }
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
@@ -1493,6 +1521,7 @@ export const ChatPage = ({
       sessions={sessions.data ?? []}
       attachments={attachments}
       context={composerContext}
+      codeAsk={codeAsk ? { label: codeAsk.label, onRemove: () => setCodeAsk(null) } : null}
       memory={{
         ...memory,
         toggle: () => {
@@ -1505,7 +1534,7 @@ export const ChatPage = ({
       mediaUpload={mediaUpload}
       maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
-      canConnect={canConnect}
+      connect={canConnect ? 'agent' : canConnectMine ? 'mine' : null}
       wide={showLanding && mode === 'generic'}
       dragActive={drop.isDragActive}
       idlePlaceholder={
@@ -1545,10 +1574,11 @@ export const ChatPage = ({
     />
   )
   const connectionPicker =
-    tool === 'connection' && canConnect ? (
+    tool === 'connection' && (canConnect || canConnectMine) ? (
       <ConnectionPickerDialog
         client={chatConnectionsClient}
         agentName={agent.label}
+        mine={!canConnect}
         session={session.ensureChat}
         onPicked={picked.add}
         onClose={() => setTool(null)}
@@ -1633,7 +1663,30 @@ export const ChatPage = ({
             {sidePane.isOpen('citation') && (
               <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
             )}
-            {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
+            {appPaneDirty && sidePane.isOpen('app') ? (
+              <LeaveGuard
+                dirty
+                copy={{
+                  title: 'Discard unsaved edits?',
+                  body: 'Edits you have not saved will be lost.',
+                  confirmLabel: 'Discard',
+                }}
+              />
+            ) : null}
+            {sidePane.isOpen('app') && (
+              <AppPreviewPane
+                preview={appPreview}
+                api={api}
+                turnInFlight={session.state.turnInFlight}
+                handleRef={appPaneRef}
+                onDirtyChange={setAppPaneDirty}
+                onSendToAgnes={(text) => submit(text)}
+                onAsk={(context) => {
+                  setCodeAsk(context)
+                  textareaRef.current?.focus()
+                }}
+              />
+            )}
             {sidePane.isOpen('agent') && paneAgent && (
               <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
             )}
@@ -1784,9 +1837,22 @@ export const ChatPage = ({
           >
             <ToolsNote
               key={chatId}
-              chatId={chatId}
               snapshot={session.toolsNote}
               isDefaultAgent={isDefault}
+              onConnect={
+                agentChatSetup
+                  ? (sourceId, fallbackHref) => {
+                      const page = sameOriginParent() ?? window
+                      chatConnectionsClient.card({ sourceId }, chatId).then(
+                        (card) =>
+                          page.location.assign(
+                            card.kind === 'connect' && card.href ? card.href : fallbackHref,
+                          ),
+                        () => page.location.assign(fallbackHref),
+                      )
+                    }
+                  : undefined
+              }
             />
             {discuss.subject && (
               <DiscussSubject

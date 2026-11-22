@@ -1334,6 +1334,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_import_revert",
     "admin_directory_sources",
     "admin_directory_source_remove",
+    "admin_directory_absences_import",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -1570,6 +1571,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # `agnes app draft create/delete` + `agnes app git-credential`.
     "data_app_create_draft",
     "data_app_delete_draft",
+    "data_app_publish_draft",
     "data_app_git_credential",
     # Linked (externally-hosted) data apps (v108) — set the admin description
     # override on a managed/linked app. Triple-surface with
@@ -1619,6 +1621,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_table_append",
     "data_app_table_delete",
     "data_app_files_list",
+    "data_app_code_tree",
+    "data_app_code_read",
+    "data_app_code_diff",
     "data_app_file_put",
     "data_app_file_delete",
     "data_app_set_settings",
@@ -1892,6 +1897,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_create_draft",
     "data_app_delete_draft",
+    "data_app_publish_draft",
     "data_app_git_credential",
     "data_app_set_description",
     "data_app_share_get",
@@ -1915,6 +1921,9 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_table_append",
     "data_app_table_delete",
     "data_app_files_list",
+    "data_app_code_tree",
+    "data_app_code_read",
+    "data_app_code_diff",
     "data_app_file_put",
     "data_app_file_delete",
     "data_app_set_settings",
@@ -2447,6 +2456,7 @@ DIRECTORY_TOOL_NAMES = frozenset(
         "admin_directory_import_revert",
         "admin_directory_sources",
         "admin_directory_source_remove",
+        "admin_directory_absences_import",
     }
 )
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
@@ -9893,7 +9903,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def directory_person(email: str = "") -> dict:
-        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know. Each person (the card, ``manager``, ``reports``) carries ``status``: ``active``, ``deactivated`` (their account is deactivated; they are no longer active and hold no Responsibilities) or ``not_reported`` (their identity provider's directory sync stopped reporting them; ``not_reported_by`` names the provider, ``not_reported_since`` says when). Nobody is hidden for it, so a deactivated or not-reported manager is still named.
+        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know. Each person (the card, ``manager``, ``reports``) carries ``status``: ``active``, ``deactivated`` (their account is deactivated; they are no longer active and hold no Responsibilities) or ``not_reported`` (their identity provider's directory sync stopped reporting them; ``not_reported_by`` names the provider, ``not_reported_since`` says when). Nobody is hidden for it, so a deactivated or not-reported manager is still named. With the People section on, the card also carries ``away``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them.
 
         Args:
             email: The person's email, or empty for your own card.
@@ -10562,20 +10572,41 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_absences_import(source: str, rows: list[dict[str, Any]], dry_run: bool = False) -> dict:
+        """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. A row that overlaps the window is kept whole; a row wholly outside it is dropped. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
+
+        Args:
+            source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
+            rows: The absence rows, required; an empty list clears the source's absences.
+            dry_run: Count what the import would do and write nothing.
+
+        Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json={"rows": rows, "dry_run": dry_run},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: str = "everyone",
+        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
         cursor: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today.
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) or ``coverage`` (people and agents with a gap, each with ``coverage_reason``).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10677,7 +10708,7 @@ def register_foundation_tools(
         reveal_offset: int = 0,
         access_group: list[str] | str = "",
     ) -> dict:
-        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are. Each person node also carries ``away``, as ``directory_search`` describes it, and ``highlight`` ``away`` lights up who is away today.
 
         Args:
             focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
@@ -10685,7 +10716,7 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
@@ -14823,7 +14854,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, open_world=True)
-    async def data_app_job_run(slug: str, job: str) -> dict:
+    async def data_app_job_run(slug: str, job: str, params: dict[str, Any] | None = None) -> dict:
         """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 
         Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's
@@ -14833,6 +14864,10 @@ def register_foundation_tools(
         Args:
             slug: The app's slug.
             job:  The job's name from ``data_app_jobs_list``.
+            params: Values for the params the job declares (``params`` in ``data_app_jobs_list``), by name.
+                A name the job does not declare, a missing required param or a wrong type is refused with
+                ``422 data_app_job_params_invalid``. The job reads them from ``/data/params.json`` and
+                ``AGNES_JOB_PARAM_<NAME>``. Params are not secret.
 
         Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
         ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
@@ -14842,6 +14877,7 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
                 headers=headers_fn(),
+                json={"params": params} if params else {},
                 timeout=120,
             )
             _raise_for_status_with_detail(r)
@@ -15112,6 +15148,38 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") -> dict:
+        """Publishes a draft: moves main to the draft, deploys it, removes the draft.
+
+        Owner, collaborator or admin. Fast-forward only: if main has commits the
+        draft lacks, it answers ``draft_behind``: merge ``main`` into the draft
+        branch, push and call again. If the draft changed after you looked, it
+        answers ``draft_moved``. A failed deploy keeps the draft; while the app
+        is still starting it answers ``deploying: true`` and keeps the draft too.
+
+        Args:
+            slug:          The PROD app's slug (the draft's parent).
+            draft_slug:    The draft's own slug.
+            expected_head: The commit you reviewed; empty publishes the draft's
+                           current head.
+
+        Returns ``{"sha", "deployment_id", "draft_removed"}`` (plus ``deploying``
+        while the app starts, or ``draft_has_newer`` when the draft got newer
+        commits while it went live and so stays). Mirrors
+        ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
+        ``agnes app draft publish``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}/publish",
+                headers=headers_fn(),
+                json={"expected_head": expected_head},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=False)
     async def data_app_git_credential(slug: str) -> dict:
@@ -15941,6 +16009,92 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_files_status(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Data App Code Files")
+    async def data_app_code_tree(slug: str, ref: str = "") -> dict:
+        """List the files in a hosted app's code, at a draft, live, main, a deployment or a commit.
+
+        Owner, Collaborators, Admins and anyone the app is shared with. For a draft, files changed since it
+        started from live carry a ``status`` of ``A``, ``M`` or ``D``.
+
+        Args:
+            slug: The app's slug (a draft's slug reads that draft).
+            ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+                  Default: the app's own head (a draft's branch, or live).
+
+        Returns ``{"ref", "sha", "base_sha", "entries": [{"path", "size", "binary", "status"}], "truncated",
+        "limits"}``. Mirrors ``GET /api/data-apps/{slug}/code/tree`` and ``agnes app code ls``.
+        """
+        params: dict = {"ref": ref} if ref else {}
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/code/tree",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read Data App Code File")
+    async def data_app_code_read(slug: str, path: str, ref: str = "") -> dict:
+        """Read one file from a hosted app's code - text only; binary and oversized files are described.
+
+        Owner, Collaborators, Admins and anyone the app is shared with. ``.git`` paths and ``.env`` files are
+        refused.
+
+        Args:
+            slug: The app's slug.
+            path: Repo-relative path, e.g. ``public/app.js``.
+            ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+                  Default: the app's own head.
+
+        Returns ``{"path", "sha", "size", "binary", "too_large", "text"}``. Mirrors
+        ``GET /api/data-apps/{slug}/code/file`` and ``agnes app code show``.
+        """
+        params: dict = {"path": path}
+        if ref:
+            params["ref"] = ref
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/code/file",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Compare Data App Code")
+    async def data_app_code_diff(slug: str, base: str = "", head: str = "") -> dict:
+        """Compare a hosted app's code: what a draft changed since it started from live, or any two refs.
+
+        Owner, Collaborators, Admins and anyone the app is shared with.
+
+        Args:
+            slug: The app's slug.
+            base: Compare from this ref (a plain two-way diff). Default: where the draft started from live.
+            head: Compare up to this ref. Default: the app's own head.
+
+        Returns ``{"base_sha", "head_sha", "files": [{"path", "status", "added", "removed", "binary",
+        "old_path", "authors", "agent"}], "commits", "undeployed_main", "behind"}``; ``behind`` is set when
+        ``main`` has commits the draft lacks. Mirrors ``GET /api/data-apps/{slug}/code/changes`` and
+        ``agnes app code diff``.
+        """
+        params: dict = {}
+        if base:
+            params["base"] = base
+        if head:
+            params["head"] = head
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/code/changes",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True)

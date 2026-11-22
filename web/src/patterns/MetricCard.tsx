@@ -6,6 +6,7 @@ import './MetricCard.css'
 
 export interface MetricCardProps {
   label: string
+  showSource?: boolean
   value?: ReactNode
   delta?: DeltaChipProps
   vs?: string
@@ -46,6 +47,7 @@ function openFromCard(event: MouseEvent<HTMLElement>) {
 
 export function MetricCard({
   label,
+  showSource,
   value,
   delta,
   vs,
@@ -81,6 +83,7 @@ export function MetricCard({
       data-pressed={pressed ? '' : undefined}
       data-disabled={disabled ? '' : undefined}
       data-whole={whole ? '' : undefined}
+      data-show-source={showSource ? '' : undefined}
       onClick={whole ? openFromCard : undefined}
     >
       <h3 className="metric-tile__label" title={label}>

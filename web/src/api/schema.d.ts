@@ -2287,6 +2287,22 @@ export interface paths {
         patch: operations["rank_directory_source_api_admin_directory_sources__source__patch"];
         trace?: never;
     };
+    "/api/admin/directory/sources/{source}/absences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["import_directory_absences_api_admin_directory_sources__source__absences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sources/{source}/imports": {
         parameters: {
             query?: never;
@@ -12927,6 +12943,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/code/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_code_changes_api_data_apps__slug__code_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/code/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["commit_code_api_data_apps__slug__code_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/code/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_code_file_api_data_apps__slug__code_file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/code/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_code_tree_api_data_apps__slug__code_tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/code/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["update_code_from_live_api_data_apps__slug__code_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/collaborators": {
         parameters: {
             query?: never;
@@ -13066,6 +13162,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["delete_draft_api_data_apps__slug__drafts__draft_slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -13273,6 +13385,22 @@ export interface paths {
         get: operations["list_data_app_secrets_api_data_apps__slug__secrets_get"];
         put: operations["set_data_app_secrets_api_data_apps__slug__secrets_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/secrets/copy-from-live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27606,6 +27734,32 @@ export interface components {
         AboutBody: {
             about: string;
         };
+        AbsenceRow: {
+            email: string;
+            end_date: string;
+            end_half_day: boolean | null;
+            start_date: string;
+            start_half_day: boolean | null;
+            status?: string | null;
+        };
+        AbsencesImport: {
+            dry_run: boolean;
+            rows: components["schemas"]["AbsenceRow"][];
+        };
+        AbsencesImportResult: {
+            dry_run: boolean;
+            expired: number;
+            not_approved: number;
+            outside_window: number;
+            received: number;
+            removed: number;
+            source: string;
+            stored: number;
+            unmatched: number;
+            unmatched_emails: string[];
+            window_end: string;
+            window_start: string;
+        };
         AcceptBody: {
             consent: boolean;
             guard_rails?: string | null;
@@ -29534,6 +29688,7 @@ export interface components {
         ArtifactByShareResponse: {
             head_version?: number | null;
             id: string;
+            origin_checked?: boolean | null;
             share_id: string;
             share_url?: string | null;
             status?: string | null;
@@ -31466,6 +31621,13 @@ export interface components {
             };
             v: number;
         };
+        AwayOut: {
+            end_date: string;
+            end_half_day: boolean;
+            start_date: string;
+            start_half_day: boolean;
+            today: boolean;
+        };
         BackfillEstimate: {
             analyzed_count: number;
             enabled: boolean;
@@ -31530,6 +31692,13 @@ export interface components {
             ref_id?: string | null;
             title?: string | null;
             tools?: string[] | null;
+        };
+        BehindOut: {
+            commits: components["schemas"]["CommitOut"][];
+            count: number;
+            deployed_at?: string | null;
+            deployed_by?: string | null;
+            live_sha: string;
         };
         BigQueryTestConnectionResponse: {
             billing_project: string;
@@ -33141,6 +33310,48 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        CodeChangesOut: {
+            base_sha: string;
+            behind?: components["schemas"]["BehindOut"] | null;
+            commits: components["schemas"]["CommitOut"][];
+            files: components["schemas"]["CodeFileChangeOut"][];
+            head_sha: string;
+            undeployed_main: components["schemas"]["CommitOut"][];
+        };
+        CodeCommitOut: {
+            reload: "restart" | "none";
+            sha: string;
+        };
+        CodeEntryOut: {
+            binary: boolean;
+            path: string;
+            size: number;
+            status?: ("A" | "M" | "D") | null;
+        };
+        CodeFileChangeOut: {
+            added: number;
+            agent: boolean;
+            authors: string[];
+            binary: boolean;
+            old_path?: string | null;
+            path: string;
+            removed: number;
+            status: "A" | "M" | "D" | "R";
+        };
+        CodeFileOut: {
+            binary: boolean;
+            path: string;
+            sha: string;
+            size: number;
+            text?: string | null;
+            too_large: boolean;
+        };
+        CodeLimitsOut: {
+            open_max_bytes: number;
+            upload_max_bytes: number;
+            upload_max_file_bytes: number;
+            upload_max_files: number;
+        };
         CodeReviewAuthor: {
             approved: boolean;
             group: string;
@@ -33181,6 +33392,26 @@ export interface components {
         };
         CodeReviewRerun: {
             version?: number | null;
+        };
+        CodeTreeOut: {
+            base_sha?: string | null;
+            entries: components["schemas"]["CodeEntryOut"][];
+            limits: components["schemas"]["CodeLimitsOut"];
+            ref: string;
+            sha: string;
+            truncated: boolean;
+        };
+        CodeUpdateIn: {
+            base: string;
+            main: string;
+            resolutions?: {
+                [key: string]: components["schemas"]["_TakeIn"] | components["schemas"]["_ContentIn"];
+            };
+        };
+        CodeUpdateOut: {
+            merged: string[];
+            reload: "restart" | "none";
+            sha: string;
         };
         CollaborativeSessionInviteBody: {
             invitees: string[];
@@ -33400,6 +33631,14 @@ export interface components {
             addressed_in_version?: number | null;
             note?: string | null;
             status: "open" | "addressed" | "dismissed";
+        };
+        CommitOut: {
+            agent: boolean;
+            at: string;
+            author_name: string;
+            files: string[];
+            message: string;
+            sha: string;
         };
         CompanionBinding: {
             refused?: string | null;
@@ -34282,6 +34521,16 @@ export interface components {
             contribution_ids?: string[] | null;
             from_channel_id: string;
         };
+        CopyFromLiveBody: {
+            secrets?: string[] | null;
+            variables?: string[] | null;
+        };
+        CopyFromLiveOut: {
+            copied_secrets: string[];
+            copied_variables: string[];
+            redeploy_required: boolean;
+            skipped: string[];
+        };
         CorpusImpactOut: {
             attributable: boolean;
             attributed_success_rate: number | null;
@@ -34720,6 +34969,7 @@ export interface components {
             tools_hidden_unavailable?: number | null;
             tools_label?: string | null;
             tools_limited?: components["schemas"]["ToolsetLimitedTool"][] | null;
+            tools_scope?: ("all" | "selected") | null;
             tools_unavailable?: components["schemas"]["ToolsetUnavailableTool"][] | null;
             ws_ticket: string;
             ws_url: string;
@@ -35017,12 +35267,16 @@ export interface components {
             secrets: components["schemas"]["DataAppFilesSecretStatus"][];
         };
         DataAppJobOut: {
+            applies_after_publish: boolean;
             command: string;
-            defined_at: string;
+            defined_at?: string | null;
             deployment_id?: string | null;
             last_run?: components["schemas"]["DataAppJobRunOut"] | null;
             name: string;
             next_run_at?: string | null;
+            params?: {
+                [key: string]: unknown;
+            } | null;
             schedule: string;
             schedule_words: string;
             timeout_s: number;
@@ -35035,6 +35289,9 @@ export interface components {
             id: string;
             job: string;
             log_tail: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -35042,12 +35299,20 @@ export interface components {
             triggered_by: string;
             triggered_by_email?: string | null;
         };
+        DataAppJobRunIn: {
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
         DataAppJobRunOut: {
             deployment_id?: string | null;
             exit_code?: number | null;
             finished_at?: string | null;
             id: string;
             job: string;
+            params?: {
+                [key: string]: unknown;
+            };
             started_at: string;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
@@ -35064,6 +35329,7 @@ export interface components {
             data: components["schemas"]["DataAppJobOut"][];
             enabled: boolean;
             has_more: boolean;
+            jobs_file_error?: string | null;
             next_cursor?: string | null;
         };
         DataAppLabelCount: {
@@ -36204,6 +36470,7 @@ export interface components {
             agents?: components["schemas"]["PersonAgent"][];
             also_owns?: components["schemas"]["AlsoOwnsItem"][];
             ask_agent?: components["schemas"]["AgentRefOut"] | null;
+            away?: components["schemas"]["AwayOut"] | null;
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
             colleagues?: components["schemas"]["PersonColleagueOut"][];
@@ -40787,6 +41054,7 @@ export interface components {
             allowed_domains: string[];
             error: string | null;
             google_url: string | null;
+            instance_name: string;
             logo_svg: string;
             next: string;
             operator: string;
@@ -42569,6 +42837,7 @@ export interface components {
             error_code?: string | null;
             finished_at?: string | null;
             id: string;
+            last_known?: components["schemas"]["MonitoringLastKnownOut"] | null;
             outdated: boolean;
             result?: components["schemas"]["MonitoringResultOut"] | null;
             set_id: string;
@@ -42626,6 +42895,10 @@ export interface components {
             set_id: string;
             source: components["schemas"]["MonitoringSourceOut"];
             updated_at: string;
+        };
+        MonitoringLastKnownOut: {
+            evaluated_at?: string | null;
+            observations: components["schemas"]["MonitoringObservationOut"][];
         };
         MonitoringObservationOut: {
             error?: string | null;
@@ -44226,6 +44499,7 @@ export interface components {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
+            away?: components["schemas"]["AwayOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
             coverage_detail?: string | null;
             coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
@@ -44250,6 +44524,7 @@ export interface components {
         };
         PeopleViewCounts: {
             agents: number;
+            away: number;
             coverage?: number | null;
             everyone: number;
             leads: number;
@@ -44947,6 +45222,16 @@ export interface components {
             with_live_data: number;
             with_password: number;
             without_password: number;
+        };
+        PublishDraftOut: {
+            deploying: boolean;
+            deployment_id?: string | null;
+            draft_has_newer: boolean;
+            draft_removed: boolean;
+            sha: string;
+        };
+        PublishDraftRequest: {
+            expected_head: string;
         };
         PublishFileBody: {
             content_system?: string | null;
@@ -45950,6 +46235,7 @@ export interface components {
         ReportingLinesNode: {
             agent?: components["schemas"]["ReportingLinesAgent"] | null;
             agent_count?: number | null;
+            away?: components["schemas"]["AwayOut"] | null;
             children_count: number;
             children_included: boolean;
             coverage_detail?: string | null;
@@ -53140,7 +53426,7 @@ export interface components {
         };
         WorkflowEditorField: {
             binding_kinds?: string[] | null;
-            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job";
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job" | "job_params";
             help: string;
             key: string;
             label: string;
@@ -53569,6 +53855,9 @@ export interface components {
             rows: unknown[];
             viewer_assertion?: string | null;
         };
+        _ContentIn: {
+            content: string;
+        };
         _ContributeRequest: {
             grant_group: string;
             skill_md: string;
@@ -53586,6 +53875,9 @@ export interface components {
         };
         _OverrideRequest: {
             reason: string;
+        };
+        _TakeIn: {
+            take: "mine" | "live";
         };
         _TokenResponse: {
             base_url: string;
@@ -60795,6 +61087,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_directory_absences_api_admin_directory_sources__source__absences_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbsencesImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbsencesImportResult"];
                 };
             };
             401: {
@@ -84948,7 +85287,9 @@ export interface operations {
     };
     resolve_link_words_api_artifacts_by_code__words__get: {
         parameters: {
-            query?: never;
+            query?: {
+                origin?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -97843,6 +98184,234 @@ export interface operations {
             };
         };
     };
+    get_code_changes_api_data_apps__slug__code_changes_get: {
+        parameters: {
+            query?: {
+                base?: string | null;
+                head?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChangesOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_code_api_data_apps__slug__code_commit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeCommitOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_code_file_api_data_apps__slug__code_file_get: {
+        parameters: {
+            query: {
+                path: string;
+                ref?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFileOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_code_tree_api_data_apps__slug__code_tree_get: {
+        parameters: {
+            query?: {
+                ref?: string | null;
+                base?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTreeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_code_from_live_api_data_apps__slug__code_update_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeUpdateIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeUpdateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_app_collaborators_api_data_apps__slug__collaborators_get: {
         parameters: {
             query?: never;
@@ -98350,6 +98919,62 @@ export interface operations {
             };
         };
     };
+    publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                draft_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDraftRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishDraftOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_app_files_api_data_apps__slug__files_get: {
         parameters: {
             query?: {
@@ -98627,7 +99252,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DataAppJobRunIn"] | null;
+            };
+        };
         responses: {
             202: {
                 headers: {
@@ -99034,6 +99663,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyFromLiveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyFromLiveOut"];
                 };
             };
             401: {
@@ -101671,7 +102347,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away";
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -101815,7 +102491,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away") | null;
                 unit?: string;
                 access_group?: string[];
                 reveal?: boolean;
@@ -136056,6 +136732,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "idempotency-key"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -136478,6 +137155,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "idempotency-key"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -140083,6 +140761,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "idempotency-key"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -140395,6 +141074,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "idempotency-key"?: string | null;
                 authorization?: string | null;
             };
             path: {

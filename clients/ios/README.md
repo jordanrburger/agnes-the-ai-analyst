@@ -4,11 +4,15 @@ A native SwiftUI app for talking to Agnes agents from an iPhone: sign in to an
 instance, see the agents with unread marks, open an agent's main conversation
 or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
-running answer. Two read-only tabs sit beside **Agents**: **Artifacts** lists,
-searches and reads artifacts in the app, and **Apps** lists apps and opens them
-in Safari. A **More** tab links to the rest of the instance in Safari.
-Nothing else: the Library, editing and sharing, channels, the inbox and
-settings beyond the instance and sign-out stay on the web.
+running answer. The first tab, **Needs you**, lists the work still waiting on
+the person (the Inbox's Needs you section) and opens each item where it is
+handled. Push notifications tell the person when an agent answers or needs an
+approval or an answer. Two read-only tabs sit beside **Agents**: **Artifacts**
+lists, searches and reads artifacts in the app, and **Apps** lists apps and
+opens them in Safari. A **More** tab links to the rest of the instance in
+Safari. Nothing else: the Library, editing and sharing, channels, the rest of
+the inbox and settings beyond the instance, notifications and sign-out stay on
+the web.
 
 iPhone first, iOS 17 or later, light and dark, Dynamic Type and VoiceOver
 labels, in the Agnes design system's colour roles (`AgnesPalette` from `AgnesCore`;
@@ -63,6 +67,39 @@ runtime is older than the installed Xcode: run `sudo xcodebuild -runFirstLaunch`
 The URL scheme `com.keboola.agnes.ios` is registered in `App/Info.plist`; the
 server's sign-in redirect for `redirect=ios` depends on that exact value.
 
+### Push notifications on a device
+
+The app registers for remote notifications and tells the server which Apple
+push environment the build belongs to. Two things carry that, set per build
+configuration in `project.yml`:
+
+| Configuration | `aps-environment` entitlement | `AGNES_APNS_ENVIRONMENT` (sent as `environment`) |
+|---|---|---|
+| Debug | `development` (`Entitlements/AgnesPhone.entitlements`) | `sandbox` |
+| Release | `production` (`Entitlements/AgnesPhoneRelease.entitlements`) | `production` |
+
+A Release archive is exported for TestFlight or the App Store, where Apple
+re-signs it and the profile carries `production`; that is why Release
+requests `production`. A Release build **run on your own iPhone from Xcode**
+is signed with a development profile instead, which only accepts
+`development`. Override both for that run, or push registration and signing
+fail:
+
+```bash
+xcodebuild -scheme AgnesPhone -configuration Release \
+  CODE_SIGN_ENTITLEMENTS=Entitlements/AgnesPhone.entitlements \
+  AGNES_APNS_ENVIRONMENT=sandbox …
+```
+
+The entitlements files are checked in and referenced by explicit
+`CODE_SIGN_ENTITLEMENTS` settings; XcodeGen's `entitlements:` generator is not
+used because it rewrites the file on every `xcodegen generate`. The App ID
+`com.keboola.agnes.ios` needs the Push Notifications capability (see the
+TestFlight checklist below). `Info.plist` declares the `remote-notification`
+background mode so a silent retract push can clear a notification. The
+simulator does not receive remote notifications; a real APNs delivery can only
+be checked on a device.
+
 ## Architecture
 
 ```
@@ -70,7 +107,15 @@ App/
   Info.plist, Assets.xcassets      display name "Agnes", URL scheme, app icon
   Sources/
     AgnesPhoneApp.swift             entry point, RootView (signed out / signed in)
-    AppModel.swift                  session state, sign-in, sign-out, 401 handling, navigation path
+    AppModel.swift                  session state, sign-in, sign-out, 401 handling, tab and navigation path, push routing
+    Push/
+      PushRegistrar.swift           permission flow, token registration with bounded retries, the binding in the Keychain
+      PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
+      NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
+      PushBindingKeychain.swift     the registration binding next to the session
+      SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
+    NeedsYou/
+      NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
     Auth/
       SignInCallback.swift          PKCE, the sign-in attempt, typed-instance and callback validation
       WebSignIn.swift               ASWebAuthenticationSession wrapper
@@ -86,6 +131,7 @@ App/
       ChatSocket.swift              URLSessionWebSocketTask wrapper
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
     Views/                          SwiftUI screens, the compact Markdown renderer, cards, palette
+Entitlements/                       aps-environment: development (Debug), production (Release)
 Tests/                              AgnesPhoneTests
 ```
 
@@ -101,19 +147,26 @@ The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
-error). A fourth tab, **More**, is always shown: the account, **Open Agnes
+error). **Needs you** is the first tab and always shown; **More** is the last
+and always shown: the account, **Open Agnes
 in Safari** and rows that open instance pages (Settings, Inbox, Library,
 Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
 path resolved against the origin and `https` only, and **Sign out**.
 
 `AppModel` is the one place where a session starts (`signIn`) and ends
-(`signOut`, `expire`), a login revision lets a finished sign-out tell itself
-apart from a newer sign-in, and navigation is a value path of `AgentRoute` (agent slug and
-name).
-
-The app has no push notifications: it requests no `aps-environment`
-entitlement and registers no device with the server, so a build needs only
-signing.
+(`signOut`, `expire`), a login revision guards every async result, the
+selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
+path of `AgentRoute` (agent slug, name, optional topic id) with
+`AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
+notifications hook in there: `AppModel` starts a `PushRegistrar` for each
+login, invalidates it at once on sign-out and 401, and turns a tapped
+notification into an `AgentRoute`. When the Keychain cannot be read because
+the phone is locked (`errSecInteractionNotAllowed`, for instance when a silent
+push cold-starts the app), the app waits in a locked phase: it neither signs
+out nor clears notifications, and reads the session again at launch, on
+foreground and on a tap. The session item keeps
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`; a retract push does not need
+it.
 
 ### Sign-in
 
@@ -130,8 +183,83 @@ signing.
    `{token, email, expires_at, token_id}`, stored in the Keychain with
    `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
 5. Sign-out tries `DELETE {origin}/auth/tokens/{token_id}`, always wipes the
-   Keychain and says so when the server did not confirm the revocation. A `401`
+   Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
+   to the old device token even when the server delete fails offline (the
+   next sign-in registers again), and says so when the server did not confirm
+   the revocation. A `401`
    from any call signs the app out and offers to sign in again.
+
+### Push notifications
+
+After the first successful sign-in the app shows a short explanation, and only
+then asks iOS for permission, and only when the status is *not determined*
+(the status is re-read whenever the app becomes active). Refusing leaves chat
+fully usable; **Turn on notifications** in the account menu and on More asks
+again, or opens the iPhone's Settings once iOS has been told no.
+
+While signed in and allowed, every launch and foreground calls
+`registerForRemoteNotifications`; each device token (lowercase hex) is sent with
+`PUT /api/v1/me/push-devices {device_token, environment}`. The answer's
+`{id, registration_generation}` is stored in the Keychain with the instance
+origin, the token id and the environment. `503 push_not_enabled` marks push
+unavailable for that instance and login (a new sign-in tries again); other
+failures retry a bounded number of times, honoring `Retry-After` on `429`; a
+result that arrives after the login changed is dropped. A foreground repeats
+the (idempotent) `PUT` for the current login at most once an hour (the server
+counts it toward the hourly registration quota), and at once when the device
+token or the login changed, unless one is already in flight, so a registration
+of a previous account that the server committed late is still overwritten.
+
+Sign-out and 401 first drop the local binding, the delivered notifications and
+the app icon badge, then, independently, `DELETE /api/v1/me/push-devices/{id}`
+and revoke the token; a failed delete never blocks the revocation.
+
+A notification is acted on only when its `registration_id` and
+`registration_generation` equal the stored binding of the current login. The
+payload is a navigation hint, never an authorization: a tap looks the
+`session_id` up against the current instance with `GET /api/v1/agent-conversations`
+(main conversations and their open topics), switches to the Agents tab and
+opens the conversation or topic, where its card is. A session missing from that
+list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
+and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there
+shows a quiet message. A banner is suppressed in the foreground only
+while that exact session is on screen (`ConversationModel` reports the visible
+session, so the topic picker counts). Notifications carry no actions on the
+lock screen: deciding a card always happens in the conversation.
+
+A card answered elsewhere, expired or cancelled is cleared best effort. A
+silent push (`content-available`) with `agnes_kind: "retract"`, `request_id`
+and `chat_id` removes the delivered notifications whose `request_id` matches;
+if a notification of that conversation carries no `request_id`, it is removed
+when the conversation's turn has ended. On every foreground the app also
+checks each conversation that still has a delivered approval or question
+notification (up to ten per foreground, the least recently checked first, so
+every conversation is reached) with `GET /api/chat/sessions/{id}/status` and removes
+them when its `state` is `idle` (a card only waits inside a running turn) or
+the conversation answers `404`. iOS may delay or drop silent pushes, so a stale
+notification can stay until the next foreground.
+
+### Needs you
+
+`GET /api/notifications?section=needs_you&limit=100` (then `&before=<next_cursor>`
+when the last row appears, skipping pages that add no waiting row, a refresh
+dropping a page in flight) fills the tab in the
+server's order (most recent activity first), on appear, on pull to refresh, on
+every foreground and when a notification arrives while the app is open. A row
+whose `resolved_at` is set or whose `needs_you` is false is left out. Reading a
+row changes nothing on the server; it leaves the list only when the work is
+handled. The tab badge and the app icon badge are `needs_you` from
+`GET /api/notifications/unread-count`, or the number of rows when that call
+fails.
+
+A tapped row opens by its `kind` and `url` (resolved against the origin,
+`https` only). Only a plain artifact read opens natively: an artifact link opens
+the in-app reader on the Needs you tab, through the same resolution as a link
+in an answer. Rows the app has no controls for open their `url` in Safari:
+`agent_question` (the durable question card, which the native history does not
+render), `artifact_access_request`, `artifact_ownership_offer`, any link to an
+artifact's `#access-requests` panel, and everything else, workflow approvals
+and tasks included. A row without a `url` opens the web Inbox.
 
 ### Live conversation
 
@@ -171,12 +299,18 @@ REST (bearer personal access token, JSON):
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
 | `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&limit=50&offset=…&sort=updated` or `&q=…&sort=relevance` | the Artifacts tab (`data[]`: `id`, `title`, `owner_name`, `effective_updated_at`/`updated_at`, `cover_url`, `is_space`, `search_snippet`, `best_section`; `total`), paged by `offset` |
 | `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages` | `head_version` and the reader `url`; the Pages (`kind != home`, their `head_version` and `reader_url`); a failing Pages call means no Pages |
-| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, any other link opens in Safari. Try again mints a new code |
+| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other link opens in Safari. Try again mints a new code |
+| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari, `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
 | `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
+| `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows; the item's `cover_url` is on the reader host, so an unlocked item with a cover loads `GET /api/artifacts/{id}/cover?w=480` from the instance through the same cover loader instead, and a locked item has none; paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
 | embed response status | a main-frame answer outside 2xx is cancelled and shown natively: `401` without `WWW-Authenticate` is the password gate ("Open in Safari"), `401` with it means the code was not accepted (Try again), anything else is the failure state |
 | `GET /api/data-apps?view=all\|mine\|shared&q=…` | the Apps tab (bare list: `name`, `effective_description`, `owner_name`, `state_label`, `reachable`, `url`, `kind`, `external_url`, `cover_url`); a reachable app's `url`, resolved against the origin and `https` only, opens in Safari, which does not share the app's sign-in, so Safari may ask the person to sign in to the instance once |
 | every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
+| `PUT /api/v1/me/push-devices {device_token, environment}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
+| `GET /api/chat/sessions/{id}/status` | `state` (`idle` clears the conversation's delivered card notifications) |
+| `GET /api/notifications?section=needs_you&limit=100` | the Needs you tab (`items[]`: `id`, `kind`, `title`, `body`, `url`, `reason`, `created_at`, `resolved_at`, `needs_you`) |
+| `GET /api/notifications/unread-count` | the badge (`needs_you`) |
 
 Errors are normalized from `detail.code`, `detail.kind`, a top-level `error`
 or a string `detail`:
@@ -191,6 +325,7 @@ or a string `detail`:
 | `403 chat_access_denied` | an access problem, not a sign-out |
 | `503 chat_disabled` | chat unavailable |
 | `429` | shown, with `Retry-After` when present |
+| `503 push_not_enabled` | push marked unavailable for this login; chat unaffected |
 
 WebSocket (`wss`): the `ws_url` from the ticket is resolved against the origin
 and refused unless it keeps the origin's host and port, has no user or
@@ -236,7 +371,14 @@ history, and the conversation behaviours that were bugs: a saved-but-undelivered
 message, a turn error surviving history reconciliation, a superseded history
 response, a late earlier page, a failed socket receive, and read marks sent
 before the conversation was on screen, and sign-out finishing locally while
-the server hangs. Everything else is verified by running the app.
+the server hangs. `PushRegistrarTests` covers the push behaviours that carry risk:
+a notification whose generation, registration or login does not match the stored binding is ignored,
+`503 push_not_enabled` marks push unavailable until a new login, a registration result that arrives after
+the login changed is discarded, retries are bounded and honor `Retry-After`, sign-out invalidates routing
+before any network call and still revokes when the delete fails, authorization is requested only when
+not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
+its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
+opens. Everything else is verified by running the app.
 
 ## TestFlight
 
@@ -250,9 +392,10 @@ runs for a pull request.
 1. **App record.** In App Store Connect create the app with the bundle id
    `com.keboola.agnes.ios` (Apps, New App). Its name and SKU are yours to
    choose.
-2. **App ID.** In the Apple Developer account, Identifiers, make sure
-   `com.keboola.agnes.ios` is an explicit App ID. It needs no extra
-   capability.
+2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
+   make sure `com.keboola.agnes.ios` is an explicit App ID and has the
+   **Push Notifications** capability enabled. Without it the archive cannot
+   be signed with `aps-environment`.
 3. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
@@ -283,3 +426,22 @@ the build, which can take several minutes; testers see it only afterwards.
   working **demo instance and an account on it** (give the address and a
   sign-in in the review notes); without them the review is rejected because the
   app shows nothing before sign-in.
+
+### Push notifications on a Keboola instance
+
+The app only receives notifications from an instance whose admin has set up
+Apple push:
+
+1. In the Apple Developer account create an APNs key (Keys, Apple Push
+   Notifications service) and note the key id and the team id. TestFlight and
+   App Store builds use the **production** environment, builds run from Xcode
+   the **sandbox** one.
+2. In `/admin/server-config` set `push.apns`: `team_id`, `topic`
+   (`com.keboola.agnes.ios`), and `production_key_id` / `sandbox_key_id`.
+3. Store each key in the vault: `agnes admin push-secret set production` (and
+   `sandbox`), then `agnes admin push-secret status`.
+4. Turn on the `push_notifications` switch.
+
+Until all of that is in place the instance answers `503 push_not_enabled` and
+the app simply shows no notifications. See
+`app/user_docs/push-notifications.md` for the admin description.

@@ -9,6 +9,7 @@ enum APIError: Error, Equatable {
   case requiresPostgres
   case chatAccessDenied
   case chatDisabled
+  case pushNotEnabled
   case rateLimited(retryAfterSeconds: Int?)
   case topicLimitReached(limit: Int?)
   case server(status: Int, code: String?, message: String?)
@@ -34,6 +35,7 @@ enum APIError: Error, Equatable {
     case (409, "topic_limit_reached"): return .topicLimitReached(limit: detail?["limit"]?.intValue)
     case (501, "requires_postgres_backend"): return .requiresPostgres
     case (503, "chat_disabled"): return .chatDisabled
+    case (503, "push_not_enabled"): return .pushNotEnabled
     case (429, _):
       let seconds =
         retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
@@ -59,6 +61,7 @@ enum APIError: Error, Equatable {
     case .requiresPostgres: "This instance does not support agent conversations yet."
     case .chatAccessDenied: "You do not have access to chat on this instance. Ask an admin."
     case .chatDisabled: "Chat is unavailable on this instance right now."
+    case .pushNotEnabled: PhoneText.pushUnavailable
     case .rateLimited(let seconds):
       seconds.map { "Too many requests. Try again in \($0) seconds." }
         ?? "Too many requests. Try again in a moment."

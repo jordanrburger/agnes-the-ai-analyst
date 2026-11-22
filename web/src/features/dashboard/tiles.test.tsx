@@ -660,7 +660,7 @@ describe('Monitoring line on a pinned number', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'More monitored sets' })).toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'Remove Churned accounts from Home' }),
+        screen.getByRole('button', { name: 'Unpin and stop checking: Churned accounts' }),
       ).toBeInTheDocument()
     })
     expect(screen.queryByText('Not checked yet')).not.toBeInTheDocument()

@@ -29,6 +29,10 @@ function returnTo(): string | null {
 }
 
 export const Route = createFileRoute('/apps/detail/$slug')({
+  validateSearch: (search: Record<string, unknown>): { file?: string; return?: string } => ({
+    ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
+    ...(typeof search.return === 'string' ? { return: search.return } : {}),
+  }),
   component: DataAppDetailRoute,
 })
 
@@ -77,6 +81,7 @@ function DataAppDetailRoute() {
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
+  const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
   const trashEnabled = bootstrap.switches?.data_app_trash === true
   const actions = useDataAppHeaderActions(
     api,
@@ -142,6 +147,8 @@ function DataAppDetailRoute() {
               form,
               canChat: bootstrap.user.can_chat === true,
               openShare: actions?.openShare,
+              codeOpen,
+              onCodeOpenChange: setCodeOpen,
             })
       }
       aside={(app) =>

@@ -168,4 +168,80 @@ describe('StepPanel', () => {
     expect(within(about).getByText('support-watch')).toBeInTheDocument()
     expect(within(panel).queryByText('Language version')).not.toBeInTheDocument()
   })
+
+  it('keeps a job step’s params when the job list loads after the panel opens', async () => {
+    const apply = vi.fn()
+    const catalogue: EditorCatalogue = {
+      ...CATALOGUE,
+      kinds: {
+        call: {
+          label: 'Action',
+          fields: [{ key: 'input', label: 'Inputs', help: '', control: 'inputs', required: false }],
+          structure: [],
+          yaml_only: [],
+        },
+      },
+    }
+    const contract = {
+      name: 'app.run_job',
+      title: 'Run a job of an app',
+      effect: 'write',
+      inputs: [
+        { name: 'app', label: 'App', help: '', control: 'service_app', required: true },
+        { name: 'job', label: 'Job', help: '', control: 'service_job', required: true },
+        { name: 'params', label: 'Params', help: '', control: 'job_params', required: false },
+      ],
+      destinations: [],
+    } as unknown as ContractView
+    const definition = {
+      dsl: 1,
+      workflow: 'sync',
+      do: [
+        {
+          sync: {
+            call: 'app.run_job',
+            input: { app: 'demo', job: 'sync', params: { mode: 'delta', dry_run: true } },
+          },
+        },
+      ],
+    }
+    const schema = {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['full', 'delta'] },
+        dry_run: { type: 'boolean' },
+      },
+      required: [],
+    }
+    const jobs = (loaded: boolean) => ({
+      apps: [{ slug: 'demo', name: 'Demo', account: 'svc' }],
+      jobs: loaded ? [{ name: 'sync', ownSchedule: false, params: schema }] : [],
+      loading: !loaded,
+      grant: () => 'Granted to this workflow.',
+    })
+    function JobHarness({ loaded }: { loaded: boolean }) {
+      const forms = useFormSections()
+      return (
+        <StepPanel
+          target={{ kind: 'step', name: 'sync' }}
+          editor={{ preview: { definition }, revision: 0, apply }}
+          catalogue={catalogue}
+          contracts={new Map([[contract.name, contract]])}
+          placed={[]}
+          forms={forms}
+          catalogueState="ready"
+          onClose={() => {}}
+          instance
+          appJobs={jobs(loaded)}
+        />
+      )
+    }
+    const { rerender } = render(<JobHarness loaded={false} />)
+    rerender(<JobHarness loaded />)
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /Mode/ })).toHaveTextContent('delta'),
+    )
+    expect(screen.getByRole('combobox', { name: /Dry run/ })).toHaveTextContent('Yes')
+    expect(apply).not.toHaveBeenCalled()
+  })
 })

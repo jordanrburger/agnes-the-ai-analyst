@@ -19,6 +19,7 @@ export const PEOPLE_HIGHLIGHTS = [
   'groups',
   'questions',
   'gaps',
+  'away',
   'fixing',
 ] as const
 export type PeopleHighlight = (typeof PEOPLE_HIGHLIGHTS)[number]
@@ -35,6 +36,7 @@ export const PEOPLE_GROUPS = [
   'coverage',
   'needs_fixing',
   'access_group',
+  'away',
 ] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
@@ -104,6 +106,7 @@ const HIGHLIGHT_OF_GROUP: Partial<Record<PeopleGroup, PeopleHighlight>> = {
   coverage: 'gaps',
   needs_fixing: 'fixing',
   access_group: 'groups',
+  away: 'away',
 }
 
 export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {

@@ -42,11 +42,13 @@ export function EmailLinkForm({
   next,
   allowedDomains,
   onSent,
+  otherWays = true,
 }: {
   api: ApiClient
   next: string
   allowedDomains: readonly string[]
   onSent: (result: MagicLinkSent) => void
+  otherWays?: boolean
 }) {
   const form = useAppForm({
     defaultValues: { email: '' },
@@ -97,8 +99,12 @@ export function EmailLinkForm({
           email addresses.
         </SignInNote>
       ) : null}
-      <SignInDivider />
-      <SignInBackLink href="/login">Other ways to sign in</SignInBackLink>
+      {otherWays ? (
+        <>
+          <SignInDivider />
+          <SignInBackLink href="/login">Other ways to sign in</SignInBackLink>
+        </>
+      ) : null}
     </>
   )
 }

@@ -56,6 +56,7 @@ class ActionContract:
     derived_sources: bool = False
     asynchronous: bool = False
     policy_revision: int | None = None
+    earlier_fingerprints: tuple[str, ...] = ()
 
     def definition(self) -> dict[str, Any]:
         body = self._base_definition()
@@ -97,6 +98,9 @@ class ActionContract:
     def fingerprint(self) -> str:
         payload = json.dumps(self.definition(), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def pin_matches(self, pinned: str | None) -> bool:
+        return pinned is not None and (pinned == self.fingerprint() or pinned in self.earlier_fingerprints)
 
     def public(self) -> dict[str, Any]:
         body = self.definition()
@@ -205,6 +209,10 @@ _INPUT_TEXT: dict[str, tuple[str, str]] = {
     "send": ("Sent email", "The email step whose replies are read, such as $send.output."),
     "app": ("App", "The service app whose job runs."),
     "job": ("Job", "The name of the app's job to run."),
+    "params": (
+        "Params",
+        "Values for the params the job declares in its jobs.json; they may use values from earlier steps.",
+    ),
     "from": ("Replies from", "Who the replies come from: the people the email was sent to."),
 }
 
@@ -222,7 +230,11 @@ _CONTRACT_INPUT_TEXT: dict[tuple[str, str], tuple[str, str]] = {
 _INPUT_BINDINGS: dict[tuple[str, str], tuple[str, ...]] = {("phone.call", "agent"): ("agent",)}
 
 _SCHEMA_CONTROLS = {"string": "text_with_refs", "integer": "number", "string_list": "multiline"}
-_PICKED_CONTROLS = {("app.run_job", "app"): "service_app", ("app.run_job", "job"): "service_job"}
+_PICKED_CONTROLS = {
+    ("app.run_job", "app"): "service_app",
+    ("app.run_job", "job"): "service_job",
+    ("app.run_job", "params"): "job_params",
+}
 
 
 def _input_text(contract_name: str, name: str) -> dict[str, str]:
@@ -673,6 +685,7 @@ _PHONE_RESULT = {
 }
 
 APP_JOB_CONTRACT = "app.run_job"
+APP_JOB_FINGERPRINT_BEFORE_PARAMS = "sha256:ac6765c77ce234a0604a688522f42562f3ff52941c4c902977c04b65dfb9f26c"
 APP_JOB_SWITCH = "data_app_jobs"
 APP_JOB_STATUSES = ("succeeded", "failed", "timed_out", "lost")
 _APP_JOB_RESULT = {
@@ -759,10 +772,11 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
         credential_source="owner_service",
         retry="once",
         destinations=(),
-        inputs=(InputField("app"), InputField("job")),
+        inputs=(InputField("app"), InputField("job"), InputField("params", required=False, schema="object")),
         output_schema=_APP_JOB_RESULT,
         switch=APP_JOB_SWITCH,
         asynchronous=True,
+        earlier_fingerprints=(APP_JOB_FINGERPRINT_BEFORE_PARAMS,),
     ),
 )
 
@@ -822,6 +836,6 @@ def detect_drift(pinned: dict[str, str]) -> list[Drift]:
             out.append(Drift(name, "removed", pinned[name], None))
             continue
         current = contract.fingerprint()
-        if current != pinned[name]:
+        if not contract.pin_matches(pinned[name]):
             out.append(Drift(name, "changed", pinned[name], current))
     return out

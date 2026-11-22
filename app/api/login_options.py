@@ -12,6 +12,8 @@ from app.instance_config import (
     get_instance_brand,
     get_instance_copyright,
     get_instance_logo_svg,
+    get_instance_name,
+    instance_name_is_generic,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -25,6 +27,7 @@ class LoginProvider(BaseModel):
 
 
 class LoginOptions(BaseModel):
+    instance_name: str
     operator: str
     logo_svg: str
     providers: list[LoginProvider]
@@ -52,6 +55,7 @@ def login_options(
     next_path = safe_next_path(next, default="") if len(next) <= 2048 else ""
     providers = [LoginProvider(**button) for button in login_buttons(next_path)]
     return LoginOptions(
+        instance_name="" if instance_name_is_generic() else get_instance_name(),
         operator=get_instance_copyright() or "",
         logo_svg=str(svg_scope(get_instance_logo_svg(), "login")),
         providers=providers,

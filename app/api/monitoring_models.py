@@ -93,6 +93,11 @@ class MonitoringResultOut(BaseModel):
     agent_id: str
 
 
+class MonitoringLastKnownOut(BaseModel):
+    evaluated_at: datetime | None = None
+    observations: list[MonitoringObservationOut]
+
+
 class MonitoringEvaluationOut(BaseModel):
     id: str
     set_id: str
@@ -105,6 +110,7 @@ class MonitoringEvaluationOut(BaseModel):
     result: MonitoringResultOut | None = None
     outdated: bool
     data_stale: bool
+    last_known: MonitoringLastKnownOut | None = None
 
 
 class MonitoringCapabilitiesOut(BaseModel):

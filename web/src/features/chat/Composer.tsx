@@ -23,7 +23,7 @@ import { PAUSED_PLACEHOLDER } from './errorCopy'
 import { mentionGroupHeading } from './mentions'
 import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
 import { MemoryToggle } from './MemoryToggle'
-import { PlusMenu, type UploadAction } from './PlusMenu'
+import { PlusMenu, type ConnectMode, type UploadAction } from './PlusMenu'
 import type { ComposerAttachments } from './useComposerAttachments'
 import type { ComposerContextState } from './useComposerContext'
 import type { MemoryChoice } from './useMemoryChoice'
@@ -54,13 +54,14 @@ export interface ComposerProps {
   sessions: readonly SessionRow[]
   attachments: ComposerAttachments
   context: ComposerContextState
+  codeAsk?: { label: string; onRemove: () => void } | null
   memory: MemoryChoice
   memoryNotes: number
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
   maxChars?: number
   canArtifacts: boolean
-  canConnect?: boolean
+  connect?: ConnectMode | null
   canMentionPeople: boolean
   canMentionAgents?: boolean
   selfAgentId?: string | null
@@ -119,13 +120,14 @@ export const Composer = ({
   sessions,
   attachments,
   context,
+  codeAsk = null,
   memory,
   memoryNotes,
   slash,
   mediaUpload,
   maxChars,
   canArtifacts,
-  canConnect = false,
+  connect = null,
   canMentionPeople,
   canMentionAgents = false,
   selfAgentId = null,
@@ -152,7 +154,7 @@ export const Composer = ({
     selfAgentId,
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
-  const hasContext = context.selection !== null || context.run !== null
+  const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
   const pendingView = usePendingView(chatId)
   const tooLong = lengthOver(value, maxChars)
   const hint =
@@ -226,7 +228,7 @@ export const Composer = ({
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
-                connection={canConnect}
+                connection={connect}
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
@@ -265,6 +267,11 @@ export const Composer = ({
                   />
                 )}
                 {hasContext && <ComposerContextChips context={context} />}
+                {codeAsk && (
+                  <ModeChip removeLabel="Remove the code reference" onRemove={codeAsk.onRemove}>
+                    {`About: ${codeAsk.label}`}
+                  </ModeChip>
+                )}
                 {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
               </div>
             ) : undefined

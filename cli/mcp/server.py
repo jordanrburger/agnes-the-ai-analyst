@@ -1420,6 +1420,37 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
     return {"status": "deleted"}
 
 
+@tool(read_only=False, destructive=True)
+def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") -> dict:
+    """Publishes a draft: moves main to the draft, deploys it, removes the draft.
+
+    Owner, collaborator or admin. Fast-forward only: if main has commits the
+    draft lacks, it answers ``draft_behind``: merge ``main`` into the draft
+    branch, push and call again. If the draft changed after you looked, it
+    answers ``draft_moved``. A failed deploy keeps the draft; while the app is
+    still starting it answers ``deploying: true`` and keeps the draft too.
+
+    Args:
+        slug:          The PROD app's slug (the draft's parent).
+        draft_slug:    The draft's own slug.
+        expected_head: The commit you reviewed; empty publishes the draft's
+                       current head.
+
+    Returns ``{"sha", "deployment_id", "draft_removed"}`` (plus ``deploying``
+    while the app starts, or ``draft_has_newer`` when the draft got newer
+    commits while it went live and so stays). Mirrors
+    ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
+    ``agnes app draft publish``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}/publish",
+            {"expected_head": expected_head},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_publish_draft({slug})", exc)) from exc
+
+
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
     """Get the git clone URL for a data app — app owner or Admin only.
@@ -2138,6 +2169,80 @@ def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None 
         raise ValueError(_mcp_error(f"data_app_files_list({slug})", exc)) from exc
 
 
+@tool(read_only=True, title="List Data App Code Files")
+def data_app_code_tree(slug: str, ref: str = "") -> dict:
+    """List the files in a hosted app's code, at a draft, live, main, a deployment or a commit.
+
+    Owner, Collaborators, Admins and anyone the app is shared with. For a draft, files changed since it
+    started from live carry a ``status`` of ``A``, ``M`` or ``D``.
+
+    Args:
+        slug: The app's slug (a draft's slug reads that draft).
+        ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+              Default: the app's own head (a draft's branch, or live).
+
+    Returns ``{"ref", "sha", "base_sha", "entries": [{"path", "size", "binary", "status"}], "truncated",
+    "limits"}``. Mirrors ``GET /api/data-apps/{slug}/code/tree`` and ``agnes app code ls``.
+    """
+    params: dict = {"ref": ref} if ref else {}
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/tree", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_tree({slug})", exc)) from exc
+
+
+@tool(read_only=True, title="Read Data App Code File")
+def data_app_code_read(slug: str, path: str, ref: str = "") -> dict:
+    """Read one file from a hosted app's code - text only; binary and oversized files are described.
+
+    Owner, Collaborators, Admins and anyone the app is shared with. ``.git`` paths and ``.env`` files are
+    refused.
+
+    Args:
+        slug: The app's slug.
+        path: Repo-relative path, e.g. ``public/app.js``.
+        ref:  ``live``, ``main``, a draft slug of this app, ``deployment:<id>`` or a full commit id.
+              Default: the app's own head.
+
+    Returns ``{"path", "sha", "size", "binary", "too_large", "text"}``. Mirrors
+    ``GET /api/data-apps/{slug}/code/file`` and ``agnes app code show``.
+    """
+    params: dict = {"path": path}
+    if ref:
+        params["ref"] = ref
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/file", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_read({slug})", exc)) from exc
+
+
+@tool(read_only=True, title="Compare Data App Code")
+def data_app_code_diff(slug: str, base: str = "", head: str = "") -> dict:
+    """Compare a hosted app's code: what a draft changed since it started from live, or any two refs.
+
+    Owner, Collaborators, Admins and anyone the app is shared with.
+
+    Args:
+        slug: The app's slug.
+        base: Compare from this ref (a plain two-way diff). Default: where the draft started from live.
+        head: Compare up to this ref. Default: the app's own head.
+
+    Returns ``{"base_sha", "head_sha", "files": [{"path", "status", "added", "removed", "binary",
+    "old_path", "authors", "agent"}], "commits", "undeployed_main", "behind"}``; ``behind`` is set when
+    ``main`` has commits the draft lacks. Mirrors ``GET /api/data-apps/{slug}/code/changes`` and
+    ``agnes app code diff``.
+    """
+    params: dict = {}
+    if base:
+        params["base"] = base
+    if head:
+        params["head"] = head
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/code/changes", **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_code_diff({slug})", exc)) from exc
+
+
 @tool(read_only=False, idempotent=True)
 def data_app_file_put(slug: str, path: str, content_base64: str, content_type: str | None = None) -> dict:
     """Upload or overwrite one file in a hosted app's own file store.
@@ -2556,7 +2661,7 @@ def data_app_jobs_list(slug: str) -> dict:
 
 
 @tool(read_only=False, open_world=True)
-def data_app_job_run(slug: str, job: str) -> dict:
+def data_app_job_run(slug: str, job: str, params: dict | None = None) -> dict:
     """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 
     Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's command
@@ -2566,6 +2671,10 @@ def data_app_job_run(slug: str, job: str) -> dict:
     Args:
         slug: The app's slug.
         job:  The job's name from ``data_app_jobs_list``.
+        params: Values for the params the job declares (``params`` in ``data_app_jobs_list``), by name.
+            A name the job does not declare, a missing required param or a wrong type is refused with
+            ``422 data_app_job_params_invalid``. The job reads them from ``/data/params.json`` and
+            ``AGNES_JOB_PARAM_<NAME>``. Params are not secret.
 
     Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
     ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
@@ -2574,7 +2683,7 @@ def data_app_job_run(slug: str, job: str) -> dict:
     try:
         return api_post_json(
             f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
-            {},
+            {"params": params} if params else {},
         )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_job_run({slug}, {job})", exc)) from exc

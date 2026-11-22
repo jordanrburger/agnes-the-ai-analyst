@@ -15,6 +15,7 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { awayLine } from './away'
 import { GroupChips } from './GroupChips'
 import { PersonTeam } from './PersonTeam'
 import { chartFromHref } from './peopleView'
@@ -50,6 +51,8 @@ export function personMeta(person: DirectoryPerson): string {
   const parts: string[] = []
   const status = personStatusLabel(person)
   if (status) parts.push(status)
+  const away = awayLine(person.away)
+  if (away) parts.push(away)
   if (person.manager) parts.push(`Reports to ${personName(person.manager)}`)
   if (person.reports.length > 0) parts.push(pluralize(person.reports.length, 'direct report'))
   const leads = leadsCount(person)

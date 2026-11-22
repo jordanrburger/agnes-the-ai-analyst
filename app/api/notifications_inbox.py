@@ -120,14 +120,57 @@ def _url(row: dict[str, Any]) -> str | None:
     return row.get("url")
 
 
-def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
+def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
+    from app.api.home_pins import _view
+    from src.repositories import home_pins_repo
+
+    pin_id = (indicator.get("source") or {}).get("_home_pin_id")
+    if pin_id and owner_id:
+        pin = next((row for row in home_pins_repo().list_for_user(owner_id) if row["id"] == pin_id), None)
+        described = ((_view(user, pin).query_description if pin else None) or "").strip()
+        if described and len(described) <= 40:
+            return described
+    words = " ".join(re.sub(r"[_-]+", " ", indicator.get("name") or "").split())
+    return words[:1].upper() + words[1:] if words else "A number"
+
+
+def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dict]) -> tuple[str, str] | None:
+    if row.get("target_type") != "monitoring_finding" or not row.get("target_id"):
+        return None
+    from app.services.monitoring import _finding
+    from src.monitoring.schemas import MonitoringRefused
+    from src.repositories import monitoring_repo, users_repo
+
+    try:
+        finding = _finding(str(row["target_id"]), user, evaluations)
+    except (HTTPException, MonitoringRefused):
+        return None
+    repo = monitoring_repo()
+    indicator = repo.get_indicator(finding["indicator_id"]) or {}
+    checked = repo.get_set(finding["set_id"]) or {}
+    body = finding["headline"].strip().rstrip(".")
+    if checked.get("scope") == "shared":
+        body += f" · From {checked['name']}"
+        if checked.get("owner_user_id") != user["id"]:
+            owner = users_repo().get_by_id(checked["owner_user_id"]) or {}
+            owner_name = (owner.get("name") or "").strip() or (owner.get("email") or "").split("@")[0]
+            if owner_name:
+                body += f" · {owner_name}"
+    name = _number_name(indicator, checked.get("owner_user_id"), user)
+    return f"{name} {'needed' if row.get('resolved_at') else 'needs'} attention", body
+
+
+def _item(
+    row: dict[str, Any], caller_id: str, user: dict | None = None, evaluations: dict[str, dict] | None = None
+) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     url = _url(row)
+    projected = _monitoring_text(row, user, {} if evaluations is None else evaluations) if user else None
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
-        title=_title(row),
-        body=row.get("body"),
+        title=projected[0] if projected else _title(row),
+        body=projected[1] if projected else row.get("body"),
         url=url,
         frame_url=frame_url_for(url),
         reason=inbox_reason(row["kind"]),
@@ -177,7 +220,8 @@ def list_notifications(
     )
     last = rows[-1] if len(rows) == limit else None
     next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
-    return NotificationList(items=[_item(r, user["id"]) for r in rows], next_cursor=next_cursor)
+    evaluations: dict[str, dict] = {}
+    return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
 
 
 def _needs_you_extras_on(request: Request) -> bool:

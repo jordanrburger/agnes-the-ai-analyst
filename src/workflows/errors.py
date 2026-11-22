@@ -79,6 +79,10 @@ class TaskClosed(WorkflowError):
     code = "task_closed"
 
 
+class IdempotencyConflict(WorkflowError):
+    code = "idempotency_key_reused"
+
+
 class InvalidAnswer(WorkflowError):
     code = "invalid_answer"
 

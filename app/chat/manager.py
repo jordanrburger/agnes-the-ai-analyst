@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import hashlib
 import inspect
 import json
@@ -38,6 +39,7 @@ from app.chat import (
     approval_preview,
     artifact_state_notes,
     crash_recovery,
+    data_app_edit_notes,
     early_admission,
     inbound,
     memory_state_notes,
@@ -86,6 +88,10 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.card_answers import BUSY as ANSWER_BUSY
+from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
+from app.chat.card_answers import TAKEN as ANSWER_TAKEN
+from app.chat.card_answers import Answered, CardAnswers, mark_sending
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -1595,6 +1601,20 @@ _ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
 )
 
 
+def _bounded_change(decision: str, change: str) -> str:
+    return change.strip()[: runner.PLAN_CHANGE_MAX_CHARS] if decision == "deny" else ""
+
+
+def _approval_fingerprint(decision: str, change: str) -> str:
+    canonical = json.dumps([decision, _bounded_change(decision, change)])
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _question_fingerprint(clean: dict | None, dismissed: bool) -> str:
+    canonical = json.dumps([None if dismissed or clean is None else clean, dismissed or clean is None], sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
@@ -1965,6 +1985,7 @@ class ChatManager:
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
+        self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
@@ -2768,6 +2789,7 @@ class ChatManager:
     def _drop_run_dispatch(self, chat_id: str) -> None:
         for key in [k for k in self._run_dispatch if k[0] == chat_id]:
             del self._run_dispatch[key]
+        self._card_answers.session_closed(chat_id)
 
     @contextlib.asynccontextmanager
     async def _proven_cancel_target(
@@ -9666,6 +9688,8 @@ class ChatManager:
         if not getattr(live, "channel_seat", False):
             await append_frame(live.chat_id, frame)
         self._push.card_resolved(live, frame)
+        if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+            self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -9711,6 +9735,12 @@ class ChatManager:
             pass
 
     async def _wait_for_exit_and_respawn(self, live: LiveSession, session_dir: Path) -> None:
+        waited: list[Any] = []
+        await self._watch_runner_exit(live, session_dir, waited)
+        if live.handle is None or (waited and live.handle is waited[-1]):
+            self._card_answers.session_closed(live.chat_id)
+
+    async def _watch_runner_exit(self, live: LiveSession, session_dir: Path, waited: list[Any]) -> None:
         """Watch ``live``'s runner subprocess and auto-respawn on crash.
 
         Critical-2 fix (split-brain on cross-gateway takeover): when another
@@ -9753,6 +9783,7 @@ class ChatManager:
         while True:
             assert live.handle is not None
             waited_handle = live.handle
+            waited.append(waited_handle)
             rc = await waited_handle.wait()
             if live.handle is not waited_handle:
                 return
@@ -10366,6 +10397,7 @@ class ChatManager:
         recent_messages = await self._recent_messages(live)
         artifact_states = await self._artifact_states(live, recent_messages)
         note_states = await self._memory_note_states(live, recent_messages)
+        app_edits = await self._data_app_edits(live)
         routed_runner = await self._wait_for_routing_readiness(
             live,
             (
@@ -10409,6 +10441,8 @@ class ChatManager:
                 text = await self._plugin_command_text(live, text)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                if app_edits:
+                    text = data_app_edit_notes.note_for(app_edits) + text
                 text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                 text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -10546,6 +10580,8 @@ class ChatManager:
                 if setup_version is not None:
                     live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
+                if app_edits:
+                    await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
@@ -10730,6 +10766,7 @@ class ChatManager:
         by_person: bool = False,
         by_agent: bool = False,
         change: str = "",
+        idempotency_key: str | None = None,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10753,6 +10790,92 @@ class ChatManager:
         caller must treat the card as unresolved-until-a-resolution-event
         rather than retry the same decision.
         """
+        if by_agent:
+            return await self._route_approval_decision(
+                chat_id, request_id, decision, sender_email=sender_email, action_run=action_run, by_agent=True
+            )
+        change = _bounded_change(decision if decision in APPROVAL_DECISIONS else "deny", change)
+        fingerprint = _approval_fingerprint(decision, change) if idempotency_key else ""
+
+        def route() -> Awaitable[Delivery]:
+            return self._route_approval_decision(
+                chat_id,
+                request_id,
+                decision,
+                sender_email=sender_email,
+                action_run=action_run,
+                by_person=by_person,
+                change=change,
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+            )
+
+        card = (chat_id, "approval", request_id)
+        replayed = await self._card_answers.replay(
+            card, sender=sender_email or "", key=idempotency_key, fingerprint=fingerprint
+        )
+        if replayed is not None:
+            return self._answered_delivery(chat_id, request_id, "approval", replayed)
+        if not self._runs_here(chat_id):
+            return await route()
+        answered = await self._card_answers.answer(
+            card,
+            sender=sender_email or "",
+            key=idempotency_key,
+            fingerprint=fingerprint,
+            deliver=route,
+        )
+        return self._answered_delivery(chat_id, request_id, "approval", answered)
+
+    def _retire_open_cards(self, live: LiveSession) -> None:
+        cards = [("approval_resolved", rid) for rid in live.pending_approvals] + [
+            ("question_resolved", rid) for rid in live.pending_questions
+        ]
+        for frame_type, request_id in cards:
+            self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
+            self._card_answers.card_closed(live.chat_id, str(request_id))
+
+    def _runs_here(self, chat_id: str) -> bool:
+        live = self._live.get(chat_id)
+        return live is not None and live.handle is not None
+
+    def _answered_delivery(self, chat_id: str, request_id: str, kind: str, answered: Answered) -> Delivery:
+        if answered.verdict == ANSWER_CONFLICT:
+            return Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
+        if answered.verdict == ANSWER_BUSY:
+            return Delivery(DeliveryOutcome.FAILED, "answers_busy")
+        if answered.verdict != ANSWER_TAKEN:
+            return answered.result
+        live = self._live.get(chat_id)
+        if live is None or live.handle is None or not self._card_is_open(live, request_id, kind=kind):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+        return Delivery(DeliveryOutcome.FAILED, "already_answered")
+
+    async def _answer_forwarded(self, chat_id: str, kind: str, entry: dict, fingerprint: str, deliver: Any) -> None:
+        key = entry.get("idempotency_key")
+        forwarded = entry.get("fingerprint")
+        await self._card_answers.answer(
+            (chat_id, kind, str(entry.get("request_id", ""))),
+            sender=str(entry.get("sender") or ""),
+            key=key if isinstance(key, str) and key else None,
+            fingerprint=forwarded if isinstance(forwarded, str) and forwarded else fingerprint,
+            deliver=deliver,
+        )
+
+    async def _route_approval_decision(
+        self,
+        chat_id: str,
+        request_id: str,
+        decision: str,
+        *,
+        sender_email: str | None = None,
+        action_run: bool = False,
+        by_person: bool = False,
+        by_agent: bool = False,
+        change: str = "",
+        idempotency_key: str | None = None,
+        fingerprint: str = "",
+    ) -> Delivery:
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
         if by_agent:
@@ -10812,6 +10935,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
+                mark_sending(chat_id, request_id)
                 await inbound.publish_control(
                     chat_id,
                     "approval",
@@ -10821,6 +10945,8 @@ class ChatManager:
                         "sender": sender_email or "",
                         "by_person": by_person,
                         "change": change,
+                        "idempotency_key": idempotency_key,
+                        "fingerprint": fingerprint,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -11434,6 +11560,17 @@ class ChatManager:
         }
 
     @staticmethod
+    async def _data_app_edits(live: LiveSession) -> list[data_app_edit_notes.PersonEdit]:
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(data_app_edit_notes.edits_since, live.chat_id),
+                data_app_edit_notes.EDITS_TIMEOUT_S,
+            )
+        except Exception:
+            logger.warning("draft edits not read for session %s", live.chat_id, exc_info=True)
+            return []
+
+    @staticmethod
     async def _own_settings_version_of(agent_row: dict | None, channel_seat: bool) -> str | None:
         if agent_row is None or channel_seat or not agent_row.get("id"):
             return None
@@ -11701,6 +11838,38 @@ class ChatManager:
         if sharing:
             live.sharing_approvals.add(request_id)
 
+    async def _consume_forwarded_approval(self, live: LiveSession, entry: dict, decision: str) -> Delivery:
+        if not self._card_is_open(live, str(entry.get("request_id", "")), kind="approval"):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+        if decision != "deny" and not await self._companion_continuation_allowed(
+            live, str(entry.get("sender") or "") or None
+        ):
+            return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        ok = await self._deliver_person_decision(
+            live,
+            str(entry.get("request_id", "")),
+            decision,
+            by_person=entry.get("by_person") is True,
+            change=str(entry.get("change") or ""),
+        )
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
+
+    async def _consume_forwarded_question(self, live: LiveSession, entry: dict, dismissed: bool) -> Delivery:
+        if not self._card_is_open(live, str(entry.get("request_id", "")), kind="question"):
+            return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+        if not dismissed and not await self._companion_continuation_allowed(
+            live, str(entry.get("sender") or "") or None
+        ):
+            return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        answers = entry.get("answers")
+        ok = await self._deliver_local_question(
+            live,
+            str(entry.get("request_id", "")),
+            answers=answers if isinstance(answers, dict) else None,
+            dismissed=dismissed,
+        )
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
+
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
     ) -> bool:
@@ -11875,6 +12044,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
+                mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 
@@ -11923,6 +12093,7 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         sender_email: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
@@ -11953,6 +12124,47 @@ class ChatManager:
         route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
+        fingerprint = _question_fingerprint(clean, dismissed) if idempotency_key else ""
+
+        def route() -> Awaitable[Delivery]:
+            return self._route_question_answer(
+                chat_id,
+                request_id,
+                clean=clean,
+                dismissed=dismissed,
+                sender_email=sender_email,
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+            )
+
+        card = (chat_id, "question", request_id)
+        replayed = await self._card_answers.replay(
+            card, sender=sender_email or "", key=idempotency_key, fingerprint=fingerprint
+        )
+        if replayed is not None:
+            return self._answered_delivery(chat_id, request_id, "question", replayed)
+        if not self._runs_here(chat_id):
+            return await route()
+        answered = await self._card_answers.answer(
+            card,
+            sender=sender_email or "",
+            key=idempotency_key,
+            fingerprint=fingerprint,
+            deliver=route,
+        )
+        return self._answered_delivery(chat_id, request_id, "question", answered)
+
+    async def _route_question_answer(
+        self,
+        chat_id: str,
+        request_id: str,
+        *,
+        clean: dict | None,
+        dismissed: bool,
+        sender_email: str | None,
+        idempotency_key: str | None = None,
+        fingerprint: str = "",
+    ) -> Delivery:
         if clean is None:
             dismissed = True
         write_audit(
@@ -12004,6 +12216,7 @@ class ChatManager:
             owner = None
         if owner is not None and owner != routing.this_gateway_id():
             try:
+                mark_sending(chat_id, request_id)
                 await inbound.publish_control(
                     chat_id,
                     "question",
@@ -12012,6 +12225,8 @@ class ChatManager:
                         "answers": None if dismissed else clean,
                         "dismissed": dismissed,
                         "sender": sender_email or "",
+                        "idempotency_key": idempotency_key,
+                        "fingerprint": fingerprint,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -12057,6 +12272,7 @@ class ChatManager:
 
         async def _write() -> None:
             async with live._stdin_lock:
+                mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
 
@@ -12748,20 +12964,15 @@ class ChatManager:
                             if live.handle is not None:
                                 try:
                                     fwd_decision = str(entry.get("decision", "deny"))
-                                    # B5c at the CONSUMER — the one place on the
-                                    # forwarded path that holds `live`: an
-                                    # affirmative decision is gated against the
-                                    # forwarded sender; a deny always lands.
-                                    if fwd_decision == "deny" or await self._companion_continuation_allowed(
-                                        live, str(entry.get("sender") or "") or None
-                                    ):
-                                        await self._deliver_person_decision(
-                                            live,
-                                            str(entry.get("request_id", "")),
-                                            fwd_decision,
-                                            by_person=entry.get("by_person") is True,
-                                            change=str(entry.get("change") or ""),
-                                        )
+                                    await self._answer_forwarded(
+                                        chat_id,
+                                        "approval",
+                                        entry,
+                                        _approval_fingerprint(fwd_decision, str(entry.get("change") or ""))
+                                        if entry.get("idempotency_key")
+                                        else "",
+                                        functools.partial(self._consume_forwarded_approval, live, entry, fwd_decision),
+                                    )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
@@ -12776,17 +12987,17 @@ class ChatManager:
                                 try:
                                     entry_answers = entry.get("answers")
                                     fwd_dismissed = bool(entry.get("dismissed"))
-                                    # Same gate as the approval twin: an answer
-                                    # continues the turn, a dismissal does not.
-                                    if fwd_dismissed or await self._companion_continuation_allowed(
-                                        live, str(entry.get("sender") or "") or None
-                                    ):
-                                        await self._deliver_local_question(
-                                            live,
-                                            str(entry.get("request_id", "")),
-                                            answers=entry_answers if isinstance(entry_answers, dict) else None,
-                                            dismissed=fwd_dismissed,
+                                    await self._answer_forwarded(
+                                        chat_id,
+                                        "question",
+                                        entry,
+                                        _question_fingerprint(
+                                            entry_answers if isinstance(entry_answers, dict) else None, fwd_dismissed
                                         )
+                                        if entry.get("idempotency_key")
+                                        else "",
+                                        functools.partial(self._consume_forwarded_question, live, entry, fwd_dismissed),
+                                    )
                                 except Exception:
                                     logger.exception("inbound consumer: question delivery failed for %s", chat_id)
                             else:
@@ -14424,6 +14635,7 @@ class ChatManager:
         self._harvest_closed.discard(chat_id)
         if live is None:
             return
+        self._retire_open_cards(live)
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         await self._partial_save(live, reason=reason)

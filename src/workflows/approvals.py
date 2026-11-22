@@ -17,7 +17,14 @@ from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.approval_policy import parse_policy, uses_escalation
 from src.workflows.engine.executors import ApprovalSpec, ApprovalState, EffectPlan, StepContext
-from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, ReasonRequired, WorkflowError
+from src.workflows.errors import (
+    ApprovalClosed,
+    IdempotencyConflict,
+    NotEligible,
+    PayloadConflict,
+    ReasonRequired,
+    WorkflowError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1034,8 +1041,28 @@ def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
     return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
 
 
+def decision_fingerprint(*parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def replayed_decision(
+    row: dict[str, Any] | None, user_id: str, key: str | None, fingerprint: str, decided_by: str
+) -> dict[str, Any] | None:
+    if key is None or row is None or row.get("idempotency_key") != key or row.get(decided_by) != user_id:
+        return None
+    if row.get("idempotency_fingerprint") != fingerprint:
+        raise IdempotencyConflict("this Idempotency-Key was already used for a different answer")
+    return row
+
+
 def decide_by_person(
-    *, approval_id: str, user_id: str, approve: bool, payload_hash: str, reason: str | None = None
+    *,
+    approval_id: str,
+    user_id: str,
+    approve: bool,
+    payload_hash: str,
+    reason: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_approvals_repo, workflow_authority_repo
 
@@ -1075,15 +1102,24 @@ def decide_by_person(
                 )
             )
 
-    decided = repo.decide(
-        approval_id,
-        approve=approve,
-        decided_by_user_id=user_id,
-        via="person",
-        now=_now(),
-        in_txn=record,
-        reason=cleaned or None,
-    )
+    fingerprint = decision_fingerprint(approve, payload_hash, cleaned or None)
+    try:
+        decided = repo.decide(
+            approval_id,
+            approve=approve,
+            decided_by_user_id=user_id,
+            via="person",
+            now=_now(),
+            in_txn=record,
+            reason=cleaned or None,
+            idempotency_key=idempotency_key,
+            idempotency_fingerprint=fingerprint,
+        )
+    except ApprovalClosed:
+        replay = replayed_decision(repo.get(approval_id), user_id, idempotency_key, fingerprint, "decided_by_user_id")
+        if replay is None:
+            raise
+        return {**replay, "state": "approved" if approve else "denied"}
     resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
     _wake(str(decided["root_run_id"]))
     if deputy and events:

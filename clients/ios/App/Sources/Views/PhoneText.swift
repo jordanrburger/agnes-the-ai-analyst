@@ -46,6 +46,17 @@ enum PhoneText {
   static let oneAtATime = "Wait for the previous message to be confirmed."
   static let account = "Account"
   static let retry = Vocabulary.retryButton
+  static let pushExplainerTitle = "Stay in the loop"
+  static let pushExplainerBody = "Get notified when an agent answers or needs your approval."
+  static let pushExplainerAllow = "Turn on notifications"
+  static let enableNotifications = "Turn on notifications"
+  static let pushExplainerLater = "Not now"
+  static let pushUnavailable = "Notifications are not set up on this instance."
+  static let notificationUnavailable = "That conversation is no longer available."
+  static let needsYouTitle = Vocabulary.desktopAgentStatusNeedsYou
+  static let needsYouEmptyTitle = "Nothing needs you right now"
+  static let needsYouEmptyBody =
+    "Questions from agents, approvals and other work waiting on you appear here. Handling it clears it; reading it does not."
 
   static let artifactsTitle = Vocabulary.railArtifacts
   static let appsTitle = "Apps"
@@ -70,6 +81,11 @@ enum PhoneText {
   static let contents = "Contents"
   static let homePage = "Home Page"
   static let openInSafari = "Open in Safari"
+  static let openingArtifact = "Opening the artifact"
+  static let spaceIndexEmpty = "This Space has no artifacts you can open yet."
+  static let spaceIndexLocked = "You do not have access"
+  static let spaceIndexRequestAccess = "Request access in Safari"
+  static let artifactPageMissing = "This Page of the artifact could not be found."
   static let share = "Share"
   static let artifactFailed = "Could not open this artifact."
   static let artifactNoVersion = "This artifact has no published version yet."

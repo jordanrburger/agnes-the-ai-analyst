@@ -64,6 +64,16 @@ struct ExchangeResult: Equatable, Sendable {
   let tokenID: String
 }
 
+struct PushRegistration: Equatable, Sendable {
+  let id: String
+  let generation: Int
+}
+
+protocol PushBackend: Sendable {
+  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration
+  func deletePushDevice(id: String) async throws
+}
+
 protocol ConversationBackend: Sendable {
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage
   func ticket(sessionID: String) async throws -> ChatTicket
@@ -107,7 +117,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: ConversationBackend {
+struct AgnesAPI: ConversationBackend, PushBackend {
   let origin: URL
   let token: String?
   let session: URLSession
@@ -230,6 +240,65 @@ struct AgnesAPI: ConversationBackend {
     return info
   }
 
+  func artifactByShare(_ shareID: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-share/\(Self.segment(shareID))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactByWords(_ words: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-code/\(Self.segment(words))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactPageVersions(id: String, pageID: String) async throws -> [Int] {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/pages/\(Self.segment(pageID))/versions")
+    return (value["data"]?.arrayValue ?? []).compactMap { row in
+      guard row["state"]?.stringValue ?? "live" == "live" else { return nil }
+      return row["number"]?.intValue
+    }
+  }
+
+  func requireArtifactVersion(id: String, number: Int) async throws {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(id))/versions/\(number)")
+    guard value["state"]?.stringValue == "live" else {
+      throw APIError.server(status: 404, code: "version_not_found", message: nil)
+    }
+  }
+
+  func spaceHomeIsIndex(id: String) async throws -> Bool {
+    do {
+      let value = try await send(
+        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
+      return value["home_mode"]?.stringValue == "index"
+    } catch let error as APIError where Self.noSpaceIndex(error) {
+      return false
+    }
+  }
+
+  func spaceIndex(id: String, offset: Int, limit: Int = 50) async throws -> SpaceIndexPage {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/space-index",
+      query: [
+        URLQueryItem(name: "limit", value: String(limit)),
+        URLQueryItem(name: "offset", value: String(offset)),
+        URLQueryItem(name: "include_locked", value: "true"),
+      ])
+    guard let page = SpaceIndexPage.decode(value) else { throw APIError.invalidResponse }
+    return page
+  }
+
+  static func noSpaceIndex(_ error: APIError) -> Bool {
+    guard case .server(404, let code, let message) = error else { return false }
+    switch code {
+    case "artifact_knowledge_spaces_disabled", "artifact_space_reader_disabled": return true
+    case "not_found": return message == "no such Space"
+    default: return false
+    }
+  }
+
   func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }
@@ -302,6 +371,35 @@ struct AgnesAPI: ConversationBackend {
 
   func revokeToken(id: String) async throws {
     _ = try await send("DELETE", "/auth/tokens/\(Self.segment(id))")
+  }
+
+  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
+    let value = try await send(
+      "PUT", "/api/v1/me/push-devices",
+      body: .object(["device_token": .string(token), "environment": .string(environment)]))
+    guard let id = value["id"]?.stringValue, !id.isEmpty,
+      let generation = value["registration_generation"]?.intValue
+    else { throw APIError.invalidResponse }
+    return PushRegistration(id: id, generation: generation)
+  }
+
+  func deletePushDevice(id: String) async throws {
+    _ = try await send("DELETE", "/api/v1/me/push-devices/\(Self.segment(id))")
+  }
+
+  func turnState(sessionID: String) async throws -> String? {
+    let value = try await send("GET", "/api/chat/sessions/\(Self.segment(sessionID))/status")
+    return value["state"]?.stringValue
+  }
+
+  func needsYou(before cursor: String? = nil, limit: Int = 100) async throws -> NeedsYouPage {
+    var query = [URLQueryItem(name: "section", value: "needs_you"), URLQueryItem(name: "limit", value: String(limit))]
+    if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+    return NeedsYouPage.decode(try await send("GET", "/api/notifications", query: query))
+  }
+
+  func needsYouCount() async throws -> Int? {
+    try await send("GET", "/api/notifications/unread-count")["needs_you"]?.intValue
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {

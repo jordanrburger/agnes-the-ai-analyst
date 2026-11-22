@@ -102,7 +102,13 @@ struct AgentListView: View {
           }
         }
       }
+      .navigationDestination(for: ArtifactRoute.self) { route in
+        if let api = app.api {
+          ArtifactScreen(route: route, api: api)
+        }
+      }
     }
+    .environment(\.pushArtifact) { route in app.path.append(route) }
     .tint(Paper.action)
     .onChange(of: app.path) { _, path in
       if path.isEmpty { Task { await reload() } }
@@ -111,7 +117,7 @@ struct AgentListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.load(api: api, onUnauthorized: app.expire)
+    await model.load(api: api, onUnauthorized: { app.expire(rejecting: api) })
   }
 }
 

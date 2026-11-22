@@ -323,6 +323,24 @@ def test_no_reader_host_means_no_readable_link(state_backend, seeded_app_both, m
 
 
 @pytest.mark.pg_only
+def test_by_code_refuses_a_link_of_another_instance(state_backend, seeded_app_both, monkeypatch):
+    """The CLI in a chat sandbox reaches the server through a loopback relay
+    and cannot compare a link with the instance's public origin itself."""
+    _skip_unless_pg(state_backend)
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    words = _words(_create(seeded_app_both))
+
+    here = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://agnes.example.com"}, headers=tok)
+    assert here.status_code == 200 and here.json()["origin_checked"] is True
+    other = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://other.example.org"}, headers=tok)
+    assert other.status_code == 404
+    assert other.json()["detail"]["error"] == "other_instance_link"
+    malformed = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://[::1"}, headers=tok)
+    assert malformed.status_code == 404
+
+
+@pytest.mark.pg_only
 def test_by_code_resolves_only_for_a_reader_including_a_scoped_agent(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     from app.auth.dependencies import get_current_user

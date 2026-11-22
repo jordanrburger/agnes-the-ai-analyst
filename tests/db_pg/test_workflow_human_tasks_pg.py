@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from src.workflows import human_tasks
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.executors import ExecutorRegistry
-from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
+from src.workflows.errors import IdempotencyConflict, InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.locks import lock_root
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
@@ -156,10 +156,29 @@ def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc
         with pytest.raises(InvalidAnswer):
             human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer=bad)
     assert _task(root)["state"] == "open"
-    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"})
+    first = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    resent = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    assert (resent["state"], resent["answered_at"]) == ("answered", first["answered_at"])
+    with pytest.raises(IdempotencyConflict):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"}, idempotency_key="k-1")
     with pytest.raises(TaskClosed):
         human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert _task(root)["answer"] == {"verdict": "disagree"}
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_human_tasks SET state = 'cancelled', answered_at = NULL WHERE id = :id"),
+            {"id": task["id"]},
+        )
+    later = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    assert later["state"] == "answered"
 
 
 def test_two_answers_at_once_let_exactly_one_win(svc, pg_engine):
