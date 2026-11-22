@@ -119,7 +119,7 @@ def _parse_job_body(raw: bytes) -> AbsencesImport | list[dict]:
 
 async def _read_job_body(request: Request) -> AbsencesImport:
     media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media_type != "application/json" and not media_type.endswith("+json"):
+    if media_type != "application/json":
         raise HTTPException(
             status_code=415,
             detail={"error": "unsupported_media_type", "message": "Send the absences as application/json."},
