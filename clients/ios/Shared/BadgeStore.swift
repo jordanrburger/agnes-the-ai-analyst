@@ -178,6 +178,7 @@ final class SQLiteBadgeStore: BadgeStoring {
       let retire = """
         UPDATE badge_bindings SET tombstoned = 1
         WHERE account = ? AND NOT (registration_id = ? AND generation = ?)
+          AND NOT (registration_id = ? AND generation = ?)
         """
       let insert =
         reactivate
@@ -191,12 +192,20 @@ final class SQLiteBadgeStore: BadgeStoring {
       let id = Value.text(key.registrationID)
       let generation = Value.int(Int64(key.generation))
       let accountKey = BadgeKey.account(account)
-      guard let carriedRow = fetch(db, accountKey) else { return nil }
-      guard run(db, retire, [.text(account), id, generation]),
-        run(db, insert, [id, generation, .text(account)])
+      let accountID = Value.text(accountKey.registrationID)
+      let accountGeneration = Value.int(Int64(accountKey.generation))
+      guard let carriedRow = fetch(db, accountKey),
+        run(db, retire, [.text(account), id, generation, accountID, accountGeneration]),
+        run(db, insert, [id, generation, .text(account)]),
+        let boundRow = fetch(db, key)
       else { return nil }
-      if key != accountKey, let carried = carriedRow, !carried.tombstoned, let count = carried.count {
-        guard write(db, key, count: count, asOf: carried.asOf > 0 ? carried.asOf : nil) != nil else { return nil }
+      guard let bound = boundRow, !bound.tombstoned else { return true }
+      if let carried = carriedRow, !carried.tombstoned {
+        if let count = carried.count {
+          guard write(db, key, count: count, asOf: carried.asOf > 0 ? carried.asOf : nil) != nil else { return nil }
+        }
+        let retireAccount = "UPDATE badge_bindings SET tombstoned = 1 WHERE registration_id = ? AND generation = ?"
+        guard run(db, retireAccount, [accountID, accountGeneration]) else { return nil }
       }
       guard let seed else { return true }
       return write(db, key, count: seed.count, asOf: seed.asOf) == nil ? nil : true

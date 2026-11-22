@@ -247,6 +247,20 @@ final class BadgeStoreTests: XCTestCase {
     XCTAssertEqual(store.row(accountKey)?.asOf, 1_000)
   }
 
+  func testABindingThatStaysTombstonedLeavesTheCountOnlyRowActive() {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertTrue(store.tombstone(keyA, account: "https://a.invalid"))
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 3, asOf: 1_000), .applied(total: 3))
+
+    XCTAssertTrue(
+      store.activate(keyA, account: "https://a.invalid", seed: BadgeSeed(count: 3, asOf: 1_000), reactivate: false))
+
+    XCTAssertEqual(store.row(keyA)?.tombstoned, true)
+    XCTAssertEqual(store.row(BadgeKey.account("https://a.invalid"))?.tombstoned, false)
+    XCTAssertEqual(store.total(), 3)
+  }
+
   func testWithoutTheAppGroupContainerTheIconFallsBackToTheInMemorySum() {
     XCTAssertNil(SQLiteBadgeStore(directory: nil))
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("badges-file-\(UUID().uuidString)")
