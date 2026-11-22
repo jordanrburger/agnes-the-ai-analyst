@@ -1533,7 +1533,8 @@ never files an issue report: a Data Request stays on the instance.
   denials and the egress allowlist never count;
 - at least one Agnes data tool ran (`catalog`, `schema`, `describe`, `query`,
   `semantic_model_search`, `get_semantic_context`, `metrics_list` or
-  `metric_get`, as `mcp__agnes__<tool>` or `mcp__agnes-foundation__<tool>`),
+  `metric_get`, on a server named `agnes`, `agnes_server` or either with a
+  `-<name>` suffix, as the CLI registers named profiles and the hosted server),
   and none of them failed;
 - a person started it (`started_by = person`), so scheduled and agent API runs
   are left out;
@@ -1556,6 +1557,15 @@ and an *Open conversation* link. A request found only by session analysis is
 listed on the Data requests tab and reaches the admins' Inbox once a person
 files a report into it or it holds reports from 2 conversations.
 
+**Decided requests stay decided.** A conversation that ended before a Data
+Request with the same name was resolved (added, duplicate or declined) adds
+nothing (`decided_since`); one that ends after the decision can raise it again.
+
+**Private conversations take their reports along.** When a conversation is
+made private, held for sensitivity review or deleted, its session-analysis
+reports are deleted with its facets. A request session analysis opened is
+deleted with its last report, or renamed to the next report's name.
+
 **Limits.** One report per conversation, ever: a conversation that already has
 a Can't-Answer Report (keyed on session kind and id) adds nothing, which also
 makes re-runs idempotent. At most 20 new reports per run, 50 per instance in
@@ -1566,7 +1576,7 @@ against a person's own Can't-Answer Report limits.
 the `cant_answer_reports` switch are both on; it has no switch of its own. The
 scheduler row is `daily 06:45`. A run holds an advisory lock, so an overlapping
 run skips with `already_running`. Its result counts each outcome (`opened`,
-`joined`, `already_reported`) and each reason a conversation was left out
+`joined`, `already_reported`, `decided_since`) and each reason a conversation was left out
 (`private`, `not_started_by_person`, `no_person`, `platform_code`,
 `no_data_tool`, `data_tool_errored`, `no_label`, `over_run_cap`,
 `over_instance_cap`, `over_user_cap`). Each report writes

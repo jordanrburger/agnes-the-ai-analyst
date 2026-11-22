@@ -146,3 +146,27 @@ def test_only_transcript_readers_see_who_and_the_conversation(env, monkeypatch):
     [shown] = client.get(url, headers=headers).json()["request_reports"]
     assert shown["user_id"] == "analyst1"
     assert shown["conversation_url"] == "/admin/session-analysis?thread=found-only&source=chat"
+
+
+def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env):
+    _client, _admin, job = env
+    from src.repositories import cant_answer_reports_repo
+    from src.session_purge import CHAT_SOURCE, purge_session_analysis, withdraw_held_signals
+
+    _gap("hosted-profile", "analyst1", "churn by plan", tools=("mcp__agnes_server-work__catalog",))
+    _gap("joins-later", "analyst2", "churn by plan", hours=1)
+    assert job.run(now=NOW)["opened"] == 1
+    repo = cant_answer_reports_repo()
+    [request], _more = repo.list_requests(state="open", limit=10, offset=0)
+
+    assert withdraw_held_signals(["hosted-profile"], CHAT_SOURCE).data_request_reports == 1
+    assert repo.get_request(request["id"])["found"] == 1
+    assert purge_session_analysis(["joins-later"], CHAT_SOURCE).data_request_reports == 1
+    assert repo.get_request(request["id"]) is None
+
+    asked = _assistant_report("analyst2", "margin by region", "person-chat")
+    repo.resolve(
+        asked["destination_id"], resolution="added", actor="admin", note=None, added_table_ids=[], duplicate_of=None
+    )
+    _gap("before-decision", "analyst1", "margin by region", hours=3)
+    assert job.run(now=NOW)["decided_since"] == 1

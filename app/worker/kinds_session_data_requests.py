@@ -34,14 +34,18 @@ DATA_TOOLS: frozenset[str] = frozenset(
         "metric_get",
     }
 )
-DATA_TOOL_SERVERS: frozenset[str] = frozenset({"agnes", "agnes-foundation"})
+DATA_TOOL_SERVERS: frozenset[str] = frozenset({"agnes", "agnes_server"})
+
+
+def _agnes_server(server: str) -> bool:
+    return any(server == base or server.startswith(f"{base}-") for base in DATA_TOOL_SERVERS)
 
 
 def data_tool(name: str) -> bool:
     if not name.startswith("mcp__"):
         return False
     server, _, tool = name.removeprefix("mcp__").partition("__")
-    return server in DATA_TOOL_SERVERS and tool in DATA_TOOLS
+    return _agnes_server(server) and tool in DATA_TOOLS
 
 
 def _clean(text: Any, limit: int) -> str:
@@ -122,6 +126,7 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                 continue
             outcome, filed = reports.file_found(
                 report_for(row),
+                ended_at=row.get("ended_at"),
                 day_since=now - timedelta(days=1),
                 per_day=PER_DAY,
                 user_since=now - timedelta(days=WINDOW_DAYS),

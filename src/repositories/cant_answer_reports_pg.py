@@ -5,7 +5,7 @@ import json
 import re
 import secrets
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -295,10 +295,54 @@ class CantAnswerReportsPgRepository:
         finally:
             conn.close()
 
+    def delete_found_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        deleted = 0
+        touched: set[str] = set()
+        with self._engine.begin() as conn:
+            for source, thread_id in wanted:
+                same_corpus = "session_kind = :chat" if source == CHAT_SESSION else "session_kind <> :chat"
+                rows = conn.execute(
+                    sa.text(
+                        f"DELETE FROM cant_answer_reports WHERE surface = '{SESSION_ANALYSIS_SURFACE}' "
+                        f"AND session_id = :s AND {same_corpus} RETURNING destination_kind, destination_id"
+                    ),
+                    {"s": thread_id, "chat": CHAT_SESSION},
+                ).all()
+                deleted += len(rows)
+                touched.update(row[1] for row in rows if row[0] == DESTINATION_DATA_REQUEST and row[1])
+            for request_id in sorted(touched):
+                self._settle_found_request(conn, request_id)
+        return deleted
+
+    def _settle_found_request(self, conn: Connection, request_id: str) -> None:
+        remaining = conn.execute(
+            sa.text(
+                "SELECT what FROM cant_answer_reports "
+                f"WHERE destination_kind = '{DESTINATION_DATA_REQUEST}' AND destination_id = :id "
+                "ORDER BY created_at, id LIMIT 1"
+            ),
+            {"id": request_id},
+        ).first()
+        opened_by_analysis = conn.execute(
+            sa.text("SELECT created_by = :opener FROM improvement_proposals WHERE id = :id"),
+            {"id": request_id, "opener": SESSION_ANALYSIS_OPENER},
+        ).scalar()
+        if opened_by_analysis and remaining is None:
+            conn.execute(sa.text("DELETE FROM improvement_proposals WHERE id = :id"), {"id": request_id})
+            return
+        if opened_by_analysis and remaining is not None:
+            conn.execute(
+                sa.text("UPDATE improvement_proposals SET subject = :what WHERE id = :id"),
+                {"what": remaining[0], "id": request_id},
+            )
+        self._refresh_people(conn, request_id)
+
     def file_found(
         self,
         report: dict[str, Any],
         *,
+        ended_at: datetime | None,
         day_since: datetime,
         per_day: int,
         user_since: datetime,
@@ -339,6 +383,19 @@ class CantAnswerReportsPgRepository:
                 ).scalar_one()
                 if found_for_user >= per_user:
                     return "over_user_cap", None
+                decided_since = (
+                    ended_at is not None
+                    and conn.execute(
+                        sa.text(
+                            "SELECT 1 FROM improvement_proposals "
+                            f"WHERE target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status NOT IN {OPEN_SQL} "
+                            "AND payload ->> 'request_key' = :key AND decided_at >= :ended LIMIT 1"
+                        ),
+                        {"key": report["request_key"], "ended": ended_at},
+                    ).first()
+                )
+                if decided_since:
+                    return "decided_since", None
                 request_id, opened = self._open_request(conn, {**report, "opened_by": SESSION_ANALYSIS_OPENER})
                 if request_id is None:
                     continue

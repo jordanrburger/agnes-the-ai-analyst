@@ -48,6 +48,7 @@ class PurgeReport:
     agent_run_shadows: int = 0
     client_sessions: int = 0
     knowledge_repositories: int = 0
+    data_request_reports: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -238,7 +239,12 @@ def _erase_agent_lessons_from(user_id: str) -> int:
 
 
 def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
-    from src.repositories import improvement_proposals_repo, memory_signals_repo, session_facets_repo
+    from src.repositories import (
+        cant_answer_reports_repo,
+        improvement_proposals_repo,
+        memory_signals_repo,
+        session_facets_repo,
+    )
 
     report = PurgeReport()
     keys = [(source, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
@@ -251,11 +257,14 @@ def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOUR
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
+    report.data_request_reports += _attempt(
+        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(keys)
+    )
     return report
 
 
 def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
-    from src.repositories import improvement_proposals_repo, memory_signals_repo
+    from src.repositories import cant_answer_reports_repo, improvement_proposals_repo, memory_signals_repo
 
     report = PurgeReport()
     keys = [(source, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
@@ -266,6 +275,9 @@ def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURC
         report,
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    report.data_request_reports += _attempt(
+        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(keys)
     )
     return report
 
