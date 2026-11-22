@@ -184,7 +184,9 @@ plugin access has changed. The app then keeps the conversation readable but turn
 off the message box, shows the server's explanation above it and stops trying to
 reconnect. Tap **New topic…** to keep working with the same agent; if topics are
 switched off on your instance, tap **Open in Safari** and start a new conversation on
-the web.
+the web. A message you had not sent yet moves with you into the new topic. When the
+server only could not start the conversation this time, the app shows why and stops
+retrying on its own; tap **Retry** when you want to try again.
 
 ## Signing out
 

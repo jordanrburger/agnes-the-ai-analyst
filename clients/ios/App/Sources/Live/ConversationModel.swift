@@ -38,6 +38,7 @@ final class ConversationModel {
   private(set) var pending: PendingSubmission?
   private(set) var turnNotice: String?
   private(set) var readOnly: String?
+  private(set) var stopped: String?
   private(set) var sendCount = 0
   private(set) var finishCount = 0
   var draft = ""
@@ -77,6 +78,10 @@ final class ConversationModel {
     self.onVisibilityChange = onVisibilityChange
   }
 
+  static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import"]
+
+  private var halted: Bool { readOnly != nil || stopped != nil }
+
   var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
 
   var canSend: Bool {
@@ -98,11 +103,12 @@ final class ConversationModel {
     reconnectTask?.cancel()
     reconnectTask = nil
     closeSocket()
-    connection = .idle
+    connection = stopped.map(Connection.closed) ?? .idle
   }
 
   func retry() {
     guard readOnly == nil else { return }
+    stopped = nil
     reconnectTask?.cancel()
     reconnectTask = nil
     failedAttempts = 0
@@ -336,7 +342,13 @@ final class ConversationModel {
     let current = generation
     reconnectTask = nil
     closeSocket()
-    connection = readOnly != nil ? .idle : (failedAttempts == 0 ? .connecting : connection)
+    if readOnly != nil {
+      connection = .idle
+    } else if let stopped {
+      connection = .closed(stopped)
+    } else if failedAttempts == 0 {
+      connection = .connecting
+    }
     do {
       try await reloadHistory(replacingAll: true, generation: current)
     } catch {
@@ -344,7 +356,7 @@ final class ConversationModel {
       if handleFailure(error) { scheduleReconnect(generation: current, immediate: false) }
       return
     }
-    guard current == generation, active, readOnly == nil else { return }
+    guard current == generation, active, !halted else { return }
     reconcileOnIdleReady = true
     connect(generation: current)
   }
@@ -476,11 +488,11 @@ final class ConversationModel {
     abandonSendingCards()
     guard current == generation, active else { return }
     if code == ChatSocket.sessionNotFoundCode {
-      becomeReadOnly(PhoneText.conversationUnavailable)
+      halt(PhoneText.conversationUnavailable, permanent: true)
       return
     }
     if code == ChatSocket.sessionRefusedCode {
-      becomeReadOnly(Self.readOnlyText(kind: reason, message: nil))
+      refuse(kind: reason, message: nil)
       return
     }
     let ticketRejected = code == ChatSocket.ticketRejectedCode || httpStatus == 401 || httpStatus == 403
@@ -488,7 +500,7 @@ final class ConversationModel {
   }
 
   private func scheduleReconnect(generation current: Int, immediate: Bool) {
-    guard current == generation, active, readOnly == nil else { return }
+    guard current == generation, active, !halted else { return }
     failedAttempts += 1
     connection = failedAttempts > Self.reconnectDelays.count ? .offline : .reconnecting
     let delay = immediate ? 0 : Self.reconnectDelays[min(failedAttempts - 1, Self.reconnectDelays.count - 1)]
@@ -597,7 +609,7 @@ final class ConversationModel {
   private func apply(_ signal: TransportSignal) {
     switch signal {
     case .ready(let inFlight):
-      guard readOnly == nil else { return }
+      guard !halted else { return }
       failedAttempts = 0
       connection = .connected
       if inFlight == true {
@@ -651,7 +663,7 @@ final class ConversationModel {
           if draft.isEmpty { draft = pending.text }
         }
       }
-      becomeReadOnly(Self.readOnlyText(kind: kind, message: message))
+      refuse(kind: kind, message: message)
     case .questionAnswerRefused(let requestID, let reason):
       items.updateCard(requestID: requestID) {
         $0.phase = .awaiting
@@ -660,9 +672,14 @@ final class ConversationModel {
     }
   }
 
-  private func becomeReadOnly(_ text: String) {
-    guard readOnly == nil else { return }
-    readOnly = text
+  private func refuse(kind: String?, message: String?) {
+    let permanent = kind.map(Self.readOnlyKinds.contains) ?? false
+    halt(Self.sessionRefusalText(kind: kind, message: message), permanent: permanent)
+  }
+
+  private func halt(_ text: String, permanent: Bool) {
+    guard !halted else { return }
+    if permanent { readOnly = text } else { stopped = text }
     notice = nil
     generation += 1
     reconnectTask?.cancel()
@@ -673,15 +690,21 @@ final class ConversationModel {
       finishTurn(announce: false)
     }
     closeSocket()
-    connection = .idle
+    connection = permanent ? .idle : .closed(text)
   }
 
-  static func readOnlyText(kind: String?, message: String?) -> String {
+  func adoptDraft(from previous: ConversationModel?) {
+    guard let previous, previous.readOnly != nil, draft.isEmpty else { return }
+    draft = previous.draft
+  }
+
+  static func sessionRefusalText(kind: String?, message: String?) -> String {
     if let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return message }
     switch kind {
+    case "session_plugins_changed": return PhoneText.sessionPluginsChanged
     case "session_awaiting_import": return PhoneText.sessionAwaitingImport
     case "session_runtime_unavailable": return PhoneText.sessionRuntimeUnavailable
-    default: return PhoneText.sessionPluginsChanged
+    default: return PhoneText.conversationRefused
     }
   }
 

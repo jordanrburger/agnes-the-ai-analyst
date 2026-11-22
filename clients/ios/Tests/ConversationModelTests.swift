@@ -282,31 +282,27 @@ final class ConversationModelTests: XCTestCase {
     for _ in 0..<2_000 { await Task.yield() }
   }
 
-  func testARefusedCloseMakesTheConversationReadOnlyWithoutReconnecting() async {
-    for code in [ChatSocket.sessionRefusedCode, ChatSocket.sessionNotFoundCode] {
-      let server = refusingServer(frames: [#"{"type":"admission_ready"}"#], closeCode: code)
-      let model = model(server)
-      model.activate()
-      let readOnly = await eventually { model.readOnly != nil }
-      XCTAssertTrue(readOnly, "close \(code)")
-      await settle()
-      XCTAssertNotEqual(model.connection, .reconnecting)
-      XCTAssertNotEqual(model.connection, .offline)
-      XCTAssertEqual(model.items.map(\.text), ["earlier answer"])
-      model.draft = "hello"
-      XCTAssertFalse(model.canSend)
-      model.suspend()
-      model.activate()
-      await settle()
-      let tickets = await server.ticketCount
-      XCTAssertEqual(tickets, 1, "close \(code)")
-      XCTAssertNotNil(model.readOnly)
-      model.retry()
-      await settle()
-      let afterRetry = await server.ticketCount
-      XCTAssertEqual(afterRetry, 1, "close \(code)")
-      model.suspend()
-    }
+  func testASessionNotFoundCloseMakesTheConversationReadOnlyWithoutReconnecting() async {
+    let server = refusingServer(frames: [#"{"type":"admission_ready"}"#], closeCode: ChatSocket.sessionNotFoundCode)
+    let model = model(server)
+    model.activate()
+    let readOnly = await eventually { model.readOnly != nil }
+    XCTAssertTrue(readOnly)
+    await settle()
+    XCTAssertNotEqual(model.connection, .reconnecting)
+    XCTAssertNotEqual(model.connection, .offline)
+    XCTAssertEqual(model.items.map(\.text), ["earlier answer"])
+    model.draft = "hello"
+    XCTAssertFalse(model.canSend)
+    model.suspend()
+    model.activate()
+    await settle()
+    model.retry()
+    await settle()
+    let tickets = await server.ticketCount
+    XCTAssertEqual(tickets, 1)
+    XCTAssertNotNil(model.readOnly)
+    model.suspend()
   }
 
   func testARefusalFrameShowsTheServerMessageAndStopsReconnecting() async {
@@ -319,23 +315,74 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertTrue(readOnly)
     await settle()
     XCTAssertEqual(model.readOnly, Self.refusalMessage)
+    model.suspend()
+    model.activate()
+    await settle()
+    model.retry()
+    await settle()
     let tickets = await server.ticketCount
     XCTAssertEqual(tickets, 1)
     XCTAssertNotEqual(model.connection, .reconnecting)
     model.suspend()
   }
 
-  func testEachRefusalKindMakesTheConversationReadOnly() {
-    for kind in ["session_plugins_changed", "session_awaiting_import", "session_runtime_unavailable"] {
+  func testATransientRefusalStopsAutomaticReconnectsButRetryReconnects() async {
+    let transient = #"{"type":"error","kind":"session_runtime_unavailable","message":"Try the conversation again.","persisted":false}"#
+    for frames in [[#"{"type":"admission_ready"}"#, transient], [#"{"type":"admission_ready"}"#]] {
+      let server = refusingServer(frames: frames, closeCode: ChatSocket.sessionRefusedCode)
+      let model = model(server)
+      model.activate()
+      let stopped = await eventually { model.stopped != nil }
+      XCTAssertTrue(stopped, "frames \(frames.count)")
+      await settle()
+      XCTAssertNil(model.readOnly)
+      XCTAssertEqual(model.connection, .closed(model.stopped ?? ""))
+      if frames.count == 2 { XCTAssertEqual(model.stopped, "Try the conversation again.") }
+      model.suspend()
+      model.activate()
+      await settle()
+      let beforeRetry = await server.ticketCount
+      XCTAssertEqual(beforeRetry, 1, "frames \(frames.count)")
+      XCTAssertNotEqual(model.connection, .reconnecting)
+      model.retry()
+      let retried = await eventually { await server.ticketCount == 2 }
+      XCTAssertTrue(retried, "frames \(frames.count)")
+      model.suspend()
+    }
+  }
+
+  func testEachRefusalKindIsHandledLikeTheWeb() {
+    for kind in ["session_plugins_changed", "session_awaiting_import"] {
       let withMessage = model(FakeServer())
       withMessage.handle(frame(#"{"type":"error","kind":"\#(kind)","message":"Server says \#(kind)","persisted":false}"#))
       XCTAssertEqual(withMessage.readOnly, "Server says \(kind)")
       XCTAssertNil(withMessage.notice)
       let withoutMessage = model(FakeServer())
       withoutMessage.handle(frame(#"{"type":"error","kind":"\#(kind)","persisted":false}"#))
-      XCTAssertEqual(withoutMessage.readOnly, ConversationModel.readOnlyText(kind: kind, message: nil))
+      XCTAssertEqual(withoutMessage.readOnly, ConversationModel.sessionRefusalText(kind: kind, message: nil))
       XCTAssertFalse(withoutMessage.readOnly?.isEmpty ?? true)
     }
+    let transient = model(FakeServer())
+    transient.handle(frame(#"{"type":"error","kind":"session_runtime_unavailable","persisted":false}"#))
+    XCTAssertNil(transient.readOnly)
+    XCTAssertEqual(transient.stopped, PhoneText.sessionRuntimeUnavailable)
+  }
+
+  func testARefusedDraftFollowsIntoTheNewTopic() {
+    let refused = model(FakeServer())
+    _ = refused.beginSubmission(text: "hello")
+    refused.handle(frame(#"{"type":"error","kind":"session_plugins_changed","persisted":false}"#))
+    XCTAssertEqual(refused.draft, "hello")
+    let topic = ConversationModel(
+      sessionID: "s2", readTarget: .topic(topicID: "s2"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
+    topic.adoptDraft(from: refused)
+    XCTAssertEqual(topic.draft, "hello")
+    let healthy = model(FakeServer())
+    healthy.draft = "unrelated"
+    let other = ConversationModel(
+      sessionID: "s3", readTarget: .topic(topicID: "s3"), api: FakeServer(), onUnauthorized: {}, onRead: { _, _ in })
+    other.adoptDraft(from: healthy)
+    XCTAssertEqual(other.draft, "")
   }
 
   func testARefusalMidTurnEndsTheTurnAndKeepsTheMessage() {

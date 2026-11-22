@@ -171,7 +171,8 @@ struct ConversationScreen: View {
 
   private func select(sessionID: String?) {
     guard let sessionID, sessionID != model?.sessionID else { return }
-    model?.suspend()
+    let previous = model
+    previous?.suspend()
     let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
     let expire = { [app, api] in app.expire(rejecting: api) }
     let onRead = onRead
@@ -188,6 +189,7 @@ struct ConversationScreen: View {
         }
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) })
+    model?.adoptDraft(from: previous)
   }
 
   private func createTopic() async {
