@@ -104,6 +104,29 @@ def test_history_pages_back_to_the_oldest_message(world):
     assert "agent_post_seq" not in second and "agent_post_seq" not in last
 
 
+def test_chat_history_newest_page_carries_the_artifact_strip(world, monkeypatch):
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
+    strip = [{"artifact_id": "a1", "title": "Report", "version": 2, "roles": ["new version"]}]
+    monkeypatch.setattr("app.api.chat.conversation_artifacts", lambda *args, **kwargs: strip)
+    session, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    for index, role in enumerate(["user", "assistant", "user", "assistant"]):
+        chat_message_repo().append_message(session_id=session.id, role=role, content=f"m{index}")
+
+    url = f"/api/chat/sessions/{session.id}/messages"
+    headers = _auth(world.grantee_token)
+    newest = world.client.get(url, params={"direction": "backward", "limit": 2}, headers=headers).json()
+    older = world.client.get(
+        url, params={"direction": "backward", "limit": 2, "cursor": newest["next_cursor"]}, headers=headers
+    ).json()
+
+    assert [m["content"] for m in newest["messages"]] == ["m2", "m3"]
+    assert newest["messages"][-1]["artifacts"] == strip
+    assert "artifacts" not in newest["messages"][0]
+    assert [m["content"] for m in older["messages"]] == ["m0", "m1"]
+    assert all("artifacts" not in m for m in older["messages"])
+
+
 def test_agent_post_with_the_same_key_is_stored_once(world):
     from src.db_pg import get_engine
     from src.repositories import agent_conversation_repo

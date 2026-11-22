@@ -106,7 +106,6 @@ from app.chat.message_parts import (
     tool_history_at_or_before,
 )
 from app.chat.persistence import ChatRepository
-from app.chat.provider import SandboxCapacityError
 from app.chat.profile_context import (
     profile_subject_id,
     profile_subject_summary,
@@ -114,6 +113,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.provider import SandboxCapacityError
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
@@ -4122,14 +4122,21 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
             extend_tool_history(m, seed_tool_calls, seed_tool_results)
             if getattr(m, "role", None) == "assistant":
                 seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
+    newest = before_id is None
+    history_rows = None
+    if newest and rows and (more or len(rows) >= ARTIFACTS_WINDOW):
+        from src.repositories import chat_message_repo
+
+        history_rows = list(reversed(chat_message_repo().list_recent_messages(s.id, limit=ARTIFACTS_WINDOW)))
     page = _message_rows(
         rows,
         user,
         seed_tool_calls,
         seed_tool_results,
         seed_artifact_uses=seed_artifact_uses,
+        history_rows=history_rows,
         subject_ref=_artifact_subject_ref(s),
-        stamp_artifacts=False,
+        stamp_artifacts=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
     )
     body: dict[str, Any] = {
