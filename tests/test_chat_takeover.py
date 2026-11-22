@@ -371,6 +371,9 @@ def test_old_owner_renew_fails_tears_down_without_second_destroy(two_gateways, m
         a_tasks = list(live_a.tasks)
         a_inbound_task = live_a.inbound_task
         assert a_inbound_task is not None
+        live_a.pending_questions["q-old"] = {"type": "question_request", "request_id": "q-old"}
+        retired: list[tuple[str, str]] = []
+        monkeypatch.setattr(mgr_a._card_inbox, "card_retired", lambda live, kind, rid: retired.append((kind, rid)))
 
         _as_gateway(monkeypatch, "gw-b")
         ws_b = FakeWS()
@@ -378,10 +381,6 @@ def test_old_owner_renew_fails_tears_down_without_second_destroy(two_gateways, m
         handle_b = mgr_b._live[chat_id].handle
         destroyed_after_takeover = list(provider.destroyed)
         assert handle_a.sandbox_id in destroyed_after_takeover
-
-        live_a.pending_questions["q-old"] = {"type": "question_request", "request_id": "q-old"}
-        retired: list[tuple[str, str]] = []
-        monkeypatch.setattr(mgr_a._card_inbox, "card_retired", lambda live, kind, rid: retired.append((kind, rid)))
 
         # A's own reaper tick tries to renew and discovers the lease is gone.
         _as_gateway(monkeypatch, "gw-a")

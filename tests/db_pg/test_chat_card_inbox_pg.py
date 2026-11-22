@@ -212,6 +212,24 @@ def test_a_closed_card_is_not_written_again_after_many_other_cards_close(env, mo
     assert _rows() == []
 
 
+def test_a_second_close_never_shortens_how_long_a_closed_card_stays_closed(env, monkeypatch):
+    import app.chat.card_inbox as card_inbox
+
+    start = datetime.now(UTC)
+    now = {"at": start}
+    monkeypatch.setattr(card_inbox, "_now", lambda: now["at"])
+    live = _live(_session())
+    live.frame["timeout_seconds"] = 7200
+    inbox = ChatCardInbox()
+    _drive(
+        inbox, lambda: inbox.card_pending(live, live.frame, ANALYST), lambda: inbox.card_resolved(live, _resolved(live))
+    )
+    _drive(inbox, lambda: inbox.card_resolved(live, _resolved(live, "cancelled")))
+    now["at"] = start + timedelta(minutes=31)
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    assert _rows() == []
+
+
 def test_an_expired_card_leaves_the_list_and_every_count_and_is_not_an_unread_update(env):
     live = _live(_session())
     inbox = ChatCardInbox()

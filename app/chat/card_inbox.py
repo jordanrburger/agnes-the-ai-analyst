@@ -28,6 +28,7 @@ GRACE_S = 5
 FALLBACK_TTL_S = 30 * 60
 TOMBSTONE_TTL_S = FALLBACK_TTL_S
 CLOSED_CAP = 65536
+HEAP_SLACK = 64
 DEFAULT_NAME = "Agnes"
 _ASKS = {APPROVAL: "Needs your approval", QUESTION: "Needs your answer"}
 _RESOLUTIONS = {
@@ -158,13 +159,23 @@ class _ExpiringKeys:
         return self._until.get(key)
 
     def add(self, key: str, until: datetime) -> None:
+        current = self._until.get(key)
+        if current is not None and current >= until:
+            return
         self._until[key] = until
         heapq.heappush(self._heap, (until, key))
         while self._cap is not None and len(self._until) > self._cap:
             self._pop()
+        self._compact()
 
     def discard(self, key: str) -> None:
         self._until.pop(key, None)
+        self._compact()
+
+    def _compact(self) -> None:
+        if len(self._heap) > 2 * len(self._until) + HEAP_SLACK:
+            self._heap = [(until, key) for key, until in self._until.items()]
+            heapq.heapify(self._heap)
 
     def forget_until(self, now: datetime) -> None:
         while self._heap and self._heap[0][0] <= now:
@@ -222,10 +233,13 @@ class ChatCardInbox:
         closed_at = _now()
         self._forget_expired(closed_at)
         key = card_target_id(live.chat_id, kind, str(request_id))
-        tombstone = closed_at + timedelta(seconds=TOMBSTONE_TTL_S)
-        expires_at = self._open.get(key)
+        keep_until = max(
+            closed_at + timedelta(seconds=TOMBSTONE_TTL_S),
+            self._open.get(key) or closed_at,
+            self._closed.get(key) or closed_at,
+        )
         self._open.discard(key)
-        self._closed.add(key, max(tombstone, expires_at) if expires_at else tombstone)
+        self._closed.add(key, keep_until)
         resolution = resolution_for(kind, frame.get("decision"))
         self._schedule(key, partial(close_card, kind, key, resolution, closed_at), insert=False)
 
