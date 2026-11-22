@@ -354,17 +354,17 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["aps"]["badge"] == needs_you_new
 
 
-def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls, monkeypatch):
-    def broken(user_id: str) -> dict:
-        raise RuntimeError("count unavailable")
-
-    monkeypatch.setattr("app.notifications.inbox_counts", broken)
+def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     _register(client, pat)
     session = _session_for("analyst@test.com")
     assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
-    assert _run(_one_delivery())["status"] == "sent"
+    _sql("ALTER TABLE notification_inbox_seen RENAME TO notification_inbox_seen_hidden")
+    try:
+        assert _run(_one_delivery())["status"] == "sent"
+    finally:
+        _sql("ALTER TABLE notification_inbox_seen_hidden RENAME TO notification_inbox_seen")
     body = json.loads(apns_calls.calls[0].content)
     assert "badge" not in body["aps"] and body["aps"]["alert"]["body"] == "Answered"
 
