@@ -103,7 +103,7 @@ final class ConversationModel {
       return
     }
     guard canSendSuggestion else {
-      if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if draftIsBlank {
         draft = text
       } else {
         notice = PhoneText.messageNotSent
@@ -111,6 +111,10 @@ final class ConversationModel {
       return
     }
     send(text: text, fromDraft: false)
+  }
+
+  private var draftIsBlank: Bool {
+    draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   func prefill(_ text: String) {
@@ -589,7 +593,7 @@ final class ConversationModel {
     guard let pending else { return }
     self.pending = nil
     items.removeAll { $0.id == pending.itemID }
-    if draft.isEmpty { draft = pending.text }
+    if draftIsBlank { draft = pending.text }
     notice = PhoneText.messageNotConfirmed
   }
 
@@ -726,7 +730,7 @@ final class ConversationModel {
         notice = PhoneText.savedNotDelivered
       } else {
         items.removeAll { $0.id == pending.itemID }
-        if draft.isEmpty { draft = pending.text }
+        if draftIsBlank { draft = pending.text }
         notice = Self.refusalText(reason: reason, message: message)
       }
       if turnOpID == pending.itemID {
@@ -755,7 +759,7 @@ final class ConversationModel {
           savedNotDelivered = true
         } else {
           items.removeAll { $0.id == pending.itemID }
-          if draft.isEmpty { draft = pending.text }
+          if draftIsBlank { draft = pending.text }
         }
       }
       refuse(kind: kind, message: message)
