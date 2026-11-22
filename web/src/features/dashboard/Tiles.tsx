@@ -1272,7 +1272,7 @@ export function Tiles({
               <NumberSearch q={numberSearch} onCommit={monitoring.onSearch} />
             )}
             {monitoring?.controls}
-            {filled > 0 &&
+            {(filled > 0 || !!numberSearch) &&
               (canAdd ? (
                 <Button
                   variant="invisible"
@@ -1323,7 +1323,7 @@ export function Tiles({
             title="Your numbers didn’t load"
             onRetry={() => tiles.forEach((tile) => void tile.refetch())}
           />
-        ) : filled === 0 ? (
+        ) : filled === 0 && numberSearch ? null : filled === 0 ? (
           guided ? (
             <SuggestedNumbers
               client={client}

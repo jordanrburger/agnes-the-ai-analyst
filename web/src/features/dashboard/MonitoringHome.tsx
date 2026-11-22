@@ -559,9 +559,21 @@ export function MonitoringHome({
     queryFn: async () => {
       const [list, selection] = await Promise.all([
         unwrap(api.GET('/api/v1/monitoring/sets', { params: { query: { limit: 100 } } })),
-        unwrap(api.GET('/api/v1/monitoring/selection')).catch(() => null),
+        unwrap(api.GET('/api/v1/monitoring/selection')),
       ])
-      return { ...list, following: new Set(selection?.set_ids ?? []) }
+      if (!list.has_more || !list.data.some((row) => row.id.startsWith(HOME_SET_PREFIX)))
+        return { ...list, following: new Set(selection.set_ids) }
+      const next = await unwrap(
+        api.GET('/api/v1/monitoring/sets', {
+          params: { query: { limit: 1, cursor: btoa(String(list.data.length)) } },
+        }),
+      )
+      return {
+        ...list,
+        data: [...list.data, ...next.data],
+        has_more: next.has_more,
+        following: new Set(selection.set_ids),
+      }
     },
   })
   const mutation = useMutation({
@@ -657,7 +669,7 @@ export function MonitoringHome({
       id: row.id,
       kind: 'set',
       name: row.name,
-      meta: row.scope === 'shared' ? 'Shared' : SHARING_LABEL.private,
+      meta: row.scope === 'shared' ? SHARING_LABEL.groups : SHARING_LABEL.private,
     })
     const ownHome = (row: { id: string }) => row.id.startsWith(HOME_SET_PREFIX)
     return [

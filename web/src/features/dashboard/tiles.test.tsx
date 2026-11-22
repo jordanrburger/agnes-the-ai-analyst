@@ -804,7 +804,7 @@ describe('Monitoring review regressions', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Follow number sets' })
     expect(await within(dialog).findByText('Business pulse')).toBeInTheDocument()
     expect(within(dialog).getByText('Cloud costs')).toBeInTheDocument()
-    expect(within(dialog).getByText('Shared · Following')).toBeInTheDocument()
+    expect(within(dialog).getByText('Groups · Following')).toBeInTheDocument()
     expect(within(dialog).queryByText('Your numbers')).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/Type at least/)).not.toBeInTheDocument()
   })
