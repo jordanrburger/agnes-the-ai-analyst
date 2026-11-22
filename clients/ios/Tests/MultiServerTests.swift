@@ -124,7 +124,7 @@ final class MultiServerTests: XCTestCase {
     teardown: HangingTeardown = HangingTeardown(), counts: [String: FakeNeedsYouBackend] = [:],
     bindings: FakePushStore = FakePushStore(), locked: Bool = false, register: Bool = true,
     readerOrigin: @escaping (AgnesAPI) async -> ReaderOriginOutcome = { _ in .found(nil) },
-    scripted: AppModel.Teardown? = nil
+    scripted: AppModel.Teardown? = nil, clock: TestClock = TestClock()
   ) async -> Harness {
     let backendA = FakePushBackend()
     backendA.results = [.success(PushRegistration(id: "dev-a", generation: 1))]
@@ -145,7 +145,7 @@ final class MultiServerTests: XCTestCase {
       push: push, reconciler: NotificationReconciler(tray: tray), accounts: store,
       teardown: scripted ?? { _, _ in TeardownResult(confirmed: await teardown.run()) },
       needsYouBackend: { api in counts[api.origin.absoluteString] ?? fallback },
-      readerOrigin: readerOrigin, pendingUnregisters: pending)
+      readerOrigin: readerOrigin, pendingUnregisters: pending, now: { clock.date })
     if register {
       push.receive(deviceToken: token)
       await push.waitForRegistration()
@@ -212,14 +212,16 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(harness.model.notice)
   }
 
-  func testAnOfflineSignOutIsRetriedUntilTheServerStopsPushing() async {
+  func testAnOfflineSignOutBacksOffAndRetriesUntilTheServerStopsPushing() async {
     let script = TeardownScript([
-      TeardownResult(deviceRemoved: false, revoked: false), TeardownResult(deviceRemoved: true, revoked: false),
+      TeardownResult(deviceRemoved: false, revoked: false, retryAfter: 120),
+      TeardownResult(deviceRemoved: true, revoked: false),
     ])
-    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) })
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
     await harness.model.signOut()
     await harness.model.teardownTask?.value
-    XCTAssertEqual(harness.pending.records[originA]?.binding.id, "dev-a")
+    XCTAssertEqual(harness.pending.records.values.first?.nextAttempt, clock.date.addingTimeInterval(120))
     XCTAssertNil(harness.model.push.target(registrationID: "dev-a", generation: 1))
 
     harness.tray.cards = [
@@ -229,11 +231,36 @@ final class MultiServerTests: XCTestCase {
         identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
     ]
     await harness.model.retryPendingUnregisters()
-
-    XCTAssertNil(harness.pending.records[originA])
+    let early = await script.calls
+    XCTAssertEqual(early.count, 1)
     XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
+
+    clock.date += 121
+    await harness.model.retryPendingUnregisters()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
     let calls = await script.calls
     XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a"])
+  }
+
+  func testAStaleRetryNeverTouchesANewerPendingSignOut() async {
+    let gate = TeardownGate()
+    let harness = await makeHarness(scripted: { _, _ in await gate.next() })
+    let older = PendingUnregister(
+      session: session(originA, tokenID: "tok-old"),
+      binding: PushBinding(id: "dev-a", generation: 1, origin: originA, tokenID: "tok-old", environment: "sandbox"))
+    let newer = PendingUnregister(
+      session: session(originA, tokenID: "tok-new"),
+      binding: PushBinding(id: "dev-a", generation: 2, origin: originA, tokenID: "tok-new", environment: "sandbox"))
+    _ = harness.pending.save(older)
+
+    let retry = Task { await harness.model.retryPendingUnregisters() }
+    while await gate.waiting == 0 { await Task.yield() }
+    _ = harness.pending.save(newer)
+    await gate.answer(TeardownResult(deviceRemoved: false, revoked: true))
+    await retry.value
+
+    XCTAssertEqual(harness.pending.loadAll(), [newer])
   }
 
   func testAColdLaunchClearsOnlyTheAlertsOfAnExpiredServer() async {
@@ -404,5 +431,20 @@ actor TeardownScript {
   func run(_ session: AuthSession, _ binding: PushBinding?) -> TeardownResult {
     calls.append("\(session.tokenID):\(binding?.id ?? "-")")
     return results.isEmpty ? TeardownResult(confirmed: true) : results.removeFirst()
+  }
+}
+
+actor TeardownGate {
+  private var pending: [CheckedContinuation<TeardownResult, Never>] = []
+
+  var waiting: Int { pending.count }
+
+  func next() async -> TeardownResult {
+    await withCheckedContinuation { pending.append($0) }
+  }
+
+  func answer(_ result: TeardownResult) {
+    guard !pending.isEmpty else { return }
+    pending.removeFirst().resume(returning: result)
   }
 }

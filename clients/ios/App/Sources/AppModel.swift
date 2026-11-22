@@ -71,6 +71,8 @@ final class AppModel {
   @ObservationIgnored private(set) var cleanupTask: Task<Void, Never>?
   @ObservationIgnored private let pendingStore: PendingUnregisterStoring
   @ObservationIgnored private var unregistering: Set<String> = []
+  @ObservationIgnored private var markedRetries: [String: PendingUnregister] = [:]
+  @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
   @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
@@ -85,7 +87,7 @@ final class AppModel {
     teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil,
     readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil,
-    pendingUnregisters: PendingUnregisterStoring? = nil
+    pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -96,6 +98,7 @@ final class AppModel {
     self.needsYouBackend = needsYouBackend ?? { $0 }
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
+    self.now = now ?? Date.init
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     start(store.load())
@@ -280,20 +283,28 @@ final class AppModel {
     phase = .signedOut(notice: notice)
   }
 
-  private func removeLocally(_ account: Account) -> PushBinding? {
-    let binding = push.end(origin: account.origin)
+  private func removeLocally(_ account: Account, keepStored: Bool = false) -> PushBinding? {
+    let binding = push.end(origin: account.origin, keepStored: keepStored)
     counts[account.origin] = nil
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts.removeAll { $0.origin == account.origin }
-    store.remove(origin: account.origin)
+    if keepStored {
+      store.markSignedOut(account)
+    } else {
+      store.remove(origin: account.origin)
+    }
     if !accounts.isEmpty { reconciler.tray.setBadge(badgeTotal) }
     return binding
   }
 
   func signOut() async {
     guard let account = selectedAccount else { return }
-    let binding = removeLocally(account)
+    var pending = push.bindings[account.origin].map { PendingUnregister(session: account.session, binding: $0) }
+    let durable = pending.map { pendingStore.save($0) } ?? true
+    if !durable, let record = pending { markedRetries[record.key] = record }
+    if !durable { pending = nil }
+    let binding = removeLocally(account, keepStored: !durable)
     let others = !accounts.isEmpty
     if let next = accounts.first {
       show(next)
@@ -303,7 +314,14 @@ final class AppModel {
     let revision = loginRevision
     teardownTask = Task { [weak self] in
       guard let self else { return }
-      let result = await self.unregister(account.session, binding)
+      let result: TeardownResult
+      if let pending {
+        result = await self.attempt(pending)
+      } else if let binding, !durable {
+        result = await self.attemptMarked(PendingUnregister(session: account.session, binding: binding))
+      } else {
+        result = await self.teardown(account.session, nil)
+      }
       if others, let binding { await self.retireCards(of: binding) }
       guard !result.revoked, self.loginRevision == revision else { return }
       if case .signedOut = self.phase {
@@ -348,27 +366,58 @@ final class AppModel {
     }
   }
 
-  private func unregister(_ session: AuthSession, _ binding: PushBinding?) async -> TeardownResult {
-    guard let binding else { return await teardown(session, nil) }
-    let pending = PendingUnregister(session: session, binding: binding)
-    _ = pendingStore.save(pending)
-    unregistering.insert(session.origin)
-    let result = await teardown(session, binding)
-    unregistering.remove(session.origin)
-    if result.stopsPushes, pendingStore.loadAll().contains(pending) { pendingStore.remove(origin: session.origin) }
+  private func attempt(_ pending: PendingUnregister) async -> TeardownResult {
+    unregistering.insert(pending.key)
+    defer { unregistering.remove(pending.key) }
+    let result = await teardown(pending.session, pending.binding)
+    if result.stopsPushes {
+      pendingStore.remove(pending)
+    } else {
+      _ = pendingStore.save(pending.retried(after: result, at: now()))
+    }
+    return result
+  }
+
+  private func attemptMarked(_ pending: PendingUnregister) async -> TeardownResult {
+    unregistering.insert(pending.key)
+    defer { unregistering.remove(pending.key) }
+    let result = await teardown(pending.session, pending.binding)
+    if result.stopsPushes {
+      markedRetries[pending.key] = nil
+      if !accounts.contains(where: { $0.origin == pending.origin }) { store.remove(origin: pending.origin) }
+      push.discardStored(pending.binding)
+    } else {
+      markedRetries[pending.key] = pending.retried(after: result, at: now())
+    }
     return result
   }
 
   func retryPendingUnregisters() async {
-    for pending in pendingStore.loadAll() {
-      await retireCards(of: pending.binding)
-      guard !unregistering.contains(pending.origin) else { continue }
-      _ = await unregister(pending.session, pending.binding)
+    let moment = now()
+    for pending in pendingStore.loadAll() where pending.due(at: moment) && !unregistering.contains(pending.key) {
+      _ = await attempt(pending)
     }
+    for account in store.signedOut() where !accounts.contains(where: { $0.origin == account.origin }) {
+      guard let binding = push.storedBinding(origin: account.origin, tokenID: account.session.tokenID) else {
+        store.remove(origin: account.origin)
+        continue
+      }
+      let fresh = PendingUnregister(session: account.session, binding: binding)
+      let record = markedRetries[fresh.key] ?? fresh
+      if pendingStore.save(record) {
+        markedRetries[record.key] = nil
+        store.remove(origin: account.origin)
+        push.discardStored(binding)
+        if record.due(at: moment), !unregistering.contains(record.key) { _ = await attempt(record) }
+      } else if record.due(at: moment), !unregistering.contains(record.key) {
+        _ = await attemptMarked(record)
+      }
+    }
+    for pending in pendingStore.loadAll() { await retireCards(of: pending.binding) }
   }
 
   func retireCards(of old: PushBinding) async {
-    await push.waitForRegistration()
+    await push.waitForRegistration(origin: old.origin)
     if let current = push.bindings[old.origin], current.id == old.id, current.generation <= old.generation {
       await reconciler.removeAll(predating: old)
     } else {

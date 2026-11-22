@@ -91,10 +91,12 @@ enum PushRouting {
 struct TeardownResult: Equatable, Sendable {
   let deviceRemoved: Bool
   let revoked: Bool
+  var retryAfter: TimeInterval?
 
-  init(deviceRemoved: Bool, revoked: Bool) {
+  init(deviceRemoved: Bool, revoked: Bool, retryAfter: TimeInterval? = nil) {
     self.deviceRemoved = deviceRemoved
     self.revoked = revoked
+    self.retryAfter = retryAfter
   }
 
   init(confirmed: Bool) {
@@ -111,12 +113,14 @@ enum PushTeardown {
     revoke: () async throws -> Void
   ) async -> TeardownResult {
     var removed = deviceID == nil
+    var retryAfter: TimeInterval?
     if let deviceID {
       do {
         try await deleteDevice(deviceID)
         removed = true
       } catch let error as APIError {
         removed = settles(error)
+        retryAfter = waitHint(error)
       } catch {
         removed = false
       }
@@ -125,10 +129,16 @@ enum PushTeardown {
       try await revoke()
       return TeardownResult(deviceRemoved: removed, revoked: true)
     } catch let error as APIError {
-      return TeardownResult(deviceRemoved: removed, revoked: settles(error))
+      let hint = [waitHint(error), retryAfter].compactMap { $0 }.max()
+      return TeardownResult(deviceRemoved: removed, revoked: settles(error), retryAfter: hint)
     } catch {
-      return TeardownResult(deviceRemoved: removed, revoked: false)
+      return TeardownResult(deviceRemoved: removed, revoked: false, retryAfter: retryAfter)
     }
+  }
+
+  static func waitHint(_ error: APIError) -> TimeInterval? {
+    guard case .rateLimited(let seconds) = error else { return nil }
+    return seconds.map(TimeInterval.init) ?? 60
   }
 
   static func settles(_ error: APIError) -> Bool {

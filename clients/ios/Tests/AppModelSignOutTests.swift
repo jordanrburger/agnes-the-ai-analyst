@@ -36,17 +36,21 @@ final class FakeAccountStore: AccountStoring {
   func select(_ origin: String?) {
     selected = origin
   }
+  func markSignedOut(_ account: Account) {
+    accounts.removeAll { $0.origin == account.origin }
+  }
+  func signedOut() -> [Account] { [] }
 }
 
 final class FakePendingStore: PendingUnregisterStoring {
   var records: [String: PendingUnregister] = [:]
 
-  func loadAll() -> [PendingUnregister] { records.values.sorted { $0.origin < $1.origin } }
+  func loadAll() -> [PendingUnregister] { records.values.sorted { $0.key < $1.key } }
   func save(_ pending: PendingUnregister) -> Bool {
-    records[pending.origin] = pending
+    records[pending.key] = pending
     return true
   }
-  func remove(origin: String) { records[origin] = nil }
+  func remove(_ pending: PendingUnregister) { records[pending.key] = nil }
 }
 
 final class HangingTeardown: @unchecked Sendable {

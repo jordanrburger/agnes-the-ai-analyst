@@ -233,9 +233,14 @@ together with that server's notifications; the other servers stay signed
 in and keep notifying you. When you sign out of the last one, the app tells
 iOS to stop delivering notifications until you sign in again and returns to
 the first sign-in screen. If you sign out of a server while the phone is
-offline, that server may still send notifications until the phone is back
-online: the app keeps asking it to stop each time you open it, hides those
-notifications while it is open and clears the ones already on screen.
+offline, or the server cannot be reached, that server may keep sending
+notifications for a while. The app asks it again to stop, waiting longer
+between attempts, until the server confirms; while you have the app open it
+does not show those notifications and it clears the ones from that server when
+it next tries. This is best effort: if notifications from a server you signed
+out of keep arriving, revoke the app's token on that server's
+[Settings › API & CLI](/settings/api) page or remove the phone as described in
+[Push notifications on your iPhone](/documentation/push-notifications).
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.

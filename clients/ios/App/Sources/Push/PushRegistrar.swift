@@ -101,13 +101,13 @@ final class PushRegistrar {
     scheduleRegistration(origin)
   }
 
-  func end(origin: String) -> PushBinding? {
+  func end(origin: String, keepStored: Bool = false) -> PushBinding? {
     let removed = bindings.removeValue(forKey: origin)
     stop(origin)
     epoch += 1
     contexts[origin] = nil
     unavailableOrigins.remove(origin)
-    store.wipe(origin: origin)
+    if !keepStored { store.wipe(origin: origin) }
     if contexts.isEmpty { endAll() }
     return removed
   }
@@ -219,6 +219,20 @@ final class PushRegistrar {
 
   func waitForRegistration() async {
     for task in Array(registerTasks.values) { await task.value }
+  }
+
+  func waitForRegistration(origin: String) async {
+    await registerTasks[origin]?.value
+  }
+
+  func storedBinding(origin: String, tokenID: String) -> PushBinding? {
+    guard contexts[origin] == nil, let stored = store.load(origin: origin), stored.tokenID == tokenID else { return nil }
+    return stored
+  }
+
+  func discardStored(_ binding: PushBinding) {
+    guard contexts[binding.origin] == nil, store.load(origin: binding.origin)?.tokenID == binding.tokenID else { return }
+    store.wipe(origin: binding.origin)
   }
 
   func target(registrationID: String, generation: Int) -> Target? {

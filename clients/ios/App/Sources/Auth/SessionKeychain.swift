@@ -38,6 +38,8 @@ protocol AccountStoring {
   func save(_ account: Account) -> Bool
   func remove(origin: String)
   func select(_ origin: String?)
+  func markSignedOut(_ account: Account)
+  func signedOut() -> [Account]
 }
 
 enum KeychainRead: Equatable, Sendable {
@@ -142,10 +144,30 @@ struct KeychainItems: SecureItems {
 final class AccountStore: AccountStoring {
   static let selectedKey = "selectedInstance"
   static let retiredLegacyKey = "retiredLegacyInstance"
+  static let signedOutKey = "signedOutInstances"
 
   private let items: SecureItems
   private let defaults: UserDefaults
   private var legacyOrigin: String?
+  private var signedOutCache: [Account] = []
+
+  private var signedOutMarks: [String: String] {
+    defaults.dictionary(forKey: Self.signedOutKey) as? [String: String] ?? [:]
+  }
+
+  func markSignedOut(_ account: Account) {
+    var marks = signedOutMarks
+    marks[account.origin] = account.session.tokenID
+    defaults.set(marks, forKey: Self.signedOutKey)
+    signedOutCache.removeAll { $0.origin == account.origin }
+    signedOutCache.append(account)
+    if defaults.string(forKey: Self.selectedKey) == account.origin { defaults.removeObject(forKey: Self.selectedKey) }
+  }
+
+  func signedOut() -> [Account] {
+    let marks = signedOutMarks
+    return signedOutCache.filter { marks[$0.origin] == $0.session.tokenID }
+  }
 
   init(items: SecureItems = KeychainItems(), defaults: UserDefaults = .standard) {
     self.items = items
@@ -201,7 +223,13 @@ final class AccountStore: AccountStoring {
         }
       }
     }
-    return .accounts(Self.ordered(accounts), selected: selected)
+    let marks = signedOutMarks
+    let live = accounts.filter { marks[$0.origin] != $0.session.tokenID }
+    if let current = selected, !live.contains(where: { $0.origin == current }), marks[current] != nil {
+      selected = nil
+    }
+    signedOutCache = accounts.filter { marks[$0.origin] == $0.session.tokenID }
+    return .accounts(Self.ordered(live), selected: selected)
   }
 
   static func legacyAccount(_ session: AuthSession) -> Account {
@@ -229,6 +257,9 @@ final class AccountStore: AccountStoring {
 
   func remove(origin: String) {
     items.delete(service: KeychainLayout.accountService, account: origin)
+    var marks = signedOutMarks
+    if marks.removeValue(forKey: origin) != nil { defaults.set(marks, forKey: Self.signedOutKey) }
+    signedOutCache.removeAll { $0.origin == origin }
     if legacyOrigin == origin {
       defaults.set(origin, forKey: Self.retiredLegacyKey)
       LegacyItems(items: items).removeAll()
@@ -296,16 +327,42 @@ struct LegacyItems {
 }
 
 struct PendingUnregister: Codable, Equatable, Sendable {
+  static let baseDelay: TimeInterval = 30
+  static let maxDelay: TimeInterval = 3600
+
   let session: AuthSession
   let binding: PushBinding
+  var attempts = 0
+  var nextAttempt: Date?
 
   var origin: String { session.origin }
+  var key: String { Self.key(origin: session.origin, registrationID: binding.id, tokenID: session.tokenID) }
+
+  static func key(origin: String, registrationID: String, tokenID: String) -> String {
+    "\(origin)|\(registrationID)|\(tokenID)"
+  }
+
+  func due(at now: Date) -> Bool {
+    nextAttempt.map { $0 <= now } ?? true
+  }
+
+  func retried(after result: TeardownResult, at now: Date) -> PendingUnregister {
+    var next = self
+    next.attempts += 1
+    next.nextAttempt = now.addingTimeInterval(Self.delay(attempt: next.attempts, retryAfter: result.retryAfter))
+    return next
+  }
+
+  static func delay(attempt: Int, retryAfter: TimeInterval?) -> TimeInterval {
+    if let retryAfter { return min(max(retryAfter, 1), maxDelay) }
+    return min(baseDelay * pow(2, Double(max(attempt, 1) - 1)), maxDelay)
+  }
 }
 
 protocol PendingUnregisterStoring {
   func loadAll() -> [PendingUnregister]
   func save(_ pending: PendingUnregister) -> Bool
-  func remove(origin: String)
+  func remove(_ pending: PendingUnregister)
 }
 
 struct PendingUnregisterKeychain: PendingUnregisterStoring {
@@ -313,20 +370,20 @@ struct PendingUnregisterKeychain: PendingUnregisterStoring {
 
   func loadAll() -> [PendingUnregister] {
     guard case .items(let stored) = items.readAll(service: KeychainLayout.retireService) else { return [] }
-    return stored.compactMap { origin, data in
-      guard let pending = try? JSONDecoder().decode(PendingUnregister.self, from: data), pending.origin == origin
+    return stored.compactMap { key, data in
+      guard let pending = try? JSONDecoder().decode(PendingUnregister.self, from: data), pending.key == key
       else { return nil }
       return pending
     }
-    .sorted { $0.origin < $1.origin }
+    .sorted { $0.key < $1.key }
   }
 
   func save(_ pending: PendingUnregister) -> Bool {
     guard let data = try? JSONEncoder().encode(pending) else { return false }
-    return items.write(service: KeychainLayout.retireService, account: pending.origin, data: data)
+    return items.write(service: KeychainLayout.retireService, account: pending.key, data: data)
   }
 
-  func remove(origin: String) {
-    items.delete(service: KeychainLayout.retireService, account: origin)
+  func remove(_ pending: PendingUnregister) {
+    items.delete(service: KeychainLayout.retireService, account: pending.key)
   }
 }
