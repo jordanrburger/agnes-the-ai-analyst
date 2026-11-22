@@ -67,16 +67,6 @@ class FileCorpus(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-def _trigram_opclass_visible(ddl, target, bind, **kw) -> bool:
-    if bind is None:
-        return False
-    return bool(
-        bind.execute(
-            _text("SELECT 1 FROM pg_opclass WHERE opcname = 'gin_trgm_ops' AND pg_opclass_is_visible(oid)")
-        ).first()
-    )
-
-
 class CorpusFile(Base):
     __tablename__ = "corpus_files"
     # At most one row per (corpus_id, path). Plain unique index (NULLs distinct
@@ -85,21 +75,6 @@ class CorpusFile(Base):
         sa.Index("idx_corpus_files_corpus_path", "corpus_id", "path", unique=True),
         sa.Index("ix_corpus_files_id_corpus", "id", "corpus_id", unique=True),
         sa.Index("ix_corpus_files_non_sharepoint", "corpus_id", postgresql_where=sa.text("sp_origin <> 'sharepoint'")),
-        sa.Index(
-            "idx_corpus_files_filename_trgm",
-            sa.text("(LOWER(filename)) gin_trgm_ops"),
-            postgresql_using="gin",
-        ).ddl_if(callable_=_trigram_opclass_visible),
-        sa.Index(
-            "idx_corpus_files_path_trgm",
-            sa.text("(LOWER(path)) gin_trgm_ops"),
-            postgresql_using="gin",
-        ).ddl_if(callable_=_trigram_opclass_visible),
-        sa.Index(
-            "idx_corpus_files_filename_raw_trgm",
-            sa.text("(filename) gin_trgm_ops"),
-            postgresql_using="gin",
-        ).ddl_if(callable_=_trigram_opclass_visible),
         sa.CheckConstraint("sp_origin IN ('non_sharepoint', 'sharepoint')", name="ck_corpus_files_sp_origin"),
     )
 
