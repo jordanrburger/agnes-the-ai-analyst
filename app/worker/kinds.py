@@ -2495,6 +2495,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     return run()
 
 
+def _run_session_data_requests(payload: dict) -> dict:
+    from app.worker.kinds_session_data_requests import run
+
+    return run()
+
+
 def _run_session_failure_signatures_backfill(payload: dict) -> dict:
     from app.worker.kinds_session_failure_signatures import run
 
@@ -4217,6 +4223,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-data-requests",
+            handler=_run_session_data_requests,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

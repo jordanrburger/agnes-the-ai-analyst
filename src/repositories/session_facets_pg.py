@@ -1338,6 +1338,39 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def data_gap_candidates(self, since: datetime) -> list[dict[str, Any]]:
+        facet = SessionFacet.__tablename__
+        ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        private = sa.literal_column(f"NOT ({not_private_sql(facet)})")
+        client = sa.literal_column(
+            f"(SELECT cs.client FROM client_sessions cs WHERE {facet}.source = 'analyst' "
+            f"AND cs.client_session_id = {facet}.thread_id ORDER BY cs.first_received_at, cs.id LIMIT 1)"
+        )
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.user_id,
+                ended,
+                private.label("private"),
+                _started_by().label("started_by"),
+                client.label("client"),
+                sa.case((private, None), else_=SessionFacet.task_label).label("task_label"),
+                sa.case((private, None), else_=SessionFacet.task_summary).label("task_summary"),
+                SessionFacet.tools_used,
+                SessionFacet.tool_error_count_by_name,
+                SessionFacet.failure_signatures,
+                sa.exists(sa.select(User.id).where(User.id == SessionFacet.user_id)).label("known_user"),
+            )
+            .where(SessionFacet.failure_type == "capability_gap")
+            .where(SessionFacet.task_succeeded.is_(False))
+            .where(SessionFacet.correct_refusal.isnot(True))
+            .where(ended >= since)
+            .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def rows_without_failure_signatures(
         self, source: str, after: tuple[datetime, str] | None, limit: int
     ) -> list[dict[str, Any]]:

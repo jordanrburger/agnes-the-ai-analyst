@@ -5,6 +5,8 @@ import json
 import re
 import secrets
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -22,6 +24,10 @@ from src.repositories.improvement_proposals_pg import (
 DESTINATION_DATA_REQUEST = "data_request"
 DESTINATION_SEMANTIC_FEEDBACK = "semantic_feedback"
 USER_HINT = "user_hint"
+SESSION_ANALYSIS_SURFACE = "session_analysis"
+SESSION_ANALYSIS_OPENER = "system:session-analysis"
+CHAT_SESSION = "chat"
+PERSON_FILED = f"r.surface <> '{SESSION_ANALYSIS_SURFACE}'"
 IN_PROGRESS = "in_progress"
 RESOLUTIONS = {"added": STATUS_APPLIED, "duplicate": STATUS_MERGED, "declined": STATUS_REJECTED}
 STATES = {STATUS_APPLIED: "added", STATUS_MERGED: "duplicate", STATUS_REJECTED: "declined"}
@@ -29,6 +35,7 @@ OPEN_SQL = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
 OPEN_DATA_REQUEST = f"target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status IN {OPEN_SQL}"
 _NON_WORD = re.compile(r"[^\w\s]")
 _FILE_RETRIES = 3
+_RUN_LOCK = "session-data-requests"
 _REPORT_FIELDS = (
     "id",
     "user_id",
@@ -53,7 +60,13 @@ _REQUEST_SELECT = f"""
 SELECT p.id, p.subject, p.status, p.payload, p.support_distinct_users AS people, p.created_at, p.updated_at,
        p.decided_by, p.decided_at, p.decision_note,
        (SELECT count(*) FROM cant_answer_reports r
-         WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id) AS reports
+         WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id) AS reports,
+       (SELECT count(DISTINCT r.user_id) FROM cant_answer_reports r
+         WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id
+           AND {PERSON_FILED}) AS asked,
+       (SELECT count(*) FROM cant_answer_reports r
+         WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id
+           AND r.surface = '{SESSION_ANALYSIS_SURFACE}') AS found
   FROM improvement_proposals p
  WHERE p.target_kind = '{TARGET_KIND_DATA_REQUEST}'
 """
@@ -111,6 +124,8 @@ def _request_view(row: Any) -> dict[str, Any]:
         "state": _state(row["status"], payload.get("in_progress_at")),
         "people": int(row["people"] or 0),
         "reports": int(row["reports"] or 0),
+        "asked": int(row["asked"] or 0),
+        "found": int(row["found"] or 0),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "resolved_by": row["decided_by"],
@@ -159,7 +174,7 @@ class CantAnswerReportsPgRepository:
             {"id": request_id},
         )
 
-    def _open_request(self, conn: Connection, report: dict[str, Any]) -> str | None:
+    def _open_request(self, conn: Connection, report: dict[str, Any]) -> tuple[str | None, bool]:
         key = report["request_key"]
         created = conn.execute(
             sa.text(
@@ -173,16 +188,19 @@ class CantAnswerReportsPgRepository:
                 "id": _request_id(),
                 "subject": report["what"],
                 "payload": json.dumps({"request_key": key}),
-                "created_by": report["user_id"],
+                "created_by": report.get("opened_by") or report["user_id"],
             },
         ).scalar()
-        return created or conn.execute(
+        if created:
+            return created, True
+        joined = conn.execute(
             sa.text(
                 "SELECT id FROM improvement_proposals "
                 f"WHERE payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
             ),
             {"key": key},
         ).scalar()
+        return joined, False
 
     @staticmethod
     def _semantic_report(conn: Connection, report: dict[str, Any], comment: str, created_by: str) -> str:
@@ -215,8 +233,8 @@ class CantAnswerReportsPgRepository:
                     earlier = (
                         conn.execute(
                             sa.text(
-                                "SELECT * FROM cant_answer_reports WHERE user_id = :u AND session_id = :s "
-                                "AND question_key = :k ORDER BY created_at, id LIMIT 1"
+                                "SELECT * FROM cant_answer_reports r WHERE r.user_id = :u AND r.session_id = :s "
+                                f"AND r.question_key = :k AND {PERSON_FILED} ORDER BY r.created_at, r.id LIMIT 1"
                             ),
                             {"u": user_id, "s": session_id, "k": report["question_key"]},
                         )
@@ -226,20 +244,26 @@ class CantAnswerReportsPgRepository:
                     if earlier is not None:
                         return dict(earlier)
                 hourly = conn.execute(
-                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND created_at >= :since"),
+                    sa.text(
+                        "SELECT count(*) FROM cant_answer_reports r "
+                        f"WHERE r.user_id = :u AND r.created_at >= :since AND {PERSON_FILED}"
+                    ),
                     {"u": user_id, "since": since},
                 ).scalar_one()
                 if hourly >= per_hour:
                     raise RateLimited("hour")
                 if session_id:
                     in_session = conn.execute(
-                        sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND session_id = :s"),
+                        sa.text(
+                            "SELECT count(*) FROM cant_answer_reports r "
+                            f"WHERE r.user_id = :u AND r.session_id = :s AND {PERSON_FILED}"
+                        ),
                         {"u": user_id, "s": session_id},
                     ).scalar_one()
                     if in_session >= per_session:
                         raise RateLimited("session")
                 if report["missing"] == "data":
-                    request_id = self._open_request(conn, report)
+                    request_id, _opened = self._open_request(conn, report)
                     if request_id is None:
                         continue
                     row = self._insert_report(
@@ -253,6 +277,83 @@ class CantAnswerReportsPgRepository:
                     {**report, "destination_kind": DESTINATION_SEMANTIC_FEEDBACK, "destination_id": feedback_id},
                 )
         raise RuntimeError("Can't-Answer Report filing did not settle")
+
+    @contextmanager
+    def exclusive_session_analysis_run(self) -> Iterator[bool]:
+        conn = self._engine.connect()
+        try:
+            acquired = bool(
+                conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:name))"), {"name": _RUN_LOCK}).scalar()
+            )
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:name))"), {"name": _RUN_LOCK})
+                    conn.commit()
+        finally:
+            conn.close()
+
+    def file_found(
+        self,
+        report: dict[str, Any],
+        *,
+        day_since: datetime,
+        per_day: int,
+        user_since: datetime,
+        per_user: int,
+    ) -> tuple[str, dict[str, Any] | None]:
+        user_id = report["user_id"]
+        session_id = report["session_id"]
+        chat = report["session_kind"] == CHAT_SESSION
+        same_corpus = "r.session_kind = :chat" if chat else "r.session_kind <> :chat"
+        for _ in range(_FILE_RETRIES):
+            with self._engine.begin() as conn:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"cant_answer:{user_id}"})
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                    {"k": f"cant_answer_conversation:{'chat' if chat else 'laptop'}:{session_id}"},
+                )
+                reported = conn.execute(
+                    sa.text(f"SELECT 1 FROM cant_answer_reports r WHERE r.session_id = :s AND {same_corpus} LIMIT 1"),
+                    {"s": session_id, "chat": CHAT_SESSION},
+                ).first()
+                if reported is not None:
+                    return "already_reported", None
+                found_today = conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM cant_answer_reports r "
+                        f"WHERE r.surface = '{SESSION_ANALYSIS_SURFACE}' AND r.created_at >= :since"
+                    ),
+                    {"since": day_since},
+                ).scalar_one()
+                if found_today >= per_day:
+                    return "over_instance_cap", None
+                found_for_user = conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM cant_answer_reports r "
+                        f"WHERE r.surface = '{SESSION_ANALYSIS_SURFACE}' AND r.user_id = :u AND r.created_at >= :since"
+                    ),
+                    {"u": user_id, "since": user_since},
+                ).scalar_one()
+                if found_for_user >= per_user:
+                    return "over_user_cap", None
+                request_id, opened = self._open_request(conn, {**report, "opened_by": SESSION_ANALYSIS_OPENER})
+                if request_id is None:
+                    continue
+                row = self._insert_report(
+                    conn,
+                    {
+                        **report,
+                        "surface": SESSION_ANALYSIS_SURFACE,
+                        "destination_kind": DESTINATION_DATA_REQUEST,
+                        "destination_id": request_id,
+                    },
+                )
+                self._refresh_people(conn, request_id)
+                return ("opened" if opened else "joined"), row
+        raise RuntimeError("Session-analysis Data Request filing did not settle")
 
     def list_requests(
         self, *, state: str, limit: int, offset: int, q: str = ""
@@ -415,7 +516,8 @@ class CantAnswerReportsPgRepository:
                         f"ON r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND p.id = r.destination_id "
                         "LEFT JOIN semantic_feedback f "
                         f"ON r.destination_kind = '{DESTINATION_SEMANTIC_FEEDBACK}' AND f.id = r.destination_id "
-                        "WHERE r.user_id = :u ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset"
+                        f"WHERE r.user_id = :u AND {PERSON_FILED} "
+                        "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset"
                     ),
                     {"u": user_id, "limit": limit + 1, "offset": offset},
                 )
@@ -455,7 +557,7 @@ class CantAnswerReportsPgRepository:
                     sa.text(
                         "SELECT DISTINCT ON (r.user_id) r.user_id, r.what FROM cant_answer_reports r "
                         f"WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = :id "
-                        "ORDER BY r.user_id, r.created_at, r.id"
+                        f"AND {PERSON_FILED} ORDER BY r.user_id, r.created_at, r.id"
                     ),
                     {"id": request_id},
                 )
@@ -466,10 +568,14 @@ class CantAnswerReportsPgRepository:
 
 
 __all__ = [
+    "CHAT_SESSION",
     "DESTINATION_DATA_REQUEST",
     "DESTINATION_SEMANTIC_FEEDBACK",
     "IN_PROGRESS",
     "OPEN_DATA_REQUEST",
+    "PERSON_FILED",
+    "SESSION_ANALYSIS_OPENER",
+    "SESSION_ANALYSIS_SURFACE",
     "RESOLUTIONS",
     "TARGET_KIND_DATA_REQUEST",
     "USER_HINT",

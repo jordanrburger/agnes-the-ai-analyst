@@ -1516,6 +1516,62 @@ instance only, and a week of real output (issues filed, clusters, false
 positives) decides whether the default flips. A noisy first version must not
 reach the support tracker from every instance.
 
+## Data gaps become Data Requests
+
+Some conversations end with the assistant unable to answer because the data is
+not in Agnes, and the assistant files no Can't-Answer Report itself. Once a day,
+the `session-data-requests` job adds each such conversation to the instance's
+Data Requests (`app/worker/kinds_session_data_requests.py`), so the admins see
+every ask for the same missing data in one place. It makes no LLM calls and
+never files an issue report: a Data Request stays on the instance.
+
+**Which conversations count.** All of these, from the last 7 days:
+
+- `failure_type = capability_gap`, `task_succeeded` false and not a correct
+  refusal;
+- no failure signature at all, so access gaps, missing connections, platform
+  denials and the egress allowlist never count;
+- at least one Agnes data tool ran (`catalog`, `schema`, `describe`, `query`,
+  `semantic_model_search`, `get_semantic_context`, `metrics_list` or
+  `metric_get`, as `mcp__agnes__<tool>` or `mcp__agnes-foundation__<tool>`),
+  and none of them failed;
+- a person started it (`started_by = person`), so scheduled and agent API runs
+  are left out;
+- it is not private or held for sensitivity review.
+
+A laptop session that reached Agnes only through the CLI in `Bash` (`agnes
+query …`) is not counted: facets keep tool names and error counts, not what a
+tool was asked.
+
+**What a request carries.** The facet's `task_label` is what is missing and its
+`task_summary` the question; nothing else, so no transcript text, tables or
+values. The report is stored with `surface = session_analysis`. It joins the
+open Data Request with the same normalised name, or opens one.
+
+**Who sees what.** The conversation's person is counted in the request's
+people, but is not listed on their own reports and is not told when it is
+resolved, because they never asked. On the request, the report reads *Found by
+session analysis*; only an admin with Transcript access sees the person's name
+and an *Open conversation* link. A request found only by session analysis is
+listed on the Data requests tab and reaches the admins' Inbox once a person
+files a report into it or it holds reports from 2 conversations.
+
+**Limits.** One report per conversation, ever: a conversation that already has
+a Can't-Answer Report (keyed on session kind and id) adds nothing, which also
+makes re-runs idempotent. At most 20 new reports per run, 50 per instance in
+any 24 hours and 3 per person per 7 days. Session-analysis reports never count
+against a person's own Can't-Answer Report limits.
+
+**Gating and audit.** It runs on Postgres while `session_analysis.enabled` and
+the `cant_answer_reports` switch are both on; it has no switch of its own. The
+scheduler row is `daily 06:45`. A run holds an advisory lock, so an overlapping
+run skips with `already_running`. Its result counts each outcome (`opened`,
+`joined`, `already_reported`) and each reason a conversation was left out
+(`private`, `not_started_by_person`, `no_person`, `platform_code`,
+`no_data_tool`, `data_tool_errored`, `no_label`, `over_run_cap`,
+`over_instance_cap`, `over_user_cap`). Each report writes
+`session_analysis.data_request.filed` with `client_kind = system`.
+
 ## Session sensitivity
 
 With the rollout switch `session_sensitivity` on (and `session_analysis` on, on

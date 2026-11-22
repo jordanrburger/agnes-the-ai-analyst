@@ -325,12 +325,14 @@ def _hint_place(row: dict) -> str | None:
 
 
 def _data_request_card(row: dict) -> dict:
-    people = int(row.get("people") or 0)
+    found = int(row.get("found") or 0)
+    people = int(row.get("asked") or 0) if found else int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
         "body": _join(
             "Data isn't in Agnes",
             f"{people} {'person' if people == 1 else 'people'}" if people else None,
+            f"{found} found by session analysis" if found else None,
             _shorten(_hint_place(row), 100) or None,
         ),
         "url": "/admin/improvement/data-requests",

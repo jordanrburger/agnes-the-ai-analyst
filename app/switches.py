@@ -5991,7 +5991,9 @@ SWITCHES: tuple[Switch, ...] = (
             "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
             "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
             "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
-            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
+            "Improvement page; a missing definition goes to the semantic-layer report queue. While "
+            "`session_analysis` is on, session analysis also adds conversations stopped by missing data in "
+            "which nobody filed a report, marked Found by session analysis. Off: the tool "
             "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
             "requests are kept. Postgres only. Read on every request."
         ),

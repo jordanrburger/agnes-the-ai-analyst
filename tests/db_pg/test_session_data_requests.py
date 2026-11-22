@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tests.db_pg._parity_sweep_util import build_seeded_client
+
+pytestmark = pytest.mark.pg_only
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+QUERY = "mcp__agnes__query"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    from app import switches
+    from app.worker import kinds_session_data_requests as job
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    monkeypatch.setattr(job, "_enabled", lambda: True)
+    monkeypatch.setattr("app.services.admin_queue_notify.refresh_waiting_counts", lambda: None)
+    from src.repositories import users_repo
+
+    users_repo().create(id="analyst2", email="analyst2@test.com", name="Second Analyst")
+    return client, admin_token, job
+
+
+def _gap(thread_id, user_id, label, *, tools=(QUERY,), errors=None, signatures=None, hours=2):
+    from src.repositories import session_facets_repo
+
+    ended = NOW - timedelta(hours=hours)
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "extracted_at": ended,
+            "conversation_end": ended,
+            "model": "test",
+            "prompt_version": 1,
+            "task_category": "data-analysis",
+            "task_label": label,
+            "task_summary": f"The user wanted {label}.",
+            "task_succeeded": False,
+            "failure_type": "capability_gap",
+            "tools_used": list(tools),
+            "tool_error_count_by_name": errors or {},
+            "failure_signatures": signatures or {},
+        }
+    )
+
+
+def _assistant_report(user_id, what, session_id):
+    from src.repositories import cant_answer_reports_repo
+    from src.repositories.cant_answer_reports_pg import normalise_key
+
+    return cant_answer_reports_repo().file(
+        {
+            "user_id": user_id,
+            "agent_id": None,
+            "credential": "session",
+            "surface": "chat",
+            "session_kind": "chat",
+            "session_id": session_id,
+            "missing": "data",
+            "question": f"Where is {what}?",
+            "question_key": normalise_key(f"Where is {what}?"),
+            "what": what,
+            "request_key": normalise_key(what),
+            "table_ids": [],
+            "sources": [],
+        },
+        since=NOW - timedelta(hours=1),
+        per_hour=20,
+        per_session=3,
+    )
+
+
+def _waiting() -> set[str]:
+    from src.repositories import admin_queue_items_repo
+
+    return admin_queue_items_repo().waiting_ids("data_requests")
+
+
+def test_data_gaps_join_or_open_requests_once_and_reach_the_inbox_at_the_bar(env):
+    _client, _admin, job = env
+    from src.repositories import cant_answer_reports_repo
+
+    asked = _assistant_report("analyst2", "daily refunds by country", "person-chat")
+    _gap("found-join", "analyst1", "Daily refunds by country")
+    _gap("found-new", "analyst1", "headcount by cost center")
+    _gap("already-filed", "analyst2", "warehouse edition")
+    _assistant_report("analyst2", "warehouse edition", "already-filed")
+    _gap("not-connected", "analyst1", "crm pipeline", signatures={"source_not_connected": ["crm"]})
+    _gap("no-data-tool", "analyst1", "whatsapp alerts", tools=("Bash",))
+    _gap("query-failed", "analyst1", "plan vs actuals", errors={QUERY: 1})
+
+    result = job.run(now=NOW)
+
+    assert result["opened"] == 1
+    assert result["joined"] == 1
+    assert result["already_reported"] == 1
+    assert result["platform_code"] == 1
+    assert result["no_data_tool"] == 1
+    assert result["data_tool_errored"] == 1
+
+    repo = cant_answer_reports_repo()
+    joined = repo.get_request(asked["destination_id"])
+    assert (joined["people"], joined["asked"], joined["found"]) == (2, 1, 1)
+    assert [r["user_id"] for r in repo.reporters_of(joined["id"])] == ["analyst2"]
+    assert repo.reports_of_user("analyst1", limit=10, offset=0) == ([], False)
+
+    new_request = next(
+        row for row in repo.list_requests(state="open", limit=10, offset=0)[0] if row["found"] and not row["asked"]
+    )
+    assert joined["id"] in _waiting()
+    assert new_request["id"] not in _waiting()
+
+    again = job.run(now=NOW)
+    assert (again.get("opened", 0), again.get("joined", 0), again["already_reported"]) == (0, 0, 3)
+
+    _gap("found-second", "analyst2", "Headcount by cost center", hours=1)
+    assert job.run(now=NOW)["joined"] == 1
+    assert new_request["id"] in _waiting()
+
+
+def test_only_transcript_readers_see_who_and_the_conversation(env, monkeypatch):
+    client, admin_token, job = env
+    _gap("found-only", "analyst1", "daily refunds by country")
+    job.run(now=NOW)
+    from src.repositories import cant_answer_reports_repo
+
+    [request], _more = cant_answer_reports_repo().list_requests(state="open", limit=10, offset=0)
+    url = f"/api/admin/data-requests/{request['id']}"
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    monkeypatch.setattr("app.auth.super_admin.can_read_transcripts", lambda *_a, **_k: False)
+    [hidden] = client.get(url, headers=headers).json()["request_reports"]
+    assert hidden["found_by_session_analysis"] is True
+    assert (hidden["reporter"], hidden["user_id"], hidden["conversation_url"]) == (None, None, None)
+
+    monkeypatch.setattr("app.auth.super_admin.can_read_transcripts", lambda *_a, **_k: True)
+    [shown] = client.get(url, headers=headers).json()["request_reports"]
+    assert shown["user_id"] == "analyst1"
+    assert shown["conversation_url"] == "/admin/session-analysis?thread=found-only&source=chat"
