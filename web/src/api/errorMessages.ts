@@ -46,8 +46,9 @@ const MESSAGES: Record<string, Message> = {
     'The host that runs computers is not reachable right now. Try again in a moment.',
   computer_not_ready: 'The computer is still starting. Try again in a moment.',
   computer_capacity:
-    'The host has no room to run another computer: every slot is in use. Hibernate a computer you do not need, or try again later.',
-  computer_limit_per_owner: 'You already have as many computers as allowed. Remove one first.',
+    'The host that runs computers is already running as many as it allows. Try again once one has gone to sleep, or ask an admin to raise the limit.',
+  computer_limit_per_owner:
+    'You have reached your computer limit. Your agents can share the computer you have, or an admin can raise the limit.',
   not_a_directory: 'That is not a folder on this computer. Pick a folder from the list.',
   computers_runner_error:
     'The host that runs computers refused that. Try again, and ask an admin if it keeps failing.',

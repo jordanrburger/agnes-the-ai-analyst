@@ -6801,7 +6801,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_computer(agent: str) -> dict:
-        """Show the computer one of the person's agents works on: its name, state and screen, and `source`: `own` (its own computer), `shared` (other agents of theirs work on it too), `owner_default` (none of its own yet; it works on "My computer" until its first run creates one) or `none`. Use it when the person asks where an agent works or whether its computer is running. Free and read-only.
+        """Show the computer one of the person's agents works on: its name, state and screen, and `source`: `own` (its own computer), `shared` (other agents of theirs work on it too), `owner_default` (no computer assigned; it works on the person's "My computer", which agents share by default) or `none`. Use it when the person asks where an agent works or whether its computer is running. Free and read-only.
 
         Args:
             agent: The agent's slug, as `agent_list` returns it.
@@ -6812,7 +6812,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def agent_computer_start(agent: str) -> dict:
-        """Start the computer one of the person's agents works on, when they ask for it; an agent without a computer of its own gets one first, named after it. `computer_capacity` means every running slot is taken; tell the person. Runs without a prompt.
+        """Start the computer one of the person's agents works on, when they ask for it: its assigned computer, or the person's "My computer" (created when they have none). `computer_capacity` means the server already runs as many computers as it allows; tell the person. Runs without a prompt.
 
         Args:
             agent: The agent's slug, as `agent_list` returns it.

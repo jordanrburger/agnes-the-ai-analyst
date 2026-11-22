@@ -86,7 +86,7 @@ computersHost = container "Computers host setup" "scripts/ops/agnes-computers-ho
     tags "Infrastructure"
 }
 
-computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+computer = container "Computer" "Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
     tags "Ephemeral"
 }
 

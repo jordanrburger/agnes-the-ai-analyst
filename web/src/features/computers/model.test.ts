@@ -37,14 +37,15 @@ describe('a computer whose host cannot be reached', () => {
 })
 
 describe('capacityLine', () => {
-  it('says new starts wait when every slot is taken', () => {
+  it('says new starts wait when the server cap is reached', () => {
     expect(capacityLine({ running: 5, max: 5 })).toBe(
-      '5 of 5 running · new starts wait for an idle one',
+      '5 of 5 running on this host · new starts wait for an idle one',
     )
   })
 
-  it('is plain while a slot is free', () => {
-    expect(capacityLine({ running: 2, max: 5 })).toBe('2 of 5 running')
+  it('is plain while a slot is free or no cap is set', () => {
+    expect(capacityLine({ running: 2, max: 5 })).toBe('2 of 5 running on this host')
+    expect(capacityLine({ running: 7, max: 0 })).toBe('7 running')
   })
 })
 

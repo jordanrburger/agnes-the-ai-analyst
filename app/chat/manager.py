@@ -279,10 +279,14 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 COMPUTER_SANDBOX_PREFIX = "computer:"
-COMPUTER_FALLBACK_NOTICE = (
-    "Your computer is unavailable right now, so this conversation runs in a temporary sandbox "
-    "without its files and services."
-)
+
+
+def computer_fallback_notice(message: str) -> str:
+    return (
+        "This conversation runs in a temporary sandbox, not in the person's computer, so the computer's files "
+        f"and services are not here. The person sees this in the chat: {message}"
+    )
+
 
 _CRASH_PUMP_DRAIN_SEC = 5.0
 
@@ -7861,6 +7865,7 @@ class ChatManager:
             )
             from app.chat.workspace_prompt import computer_rail
 
+            self.__dict__.get("_computer_fallbacks", {}).pop(session.id, None)
             self._computer_notices[session.id] = computer_rail(
                 server_url,
                 browser=bool(browser),
@@ -7903,19 +7908,30 @@ class ChatManager:
             if raise_resolver_errors:
                 raise
             logger.warning("computer lookup failed for %s", session.id, exc_info=True)
-        except Exception:
+        except Exception as exc:
             logger.warning("computer lookup failed for %s; using the docker sandbox", session.id, exc_info=True)
+            if raise_resolver_errors:
+                raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
     async def _computer_fallback(self, session: ChatSession, computer_id: str | None, code: str) -> None:
+        from src.computers.service import fallback_message
+
         logger.warning("computer unavailable for %s (%s); falling back to docker", session.id, code)
-        self._computer_notices[session.id] = COMPUTER_FALLBACK_NOTICE
+        message = await asyncio.to_thread(fallback_message, code)
+        self._computer_notices[session.id] = computer_fallback_notice(message)
+        self.__dict__.setdefault("_computer_fallbacks", {})[session.id] = (code, message)
         await asyncio.to_thread(
             write_audit,
             user_email=session.user_email,
             action="computer.fallback",
             details={"session_id": session.id, "computer_id": computer_id, "reason": code},
         )
+
+    async def _tell_computer_fallback(self, live: LiveSession) -> None:
+        told = self.__dict__.get("_computer_fallbacks", {}).pop(live.chat_id, None)
+        if told is not None:
+            await self._broadcast(live, {"type": "computer_fallback", "reason": told[0], "message": told[1]})
 
     def _file_stager(self, handle):
         """An ``async (path, data) -> None`` staging callable for ``handle``,
@@ -10624,6 +10640,7 @@ class ChatManager:
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
+                    await self._tell_computer_fallback(live)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
                     await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
@@ -14637,6 +14654,7 @@ class ChatManager:
         self._known_protocol_sessions.discard(chat_id)
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
+        self.__dict__.get("_computer_fallbacks", {}).pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the

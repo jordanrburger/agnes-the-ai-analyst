@@ -668,6 +668,9 @@ def init(
     ),
 ):
     """Bootstrap workspace: auth, CLAUDE.md, hooks, first pull, AGNES_WORKSPACE.md."""
+    from cli.chat_sandbox import stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("init")
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
 
     _validate_client_ids([*(client or []), *(remove_client or [])])
