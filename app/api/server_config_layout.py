@@ -5341,6 +5341,16 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
+    "features.texting_style": {
+        "label": "Agents talk like a colleague texting",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agents write short messages instead of one long reply. In the web chat each one is a bubble "
+        "that arrives whole, one pulsing line in the agent's words says what it is doing while it works, and "
+        "finished steps are not listed. Off by default.",
+        "control": "toggle",
+    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",

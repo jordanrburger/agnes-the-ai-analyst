@@ -479,6 +479,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="texting_style",
+        purpose="rollout",
+        issue=7993,
+        introduced="2026-11-22",
+        config_keys=("features", "texting_style"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents talk like a colleague texting. The workspace prompt and every agent's instructions gain a "
+            '"How to talk" section: a short line before the work, a short update when something worth saying '
+            "turns up, a plain-words description on every step, and a short answer with a view under it when a "
+            "number or chart helps. In the web chat every message is a bubble that arrives whole, one pulsing "
+            "line in the agent's words says what it is doing while it works, and finished steps are not listed. "
+            "Off: one flat message per turn and the existing step display."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,

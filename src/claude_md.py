@@ -284,6 +284,12 @@ def _answer_card_enabled() -> bool:
     return bool(switch_value("answer_card"))
 
 
+def _texting_style_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("texting_style"))
+
+
 def _short_answers_enabled() -> bool:
     from app.switches import switch_value
 
@@ -545,6 +551,7 @@ def build_claude_md_context(
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
+        "texting_style": {"enabled": _texting_style_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
