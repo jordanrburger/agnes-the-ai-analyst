@@ -18,7 +18,6 @@ export type DesignerView = 'closed' | 'open' | 'minimized'
 export interface DesignerQuestion {
   text: string
   seq: number
-  send?: boolean
 }
 
 const IGNORE = () => undefined
@@ -33,6 +32,8 @@ export function DesignerBubble({
   artifactId,
   view,
   ask,
+  firstAsk = null,
+  onFirstAskDropped,
   onOpen,
   onMinimize,
   onClose,
@@ -42,6 +43,8 @@ export function DesignerBubble({
   artifactId: string
   view: DesignerView
   ask: DesignerQuestion | null
+  firstAsk?: string | null
+  onFirstAskDropped?: () => void
   onOpen: () => void
   onMinimize: () => void
   onClose: () => void
@@ -62,28 +65,29 @@ export function DesignerBubble({
   })
   const want = pick.base === base ? pick.want : 'current'
   const frameKey = `${base}:${pick.seq}`
-  const firstAsk = ask?.send === true && want === 'current' ? ask.text : null
+  const pendingAsk = want === 'current' ? firstAsk : null
   const [hasEarlier, setHasEarlier] = useState(false)
   const [reported, setReported] = useState<{ key: string; earlier: boolean } | null>(null)
   const viewingEarlier = reported?.key === frameKey ? reported.earlier : want === 'earlier'
   const choose = useCallback(
     (next: DesignerConversation) => {
+      if (next === 'new') onFirstAskDropped?.()
       setUnavailable(false)
       setPick((prev) => ({ base, want: next, seq: prev.seq + 1 }))
     },
-    [base],
+    [base, onFirstAskDropped],
   )
   const relay = useCallback(
     (message: Record<string, unknown>, source: MessageEventSource | null) => {
       if (
-        firstAsk &&
+        pendingAsk &&
         message.type === WORKFLOW_FRAME_READY_MESSAGE &&
         message.artifactId === artifactId &&
         source &&
         'postMessage' in source
       ) {
         ;(source as Window).postMessage(
-          { type: WORKFLOW_FIRST_ASK_MESSAGE, artifactId, text: firstAsk },
+          { type: WORKFLOW_FIRST_ASK_MESSAGE, artifactId, text: pendingAsk },
           window.location.origin,
         )
       }
@@ -95,7 +99,7 @@ export function DesignerBubble({
       setHasEarlier(sessions.earlier)
       setReported({ key: frameKey, earlier: sessions.viewing === 'earlier' })
     },
-    [artifactId, firstAsk, frameKey, onMessage],
+    [artifactId, pendingAsk, frameKey, onMessage],
   )
   const panel = useRef<HTMLElement>(null)
   const bubble = useRef<HTMLButtonElement>(null)
@@ -221,11 +225,7 @@ export function DesignerBubble({
             ) : (
               <FramedPage
                 key={frameKey}
-                src={proposeChatSrc(
-                  artifactId,
-                  want === 'earlier' || ask?.send === true ? null : ask?.text,
-                  want,
-                )}
+                src={proposeChatSrc(artifactId, want === 'earlier' ? null : ask?.text, want)}
                 title="Workflow designer chat"
                 onLocation={IGNORE}
                 onEscape={onMinimize}

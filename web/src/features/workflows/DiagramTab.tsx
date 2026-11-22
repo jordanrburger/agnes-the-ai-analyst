@@ -143,25 +143,37 @@ export function DiagramTab({
   const [designer, setDesigner] = useState<{
     view: DesignerView
     ask: DesignerQuestion | null
-  }>({ view: 'closed', ask: null })
+    firstAsk: string | null
+  }>({ view: 'closed', ask: null, firstAsk: null })
   const openDesigner = useCallback(
-    (text: string | null, send = false) =>
+    (text: string | null) =>
       setDesigner((prev) => ({
+        ...prev,
         view: 'open',
-        ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1, send } : prev.ask,
+        ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1 } : prev.ask,
       })),
+    [],
+  )
+  const dropFirstAsk = useCallback(
+    () => setDesigner((prev) => (prev.firstAsk === null ? prev : { ...prev, firstAsk: null })),
     [],
   )
   useEffect(() => {
     if (!designerRequest) return
     onDesignerRequestTaken?.()
-    if (designable) openDesigner(designerRequest.text, designerRequest.send === true)
+    if (!designable) return
+    const { text, send } = designerRequest
+    if (send && text) setDesigner((prev) => ({ ...prev, view: 'open', firstAsk: text }))
+    else openDesigner(text)
   }, [designerRequest, designable, onDesignerRequestTaken, openDesigner])
   const minimizeDesigner = useCallback(
     () => setDesigner((prev) => ({ ...prev, view: 'minimized' })),
     [],
   )
-  const closeDesigner = useCallback(() => setDesigner({ view: 'closed', ask: null }), [])
+  const closeDesigner = useCallback(
+    () => setDesigner({ view: 'closed', ask: null, firstAsk: null }),
+    [],
+  )
   const askAboutStep = useCallback(
     (name: string, title: string) => openDesigner(stepAsk(name, title)),
     [openDesigner],
@@ -282,6 +294,8 @@ export function DiagramTab({
       artifactId={id}
       view={designer.view}
       ask={designer.ask}
+      firstAsk={designer.firstAsk}
+      onFirstAskDropped={dropFirstAsk}
       onOpen={() => openDesigner(null)}
       onMinimize={minimizeDesigner}
       onClose={closeDesigner}

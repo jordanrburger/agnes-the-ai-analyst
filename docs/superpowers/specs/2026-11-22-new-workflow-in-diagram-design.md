@@ -47,8 +47,8 @@ Nested lists (a decision's case, a loop, a group) still need a step.
    same-origin bridge (`agnes:workflow-first-ask` in answer to the frame's
    ready message), never in the frame's address, which would put a private
    description in access logs. The chat sends it once the conversation has
-   loaded, only when it has no messages yet; a frame takes one per mount, and a New
-   conversation never gets it. The message carries the working copy as every
+   loaded, only when it has no messages yet; a frame takes one per mount, and
+   choosing New conversation drops it for good. The message carries the working copy as every
    bubble message does, so the designer proposes steps with
    `workflow_edit_preview` and the diagram applies them; the person sees the steps
    appear, adds steps with "+", and saves version 2 with Save.

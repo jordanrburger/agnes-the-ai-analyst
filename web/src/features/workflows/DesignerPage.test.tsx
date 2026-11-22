@@ -168,16 +168,25 @@ describe('Designer conversations', () => {
         window.location.origin,
       ],
     ])
+    const toldFirst = (next: HTMLIFrameElement) => {
+      const spy = vi.spyOn(next.contentWindow!, 'postMessage')
+      post(next, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+      return spy.mock.calls.some(
+        ([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK,
+      )
+    }
     fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
     expect(src(region)).toBe(`${FRAME}&fresh=1`)
-    const fresh = region.querySelector('iframe')!
-    const freshTold = vi.spyOn(fresh.contentWindow!, 'postMessage')
-    post(fresh, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    expect(
-      freshTold.mock.calls.some(
-        ([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK,
-      ),
-    ).toBe(false)
+    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
+    tell(region, true)
+    fireEvent.click(
+      await within(region).findByRole('button', { name: 'Show earlier conversation' }),
+    )
+    fireEvent.click(
+      within(region).getByRole('button', { name: 'Back to the current conversation' }),
+    )
+    expect(src(region)).toBe(FRAME)
+    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
   })
 
   it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
