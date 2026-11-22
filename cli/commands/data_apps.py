@@ -1058,7 +1058,7 @@ def draft_publish(
     Owner, collaborator or admin. Refused when main has commits the draft
     lacks (update the draft first) or when the draft changed after
     ``--expected-head``. A failed deploy keeps the draft; so does a deploy
-    that is still starting.
+    that is still starting, and a draft that got newer changes meanwhile.
     """
     resp = api_post(
         f"/api/data-apps/{slug}/drafts/{draft_slug}/publish",
@@ -1079,6 +1079,9 @@ def draft_publish(
         typer.echo(
             f"Published draft {draft_slug} as {short}; the app is still starting, so the draft stays until it serves."
         )
+        return
+    if body.get("draft_has_newer"):
+        typer.echo(f"Published draft {draft_slug} as {short}; the draft got newer changes meanwhile, so it stays.")
         return
     typer.echo(f"Published draft {draft_slug} as {short}")
 
@@ -1760,7 +1763,9 @@ def secrets_copy_from_live(
         f"into {slug}; {len(out['skipped'])} skipped."
     )
     if out.get("redeploy_required"):
-        typer.echo(f"The draft is running with its old settings - run `agnes app deploy {slug}` to apply them.")
+        typer.echo(
+            f"The draft is running with its old settings - run `agnes app deploy {slug} --mode dev` to apply them."
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -123,6 +123,9 @@ export interface CodeSession {
 export const PUBLISH_STARTING_NOTE =
   'Published. The app is still starting; your draft stays until it serves.'
 
+export const PUBLISH_KEPT_NEWER_NOTE =
+  'Published. Your draft got newer changes while it went live, so it stays with them.'
+
 const NO_BUFFERS: Record<string, string> = {}
 
 interface Buffer {
@@ -391,7 +394,7 @@ export function useCodeSession({
         }
         setActiveSlug(target)
         movedTo.current = target
-        base = (await client.tree(target, {})).sha
+        if (createdNow || !base) base = (await client.tree(target, {})).sha
       }
       const built = build()
       let result: CommitResult
@@ -626,7 +629,14 @@ export function useCodeSession({
 
   const publishMutation = useMutation({
     mutationFn: () => client.publish(liveSlug, activeSlug, mineSha),
-    onSuccess: (result) => setPublishNote(result.draft_removed ? null : PUBLISH_STARTING_NOTE),
+    onSuccess: (result) =>
+      setPublishNote(
+        result.draft_removed
+          ? null
+          : result.draft_has_newer
+            ? PUBLISH_KEPT_NEWER_NOTE
+            : PUBLISH_STARTING_NOTE,
+      ),
     meta: { success: { inPlace: true }, errorShownInline: true },
   })
 

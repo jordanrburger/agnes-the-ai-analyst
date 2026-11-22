@@ -243,7 +243,7 @@ def get_code_tree(slug: str, ref: str | None = None, base: str | None = None, us
     base_sha: str | None = None
     if base:
         base_sha = resolve_code_ref(row, base, user_id=user["id"]).sha
-    elif head.kind == "draft" and row.get("is_draft"):
+    elif head.kind == "draft":
         found = _live_or_main(head.repo_slug)
         if found:
             base_sha = _store_call(code_store.merge_base, head.repo_slug, head.sha, found[0])

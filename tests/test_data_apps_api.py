@@ -2832,6 +2832,29 @@ class TestPublishDraft:
         rows, _ = audit_repo().query(action="data_app.draft_publish", resource="data_app:sapp")
         assert rows and _params(rows[0])["draft_removed"] is False
 
+    def test_publish_keeps_a_draft_that_got_a_newer_commit_while_it_went_live(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        newer = []
+
+        def ready_after_a_save(slug, budget):
+            newer.append(self._commit("init", "later.txt"))
+            return "ready"
+
+        monkeypatch.setattr(data_apps_api, "_await_container_ready", ready_after_a_save)
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["sha"] == head and body["draft_removed"] is False and body["draft_has_newer"] is True
+        assert resolve_ref("sapp", "main") == head
+        assert resolve_ref("sapp", "init") == newer[0]
+        assert client_as_user.get(f"/api/data-apps/{d['slug']}").status_code == 200
+
     def test_publish_records_an_audit_row_when_the_deploy_fails(
         self, client_as_user, dead_runner, seeded_repo_with_commit
     ):

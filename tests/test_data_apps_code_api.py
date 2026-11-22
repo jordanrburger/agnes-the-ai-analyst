@@ -208,6 +208,15 @@ def test_commit_saves_to_draft_as_the_person(api_env, client_as_user, reloads): 
     assert body["commits"][0]["message"] == "Added app.js"
 
 
+def test_a_draft_opened_from_the_live_app_marks_its_changed_files(api_env, client_as_user, reloads):  # noqa: F811
+    draft = _draft(api_env, client_as_user)
+    ops = [{"op": "put", "path": "README.md", "part": "f0"}]
+    assert _commit(client_as_user, draft, _head(client_as_user, draft), ops, {"f0": b"2\n"}).status_code == 200
+    body = client_as_user.get("/api/data-apps/wc/code/tree", params={"ref": draft}).json()
+    assert body["base_sha"]
+    assert {e["path"]: e["status"] for e in body["entries"]}["README.md"] == "M"
+
+
 def test_commit_message_says_added_for_a_new_file_and_edited_for_an_existing_one(api_env, client_as_user, reloads):  # noqa: F811
     draft = _draft(api_env, client_as_user)
     base = _head(client_as_user, draft)

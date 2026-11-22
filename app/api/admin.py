@@ -3618,6 +3618,11 @@ _DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
     "files_max_files_per_app",
     "files_max_total_bytes_per_app",
     "deployments_keep",
+    "code_open_max_bytes",
+    "code_tree_max_entries",
+    "code_upload_max_file_bytes",
+    "code_upload_max_bytes",
+    "code_upload_max_files",
 )
 
 
@@ -5395,6 +5400,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("code_open_max_bytes",),
+        ("code_tree_max_entries",),
+        ("code_upload_max_file_bytes",),
+        ("code_upload_max_bytes",),
+        ("code_upload_max_files",),
         ("trash_retention_days",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
@@ -7122,6 +7132,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 1073741824,
             "hint": "Total bytes one app may hold across all its files.",
+        },
+        "code_open_max_bytes": {
+            "kind": "int",
+            "default": 524288,
+            "hint": "Largest file the Code tab opens as text, in bytes. Read on every call.",
+        },
+        "code_tree_max_entries": {
+            "kind": "int",
+            "default": 5000,
+            "hint": "Files the Code tab lists before it cuts the tree. Read on every call.",
+        },
+        "code_upload_max_file_bytes": {
+            "kind": "int",
+            "default": 5242880,
+            "hint": "Largest single file added to a draft in the Code tab, in bytes. Read on every call.",
+        },
+        "code_upload_max_bytes": {
+            "kind": "int",
+            "default": 26214400,
+            "hint": "Total bytes of one upload to a draft in the Code tab. Read on every call.",
+        },
+        "code_upload_max_files": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most files in one upload to a draft in the Code tab. Read on every call.",
         },
         "credential_refresh_days": {
             "kind": "int",

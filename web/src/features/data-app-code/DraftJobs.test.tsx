@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -41,12 +41,13 @@ const run = {
   timeout_s: 600,
 }
 
-function stubServer(posted: string[], last: unknown = null) {
+function stubServer(posted: string[], last: unknown = null, params?: unknown, bodies?: unknown[]) {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
     if (request.method === 'POST' && pathname === '/api/data-apps/demo--zs/jobs/sync/runs') {
       posted.push(pathname)
+      bodies?.push(await request.json())
       return json({ ...run, status: 'running', exit_code: null, summary: '' }, 202)
     }
     if (pathname === '/api/data-apps/demo--zs/jobs/sync/runs/r1')
@@ -64,6 +65,7 @@ function stubServer(posted: string[], last: unknown = null) {
             timeout_s: 600,
             applies_after_publish: true,
             last_run: last,
+            ...(params ? { params } : {}),
           },
         ],
       })
@@ -101,6 +103,22 @@ describe('DraftJobs', () => {
     expect(posted).toEqual([])
     await userEvent.click(screen.getAllByRole('button', { name: 'Run in draft' }).at(-1)!)
     await waitFor(() => expect(posted).toEqual(['/api/data-apps/demo--zs/jobs/sync/runs']))
+  })
+
+  it('asks for the params of a job that takes them and sends them', async () => {
+    const posted: string[] = []
+    const bodies: unknown[] = []
+    const schema = { type: 'object', properties: { day: { type: 'string' } }, required: ['day'] }
+    stubServer(posted, null, schema, bodies)
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: 'Run in draft' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(/Anything it sends outside Agnes happens for real\./),
+    ).toBeTruthy()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'monday')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Run in draft' }))
+    await waitFor(() => expect(bodies).toEqual([{ params: { day: 'monday' } }]))
   })
 
   it('does nothing when Cancel is pressed', async () => {

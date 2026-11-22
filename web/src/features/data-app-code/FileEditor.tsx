@@ -201,7 +201,7 @@ export function FileEditor({
       <ConfirmAction
         open={reverting}
         title={`Revert ${openPath}?`}
-        body="The file goes back to how it was when the draft started. Your edits to it are lost."
+        body="The file goes back to the live version this draft builds on, from when it started or was last updated from live. Your edits to it are lost."
         confirmLabel="Revert file"
         busy={session.saving}
         onCancel={() => setReverting(false)}

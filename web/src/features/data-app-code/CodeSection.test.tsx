@@ -6,7 +6,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -161,5 +161,34 @@ describe('CodeSection', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/apps/detail/demo--draft'))
     expect(calls).toContain('POST /api/data-apps/demo--draft/code/commit')
     expect(calls.some((call) => call.endsWith('/drafts') || call.endsWith('/deploy'))).toBe(false)
+  })
+
+  it('checks a file action started on live against the live tree, not the draft head', async () => {
+    stubServer()
+    const inner = globalThis.fetch
+    const bases: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      const request = input instanceof Request ? input : new Request(url, init)
+      const { pathname } = url
+      if (pathname === '/api/data-apps/demo--draft/code/tree')
+        return json({ ...TREE, ref: 'draft', sha: 'e'.repeat(40) })
+      if (pathname.endsWith('/code/commit')) {
+        const form = await request.formData()
+        bases.push((JSON.parse(String(form.get('manifest'))) as { base: string }).base)
+        return json({ sha: 'c'.repeat(40), reload: 'none' })
+      }
+      return inner(input, init)
+    })
+    mount({
+      drafts: [{ id: 'd1', slug: 'demo--draft', branch: 'draft', state: 'ready', url: '/x' }],
+    })
+    await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for public/app.js' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
+    )
+    await waitFor(() => expect(bases).toEqual(['a'.repeat(40)]))
   })
 })

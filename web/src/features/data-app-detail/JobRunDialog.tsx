@@ -53,18 +53,27 @@ function ParamInput({
   )
 }
 
+const PARAMS_BODY =
+  'The job gets these params in /data/params.json and as AGNES_JOB_PARAM_ variables. They are not secret: the run keeps them and shows them in its history.'
+
 export function JobRunDialog({
   job,
   busy,
   error,
   onRun,
   onClose,
+  title,
+  lead,
+  runLabel = 'Run',
 }: {
   job: DataAppJob
   busy: boolean
   error?: string
   onRun: (params: Record<string, unknown>) => void
   onClose: () => void
+  title?: string
+  lead?: string
+  runLabel?: string
 }) {
   const fields = paramFields(job.params)
   const [texts, setTexts] = useState<Record<string, string>>({})
@@ -72,8 +81,8 @@ export function JobRunDialog({
   return (
     <DialogShell
       open
-      title={`Run ${job.name}`}
-      body="The job gets these params in /data/params.json and as AGNES_JOB_PARAM_ variables. They are not secret: the run keeps them and shows them in its history."
+      title={title ?? `Run ${job.name}`}
+      body={lead ? `${lead} ${PARAMS_BODY}` : PARAMS_BODY}
       initialFocusId={fields[0] ? `job-param-${fields[0].name}` : undefined}
       error={error}
       dirty={Object.values(texts).some(Boolean)}
@@ -93,7 +102,7 @@ export function JobRunDialog({
             }
             onClick={() => onRun(paramValues(fields, texts))}
           >
-            {busy ? 'Starting…' : 'Run'}
+            {busy ? 'Starting…' : runLabel}
           </Button>
         </>
       }

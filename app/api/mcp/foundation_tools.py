@@ -15143,7 +15143,8 @@ def register_foundation_tools(
                            current head.
 
         Returns ``{"sha", "deployment_id", "draft_removed"}`` (plus ``deploying``
-        while the app starts). Mirrors
+        while the app starts, or ``draft_has_newer`` when the draft got newer
+        commits while it went live and so stays). Mirrors
         ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
         ``agnes app draft publish``.
         """

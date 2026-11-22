@@ -9,6 +9,7 @@ import {
   IconButton,
   OverflowMenu,
   type OverflowMenuItem,
+  pluralize,
 } from '../../patterns'
 import { useCopy } from '../../patterns/useCopy'
 import { describeCommitError } from './uploads'
@@ -157,6 +158,15 @@ export function RowMenu({
   return <OverflowMenu label={`Actions for ${path}`} variant="invisible" items={items} />
 }
 
+function unsavedEdits(session: CodeSession, action: { path: string; isFolder: boolean }) {
+  const unsaved = Object.keys(session.buffers).filter(
+    (path) => path === action.path || (action.isFolder && path.startsWith(`${action.path}/`)),
+  )
+  if (unsaved.length === 0) return undefined
+  if (unsaved.length === 1) return `Save or discard your edits to ${unsaved[0]} first.`
+  return `Save or discard your edits to ${pluralize(unsaved.length, 'file')} in ${action.path} first.`
+}
+
 export function NameDialog({
   action,
   session,
@@ -179,6 +189,7 @@ export function NameDialog({
   const name = value.trim().replace(/^\/+|\/+$/g, '')
   const taken =
     name !== '' && name !== (action.kind === 'rename' ? action.path : '') && existing.has(name)
+  const unsavedReason = action.kind === 'rename' ? unsavedEdits(session, action) : undefined
   const title =
     action.kind === 'new-file'
       ? 'New file'
@@ -186,7 +197,7 @@ export function NameDialog({
         ? 'New folder'
         : 'Rename or move'
   const submit = async () => {
-    if (!name || taken) return
+    if (!name || taken || unsavedReason) return
     setTried(true)
     const ok = await run(name)
     if (ok) onClose()
@@ -223,9 +234,11 @@ export function NameDialog({
       error={
         taken
           ? 'A file or folder with this name already exists.'
-          : tried && session.saveError
-            ? describeCommitError(session.saveError, humanError)
-            : undefined
+          : unsavedReason
+            ? unsavedReason
+            : tried && session.saveError
+              ? describeCommitError(session.saveError, humanError)
+              : undefined
       }
       actions={
         <>
@@ -235,8 +248,8 @@ export function NameDialog({
           <Button
             variant="primary"
             isLoading={session.saving}
-            disabled={!name || taken || session.saving}
-            disabledReason={!name ? 'Enter a name.' : taken ? 'This name is taken.' : undefined}
+            disabled={!name || taken || Boolean(unsavedReason) || session.saving}
+            disabledReason={!name ? 'Enter a name.' : taken ? 'This name is taken.' : unsavedReason}
             onClick={() => void submit()}
           >
             {action.kind === 'rename' ? 'Rename' : 'Create'}

@@ -415,6 +415,24 @@ describe('CodeWorkspace', () => {
     ])
   })
 
+  it('refuses to rename a file that has unsaved edits and says why', async () => {
+    stubServer(TREE)
+    const commits = recordCommits()
+    mount('code', true)
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    fireEvent.change(editor, { target: { value: 'let x = 2\n' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for public/app.js' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename or move' }))
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByRole('textbox', { name: 'File path' })
+    await userEvent.clear(input)
+    await userEvent.type(input, 'public/main.js{Enter}')
+    expect(
+      within(dialog).getByText('Save or discard your edits to public/app.js first.'),
+    ).toBeTruthy()
+    expect(commits).toHaveLength(0)
+  })
+
   it('says the draft is gone when the tree answers 404', async () => {
     vi.stubGlobal('fetch', async () => json({ detail: 'not_found' }, 404))
     mount('code')

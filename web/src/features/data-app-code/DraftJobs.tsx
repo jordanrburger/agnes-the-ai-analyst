@@ -5,6 +5,8 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { AppLink, CodeBlock, ConfirmAction, Note, StatusMark, relativeAgo } from '../../patterns'
 import { dataAppDetailApi } from '../data-app-detail/api'
+import { JobRunDialog } from '../data-app-detail/JobRunDialog'
+import { hasParams } from '../job-params/jobParams'
 import { JOB_RUN_QUERY_KEY, JOB_RUNS_QUERY_KEY, JOBS_QUERY_KEY } from '../data-app-detail/keys'
 import { jobRunMark } from '../data-app-detail/present'
 import type { DataAppDetail, DataAppJob } from '../data-app-detail/types'
@@ -64,9 +66,10 @@ export function DraftJobs({
       query.state.data?.data.some((job) => job.last_run?.status === 'running') ? POLL_MS : false,
   })
   const start = useMutation({
-    mutationFn: (job: DataAppJob) => client.runJob(app.slug, job.name),
+    mutationFn: ({ job, params }: { job: DataAppJob; params?: Record<string, unknown> }) =>
+      client.runJob(app.slug, job.name, params),
     meta: { success: 'Started the job in the draft' },
-    onSuccess: (_run, job) => {
+    onSuccess: (_run, { job }) => {
       setAsking(null)
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY(app.slug) }),
@@ -118,8 +121,23 @@ export function DraftJobs({
           <LastRun api={api} slug={app.slug} job={job} />
         </div>
       ))}
+      {asking && hasParams(asking.params) ? (
+        <JobRunDialog
+          job={asking}
+          title={`Run ${asking.name} in the draft`}
+          lead={OUTSIDE_WRITES_WARNING}
+          runLabel="Run in draft"
+          busy={start.isPending}
+          error={start.isError ? humanError(start.error) : undefined}
+          onRun={(params) => start.mutate({ job: asking, params })}
+          onClose={() => {
+            start.reset()
+            setAsking(null)
+          }}
+        />
+      ) : null}
       <ConfirmAction
-        open={asking !== null}
+        open={asking !== null && !hasParams(asking.params)}
         title={`Run ${asking?.name ?? ''} in the draft?`}
         body={OUTSIDE_WRITES_WARNING}
         confirmLabel="Run in draft"
@@ -132,7 +150,7 @@ export function DraftJobs({
           setAsking(null)
         }}
         onConfirm={() => {
-          if (asking) start.mutate(asking)
+          if (asking) start.mutate({ job: asking })
         }}
       />
     </div>

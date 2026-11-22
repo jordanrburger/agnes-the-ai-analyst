@@ -2320,6 +2320,7 @@ class PublishDraftOut(BaseModel):
     deployment_id: str | None = None
     draft_removed: bool
     deploying: bool = False
+    draft_has_newer: bool = False
 
 
 class PatchDataAppRequest(BaseModel):
@@ -3749,7 +3750,7 @@ async def _deploy_locked(
             if row.get("is_draft"):
                 from app.services.data_app_code import clear_pending_reload
 
-                clear_pending_reload(slug)
+                await run_in_threadpool(clear_pending_reload, slug)
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc
@@ -4049,7 +4050,8 @@ async def _teardown_draft(
     conn: duckdb.DuckDBPyConnection,
     actor_id: str,
     held_holder: str | None = None,
-) -> None:
+    expected_head: str | None = None,
+) -> bool:
     """Shared draft-teardown body: best-effort container stop, service-token
     revoke, draft-branch delete on the PARENT repo, registry row delete,
     and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
@@ -4070,50 +4072,57 @@ async def _teardown_draft(
     there runs on the single event loop.
     """
     draft_slug = draft["slug"]
-    holder = held_holder or require_op_lease(draft_slug)
+    holder = held_holder or await run_in_threadpool(require_op_lease, draft_slug)
     try:
-        current = repo.get_by_slug(draft_slug)
+        current = await run_in_threadpool(repo.get_by_slug, draft_slug)
         if current is None or current["id"] != draft["id"]:
-            return
+            return False
+        if expected_head and not is_reserved_draft_branch(draft.get("draft_branch")):
+            from src.data_apps.git_repos import delete_branch
+
+            if not await run_in_threadpool(delete_branch, parent_slug, draft["draft_branch"], expected_head):
+                return False
         try:
             await run_in_threadpool(_runner().stop, draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
-
-        _revoke_service_token(current)
-
-        from src.data_apps import tables_service
-        from src.data_apps.git_repos import delete_branch
-
-        if not is_reserved_draft_branch(draft.get("draft_branch")):
-            try:
-                delete_branch(parent_slug, draft["draft_branch"])
-            except ValueError:
-                pass
-
-        try:
-            tables_service.purge_all_for_app(
-                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-        await run_in_threadpool(_release_slug, draft_slug)
-        repo.delete(draft["id"])
-        _rmtree_config_dir(draft_slug)
+        await run_in_threadpool(_remove_draft_records, repo, parent_slug, draft, current, actor_id)
     finally:
         if held_holder is None:
-            release_op_lease(draft_slug, holder)
+            await run_in_threadpool(release_op_lease, draft_slug, holder)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
-
-    _audit(
+    await run_in_threadpool(
+        _audit,
         conn,
         actor_id,
         "data_app.draft_delete",
         f"data_app:{draft_slug}",
         {"parent": parent_slug},
     )
+    return True
+
+
+def _remove_draft_records(repo, parent_slug: str, draft: dict, current: dict, actor_id: str) -> None:
+    from src.data_apps import tables_service
+    from src.data_apps.git_repos import delete_branch
+
+    draft_slug = draft["slug"]
+    _revoke_service_token(current)
+    if not is_reserved_draft_branch(draft.get("draft_branch")):
+        try:
+            delete_branch(parent_slug, draft["draft_branch"])
+        except ValueError:
+            pass
+    try:
+        tables_service.purge_all_for_app(
+            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+    _release_slug(draft_slug)
+    repo.delete(draft["id"])
+    _rmtree_config_dir(draft_slug)
 
 
 @router.delete("/{slug}/drafts/{draft_slug}", status_code=204)
@@ -4201,13 +4210,25 @@ async def publish_draft(
     ``draft_behind`` when ``main`` has commits the draft lacks. A failed
     deploy keeps the draft and answers with the deploy error and
     ``draft_removed: false``; a deploy still starting answers 202 with
-    ``deploying: true`` and keeps the draft."""
+    ``deploying: true`` and keeps the draft. A draft that got newer commits
+    while it went live stays too, with ``draft_has_newer: true``."""
     _feature_gate()
     repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
     _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)
 
     recorded: list = []
     publish_audit = {"draft": draft_slug, "sha": head}
+
+    async def audit_publish(**extra) -> None:
+        await run_in_threadpool(
+            _audit,
+            conn,
+            user["id"],
+            "data_app.draft_publish",
+            f"data_app:{slug}",
+            {**publish_audit, **extra},
+        )
+
     try:
         result = await run_recorded_deploy(
             slug,
@@ -4220,38 +4241,23 @@ async def publish_draft(
             recorded_ids=recorded,
         )
     except HTTPException as exc:
-        _audit(
-            conn,
-            user["id"],
-            "data_app.draft_publish",
-            f"data_app:{slug}",
-            {**publish_audit, "deployment_id": recorded[0] if recorded else None, "draft_removed": False},
-        )
+        await audit_publish(deployment_id=recorded[0] if recorded else None, draft_removed=False)
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "draft_removed": False})
 
     deployment_id = recorded[0] if recorded else None
     body = json.loads(result.body) if isinstance(result, JSONResponse) else result
     if not body.get("ready"):
-        _audit(
-            conn,
-            user["id"],
-            "data_app.draft_publish",
-            f"data_app:{slug}",
-            {**publish_audit, "deployment_id": deployment_id, "draft_removed": False},
-        )
+        await audit_publish(deployment_id=deployment_id, draft_removed=False)
         return JSONResponse(
             status_code=202,
             content={"sha": head, "deployment_id": deployment_id, "deploying": True, "draft_removed": False},
         )
 
-    await _teardown_draft(repo, slug, draft, conn, user["id"])
-    _audit(
-        conn,
-        user["id"],
-        "data_app.draft_publish",
-        f"data_app:{slug}",
-        {**publish_audit, "deployment_id": deployment_id, "draft_removed": True},
-    )
+    removed = await _teardown_draft(repo, slug, draft, conn, user["id"], expected_head=head)
+    if not removed:
+        await audit_publish(deployment_id=deployment_id, draft_removed=False, draft_has_newer=True)
+        return {"sha": head, "deployment_id": deployment_id, "draft_removed": False, "draft_has_newer": True}
+    await audit_publish(deployment_id=deployment_id, draft_removed=True)
     return {"sha": head, "deployment_id": deployment_id, "draft_removed": True}
 
 

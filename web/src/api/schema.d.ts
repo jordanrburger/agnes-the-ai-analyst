@@ -45187,6 +45187,7 @@ export interface components {
         PublishDraftOut: {
             deploying: boolean;
             deployment_id?: string | null;
+            draft_has_newer: boolean;
             draft_removed: boolean;
             sha: string;
         };
