@@ -179,9 +179,9 @@ def _texting_style_stale(workspace: Path) -> bool:
     return stamped != _texting_style_state()
 
 
-def _stamp_texting_style(workspace: Path) -> None:
+def _stamp_texting_style(workspace: Path, state: str) -> None:
     try:
-        (workspace / ".claude" / "texting-style").write_text(_texting_style_state(), encoding="utf-8")
+        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
     except OSError:
         logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
@@ -682,8 +682,9 @@ class WorkdirManager:
         sentinel = ws / ".claude" / "init-complete"
         if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
             early_admission.mark_startup("workspace_init_begin")
+            texting_style = _texting_style_state()
             self.run_init(user_email, ws)
-            _stamp_texting_style(ws)
+            _stamp_texting_style(ws, texting_style)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")

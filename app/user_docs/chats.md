@@ -221,8 +221,9 @@ last, with a card, chart or view under it when a number says it best. Each
 message arrives whole, not word by word. While it works, one pulsing line in
 its own words says what it is doing, such as "Calculating MRR", and changes
 with each step; it disappears when the answer arrives, and the steps are not
-listed afterwards. A step that failed and left the answer incomplete still
-shows with its reason. Sources, questions and requests for permission show as
+listed afterwards. When the work ended on a step that failed, or a
+step came back with a warning about a definition, a line with the reason or
+warning stays. Sources, questions and requests for permission show as
 before.
 
 ### Commands {{ brand }} will not run
