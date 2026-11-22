@@ -9961,9 +9961,10 @@ class ChatManager:
             )
             if not will_respawn:
                 live.state = SessionState.DEAD
-                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
+                if holds_repository_lease:
                     await self._end_headless_waiters(live)
                 self._publish_status(live, outcome="error", state="idle")
                 return
@@ -10090,6 +10091,8 @@ class ChatManager:
             live.turn_buffer.clear()
             live.live_activity = None
             publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+        else:
+            publish_executing_turn(live.chat_id, None)
         for turn_id in lost:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
