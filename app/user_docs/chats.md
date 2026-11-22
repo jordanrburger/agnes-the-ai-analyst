@@ -385,9 +385,10 @@ tries again by itself after each answer finishes.
 ### If the model for a chat can't be confirmed
 
 When the model a chat uses cannot be confirmed at the moment you send a
-message, that message is not run. The chat says so and asks you to send it
-again; the chat itself keeps working, and the next message tries the model
-again.
+message, {{ brand }} checks once more. If it still cannot be confirmed, that
+message is not run: the chat shows that the answer could not be finished, and
+you can send the message again. The chat itself keeps working, and the next
+message tries the model again.
 
 ### If the server restarts while an answer is being written
 

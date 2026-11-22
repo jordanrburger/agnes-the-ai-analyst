@@ -10006,7 +10006,7 @@ class ChatManager:
                 return
             if settled_by_recovery:
                 await self._end_turn_lost_with_runner(live, "runner_lost", turn_ids=settled_by_recovery)
-                self._publish_status(live, outcome="error", state="idle")
+                self._publish_status(live, outcome=live.last_turn_outcome or "error", state="idle")
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             if self._shutting_down:
