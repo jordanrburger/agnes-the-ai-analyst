@@ -609,6 +609,13 @@ export const ChatPage = ({
   })
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const pageAgent = parentPanel.agent
+  const seenTopicsVersion = useRef(parentPanel.topicsVersion)
+  useEffect(() => {
+    if (seenTopicsVersion.current === parentPanel.topicsVersion) return
+    seenTopicsVersion.current = parentPanel.topicsVersion
+    if (chatId !== null)
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'topic', chatId], exact: true })
+  }, [chatId, parentPanel.topicsVersion, queryClient])
   const embeddedIdentity = embeddedProfile ?? pageAgent ?? undefined
   const isDefault =
     row?.agent_is_default ??
