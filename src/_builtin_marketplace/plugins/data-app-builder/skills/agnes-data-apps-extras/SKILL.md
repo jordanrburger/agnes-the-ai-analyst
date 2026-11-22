@@ -107,7 +107,8 @@ Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real
-`src/App.tsx` / `server/index.ts` — HMR picks up your edits from there. Do
+`src/App.tsx` / `server/index.ts`. From then on every push to the draft's
+branch restarts the draft by itself, so a code change needs no redeploy. Do
 not wait for "real" code before the first deploy; a cold first deploy racing
 `npm install` is exactly the failure mode this cadence avoids.
 
@@ -121,6 +122,15 @@ draft, set the clone's remote the way section 0b says for your sandbox: with
 credential (the relay port changes on every runner start, and a credential
 URL would put a push token into the conversation); with it empty, use the URL
 from `data_app_git_credential(slug)`.
+
+People edit the same draft from the app's Code tab while you work, and each of
+their saves is a commit on the draft's branch. So **pull before you edit**
+(`git -C app-repo pull --rebase`) at the start of every turn that changes code;
+a turn that opens with an Agnes note listing what someone saved to the draft
+means your clone is behind. When a push is rejected as non-fast-forward,
+someone saved in between: pull, rebase your commits onto theirs, and push
+again. Keep their change where your commit touches the same lines, and never
+force-push a draft.
 
 ## 3. Preview cadence
 
@@ -151,9 +161,11 @@ If the user asks for changes, keep iterating on the draft branch and re-open
 the live preview when ready. If they publish, follow
 `references/promote-flow.md`.
 
-Use `agnes_data_app_refresh(slug)` after a dependency change or a `mode=dev`
-redeploy (HMR does not pick those up); ordinary `src/**`/`server/**` edits
-don't need it. Call `agnes_data_app_close(slug)` before tearing down a draft
+A push to the draft's branch restarts the draft by itself within a few seconds,
+and the preview pane reloads when your turn ends, so never tell the person a
+code change needs a redeploy. Redeploy with `data_app_deploy(draft_slug,
+mode="dev")` only after a dependency change, then call
+`agnes_data_app_refresh(slug)`. Call `agnes_data_app_close(slug)` before tearing down a draft
 (`data_app_delete_draft`) so the pane never points at a deleted app.
 
 ## 3b. After Publish: who should see it
@@ -363,10 +375,10 @@ to paste one into the chat. In the web chat, call
 the app needs: its card opens a secure form in the user's browser that stores the
 value with the app, asks whether it is a service token (recommended) or a
 personal access token and who owns it, and then offers the redeploy. Say in one
-sentence what the card does. For an app that is not a draft, the app's page,
-`/apps/detail/<slug>`, section **Variables & secrets**, does the same outside the
-chat: the person adds the variable there with **Secret** switched on; a draft's
-page has no such section, so for a draft the card is the way. Only in a terminal
+sentence what the card does. The app's page, `/apps/detail/<slug>`, section
+**Variables & secrets**, does the same outside the chat, for a draft too: the
+person adds the variable there with **Secret** switched on, and a draft's section
+also offers **Copy from live** for the names the live app has. Only in a terminal
 session, where that tool is missing, tell the user to run
 `agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
 input). Use `data_app_secrets_list(slug)` to see which names exist. A new or
@@ -385,6 +397,13 @@ tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
 container from the deployed code with the app's secrets and its own token.
 Read `references/jobs.md` before writing one, and print a short last line:
 it becomes the run's summary.
+
+A run started from a draft gets `AGNES_RUN_MODE=draft` (a live run gets
+`live`), but it still writes to the real systems it opens, with whatever
+secrets the draft holds. When the variable is `draft`, skip every write
+outside the app (a webhook, a message, an export to another system) or
+redirect it to a test target, and say in the summary line that it was
+skipped.
 
 ## References
 

@@ -27,6 +27,7 @@ export interface AppPreview {
   onFrame: (frame: ServerFrame) => void
   close: () => void
   open: (slug: string, url: string) => void
+  refresh: () => void
 }
 
 const EMPTY: ReadonlySet<string> = new Set()
@@ -157,5 +158,13 @@ export const useAppPreview = (
     [show],
   )
 
-  return { state, paneErrored, onFrame, close, open }
+  const refresh = useCallback(
+    () =>
+      setState((current) =>
+        current && current.url ? { ...current, reload: current.reload + 1 } : current,
+      ),
+    [],
+  )
+
+  return { state, paneErrored, onFrame, close, open, refresh }
 }

@@ -41,6 +41,7 @@ work — that is worse than not having the flag.
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact outline` | an artifact version's stored page lives only on the server and is never pulled locally; text output ends with `source: server`. |

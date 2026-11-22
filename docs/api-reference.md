@@ -10195,11 +10195,13 @@ may view; only owner or Admin may mutate. Gated behind
 `data_apps.enabled` in `instance.yaml` (404 `data_apps_disabled` when off).
 CLI: `agnes app list/show/create/deploy/stop/delete/logs/git-credential`
 plus `agnes app draft create/delete`, `agnes app share` (see `/api/sharing`
-above), `agnes app set-identity` (below), and `agnes app tables
+above), `agnes app set-identity` (below), `agnes app code ls/show/diff`
+(read an app's code; MCP `data_app_code_tree`, `data_app_code_read`,
+`data_app_code_diff`), and `agnes app tables
 list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
 wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
-`data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
+`data_app_create_draft`, `data_app_delete_draft`, `data_app_publish_draft`, `data_app_git_credential`,
 `data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
 `data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
 `data_app_table_delete`, plus the ops-parity set `data_app_set_settings`,
@@ -10336,6 +10338,12 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
+- /api/data-apps/{slug}/drafts/{draft_slug}/publish
+- /api/data-apps/{slug}/code/changes
+- /api/data-apps/{slug}/code/commit
+- /api/data-apps/{slug}/code/file
+- /api/data-apps/{slug}/code/tree
+- /api/data-apps/{slug}/code/update
 - /api/data-apps/{slug}/files
 - /api/data-apps/{slug}/files/{path}
 - /api/data-apps/{slug}/git-credential
@@ -10346,6 +10354,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/preview-grant
 - /api/data-apps/{slug}/readiness
 - /api/data-apps/{slug}/secrets
+- /api/data-apps/{slug}/secrets/copy-from-live — `POST` (editor of a draft and of its live app): copies variables and secrets the live app has and the draft lacks, inside the vault. Body `{"variables": [..] | null, "secrets": [..] | null}` (`null` = every name the draft lacks); a name the draft already has is skipped and keeps its own value. Answers `{copied_variables, copied_secrets, skipped, redeploy_required}` - names only, never a value. `409 not_a_draft` on a live app, `422 unknown_name` for a name the live app lacks. CLI `agnes app secrets copy-from-live`; no MCP tool, because a vault write is never MCP-exposed.
 - /api/data-apps/{slug}/secrets/{name}
 - /api/data-apps/{slug}/stop
 - /api/data-apps/{slug}/trash — `POST` (owner or admin): moves an app to trash. A hosted app is stopped and its credentials revoked (a linked app is only hidden), its drafts are deleted, its source code and sharing stay, and its slug stays reserved (a create, link or draft with that slug answers `409 slug_in_trash` to the app's owner and admins, `409 slug_exists` to anyone else). Returns `{slug, trashed_at}`; repeating it is harmless. `404 data_app_trash_disabled` while the `data_app_trash` switch is off, `501 postgres_backend_required` on DuckDB app-state. While the app is in trash everyone but its owner and admins gets `404 data_app_not_found` and its owner and admins get `409 data_app_trashed` on every change. CLI `agnes app trash`, MCP `data_app_trash`.
@@ -10715,7 +10724,14 @@ using the caller cases above. Drafts
 are excluded from `GET /api/data-apps`'s default listing and instead
 surface inlined as `"drafts": [...]` on the parent's `GET /{slug}` detail
 response (empty/omitted for a draft's own detail — drafts can't themselves
-be drafted from, 400 `parent_is_draft`). `DELETE /{slug}/drafts/{draft_slug}`
+be drafted from, 400 `parent_is_draft`). `POST /{slug}/drafts/{draft_slug}/publish`
+(`{"expected_head"}`, empty means the current head) publishes a draft: live
+moves to the draft's head by fast-forward only, the app deploys and the draft
+is removed. 409 `draft_moved` when the draft is not at `expected_head`, 409
+`draft_behind` when live has commits the draft lacks; a failed deploy keeps the
+draft and answers with its error and `draft_removed: false`. Returns
+`{sha, deployment_id, draft_removed}`; `agnes app draft publish` and MCP
+`data_app_publish_draft`. `DELETE /{slug}/drafts/{draft_slug}`
 tears one down — owner/Admin of the *parent* — via the same teardown as
 `DELETE /{slug}` (container stop, token revoke, registry row delete) plus
 deleting the draft branch on the parent's repo; 400 `not_a_draft` if

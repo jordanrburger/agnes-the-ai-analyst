@@ -99,6 +99,29 @@ export const ControlledOpen: Story = {
   render: () => <RightClickBox />,
 }
 
+export const WithDescriptions: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'An item with a `description` shows it as a muted second line under its label; the label names the item and the description is read as its description.',
+      },
+    },
+  },
+  args: {
+    label: 'Switch between drafts',
+    items: [
+      { label: 'Your draft', description: 'sales--ana · 3 unpublished', onSelect: fn() },
+      {
+        label: "jana's draft",
+        description: 'sales--jana · 2 changed files · read-only',
+        onSelect: fn(),
+      },
+      { label: 'Live', description: 'read-only', onSelect: fn() },
+    ],
+  },
+}
+
 export const GenericTooltip: Story = {
   args: {
     label: 'More for Sales Watch',

@@ -555,6 +555,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # landed together; all three surfaces now agree.
     "/api/data-apps/{slug}/drafts": ("app draft create", "data_app_create_draft"),
     "/api/data-apps/{slug}/drafts/{draft_slug}": ("app draft delete", "data_app_delete_draft"),
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": ("app draft publish", "data_app_publish_draft"),
     "/api/data-apps/{slug}/git-credential": ("app git-credential", "data_app_git_credential"),
     # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md
@@ -605,6 +606,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
     "/api/data-apps/{slug}/files": ("app files ls", "data_app_files_list"),
+    "/api/data-apps/{slug}/code/tree": ("app code ls", "data_app_code_tree"),
+    "/api/data-apps/{slug}/code/file": ("app code show", "data_app_code_read"),
+    "/api/data-apps/{slug}/code/changes": ("app code diff", "data_app_code_diff"),
     "/api/data-apps/{slug}/secrets": ("app secrets ls", "data_app_secrets_list"),
     "/api/data-apps/{slug}/secrets/{name}": ("app secrets unset", "data_app_secret_unset"),
     "/api/data-apps/{slug}/stop": ("app stop", "data_app_stop"),
@@ -1533,7 +1537,8 @@ _AGENT_MEMORY_ADMIN_REASON = (
 
 _DATA_APPS_SECRETS_REASON = (
     "setting a hosted app's secret value is a vault write: CLI-reachable via "
-    "`agnes app secrets set` (hidden prompt or --from-stdin, never argv) and "
+    "`agnes app secrets set` (hidden prompt or --from-stdin, never argv), "
+    "`agnes app secrets copy-from-live` (live app to its draft, inside the vault) and "
     "deliberately never MCP-exposed per the 'admin credential-provisioning "
     "writes' standing exemption in CONTRIBUTING.md - an agent-invokable tool "
     "that stores a credential is a privilege-escalation seam. The same paths' "
@@ -1739,6 +1744,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,
+    "/api/data-apps/{slug}/code/commit": (
+        "CLI-reachable via `agnes app code put`, deliberately never MCP-exposed: agents write an app's code "
+        "through git, never through a tool"
+    ),
+    "/api/data-apps/{slug}/code/update": (
+        "CLI-reachable via `agnes app code update`, deliberately never MCP-exposed: agents write an app's code "
+        "through git, never through a tool"
+    ),
+    "/api/data-apps/{slug}/secrets/copy-from-live": _DATA_APPS_SECRETS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
@@ -6149,6 +6163,7 @@ def test_new_endpoints_are_classified():
 _VAULT_WRITE_PUT_ROUTES = {
     "PUT /api/data-apps/{slug}/secrets": _DATA_APPS_SECRETS_REASON,
     "PUT /api/data-apps/{slug}/secrets/{name}": _DATA_APPS_SECRETS_REASON,
+    "POST /api/data-apps/{slug}/secrets/copy-from-live": _DATA_APPS_SECRETS_REASON,
 }
 
 

@@ -168,6 +168,13 @@ def _is_git_valid_branch(branch: str) -> bool:
     )
 
 
+RESERVED_DRAFT_BRANCHES = frozenset({"main", "agnes-live"})
+
+
+def is_reserved_draft_branch(branch: str | None) -> bool:
+    return (branch or "").strip().lower() in RESERVED_DRAFT_BRANCHES
+
+
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
 
@@ -221,6 +228,11 @@ _CONFIG_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "code_open_max_bytes": 524288,
+    "code_tree_max_entries": 5000,
+    "code_upload_max_file_bytes": 5242880,
+    "code_upload_max_bytes": 26214400,
+    "code_upload_max_files": 500,
     # Container-hardening posture — instance-wide, never per-app-overridable
     # (an app author choosing their own sandbox escape hatch would defeat the
     # point). `cap_drop: ALL` / `no-new-privileges` are unconditional and have
@@ -426,6 +438,21 @@ def require_op_lease(slug: str) -> str:
         if attempt < _OP_LEASE_RETRIES - 1:
             time.sleep(_OP_LEASE_RETRY_DELAY_S)
     raise HTTPException(status_code=409, detail="operation_in_progress")
+
+
+def _deploy_lease(slug: str, row: dict) -> str:
+    if not row.get("is_draft"):
+        return require_op_lease(slug)
+    from app.services.data_app_code import pause_for_reload, reload_running
+
+    deadline = time.monotonic() + op_lease_ttl_s()
+    while True:
+        try:
+            return require_op_lease(slug)
+        except HTTPException:
+            if not reload_running(slug) or time.monotonic() >= deadline:
+                raise
+            pause_for_reload()
 
 
 def _audience_lease_name(slug: str) -> str:
@@ -2284,6 +2311,18 @@ class CreateDraftRequest(BaseModel):
     branch: str = "init"
 
 
+class PublishDraftRequest(BaseModel):
+    expected_head: str = ""
+
+
+class PublishDraftOut(BaseModel):
+    sha: str
+    deployment_id: str | None = None
+    draft_removed: bool
+    deploying: bool = False
+    draft_has_newer: bool = False
+
+
 class PatchDataAppRequest(BaseModel):
     """Body of ``PATCH /{slug}``. All fields optional; an empty body is a
     400 ``nothing_to_update`` rather than a silent no-op (or, as before this
@@ -3521,10 +3560,11 @@ async def run_recorded_deploy(
     trigger: str,
     rollback_of: str | None = None,
     audit_action: str = "data_app.deploy",
+    recorded_ids: list | None = None,
 ) -> dict:
     from src.data_apps import deployments
 
-    holder = require_op_lease(slug)
+    holder = await run_in_threadpool(_deploy_lease, slug, row)
     deployment_id = await run_in_threadpool(
         _begin_deployment,
         row,
@@ -3533,6 +3573,8 @@ async def run_recorded_deploy(
         triggered_by=user.get("email") or user["id"],
         rollback_of=rollback_of,
     )
+    if recorded_ids is not None:
+        recorded_ids.append(deployment_id)
     try:
         with app_alerts.deploy_scope(deployment_id is not None):
             result = await _deploy_locked(
@@ -3705,6 +3747,10 @@ async def _deploy_locked(
             # no /api/health, no sign-in, every other request queued behind
             # an image download. `_run_wake_fn` in `data_apps_proxy.py`
             # already offloads the very same callable for the wake path.
+            if row.get("is_draft"):
+                from app.services.data_app_code import clear_pending_reload
+
+                await run_in_threadpool(clear_pending_reload, slug)
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc
@@ -3911,7 +3957,11 @@ async def create_draft(
     _reject_linked(parent)
     if parent.get("is_draft"):
         raise HTTPException(status_code=400, detail="parent_is_draft")
-    if not _BRANCH_RE.match(payload.branch) or not _is_git_valid_branch(payload.branch):
+    if (
+        not _BRANCH_RE.match(payload.branch)
+        or not _is_git_valid_branch(payload.branch)
+        or is_reserved_draft_branch(payload.branch)
+    ):
         raise HTTPException(status_code=400, detail="invalid_branch")
     # Before the row and the branch exist: this call ends in a push credential
     # for the PARENT's owner, and a refusal after the write would leave an
@@ -3999,8 +4049,9 @@ async def _teardown_draft(
     draft: dict,
     conn: duckdb.DuckDBPyConnection,
     actor_id: str,
-    held_holder: str | None = None,
-) -> None:
+    held_holders: dict[str, str] | None = None,
+    expected_head: str | None = None,
+) -> bool:
     """Shared draft-teardown body: best-effort container stop, service-token
     revoke, draft-branch delete on the PARENT repo, registry row delete,
     and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
@@ -4020,50 +4071,64 @@ async def _teardown_draft(
     already `async def` handlers, and a blocking sidecar call left inline
     there runs on the single event loop.
     """
+    return await run_in_threadpool(
+        _teardown_draft_sync, repo, parent_slug, draft, conn, actor_id, held_holders, expected_head
+    )
+
+
+def _teardown_draft_sync(
+    repo,
+    parent_slug: str,
+    draft: dict,
+    conn: duckdb.DuckDBPyConnection,
+    actor_id: str,
+    held_holders: dict[str, str] | None,
+    expected_head: str | None,
+) -> bool:
     draft_slug = draft["slug"]
-    holder = held_holder or require_op_lease(draft_slug)
+    holder = (held_holders.pop(draft_slug, None) if held_holders is not None else None) or require_op_lease(draft_slug)
     try:
         current = repo.get_by_slug(draft_slug)
         if current is None or current["id"] != draft["id"]:
-            return
+            return False
+        if expected_head and not is_reserved_draft_branch(draft.get("draft_branch")):
+            from src.data_apps.git_repos import delete_branch
+
+            if not delete_branch(parent_slug, draft["draft_branch"], expected_head):
+                return False
         try:
-            await run_in_threadpool(_runner().stop, draft_slug, "purge")
+            _runner().stop(draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        _remove_draft_records(repo, parent_slug, draft, current, actor_id)
+    finally:
+        release_op_lease(draft_slug, holder)
+    _purge_app_files(draft["id"])
+    _purge_app_deployments(draft["id"])
+    _audit(conn, actor_id, "data_app.draft_delete", f"data_app:{draft_slug}", {"parent": parent_slug})
+    return True
 
-        _revoke_service_token(current)
 
-        from src.data_apps import tables_service
-        from src.data_apps.git_repos import delete_branch
+def _remove_draft_records(repo, parent_slug: str, draft: dict, current: dict, actor_id: str) -> None:
+    from src.data_apps import tables_service
+    from src.data_apps.git_repos import delete_branch
 
+    draft_slug = draft["slug"]
+    _revoke_service_token(current)
+    if not is_reserved_draft_branch(draft.get("draft_branch")):
         try:
             delete_branch(parent_slug, draft["draft_branch"])
         except ValueError:
             pass
-
-        try:
-            tables_service.purge_all_for_app(
-                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-        await run_in_threadpool(_release_slug, draft_slug)
-        repo.delete(draft["id"])
-        _rmtree_config_dir(draft_slug)
-    finally:
-        if held_holder is None:
-            release_op_lease(draft_slug, holder)
-    await run_in_threadpool(_purge_app_files, draft["id"])
-    await run_in_threadpool(_purge_app_deployments, draft["id"])
-
-    _audit(
-        conn,
-        actor_id,
-        "data_app.draft_delete",
-        f"data_app:{draft_slug}",
-        {"parent": parent_slug},
-    )
+    try:
+        tables_service.purge_all_for_app(
+            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+    _release_slug(draft_slug)
+    repo.delete(draft["id"])
+    _rmtree_config_dir(draft_slug)
 
 
 @router.delete("/{slug}/drafts/{draft_slug}", status_code=204)
@@ -4092,6 +4157,114 @@ async def delete_draft(
         raise HTTPException(status_code=400, detail="not_a_draft")
 
     await _teardown_draft(repo, slug, draft, conn, user["id"])
+
+
+def _load_draft_for_publish(slug: str, draft_slug: str, user: dict):
+    parent = _get_row_or_404(slug, user=user)
+    _require_app_editor(user, parent)
+    repo = data_apps_repo()
+    draft = repo.get_by_slug(draft_slug)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if (
+        not draft.get("is_draft")
+        or draft.get("parent_app_id") != parent["id"]
+        or is_reserved_draft_branch(draft.get("draft_branch"))
+    ):
+        raise HTTPException(status_code=400, detail="not_a_draft")
+    return repo, parent, draft
+
+
+def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> tuple[str, str]:
+    from src.data_apps import code_store
+
+    head = resolve_ref(slug, branch)
+    if head is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if expected_head and expected_head != head:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    main = resolve_ref(slug, "main")
+    if main is None:
+        raise HTTPException(status_code=409, detail="deploy_empty_repo")
+    if not code_store.is_ancestor(slug, main, head):
+        raise HTTPException(status_code=409, detail="draft_behind")
+    try:
+        code_store.fast_forward_branch(slug, "main", head, expected_old=main)
+    except code_store.BranchMoved:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    except code_store.CodeStoreError:
+        raise HTTPException(status_code=409, detail="draft_behind")
+    return main, head
+
+
+@router.post(
+    "/{slug}/drafts/{draft_slug}/publish",
+    response_model=PublishDraftOut,
+    responses={202: {"model": PublishDraftOut}},
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+async def publish_draft(
+    slug: str,
+    draft_slug: str,
+    payload: PublishDraftRequest,
+    user: dict = Depends(require_data_app_authoring),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publishes a draft: moves main to the draft, deploys it, removes the
+    draft. Owner, collaborator or admin; fast-forward only. 409
+    ``draft_moved`` when the draft is not at ``expected_head``; 409
+    ``draft_behind`` when ``main`` has commits the draft lacks. A failed
+    deploy keeps the draft and answers with the deploy error and
+    ``draft_removed: false``; a deploy still starting answers 202 with
+    ``deploying: true`` and keeps the draft. A draft that got newer commits
+    while it went live stays too, with ``draft_has_newer: true``."""
+    _feature_gate()
+    repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
+    _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)
+
+    recorded: list = []
+    publish_audit = {"draft": draft_slug, "sha": head}
+
+    async def audit_publish(**extra) -> None:
+        await run_in_threadpool(
+            _audit,
+            conn,
+            user["id"],
+            "data_app.draft_publish",
+            f"data_app:{slug}",
+            {**publish_audit, **extra},
+        )
+
+    try:
+        result = await run_recorded_deploy(
+            slug,
+            DeployRequest(sha=head),
+            user,
+            conn,
+            parent,
+            trigger="publish",
+            audit_action="data_app.deploy",
+            recorded_ids=recorded,
+        )
+    except HTTPException as exc:
+        await audit_publish(deployment_id=recorded[0] if recorded else None, draft_removed=False)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "draft_removed": False})
+
+    deployment_id = recorded[0] if recorded else None
+    body = json.loads(result.body) if isinstance(result, JSONResponse) else result
+    if not body.get("ready"):
+        await audit_publish(deployment_id=deployment_id, draft_removed=False)
+        return JSONResponse(
+            status_code=202,
+            content={"sha": head, "deployment_id": deployment_id, "deploying": True, "draft_removed": False},
+        )
+
+    removed = await _teardown_draft(repo, slug, draft, conn, user["id"], expected_head=head)
+    if not removed:
+        await audit_publish(deployment_id=deployment_id, draft_removed=False, draft_has_newer=True)
+        return {"sha": head, "deployment_id": deployment_id, "draft_removed": False, "draft_has_newer": True}
+    await audit_publish(deployment_id=deployment_id, draft_removed=True)
+    return {"sha": head, "deployment_id": deployment_id, "draft_removed": True}
 
 
 @router.post("/{slug}/stop", response_model=DataAppStopOut)
@@ -4182,7 +4355,7 @@ async def trash_data_app(
             if not never_ran:
                 await run_in_threadpool(repo.set_state, current["id"], "stopped")
             for draft in drafts:
-                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders[draft["slug"]])
+                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders)
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
             raise HTTPException(status_code=409, detail="operation_in_progress")
         if current.get("repo_mode") != "linked":
@@ -4192,7 +4365,8 @@ async def trash_data_app(
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
     finally:
-        for draft_slug, draft_holder in draft_holders.items():
+        while draft_holders:
+            draft_slug, draft_holder = draft_holders.popitem()
             release_op_lease(draft_slug, draft_holder)
         release_op_lease(slug, holder)
 

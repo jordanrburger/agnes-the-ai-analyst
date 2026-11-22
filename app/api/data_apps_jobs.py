@@ -83,7 +83,12 @@ class DataAppJobOut(BaseModel):
         "the job takes none.",
     )
     deployment_id: str | None = Field(default=None, description="The deployment that last applied the job.")
-    defined_at: datetime = Field(description="When the job first appeared with this schedule.")
+    defined_at: datetime | None = Field(
+        default=None, description="When the job first appeared with this schedule; null for a draft's job."
+    )
+    applies_after_publish: bool = Field(
+        default=False, description="A draft's job with a schedule: the schedule applies once the draft is published."
+    )
     next_run_at: datetime | None = Field(
         default=None,
         description="When the schedule starts it next, a hint; null for a `manual` job, while jobs are switched off "
@@ -109,6 +114,9 @@ class DataAppJobsOut(BaseModel):
     data: list[DataAppJobOut]
     has_more: bool = False
     next_cursor: str | None = None
+    jobs_file_error: str | None = Field(
+        default=None, description="For a draft: why its `agnes-config/jobs.json` could not be read, when it could not."
+    )
     enabled: bool = Field(
         description="Whether jobs run on this instance (the App jobs switch); while it is off the jobs are listed "
         "but none is started."
@@ -154,7 +162,8 @@ async def list_data_app_jobs(slug: str, user: dict = Depends(get_current_user)):
     """The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.
 
     The app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback
-    replaces it with the jobs of the code it deploys.
+    replaces it with the jobs of the code it deploys. For a draft it follows the draft's latest commit, a job's
+    schedule is marked `applies_after_publish` and the draft's jobs are never scheduled.
     """
     row = _editable_row(slug, user)
     return await run_in_threadpool(jobs_service.jobs_payload, row)
@@ -180,12 +189,15 @@ async def start_data_app_job_run(
     when a name is unknown, a required param is missing or a value has the wrong type.
     `409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs
     switch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`
-    when the app runs as a deactivated service account.
+    when the app runs as a deactivated service account. A draft runs the job once from its latest commit as the
+    app's owner, never as a service account, with `AGNES_RUN_MODE=draft`; anything the job sends outside Agnes
+    happens for real.
     """
     row = _editable_row(slug, user)
     if not grammar.jobs_enabled():
         raise jobs_disabled()
     job = await run_in_threadpool(_job_or_404, row, name)
+    is_draft = bool(row.get("is_draft"))
     params, problems = param_schema.check_values(job.get("params"), body.params if body else None)
     if params is None:
         raise HTTPException(
@@ -196,12 +208,12 @@ async def start_data_app_job_run(
                 "problems": problems,
             },
         )
-    if not row.get("deployed_sha"):
+    if not is_draft and not row.get("deployed_sha"):
         raise HTTPException(
             status_code=409,
             detail={"error": "data_app_not_deployed", "message": "Deploy the app before you run its jobs."},
         )
-    if not jobs_service.schedulable(row):
+    if not (jobs_service.draft_startable(row) if is_draft else jobs_service.schedulable(row)):
         raise HTTPException(
             status_code=409,
             detail={
@@ -229,6 +241,14 @@ async def start_data_app_job_run(
                 "error": "service_account_unavailable",
                 "service_account_id": exc.account_id,
                 "message": "The service account this app runs as is deactivated or gone.",
+            },
+        ) from exc
+    except jobs_service.DraftOwnerIsServiceAccount as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "draft_owner_is_service_account",
+                "message": "A draft never runs with a service account's access; its owner must be a person.",
             },
         ) from exc
     except jobs_service.JobIdentityInactive as exc:
