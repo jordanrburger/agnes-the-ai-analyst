@@ -36,7 +36,18 @@ struct NeedsYouView: View {
     }
     .environment(\.pushArtifact) { route in path.append(route) }
     .tint(Paper.action)
-    .onDisappear { opener.cancel() }
+    .onAppear { app.setNeedsYouListShowing(path.isEmpty) }
+    .onChange(of: path.isEmpty) { _, empty in
+      app.setNeedsYouListShowing(empty)
+      if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: app.push.explainerVisible) { _, visible in
+      if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
+    }
+    .onDisappear {
+      app.setNeedsYouListShowing(false)
+      opener.cancel()
+    }
   }
 
   @ViewBuilder
