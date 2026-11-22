@@ -1,0 +1,2 @@
+### Fixed
+- **Web chat: a conversation no longer turns read-only the morning after because plugins were updated.** When the plugins you have changed while a conversation was paused or idle (a nightly plugin sync or a new release changes them), the conversation now continues on a fresh sandbox with the current plugins instead of refusing with "Plugin access for this conversation has changed". It still stops only when its plugins cannot be checked against your access, and the message now says that.

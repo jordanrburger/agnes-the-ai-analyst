@@ -1758,6 +1758,16 @@ all deliberate:
   container, so the order is forced. On any resume failure the manager
   falls back to a fresh sandbox seeded with restore-context.
 - **`chat.max_session_seconds` applies as configured** (default 4 h).
+- **Plugins changed while the conversation waited.** Each sandbox records the
+  marketplace fingerprint it was launched with (`native_runtime/<chat_id>.json`).
+  When a resume, or the next message to an idle runner, finds the record missing,
+  bound to another sandbox, or behind the person's current fingerprint (a nightly
+  marketplace sync or a release changes it), the old sandbox is replaced by a
+  fresh one with the current plugins and the restored transcript, the crash
+  respawn path. The conversation stays writable. It refuses with
+  `session_plugins_changed` only when the check itself fails (no marketplace
+  identity, an unreadable record), when the fingerprint moves during a running
+  turn, or when the fresh sandbox still does not match.
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a
