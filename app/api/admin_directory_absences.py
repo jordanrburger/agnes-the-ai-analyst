@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
+from starlette.concurrency import run_in_threadpool
 
 from app.api.admin_directory import RESOURCE
 from app.api.directory import require_directory
@@ -89,6 +91,30 @@ class AbsencesJobImportResult(BaseModel):
 
 
 _COUNTS = ("received", "stored", "outside_window", "not_approved", "unmatched", "removed", "expired")
+JOB_BODY_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _read_job_body(request: Request) -> AbsencesImport:
+    declared = request.headers.get("content-length")
+    too_large = HTTPException(
+        status_code=413,
+        detail={"error": "payload_too_large", "message": f"The body exceeds {JOB_BODY_MAX_BYTES} bytes."},
+    )
+    if declared and declared.isdigit() and int(declared) > JOB_BODY_MAX_BYTES:
+        raise too_large
+    total = 0
+    chunks: list[bytes] = []
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > JOB_BODY_MAX_BYTES:
+            raise too_large
+        chunks.append(chunk)
+    try:
+        return await run_in_threadpool(AbsencesImport.model_validate_json, b"".join(chunks))
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]
+        ) from None
 
 
 def _import(source: str, body: AbsencesImport, user: dict, channel: str) -> dict:
@@ -118,14 +144,24 @@ def import_directory_absences(
     return AbsencesImportResult(**_import(source, body, user, "admin"))
 
 
-@job_router.put("/sources/{source}/absences", response_model=AbsencesJobImportResult)
-def import_directory_absences_from_job(
-    body: AbsencesImport,
+@job_router.put(
+    "/sources/{source}/absences",
+    response_model=AbsencesJobImportResult,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AbsencesImport"}}},
+        }
+    },
+)
+async def import_directory_absences_from_job(
+    request: Request,
     source: SourceName = Path(
         description="Where the absences come from; the token must carry `directory-import:<source>` for it."
     ),
     user: dict = Depends(require_directory_import_scope),
     _gate: None = Depends(require_directory),
 ) -> AbsencesJobImportResult:
-    """Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; any other caller or source is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`. The body and the window are the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored) and an optional `dry_run`. The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    return AbsencesJobImportResult(**_import(source, body, user, "job"))
+    """Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`, and a token limited to another source or route is `401`. The body and the window are the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored) and an optional `dry_run`. The body is read and validated off the event loop and may be at most 8 MiB (`413 payload_too_large`). The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    body = await _read_job_body(request)
+    return AbsencesJobImportResult(**await run_in_threadpool(_import, source, body, user, "job"))

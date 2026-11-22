@@ -528,9 +528,11 @@ source's absences, and nothing else:
 agnes directory import-absences absences.json --source hr
 ```
 
-It calls `PUT /api/directory/sources/hr/absences` with the same body. The answer
-has counts only, never emails, and any other caller, including an admin, gets
-`403 token_scope_required` on that route.
+It calls `PUT /api/directory/sources/hr/absences` with the same body, at most
+8 MiB. The answer has counts only, never emails. A person, including an admin,
+gets `403 token_scope_required` on that route and imports with
+`agnes admin directory absences import`; a token limited to another source gets
+`401`.
 
 ## Unit groups
 

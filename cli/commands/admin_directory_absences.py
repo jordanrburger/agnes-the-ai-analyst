@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import shlex
 from pathlib import Path
 from urllib.parse import quote
 
@@ -87,7 +88,11 @@ def import_absences(
     )
     if resp.status_code != 200:
         _fail(resp)
-    report(resp.json(), as_json, f"agnes admin directory absences import {file} --source {source}")
+    report(
+        resp.json(),
+        as_json,
+        f"agnes admin directory absences import {shlex.quote(str(file))} --source {shlex.quote(source)}",
+    )
 
 
 def report(body: dict, as_json: bool, rerun: str) -> None:

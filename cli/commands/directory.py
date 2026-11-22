@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -927,7 +928,9 @@ def import_absences_from_job(
         message = detail.get("message") if isinstance(detail, dict) else (detail or resp.text)
         typer.echo(f"Error ({resp.status_code}): {message}", err=True)
         raise typer.Exit(1)
-    report(resp.json(), as_json, f"agnes directory import-absences {file} --source {source}")
+    report(
+        resp.json(), as_json, f"agnes directory import-absences {shlex.quote(str(file))} --source {shlex.quote(source)}"
+    )
 
 
 @directory_app.command("import", rich_help_panel=_SECTION_A)

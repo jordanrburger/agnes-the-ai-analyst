@@ -5518,7 +5518,9 @@ directory_disabled`. CLI: `agnes admin directory absences import FILE --source N
 A scheduled job replaces a source's absences with `PUT /api/directory/sources/{source}/absences`: the same
 body, only for a service account token carrying `directory-import:<source>` (the token that refreshes the
 source's people), audited as `directory.absences_import` with channel `job`, and an answer of counts only,
-never `unmatched_emails`; any other caller, an admin included, is `403 token_scope_required`. CLI:
+never `unmatched_emails`; the body is read and validated off the event loop, at most 8 MiB (`413
+payload_too_large`); a person, an admin included, is `403 token_scope_required` and a token limited to
+another source or route is `401`. CLI:
 `agnes directory import-absences FILE --source NAME [--dry-run] [--json]`. Not on MCP: an agent run never
 holds that token.
 A person card (`GET /api/directory/person`), a search row (`GET /api/directory/people`) and a

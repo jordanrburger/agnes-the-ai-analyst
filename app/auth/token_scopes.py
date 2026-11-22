@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Path
+from fastapi import Depends, HTTPException, Path, Request
 
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import _DATA_APP_ALLOWED_EXACT, _DATA_APP_ALLOWED_SUBTREES, _data_app_path_allowed
@@ -210,11 +210,17 @@ def require_token_scope(scope_id: str) -> Callable[..., dict]:
 
 
 def require_directory_import_scope(
+    request: Request,
     source: Annotated[str, Path(description="Name of the directory source the token may refresh.")],
     user: dict = Depends(get_current_user),
 ) -> dict:
     scope_id = directory_import_scope(source)
     if not is_service_account(user) or scope_id not in (user.get("token_scopes") or ()):
+        command = (
+            f"agnes admin directory absences import FILE --source {source}"
+            if request.url.path.endswith("/absences")
+            else f"agnes admin directory import FILE --source {source}"
+        )
         raise HTTPException(
             status_code=403,
             detail={
@@ -222,8 +228,7 @@ def require_directory_import_scope(
                 "scope": scope_id,
                 "message": (
                     f"Only a service account token carrying the {scope_id} scope may refresh this source. "
-                    f"An admin mints one on a service account; a person imports with: "
-                    f"agnes admin directory import FILE --source {source}"
+                    f"An admin mints one on a service account; a person imports with: {command}"
                 ),
             },
         )
