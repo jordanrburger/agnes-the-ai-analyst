@@ -366,7 +366,16 @@ class CantAnswerReportsPgRepository:
         if row is None:
             return
         payload = dict(row["payload"] or {})
-        if payload.get("opened_from") in purged:
+        opener = payload.get("opened_from")
+        opener_gone = (
+            conn.execute(
+                sa.text("SELECT created_by = :opener FROM improvement_proposals WHERE id = :id"),
+                {"opener": SESSION_ANALYSIS_OPENER, "id": request_id},
+            ).scalar()
+            and conn.execute(sa.text("SELECT 1 FROM cant_answer_reports WHERE id = :id"), {"id": opener}).first()
+            is None
+        )
+        if opener in purged or opener_gone:
             remaining = conn.execute(
                 sa.text(
                     "SELECT id, what, surface FROM cant_answer_reports "

@@ -109,7 +109,6 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_runs_repo,
         agent_schedule_proposals_repo,
         agents_repo,
-        cant_answer_reports_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
         llm_usage_repo,
@@ -146,9 +145,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(thread_keys),
     )
-    report.data_request_reports += _attempt(
-        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(thread_keys)
-    )
+    report.data_request_reports += _delete_found_reports(report, thread_keys)
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
     report.agent_scope_snapshots += _attempt(
@@ -244,7 +241,6 @@ def _erase_agent_lessons_from(user_id: str) -> int:
 
 def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
     from src.repositories import (
-        cant_answer_reports_repo,
         improvement_proposals_repo,
         memory_signals_repo,
         session_facets_repo,
@@ -261,14 +257,12 @@ def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOUR
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
-    report.data_request_reports += _attempt(
-        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(keys)
-    )
+    report.data_request_reports += _delete_found_reports(report, keys)
     return report
 
 
 def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
-    from src.repositories import cant_answer_reports_repo, improvement_proposals_repo, memory_signals_repo
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
 
     report = PurgeReport()
     keys = [(source, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
@@ -280,10 +274,22 @@ def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURC
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
-    report.data_request_reports += _attempt(
-        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(keys)
-    )
+    report.data_request_reports += _delete_found_reports(report, keys)
     return report
+
+
+def _delete_found_reports(report: PurgeReport, keys: Sequence[tuple[str, str]]) -> int:
+    from src.repositories import cant_answer_reports_repo
+
+    deleted = _attempt(report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(keys))
+    if deleted:
+        try:
+            from app.services.admin_queue_notify import refresh_waiting_counts
+
+            refresh_waiting_counts()
+        except Exception:
+            logger.warning("session purge: the admin queue could not be refreshed", exc_info=True)
+    return deleted
 
 
 def purge_transcript_files(session_files: Sequence[str]) -> PurgeReport:
@@ -416,7 +422,6 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
-        cant_answer_reports_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
         memory_item_usage_repo,
@@ -449,9 +454,7 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(facet_keys),
     )
-    report.data_request_reports += _attempt(
-        report, "cant_answer_reports", lambda: cant_answer_reports_repo().delete_found_for_threads(facet_keys)
-    )
+    report.data_request_reports += _delete_found_reports(report, facet_keys)
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
     report.processor_state += _attempt(
         report, "session_processor_state", lambda: session_processor_state_repo().delete_for_session_files(keys)

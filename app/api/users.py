@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
@@ -949,7 +950,9 @@ async def delete_user(
     if hard:
         # GDPR hard-delete: purge all chat sessions and per-user workdir
         # files in addition to removing the user row.
-        _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
+        await run_in_threadpool(
+            _purge_user_chat_data, conn, request, target_email, actor_id=user["id"], target_user_id=target["id"]
+        )
 
 
 @router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)

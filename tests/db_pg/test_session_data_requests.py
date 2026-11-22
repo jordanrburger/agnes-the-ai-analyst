@@ -191,6 +191,17 @@ def test_private_conversations_take_their_reports_and_decided_requests_stay_deci
     assert repo.get_request(duplicate["id"])["what"] == "Removed with a private conversation"
     assert repo.get_request(asked["destination_id"])["people"] == 1
 
+    from src.repositories import users_repo
+
+    users_repo().create(id="analyst3", email="analyst3@test.com", name="Third Analyst")
+    _gap("opener-deleted", "analyst3", "fleet uptime", hours=2)
+    _gap("last-left", "analyst2", "fleet uptime", hours=1)
+    job.run(now=NOW)
+    [orphaned] = [r for r in repo.list_requests(state="open", limit=10, offset=0)[0] if r["what"] == "fleet uptime"]
+    users_repo().delete("analyst3")
+    purge_session_analysis(["last-left"], CHAT_SOURCE)
+    assert repo.get_request(orphaned["id"]) is None
+
 
 def test_filing_rechecks_that_the_conversation_is_still_visible(env):
     _client, _admin, job = env
