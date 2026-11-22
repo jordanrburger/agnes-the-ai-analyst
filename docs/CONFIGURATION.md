@@ -1173,6 +1173,36 @@ so the ingress must keep a WebSocket open for longer than
 
 ---
 
+### iPhone push notifications
+
+Push notifications to the Agnes iPhone app through Apple's push service: an
+answer is ready, an approval or question card waits, and a silent retract once
+that card is answered. User guide: `app/user_docs/push-notifications.md`;
+design: [`architecture.md` → *iPhone push and human decisions*](architecture.md#iphone-push-and-human-decisions).
+Postgres-only. Every key is in the `push` section of `/admin/server-config` and
+is read on every send and every device registration, so a save needs no
+restart.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `push_notifications` switch) | `push.apns.enabled` | `false` | `apns_enabled()` |
+| Apple team ID that owns the key | `push.apns.team_id` | empty (nothing is sent) | `apns_config()` |
+| Bundle ID of the app build (the APNs topic) | `push.apns.topic` | `com.keboola.agnes.ios` | `apns_config()` |
+| Key ID for production (TestFlight, App Store) and sandbox (Xcode) builds | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (that environment is not registered) | `apns_config()` |
+| Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
+| Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+
+The `.p8` signing key of each environment is a vault row,
+`push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set
+through the write-only `/api/admin/push-secrets/{environment}`
+(`agnes admin push-secret set <environment> --value-stdin < AuthKey_<KEY_ID>.p8`).
+One APNs key created for Sandbox & Production serves both environments and
+every instance that talks to the same app, so both key IDs name the same key
+and each instance stores its own copy. The resolvers live in
+`src/push/config.py`.
+
+---
+
 ### Session telemetry required by group
 
 | Knob | `instance.yaml` path | Default | Resolver |

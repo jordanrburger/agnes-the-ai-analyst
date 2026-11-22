@@ -54,20 +54,22 @@ agnes push-devices remove <id>
 
 ## For admins
 
-Push notifications go through Apple's push service. They need an iPhone app build signed with the bundle ID you configure, plus an Apple push signing key for development builds, App Store builds or both. Without them this feature is off, and the iPhone app receives no push notifications.
+Push notifications go through Apple's push service. They need an iPhone app build signed with the bundle ID you configure and the Apple push key of the Apple team that signs that build. One push key serves every instance that talks to the same app, but each instance stores its own copy in its vault and has its own settings. Without them this feature is off, and the iPhone app receives no push notifications.
 
-1. In the Apple Developer account, create a push key and note the team ID and the key ID.
-2. Open [Server config](/admin/server-config) and set the push settings: the team ID, the bundle ID and the key ID of each environment.
-3. Store each key in the server's vault, from your own terminal. TestFlight and App Store builds use the production key, builds installed from Xcode the sandbox key:
+1. In the Apple Developer account, create a push key (Apple Push Notifications service) for the environment **Sandbox & Production**, team scoped. Download the `.p8` file and note the team ID and the key ID. A key you already have for the same app works too.
+2. Open [Server config](/admin/server-config) and set the push settings: the team ID, the bundle ID, and the same key ID for both the production and the sandbox key.
+3. Store the key for both environments in the server's vault, from your own terminal, reading it from the file. TestFlight and App Store builds use the production key, builds installed from Xcode the sandbox key:
 
 ```bash
-agnes admin push-secret set sandbox
-agnes admin push-secret set production
+agnes admin push-secret set production --value-stdin < AuthKey_<KEY_ID>.p8
+agnes admin push-secret set sandbox --value-stdin < AuthKey_<KEY_ID>.p8
 agnes admin push-secret status
 ```
 
-The command reads the key from a hidden prompt, or from standard input with `--value-stdin`. The key is never shown again.
+Use `--value-stdin`: the hidden prompt reads only one line and a `.p8` key has several, so a key typed or pasted at the prompt is refused. `status` shows `set` or `unset` for each environment. The key is never shown again.
 
-4. Turn on the push notifications switch in the same settings.
+4. Turn on the push notifications switch in the same settings (`push.apns.enabled`).
 
-The settings and keys are read on every push notification and every phone registration, so a change applies at once. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered; it registers the next time the app is started after you finish the setup.
+The Apple App ID of the build needs only the Push Notifications capability; Broadcast Capability is not needed. Turning the capability on invalidates the app's existing provisioning profiles, and the next build with automatic signing creates new ones.
+
+The settings and keys are read on every push notification and every phone registration, so a change applies at once. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered; it registers the next time the app comes to the foreground after you finish the setup.

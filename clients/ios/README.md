@@ -395,7 +395,12 @@ runs for a pull request.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
    **Push Notifications** capability enabled. Without it the archive cannot
-   be signed with `aps-environment`.
+   be signed with `aps-environment`. Only that capability is needed; leave
+   **Broadcast Capability** off (it is for Live Activities broadcast
+   channels, which the app does not use). Enabling the capability
+   invalidates the App ID's existing provisioning profiles; the workflow's
+   cloud signing (`-allowProvisioningUpdates`) creates new ones on the next
+   build, and a local Xcode build with automatic signing does the same.
 3. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
@@ -430,18 +435,37 @@ the build, which can take several minutes; testers see it only afterwards.
 ### Push notifications on a Keboola instance
 
 The app only receives notifications from an instance whose admin has set up
-Apple push:
+Apple push. One APNs auth key serves every instance that talks to this app;
+each instance needs its own copy of the key in its vault, its own settings
+and its own switch.
 
-1. In the Apple Developer account create an APNs key (Keys, Apple Push
-   Notifications service) and note the key id and the team id. TestFlight and
-   App Store builds use the **production** environment, builds run from Xcode
-   the **sandbox** one.
-2. In `/admin/server-config` set `push.apns`: `team_id`, `topic`
-   (`com.keboola.agnes.ios`), and `production_key_id` / `sandbox_key_id`.
-3. Store each key in the vault: `agnes admin push-secret set production` (and
-   `sandbox`), then `agnes admin push-secret status`.
-4. Turn on the `push_notifications` switch.
+1. **Once per Apple team:** in the Apple Developer account, Keys, create a key
+   with **Apple Push Notifications service (APNs)**, environment **Sandbox &
+   Production**, team scoped. Download `AuthKey_<KEY_ID>.p8` (Apple offers the
+   download once) and note the key id and the 10-character team id.
+2. **On each instance,** in `/admin/server-config` set `push.apns`: `team_id`,
+   `topic` (`com.keboola.agnes.ios`), and both `production_key_id` and
+   `sandbox_key_id` to the same `<KEY_ID>`. TestFlight and App Store builds use
+   the **production** environment, builds installed from Xcode the
+   **sandbox** one.
+3. Store the key for both environments from the file:
+
+   ```bash
+   agnes admin push-secret set production --value-stdin < AuthKey_<KEY_ID>.p8
+   agnes admin push-secret set sandbox --value-stdin < AuthKey_<KEY_ID>.p8
+   agnes admin push-secret status
+   ```
+
+   `status` shows `set` or `unset` per environment. Use `--value-stdin`: the
+   hidden prompt reads a single line, and a `.p8` key has several, so the
+   server refuses what the prompt sends as `invalid_signing_key`.
+4. Turn on the `push_notifications` switch (config key `push.apns.enabled`).
 
 Until all of that is in place the instance answers `503 push_not_enabled` and
 the app simply shows no notifications. See
 `app/user_docs/push-notifications.md` for the admin description.
+
+A customer instance on its own infrastructure is not given this key, so it
+cannot push to the published app; how such an instance gets push is an open
+decision, described in
+[`docs/architecture.md`](../../docs/architecture.md#iphone-push-and-human-decisions).
