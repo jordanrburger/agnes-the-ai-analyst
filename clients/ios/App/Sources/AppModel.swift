@@ -45,6 +45,7 @@ final class AppModel {
   private(set) var phase: Phase
   private(set) var accounts: [Account] = []
   private(set) var counts: [String: Int] = [:]
+  @ObservationIgnored private var readings: [String: NeedsYouCountReading] = [:]
   private(set) var signingIn = false
   private(set) var signInError: String?
   private(set) var notice: String?
@@ -109,6 +110,9 @@ final class AppModel {
     self.now = now ?? Date.init
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
+    push.badgeSeed = { [weak self] origin in
+      self?.readings[origin].map { BadgeSeed(count: $0.count, asOf: $0.asOf) }
+    }
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
   }
@@ -255,6 +259,7 @@ final class AppModel {
     let replacedBinding = push.bindings[account.origin]
     accounts.removeAll { $0.origin == account.origin }
     counts[account.origin] = nil
+    readings[account.origin] = nil
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
@@ -305,6 +310,7 @@ final class AppModel {
     MessageImageCache.shared.reset()
     let binding = push.end(origin: account.origin)
     counts[account.origin] = nil
+    readings[account.origin] = nil
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts.removeAll { $0.origin == account.origin }
@@ -542,6 +548,7 @@ final class AppModel {
         await handleTap(tap)
       }
     }
+    push.retainCurrentBadges()
     await push.refresh()
     await reconcileDelivered()
     await refreshNeedsYou()
@@ -621,6 +628,7 @@ final class AppModel {
   private func setCount(_ reading: NeedsYouCountReading, for account: Account) {
     guard isCurrent(account) else { return }
     counts[account.origin] = max(0, reading.count)
+    readings[account.origin] = reading
     if let key = push.activeBadgeKey(origin: account.origin) {
       _ = push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
     }

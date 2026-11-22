@@ -14,7 +14,7 @@ struct BadgeKey: Hashable, Sendable {
 struct BadgeRow: Equatable, Sendable {
   let key: BadgeKey
   let account: String
-  let count: Int
+  let count: Int?
   let asOf: Int64
   let tombstoned: Bool
 }
@@ -23,10 +23,16 @@ enum BadgeApplyResult: Equatable, Sendable {
   case applied(total: Int)
   case stale(total: Int)
   case unknown
+  case failed
+}
+
+struct BadgeSeed: Equatable, Sendable {
+  let count: Int
+  var asOf: Int64? = nil
 }
 
 protocol BadgeStoring: AnyObject, Sendable {
-  func activate(_ key: BadgeKey, account: String) -> Bool
+  func activate(_ key: BadgeKey, account: String, seed: BadgeSeed?, reactivate: Bool) -> Bool
   func tombstone(_ key: BadgeKey, account: String) -> Bool
   func tombstoneAll(except keep: Set<BadgeKey>) -> Bool
   func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult
@@ -36,7 +42,7 @@ protocol BadgeStoring: AnyObject, Sendable {
 
 extension BadgeStoring {
   func total() -> Int? {
-    activeRows().map { rows in rows.reduce(0) { $0 + max(0, $1.count) } }
+    activeRows().map { rows in rows.reduce(0) { $0 + max(0, $1.count ?? 0) } }
   }
 }
 
@@ -76,7 +82,7 @@ final class SQLiteBadgeStore: BadgeStoring {
         registration_id TEXT NOT NULL,
         generation INTEGER NOT NULL,
         account TEXT NOT NULL,
-        count INTEGER NOT NULL DEFAULT 0,
+        count INTEGER,
         as_of INTEGER NOT NULL DEFAULT 0,
         tombstoned INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (registration_id, generation)
@@ -142,7 +148,7 @@ final class SQLiteBadgeStore: BadgeStoring {
         registrationID: String(cString: sqlite3_column_text(statement, 0)),
         generation: Int(sqlite3_column_int64(statement, 1))),
       account: String(cString: sqlite3_column_text(statement, 2)),
-      count: Int(sqlite3_column_int64(statement, 3)),
+      count: sqlite3_column_type(statement, 3) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 3)),
       asOf: sqlite3_column_int64(statement, 4),
       tombstoned: sqlite3_column_int64(statement, 5) != 0)
   }
@@ -154,26 +160,32 @@ final class SQLiteBadgeStore: BadgeStoring {
   }
 
   private func activeTotal(_ db: OpaquePointer) -> Int? {
-    let sql = "SELECT COALESCE(SUM(MAX(count, 0)), 0) FROM badge_bindings WHERE tombstoned = 0"
+    let sql = "SELECT COALESCE(SUM(MAX(count, 0)), 0) FROM badge_bindings WHERE tombstoned = 0 AND count IS NOT NULL"
     return query(db, sql, []) { Int(sqlite3_column_int64($0, 0)) }?.first
   }
 
-  func activate(_ key: BadgeKey, account: String) -> Bool {
+  func activate(_ key: BadgeKey, account: String, seed: BadgeSeed?, reactivate: Bool) -> Bool {
     transaction { db -> Bool? in
       let retire = """
         UPDATE badge_bindings SET tombstoned = 1
         WHERE account = ? AND NOT (registration_id = ? AND generation = ?)
         """
-      let insert = """
+      let insert =
+        reactivate
+        ? """
         INSERT INTO badge_bindings (registration_id, generation, account) VALUES (?, ?, ?)
         ON CONFLICT (registration_id, generation) DO UPDATE SET tombstoned = 0, account = excluded.account
+        """
+        : """
+        INSERT OR IGNORE INTO badge_bindings (registration_id, generation, account) VALUES (?, ?, ?)
         """
       let id = Value.text(key.registrationID)
       let generation = Value.int(Int64(key.generation))
       guard run(db, retire, [.text(account), id, generation]),
         run(db, insert, [id, generation, .text(account)])
       else { return nil }
-      return true
+      guard let seed else { return true }
+      return write(db, key, count: seed.count, asOf: seed.asOf) == nil ? nil : true
     } ?? false
   }
 
@@ -199,25 +211,27 @@ final class SQLiteBadgeStore: BadgeStoring {
     } ?? false
   }
 
+  private func write(_ db: OpaquePointer, _ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult? {
+    guard let found = fetch(db, key) else { return nil }
+    guard let stored = found, !stored.tombstoned else { return .unknown }
+    let newer: Bool
+    if let asOf {
+      newer = asOf > stored.asOf
+    } else {
+      newer = stored.asOf == 0
+    }
+    guard newer else { return activeTotal(db).map { .stale(total: $0) } }
+    let sql = "UPDATE badge_bindings SET count = ?, as_of = ? WHERE registration_id = ? AND generation = ?"
+    let values: [Value] = [
+      .int(Int64(max(0, count))), .int(asOf ?? stored.asOf), .text(key.registrationID),
+      .int(Int64(key.generation)),
+    ]
+    guard run(db, sql, values) else { return nil }
+    return activeTotal(db).map { .applied(total: $0) }
+  }
+
   func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult {
-    transaction { db -> BadgeApplyResult? in
-      guard let found = fetch(db, key) else { return nil }
-      guard let stored = found, !stored.tombstoned else { return .unknown }
-      let newer: Bool
-      if let asOf {
-        newer = asOf > stored.asOf
-      } else {
-        newer = stored.asOf == 0
-      }
-      guard newer else { return activeTotal(db).map { .stale(total: $0) } }
-      let sql = "UPDATE badge_bindings SET count = ?, as_of = ? WHERE registration_id = ? AND generation = ?"
-      let values: [Value] = [
-        .int(Int64(max(0, count))), .int(asOf ?? stored.asOf), .text(key.registrationID),
-        .int(Int64(key.generation)),
-      ]
-      guard run(db, sql, values) else { return nil }
-      return activeTotal(db).map { .applied(total: $0) }
-    } ?? .unknown
+    transaction { db in write(db, key, count: count, asOf: asOf) } ?? .failed
   }
 
   func activeRows() -> [BadgeRow]? {

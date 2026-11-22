@@ -27,10 +27,12 @@ struct BadgePush: Equatable, Sendable {
 
 enum BadgeDelivery {
   static func badge(for userInfo: [AnyHashable: Any], store: BadgeStoring?) -> Int? {
-    guard let push = BadgePush(userInfo: userInfo), let store else { return nil }
+    guard let store else { return nil }
+    guard let push = BadgePush(userInfo: userInfo) else { return store.total() }
     switch store.apply(push.key, count: push.count, asOf: push.asOf) {
     case .applied(let total), .stale(let total): return total
-    case .unknown: return nil
+    case .unknown: return store.total()
+    case .failed: return nil
     }
   }
 

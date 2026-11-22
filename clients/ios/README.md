@@ -287,29 +287,41 @@ to a small badge store before iOS shows the alert. The store is SQLite in the
 App Group container `group.com.keboola.agnes.ios`, shared by the app and the
 extension (`Shared/BadgeStore.swift`, compiled into both), with one row per
 push binding: registration id, generation, account origin, count, `as_of`
-and a tombstone flag. No tokens or other secrets go there. Each operation opens
-its own connection in WAL mode with a busy timeout and runs in one
-`BEGIN IMMEDIATE` transaction, so the app and the extension never lose each
-other's writes and no lock is held while the app is suspended. A count is
+and a tombstone flag; the count stays unknown until the first reading arrives.
+No tokens or other secrets go there. Each operation opens its own connection in
+WAL mode with a busy timeout, runs in one `BEGIN IMMEDIATE` transaction and
+closes, so the app and the extension never lose each other's writes. Every
+store call of the app runs inside a background task assertion, so iOS does not
+suspend the app in the middle of a transaction while it holds the file lock
+(which iOS punishes by terminating it); when the app is already in the
+background with less than two seconds left, the call is skipped. A count is
 applied only when its `as_of` is newer than the stored one and the binding is
-not tombstoned; the icon is the sum over active bindings. The extension is
-network-free: for a known, active binding it sets the notification's badge to
-the new sum; for an unknown or tombstoned binding, or a push without the
-fields (an older server), it leaves the content alone and iOS uses that
-server's own `aps.badge`, which is also what happens when the extension runs
-out of time (`serviceExtensionTimeWillExpire` delivers the original). The app
-activates a binding in the store when the registration becomes active (and
-tombstones the older bindings of the same account), tombstones it before it
-removes the binding locally on sign-out, expiry or replacement, so a push still
-in flight cannot bring the count back (only the server confirming the same
-registration and generation again, which it does only for the same person,
-makes it active again), and applies its foreground counts from
-`GET /api/notifications/unread-count` (`needs_you_new`, `needs_you_new_as_of`)
-through the same rule. Removing a delivered notification never lowers a count;
-a retract carries none. An account without a push binding adds its in-memory
-count. When the App Group container is unavailable (for example a build signed
-without the entitlement), the app falls back to the in-memory sum and the
-extension changes nothing.
+not tombstoned; the icon is the sum over active bindings with a known count.
+The extension is network-free. For a known, active binding it applies the
+count and sets the notification's badge to the new sum. For an unknown or
+tombstoned binding, or a push without the fields (an older server), it does
+not apply anything but still sets the badge to the current sum, so a late push
+of a signed-out server cannot put its own `aps.badge` on the icon. Only when
+the store cannot be opened or written, or the extension runs out of time
+(`serviceExtensionTimeWillExpire`), does the original content go through and
+iOS shows that server's `aps.badge`. The app activates a binding in the store
+when a push registration succeeds, seeding the count from its latest reading
+of that server (with its `as_of`) and tombstoning the older bindings of the
+same account; a binding loaded from the Keychain at launch is added if it is
+missing but never brought back from a tombstone (only the server confirming the
+same registration and generation again, which it does only for the same
+person, does that). It tombstones a binding before it removes it locally on
+sign-out, expiry or replacement, so a push still in flight cannot bring the
+count back. A failed store write is retried once and then logged without
+blocking sign-out; at launch and on every foreground the app tombstones every
+active row that is not a current binding, which repairs a lost tombstone. The
+app applies its foreground counts from `GET /api/notifications/unread-count`
+(`needs_you_new`, `needs_you_new_as_of`) through the same rule. Removing a
+delivered notification never lowers a count; a retract carries none. An
+account without a push binding, or whose row has no count yet, adds its
+in-memory count. When the App Group container is unavailable (for example a
+build signed without the entitlement), the app falls back to the in-memory sum
+and the extension changes nothing.
 
 A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
@@ -477,9 +489,11 @@ not determined, and a tap resolves to a topic. `NotificationReconcilerTests` cov
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
 opens. `BadgeStoreTests` covers the badge store: an older count is ignored, a
 tombstoned binding stays ignored, the icon sums active bindings only, an
-unknown binding or incomplete push leaves the notification unchanged, the
-fallback without the App Group container, and sign-out tombstoning the binding
-before it is removed. Everything else is verified by running the app.
+unknown, tombstoned or incomplete push shows the store total instead of its own
+badge, an unseeded row stays out of the sum and is seeded on activation, a
+stored binding does not undo a tombstone while a registration does, the
+foreground repair of a lost tombstone, the fallback without the App Group
+container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
 ## TestFlight
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 @MainActor
 protocol PushSystem: AnyObject {
@@ -42,6 +43,8 @@ final class PushRegistrar {
 
   @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
   @ObservationIgnored let badges: BadgeStoring?
+  @ObservationIgnored var badgeSeed: (String) -> BadgeSeed? = { _ in nil }
+  private static let badgeLog = Logger(subsystem: "com.keboola.agnes.ios", category: "badges")
 
   @ObservationIgnored private let system: PushSystem
   @ObservationIgnored private let makeBackend: (AuthSession) -> PushBackend?
@@ -98,7 +101,7 @@ final class PushRegistrar {
     let previous = bindings[origin]
     let stored = store.load(origin: origin)
     if let stored, stored.belongs(to: account.session) {
-      activateBadge(stored)
+      activateBadge(stored, reactivate: false)
       bindings[origin] = stored
     } else {
       for old in [previous, stored].compactMap({ $0 }) where !old.belongs(to: account.session) {
@@ -115,15 +118,28 @@ final class PushRegistrar {
   }
 
   func retainCurrentBadges() {
-    _ = badges?.tombstoneAll(except: Set(bindings.values.map(\.badgeKey)))
+    guard let badges else { return }
+    let current = Set(bindings.values.map(\.badgeKey))
+    persistBadge("retain") { badges.tombstoneAll(except: current) }
+    for binding in bindings.values { activateBadge(binding, reactivate: false) }
   }
 
-  private func activateBadge(_ binding: PushBinding) {
-    _ = badges?.activate(binding.badgeKey, account: binding.origin)
+  private func activateBadge(_ binding: PushBinding, reactivate: Bool) {
+    guard let badges else { return }
+    let seed = badgeSeed(binding.origin)
+    persistBadge("activate") {
+      badges.activate(binding.badgeKey, account: binding.origin, seed: seed, reactivate: reactivate)
+    }
   }
 
   private func tombstoneBadge(_ binding: PushBinding) {
-    _ = badges?.tombstone(binding.badgeKey, account: binding.origin)
+    guard let badges else { return }
+    persistBadge("tombstone") { badges.tombstone(binding.badgeKey, account: binding.origin) }
+  }
+
+  private func persistBadge(_ operation: String, _ write: () -> Bool) {
+    guard !write(), !write() else { return }
+    Self.badgeLog.error("Badge store \(operation, privacy: .public) failed twice")
   }
 
   func end(origin: String) -> PushBinding? {
@@ -148,7 +164,7 @@ final class PushRegistrar {
 
   func endAll() {
     for binding in bindings.values { tombstoneBadge(binding) }
-    _ = badges?.tombstoneAll(except: [])
+    if let badges { persistBadge("retain") { badges.tombstoneAll(except: []) } }
     for origin in Array(contexts.keys) { stop(origin) }
     for origin in Array(bindings.keys) { store.wipe(origin: origin) }
     epoch += 1
@@ -301,7 +317,7 @@ final class PushRegistrar {
         let bound = PushBinding(
           id: result.id, generation: result.generation, origin: context.origin,
           tokenID: context.session.tokenID, environment: environment)
-        activateBadge(bound)
+        activateBadge(bound, reactivate: true)
         bindings[context.origin] = bound
         registeredToken[context.origin] = token
         assertedAt[context.origin] = now()

@@ -4,6 +4,12 @@ import XCTest
 
 @testable import AgnesPhone
 
+extension SQLiteBadgeStore {
+  fileprivate func activate(_ key: BadgeKey, account: String) -> Bool {
+    activate(key, account: account, seed: nil, reactivate: true)
+  }
+}
+
 @MainActor
 final class BadgeStoreTests: XCTestCase {
   private let keyA = BadgeKey(registrationID: "dev-a", generation: 1)
@@ -98,23 +104,86 @@ final class BadgeStoreTests: XCTestCase {
     XCTAssertEqual(delivered.title, "Agent answered")
   }
 
-  func testAnUnknownTombstonedOrIncompletePushLeavesTheContentUnchanged() {
+  func testAnUnknownTombstonedOrIncompletePushShowsTheStoreTotalNotItsOwnBadge() {
     let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertEqual(store.apply(keyA, count: 2, asOf: 1_000), .applied(total: 2))
     XCTAssertTrue(store.activate(keyB, account: "https://b.invalid"))
     XCTAssertTrue(store.tombstone(keyB, account: "https://b.invalid"))
 
-    let unknown = content(payload(keyA, count: 2, asOf: 2_000))
-    XCTAssertTrue(BadgeDelivery.content(unknown, store: store) === unknown)
-
-    let tombstoned = content(payload(keyB, count: 2, asOf: 2_000))
-    XCTAssertTrue(BadgeDelivery.content(tombstoned, store: store) === tombstoned)
-
-    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
-    var missing = payload(keyA, count: 2, asOf: 2_000)
+    let unknown = BadgeKey(registrationID: "dev-x", generation: 1)
+    XCTAssertEqual(BadgeDelivery.content(content(payload(unknown, count: 7, asOf: 2_000)), store: store).badge, 2)
+    XCTAssertEqual(BadgeDelivery.content(content(payload(keyB, count: 7, asOf: 2_000)), store: store).badge, 2)
+    var missing = payload(keyA, count: 7, asOf: 2_000)
     missing["agnes_badge_as_of"] = nil
-    let incomplete = content(missing)
-    XCTAssertTrue(BadgeDelivery.content(incomplete, store: store) === incomplete)
-    XCTAssertEqual(store.row(keyA)?.count, 0)
+    let incomplete = BadgeDelivery.content(content(missing), store: store)
+    XCTAssertEqual(incomplete.badge, 2)
+    XCTAssertEqual(incomplete.title, "Agent answered")
+    XCTAssertEqual(store.row(keyA)?.count, 2)
+    XCTAssertNil(store.row(unknown))
+  }
+
+  func testAnUnseededBindingIsLeftOutOfTheSumAndSeededFromTheLatestReading() {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertEqual(store.apply(keyA, count: 2, asOf: 1_000), .applied(total: 2))
+    XCTAssertTrue(store.activate(keyB, account: "https://b.invalid"))
+    XCTAssertNil(store.row(keyB)?.count)
+    XCTAssertEqual(store.total(), 2)
+    XCTAssertEqual(
+      BadgeTotal.icon(
+        stored: store.activeRows(), keys: ["https://a.invalid": keyA, "https://b.invalid": keyB],
+        counts: ["https://a.invalid": 9, "https://b.invalid": 5], accounts: ["https://a.invalid", "https://b.invalid"]),
+      7)
+
+    let seeded = BadgeKey(registrationID: "dev-c", generation: 1)
+    XCTAssertTrue(
+      store.activate(seeded, account: "https://c.invalid", seed: BadgeSeed(count: 4, asOf: 3_000), reactivate: true))
+    XCTAssertEqual(store.row(seeded)?.count, 4)
+    XCTAssertEqual(store.row(seeded)?.asOf, 3_000)
+    XCTAssertEqual(store.apply(seeded, count: 1, asOf: 2_000), .stale(total: 6))
+  }
+
+  func testLoadingAStoredBindingKeepsItsTombstoneAndOnlyARegistrationReactivatesIt() async {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertTrue(store.tombstone(keyA, account: "https://a.invalid"))
+    let session = AuthSession(
+      origin: "https://a.invalid", token: "secret", tokenID: "tok-a", email: "a@example.com", expiresAt: nil)
+    let bindings = FakePushStore()
+    _ = bindings.save(
+      PushBinding(id: "dev-a", generation: 1, origin: session.origin, tokenID: "tok-a", environment: "sandbox"))
+    let backend = FakePushBackend()
+    backend.results = [.success(PushRegistration(id: "dev-a", generation: 1))]
+    let push = PushRegistrar(
+      system: FakePushSystem(status: .authorized), makeBackend: { _ in backend }, store: bindings,
+      environment: "sandbox", defaults: UserDefaults(suiteName: "BadgeStoreTests-\(UUID().uuidString)")!,
+      sleep: { _ in }, badges: store)
+
+    push.begin(Account(session: session, credential: "c1"))
+    push.retainCurrentBadges()
+    XCTAssertEqual(store.row(keyA)?.tombstoned, true)
+    XCTAssertEqual(store.apply(keyA, count: 3, asOf: 1_000), .unknown)
+
+    push.receive(deviceToken: Data(repeating: 0xAB, count: 32))
+    await push.waitForRegistration()
+    XCTAssertEqual(store.row(keyA)?.tombstoned, false)
+    XCTAssertEqual(store.apply(keyA, count: 3, asOf: 1_000), .applied(total: 3))
+  }
+
+  func testTheForegroundRepairTombstonesARowWhoseTombstoneWasLost() {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid"))
+    XCTAssertEqual(store.apply(keyA, count: 3, asOf: 1_000), .applied(total: 3))
+    let push = PushRegistrar(
+      system: FakePushSystem(status: .authorized), makeBackend: { _ in nil }, store: FakePushStore(),
+      environment: "sandbox", defaults: UserDefaults(suiteName: "BadgeStoreTests-\(UUID().uuidString)")!,
+      badges: store)
+
+    push.retainCurrentBadges()
+
+    XCTAssertEqual(store.row(keyA)?.tombstoned, true)
+    XCTAssertEqual(store.total(), 0)
   }
 
   func testWithoutTheAppGroupContainerTheIconFallsBackToTheInMemorySum() {
@@ -126,6 +195,7 @@ final class BadgeStoreTests: XCTestCase {
 
     let original = content(payload(keyA, count: 2, asOf: 2_000))
     XCTAssertTrue(BadgeDelivery.content(original, store: nil) === original)
+    XCTAssertEqual(BadgeDelivery.content(original, store: nil).badge, 9)
 
     let counts = ["https://a.invalid": 2, "https://b.invalid": 3]
     XCTAssertEqual(

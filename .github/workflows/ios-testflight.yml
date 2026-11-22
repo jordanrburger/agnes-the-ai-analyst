@@ -184,7 +184,8 @@ jobs:
             exit 1
           fi
           for bundle in "$app" "$appex"; do
-            if ! codesign -d --entitlements :- "$bundle" 2>/dev/null | grep -q "group.com.keboola.agnes.ios"; then
+            entitlements="$(codesign -d --entitlements :- "$bundle" 2>/dev/null || true)"
+            if [[ "$entitlements" != *"group.com.keboola.agnes.ios"* ]]; then
               echo "$bundle is not signed with the App Group group.com.keboola.agnes.ios" >&2
               exit 1
             fi

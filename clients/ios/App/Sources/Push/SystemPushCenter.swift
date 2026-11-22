@@ -57,6 +57,6 @@ extension PushRegistrar {
       makeBackend: { session in session.originURL.map { AgnesAPI(origin: $0, token: session.token) } },
       store: PushBindingKeychain(),
       environment: PushEnvironment.current,
-      badges: SQLiteBadgeStore.appGroup())
+      badges: GuardedBadgeStore.appGroup())
   }
 }
