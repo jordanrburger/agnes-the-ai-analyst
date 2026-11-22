@@ -2632,7 +2632,7 @@ _Avoid_: Status (that word is the editorial label), enabled, entitlement
 A person's own persistent machine that their agents work in.
 
 **Computer**:
-A person's own persistent machine their agents work in, with its own files, browser and Docker. Every agent has its own computer by default, created on its first run and named after it; several agents share one only when their owner assigns them to it, and **My computer** is the owner's own, used by conversations without an agent. Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
+A person's own persistent machine their agents work in, with its own files, browser and Docker. A person's agents share one computer by default, **My computer**, created the first time one of them needs it; an agent gets a computer of its own only when its owner asks for one, within the number of computers an admin lets a person have (one by default). Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
 _Avoid_: Desk, sandbox, VM (as the user-facing name), Hibernated (the API's word for Asleep), Delete (for Remove)
 
 **Take control**:

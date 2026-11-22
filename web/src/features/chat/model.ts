@@ -180,6 +180,7 @@ export interface TranscriptState {
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
   restartInterruptedTurn: boolean
+  computerStarting?: boolean
 }
 
 export const emptyTranscript: TranscriptState = {

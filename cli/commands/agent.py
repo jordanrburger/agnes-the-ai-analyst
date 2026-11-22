@@ -3537,7 +3537,7 @@ agent_app.add_typer(computer_app, name="computer", rich_help_panel=_SECTION_RUNS
 _COMPUTER_SOURCES = {
     "own": "its own computer",
     "shared": "shared with other agents of yours",
-    "owner_default": "your My computer, until its first run creates its own",
+    "owner_default": "your My computer, shared with your other agents",
     "none": "none",
 }
 

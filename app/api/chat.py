@@ -4882,7 +4882,7 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
         wait = 0.5
         if starting(chat_id):
             try:
-                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True, "computer_starting": True})
             except Exception:
                 return
             wait = _COMPUTER_START_HEARTBEAT_S
