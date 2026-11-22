@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -34,7 +36,7 @@ def requests(monkeypatch):
 
 
 def test_set_sends_the_key_only_when_read_from_stdin(requests):
-    pem = "-----BEGIN PRIVATE KEY-----\nline\n-----END PRIVATE KEY-----\n"
+    pem = "-----BEGIN PRIVATE KEY-----\nfirst\nsecond\n-----END PRIVATE KEY-----\n"
     refused = runner.invoke(app, ["admin", "push-secret", "set", "production"], input=pem)
     assert refused.exit_code != 0
     assert "--value-stdin" in refused.output
@@ -42,3 +44,4 @@ def test_set_sends_the_key_only_when_read_from_stdin(requests):
     stored = runner.invoke(app, ["admin", "push-secret", "set", "production", "--value-stdin"], input=pem)
     assert stored.exit_code == 0, stored.output
     assert [r.method for r in requests] == ["PUT"]
+    assert json.loads(requests[0].content)["value"] == pem.strip()
