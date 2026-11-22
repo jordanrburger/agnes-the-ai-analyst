@@ -22,7 +22,7 @@ def test_an_unreadable_or_changed_artifact_source_hides_the_last_value():
     assert not same_source_access(None, METRIC)
 
 
-def test_an_artifact_past_a_time_cutoff_since_the_check_hides_the_last_value(monkeypatch):
+def test_an_artifact_past_a_cutoff_or_withholding_its_rows_now_hides_the_last_value(monkeypatch):
     from types import SimpleNamespace
 
     import src.monitoring.sources as sources
@@ -32,14 +32,16 @@ def test_an_artifact_past_a_time_cutoff_since_the_check_hides_the_last_value(mon
     revision = {"kind": "artifact", "id": "report", "definition": "snapshot-1"}
     base = {"members": ["u1"], "scope": {}, "sources": [{"indicator_id": "i1", "source": "s1", "revision": revision}]}
     proof = {"base": base, "observed_at": "2026-11-01T00:00:00+00:00"}
-    crossed = {"value": False}
+    policy = {"sql": None}
+    snapshot = {"row_count": 3, "last_error": None, "verification": {"status": "verified", "reason": None}}
     live = SimpleNamespace(
         manifest=lambda artifact: SimpleNamespace(queries=[SimpleNamespace(name="revenue")]),
         _tables_of=lambda query: ["orders"],
-        _time_bound_passed=lambda tables, moment: crossed["value"],
+        catalog=SimpleNamespace(list_all=lambda: [{"id": "orders", "access_policy_sql": policy["sql"]}]),
+        snapshot=lambda artifact, name, viewer=None: dict(snapshot),
     )
     monkeypatch.setattr(sources, "_live", lambda: live)
-    monkeypatch.setattr(sources, "_artifact", lambda artifact_id, principal: {"id": artifact_id})
+    monkeypatch.setattr(sources, "_artifact", lambda artifact_id, principal: {"id": artifact_id, "data_mode": "shared"})
     monkeypatch.setattr(repositories, "table_registry_repo", lambda: SimpleNamespace(get_many=lambda ids: []))
     monkeypatch.setattr(
         repositories,
@@ -47,6 +49,15 @@ def test_an_artifact_past_a_time_cutoff_since_the_check_hides_the_last_value(mon
         lambda: SimpleNamespace(list_indicators=lambda set_id: [{"id": "i1", "source": {"query_name": "revenue"}}]),
     )
     row = {"id": "set-1"}
-    assert unchanged_access_indicators(row, proof, (None, {"base": base})) == {"i1"}
-    crossed["value"] = True
-    assert unchanged_access_indicators(row, proof, (None, {"base": base})) == set()
+
+    def kept():
+        return unchanged_access_indicators(row, proof, (None, {"base": base}))
+
+    assert kept() == {"i1"}
+    policy["sql"] = "created_at >= current_timestamp - INTERVAL 30 DAY"
+    assert kept() == set()
+    policy["sql"] = None
+    assert kept() == {"i1"}
+    snapshot["verification"] = {"status": "lapsed", "reason": "approval_revoked"}
+    monkeypatch.setattr("src.artifacts.verified_metrics.withholds_rows", lambda verification: True)
+    assert kept() == set()

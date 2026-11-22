@@ -220,8 +220,12 @@ def same_source_access(old: dict | None, new: dict | None) -> bool:
     return old == new
 
 
-def _artifact_bound_crossed(revision: dict, query_name: str | None, principal: Any, moment: datetime) -> bool:
-    from src.monitoring.sources import _artifact, _live
+def _artifact_withheld(
+    revision: dict, query_name: str | None, principal: Any, moment: datetime, rules: dict[str, Any]
+) -> bool:
+    from src.access_policy_time import bound_crossed
+    from src.artifacts import verified_metrics
+    from src.monitoring.sources import _artifact, _live, _people
 
     if revision.get("kind") != "artifact":
         return False
@@ -230,10 +234,21 @@ def _artifact_bound_crossed(revision: dict, query_name: str | None, principal: A
     queries = [query for query in live.manifest(artifact).queries if query.name == query_name]
     if not queries:
         return True
+    if not rules:
+        rules.update({str(table.get("id") or ""): table.get("access_policy_sql") for table in live.catalog.list_all()})
     tables = live._tables_of(queries[0])
     if tables is None:
-        tables = [str(table.get("id") or "") for table in live.catalog.list_all()]
-    return bool(live._time_bound_passed(tables, moment))
+        tables = list(rules)
+    if any(bound_crossed(rules.get(str(table)), moment) for table in tables):
+        return True
+    if artifact.get("data_mode") == "viewer" and not principal.personal_user_id:
+        return True
+    viewer = _people(principal)[0] if artifact.get("data_mode") == "viewer" else None
+    snapshot = live.snapshot(artifact, query_name, viewer=viewer)
+    if not snapshot or snapshot.get("last_error") or snapshot.get("row_count") is None:
+        return True
+    verification = snapshot.get("verification")
+    return bool(verification) and verified_metrics.withholds_rows(verification)
 
 
 def unchanged_access_indicators(row: dict, proof: dict, resolved: tuple[Any, dict] | None = None) -> set[str]:
@@ -272,10 +287,13 @@ def unchanged_access_indicators(row: dict, proof: dict, resolved: tuple[Any, dic
             indicator["id"]: (indicator.get("source") or {}).get("query_name")
             for indicator in monitoring_repo().list_indicators(row["id"])
         }
+        rules: dict[str, Any] = {}
         return {
             indicator_id
             for indicator_id in kept
-            if not _artifact_bound_crossed(now[indicator_id]["revision"], queries.get(indicator_id), principal, moment)
+            if not _artifact_withheld(
+                now[indicator_id]["revision"], queries.get(indicator_id), principal, moment, rules
+            )
         }
     except Exception:
         return set()

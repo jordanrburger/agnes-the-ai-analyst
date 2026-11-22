@@ -1196,7 +1196,9 @@ export function MonitoringHome({
     ? (opened.set.indicators ?? [])
         .map((indicator) => {
           const judged = setResult?.assessments.find((row) => row.indicator_id === indicator.id)
-          const seenValue = setResult?.observations.find((row) => row.indicator_id === indicator.id)
+          const seenValue = (setResult ?? details?.last_known)?.observations.find(
+            (row) => row.indicator_id === indicator.id,
+          )
           return { indicator, judged, seenValue }
         })
         .sort(
@@ -1651,7 +1653,9 @@ export function MonitoringHome({
                                   ? 'Within its usual range'
                                   : judged
                                     ? 'Couldn’t judge'
-                                    : 'Not checked yet'
+                                    : details?.outdated
+                                      ? 'Out of date'
+                                      : 'Not checked yet'
                               }
                             />
                           )
