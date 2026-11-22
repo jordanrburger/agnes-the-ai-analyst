@@ -38,6 +38,9 @@ struct NeedsYouView: View {
     .tint(Paper.action)
     .onAppear { app.setNeedsYouListShowing(path.isEmpty) }
     .onChange(of: path.isEmpty) { _, empty in app.setNeedsYouListShowing(empty) }
+    .onChange(of: app.needsYouOnScreen) { _, showing in
+      if showing { Task { await app.refreshNeedsYou() } }
+    }
     .onDisappear {
       app.setNeedsYouListShowing(false)
       opener.cancel()

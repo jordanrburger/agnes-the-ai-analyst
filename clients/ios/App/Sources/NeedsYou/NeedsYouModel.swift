@@ -88,7 +88,6 @@ final class NeedsYouModel {
 
   static let maxEmptyPages = 5
   static let pageSize = 100
-  static let seenAttempts = 2
 
   private(set) var items: [NeedsYouItem] = []
   private(set) var phase: Phase = .loading
@@ -123,24 +122,14 @@ final class NeedsYouModel {
     return await refreshCount(api: api, onUnauthorized: onUnauthorized)
   }
 
-  func markSeen(
-    api: any NeedsYouBackend, stillShowing: () -> Bool, onUnauthorized: () -> Void
-  ) async -> Int? {
-    var latest: Int?
-    for _ in 0..<Self.seenAttempts {
-      guard stillShowing(), !Task.isCancelled else { return latest }
-      do {
-        try await api.markNeedsYouSeen()
-      } catch APIError.unauthorized {
-        onUnauthorized()
-        return latest
-      } catch {
-        return latest
-      }
-      latest = await refreshCount(api: api, onUnauthorized: onUnauthorized)
-      guard let remaining = latest, remaining > 0 else { return latest }
+  func markSeen(api: any NeedsYouBackend, onUnauthorized: () -> Void) async {
+    do {
+      try await api.markNeedsYouSeen()
+    } catch APIError.unauthorized {
+      onUnauthorized()
+    } catch {
+      return
     }
-    return latest
   }
 
   private func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {

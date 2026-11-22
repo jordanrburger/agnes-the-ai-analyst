@@ -266,24 +266,18 @@ final class AppModel {
     let backend = needsYouBackend(api)
     let revision = loginRevision
     let model = needsYou
+    if needsYouOnScreen {
+      await model.markSeen(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      guard revision == loginRevision, model === needsYou else { return }
+    }
     let count = await model.reload(
       api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
-    guard revision == loginRevision, model === needsYou else { return }
-    if let count { reconciler.tray.setBadge(count) }
-    guard needsYouOnScreen, model.count > 0 else { return }
-    let cleared = await model.markSeen(
-      api: backend,
-      stillShowing: { [weak self] in
-        guard let self else { return false }
-        return revision == self.loginRevision && model === self.needsYou && self.needsYouOnScreen
-      },
-      onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
-    guard let cleared, revision == loginRevision, model === needsYou else { return }
-    reconciler.tray.setBadge(cleared)
+    guard let count, revision == loginRevision, model === needsYou else { return }
+    reconciler.tray.setBadge(count)
   }
 
   var needsYouOnScreen: Bool {
-    session != nil && sceneActive && tab == .needsYou && needsYouListShowing
+    session != nil && sceneActive && tab == .needsYou && needsYouListShowing && !push.explainerVisible
   }
 
   func setNeedsYouListShowing(_ showing: Bool) {
