@@ -5101,14 +5101,22 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+                self,
+                chat_id,
+                request_id,
+                decision,
+                *,
+                sender_email=None,
+                by_person=False,
+                by_agent=False,
+                idempotency_key=None,
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None
+                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
