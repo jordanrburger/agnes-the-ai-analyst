@@ -51,7 +51,9 @@ On a service workflow, which only admins change, the designer works the same
 way with one difference: a chat never gets admin rights, so the designer cannot
 read or check the workflow itself. It works from your unsaved copy and proposes
 changes, and the page checks and applies them with your own sign-in. Any problem
-shows in the diagram, and you save as usual.
+shows in the diagram, and you save as usual. The designer needs Workflows turned
+on for everyone: where only service workflows are on, it is not offered, and you
+change a service workflow in the diagram or as YAML.
 
 In other chats, the designer saves versions itself, after you approve it as
 described below.

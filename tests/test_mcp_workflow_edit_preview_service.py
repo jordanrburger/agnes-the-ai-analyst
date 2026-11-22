@@ -14,16 +14,19 @@ from mcp.server.mcpserver import MCPServer
 from app.api.mcp.foundation_tools import register_foundation_tools
 
 OPS = [{"op": "set", "step": None, "field": "goal", "value": "Tell finance"}]
+HIDDEN = httpx.Response(404, json={"detail": {"error": "artifact_not_found"}})
 
 
-def _preview(answer: httpx.Response) -> tuple[object, list[httpx.Request]]:
+def _preview(preview: httpx.Response, propose: httpx.Response) -> tuple[object, list[httpx.Request]]:
     sent: list[httpx.Request] = []
     real_client = httpx.AsyncClient
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(request)
         if request.url.path.endswith("/edits/preview"):
-            return answer
+            return preview
+        if request.url.path.endswith("/edits/propose"):
+            return propose
         return httpx.Response(404, json={"detail": "not found"})
 
     def factory(*args, **kwargs):
@@ -42,18 +45,17 @@ def _body(content: object) -> dict:
     return json.loads(content[0].text) if isinstance(content, list) else content
 
 
-def test_a_service_workflow_refused_for_a_stack_credential_is_handed_to_the_page():
-    refusal = {"detail": {"error": "not_eligible", "reason": "stack_surface_credential", "message": "m"}}
-    content, sent = _preview(httpx.Response(403, json=refusal))
-    body = _body(content)
-    assert body["handed_to_page"] is True and body["checked"] is False and body["ops"] == 1
-    assert "designer panel" in body["message"]
-    assert json.loads(sent[-1].content)["ops"] == OPS
+def test_a_refused_preview_is_handed_to_the_page_only_when_the_server_confirms_the_designer():
+    handed = {"handed_to_page": True, "checked": False, "ops": 1, "message": "m"}
+    content, sent = _preview(HIDDEN, httpx.Response(200, json=handed))
+    assert _body(content) == handed
+    assert json.loads(sent[-1].content) == {"ops": OPS}
+    with pytest.raises(Exception, match="artifact_not_found"):
+        _preview(HIDDEN, HIDDEN)
 
 
-def test_any_other_refusal_stays_an_error_and_a_check_passes_through():
-    other = {"detail": {"error": "not_eligible", "message": "only an admin operates an instance workflow"}}
-    with pytest.raises(Exception, match="only an admin"):
-        _preview(httpx.Response(403, json=other))
+def test_a_checked_preview_never_asks_for_a_hand_off():
     checked = {"base_version": 1, "valid": True, "errors": [], "ops": [{"index": 0, "applied": True}]}
-    assert _body(_preview(httpx.Response(200, json=checked))[0])["valid"] is True
+    content, sent = _preview(httpx.Response(200, json=checked), HIDDEN)
+    assert _body(content)["valid"] is True
+    assert [r.url.path.rsplit("/", 1)[-1] for r in sent if "/edits/" in r.url.path] == ["preview"]

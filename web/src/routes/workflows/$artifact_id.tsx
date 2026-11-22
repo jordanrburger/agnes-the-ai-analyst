@@ -98,7 +98,8 @@ function WorkflowRoute() {
     queryFn: () => client.show(id),
   })
   const show = query.data
-  const designable = canDesign(show, viewer.isAdmin)
+  const designable =
+    bootstrap.flags?.guards.agent_workflows_authoring !== false && canDesign(show, viewer.isAdmin)
   const openDesigner = useCallback(() => {
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: designerHref(pathname, current) })

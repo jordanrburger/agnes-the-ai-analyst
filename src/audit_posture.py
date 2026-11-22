@@ -1500,6 +1500,7 @@ POSTURE: dict[str, str] = {
     "POST /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": "workflow.invocation.reconcile",
     "POST /api/workflows/validate": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/edits/preview": "exempt:ui_support",
+    "POST /api/workflows/{artifact_id}/edits/propose": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/recipients-preview": "workflow.recipients.preview",
     "POST /api/workflows/bpmn-drafts": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/versions": "workflow.version.create",

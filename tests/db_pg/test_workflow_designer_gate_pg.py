@@ -336,3 +336,65 @@ def test_a_crash_respawn_is_refused_once_the_editor_lost_access(state_backend, s
         asyncio.run(manager._prepare_companion_respawn(session, live, stage="respawn"))
     assert refused.value.reason == "workflow_trashed"
     manager._workdir_mgr.prepare_session_dir.assert_not_called()
+
+
+@pytest.mark.pg_only
+def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_to_the_page(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import time
+
+    import jwt
+
+    from app import switches
+    from app.auth.jwt import ALGORITHM, get_signing_secret
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    real = switches.switch_value
+    on = {"agent_workflows", "agent_workflows_engine"}
+    monkeypatch.setattr(switches, "switch_value", lambda name, *a, **k: True if name in on else real(name, *a, **k))
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    empty = "workflow: s\ngoal: g\ntrigger: manual\ndo: []\n"
+    made = c.post("/api/workflows", json={"yaml": empty, "instance": True}, headers=admin)
+    assert made.status_code == 201, made.text
+    service = made.json()["artifact_id"]
+    personal = c.post("/api/workflows", json={"yaml": empty}, headers=admin).json()["artifact_id"]
+    repo = ChatRepository(None)
+
+    def chat_token(subject: str | None, profile: str | None = "workflow-designer") -> dict:
+        session = repo.create_session(
+            user_email="admin@test.com", surface=Surface.WEB, profile=profile, profile_subject_id=subject
+        )
+        now = int(time.time())
+        claims = {
+            "sub": "admin1",
+            "email": "admin@test.com",
+            "iat": now,
+            "exp": now + 600,
+            "scope": "chat",
+            "chat_session_id": session.id,
+            "admin_gate_closed": True,
+        }
+        return _auth(jwt.encode(claims, get_signing_secret(), algorithm=ALGORITHM))
+
+    from app.chat.workflow_designer import check_session
+
+    own = repo.create_session(
+        user_email="admin@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=service
+    )
+    assert check_session(own)["id"] == service
+    ops = {"ops": [{"op": "set", "step": None, "field": "goal", "value": "Sync nightly"}]}
+    designer = chat_token(service)
+    assert c.post(f"/api/workflows/{service}/edits/preview", json=ops, headers=designer).status_code == 404
+    handed = c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer)
+    assert handed.status_code == 200, handed.text
+    assert handed.json()["handed_to_page"] is True and handed.json()["checked"] is False
+    for path, headers in (
+        (service, admin),
+        (service, chat_token(personal)),
+        (service, chat_token(None, None)),
+        (personal, chat_token(personal)),
+    ):
+        refused = c.post(f"/api/workflows/{path}/edits/propose", json=ops, headers=headers)
+        assert refused.status_code == 404, (path, refused.text)

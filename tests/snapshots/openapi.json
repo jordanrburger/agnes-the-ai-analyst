@@ -174261,6 +174261,99 @@
         "title": "WorkflowEditPreviewOut",
         "type": "object"
       },
+      "WorkflowEditProposalIn": {
+        "properties": {
+          "ops": {
+            "description": "The operations, as for the edit preview.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_branch": "#/components/schemas/WorkflowEditAddBranch",
+                  "add_case": "#/components/schemas/WorkflowEditAddCase",
+                  "delete": "#/components/schemas/WorkflowEditDelete",
+                  "insert": "#/components/schemas/WorkflowEditInsert",
+                  "move": "#/components/schemas/WorkflowEditMove",
+                  "remove_binding": "#/components/schemas/WorkflowEditRemoveBinding",
+                  "remove_branch": "#/components/schemas/WorkflowEditRemoveBranch",
+                  "remove_case": "#/components/schemas/WorkflowEditRemoveCase",
+                  "set": "#/components/schemas/WorkflowEditSet",
+                  "set_binding": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSet"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditInsert"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditMove"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditDelete"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddBranch"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBranch"
+                }
+              ]
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "title": "WorkflowEditProposalIn",
+        "type": "object"
+      },
+      "WorkflowEditProposalOut": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "handed_to_page": {
+            "title": "Handed To Page",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ops": {
+            "title": "Ops",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handed_to_page",
+          "checked",
+          "ops",
+          "message"
+        ],
+        "title": "WorkflowEditProposalOut",
+        "type": "object"
+      },
       "WorkflowEditRemoveBinding": {
         "additionalProperties": false,
         "properties": {
@@ -323180,6 +323273,81 @@
           }
         },
         "summary": "Preview Workflow Edits",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/edits/propose": {
+      "post": {
+        "description": "Hand a designer's operations for a service workflow to its diagram editor, unchecked; reads and saves nothing.\n\nOnly the credential of that workflow's own designer chat session gets an answer; anyone else gets 404. The page\nchecks and applies the operations with the admin's web session.",
+        "operationId": "propose_workflow_edits_api_workflows__artifact_id__edits_propose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowEditProposalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowEditProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Workflow Edits",
         "tags": [
           "workflows"
         ]

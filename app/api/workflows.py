@@ -966,6 +966,44 @@ def preview_workflow_edits(body: WorkflowEditPreviewIn, ctx: Any = Depends(_requ
         raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
 
 
+designer_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
+
+
+class WorkflowEditProposalIn(BaseModel):
+    ops: list[WorkflowEditOp] = Field(
+        min_length=1, max_length=workflow_edits.MAX_OPS, description="The operations, as for the edit preview."
+    )
+
+
+class WorkflowEditProposalOut(BaseModel):
+    handed_to_page: bool
+    checked: bool
+    ops: int
+    message: str
+
+
+@designer_router.post("/{artifact_id}/edits/propose", response_model=WorkflowEditProposalOut)
+def propose_workflow_edits(
+    artifact_id: str, body: WorkflowEditProposalIn, request: Request, user: Any = Depends(get_current_user)
+) -> dict:
+    """Hand a designer's operations for a service workflow to its diagram editor, unchecked; reads and saves nothing.
+
+    Only the credential of that workflow's own designer chat session gets an answer; anyone else gets 404. The page
+    checks and applies the operations with the admin's web session."""
+    from app.auth.dependencies import credential_chat_session_id
+    from app.chat.artifact_companion import CompanionRefused
+    from app.chat.workflow_designer import SERVICE_WORKFLOW_PROPOSAL, check_proposal
+
+    session_id = credential_chat_session_id(request)
+    if session_id is None:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    try:
+        check_proposal(session_id, artifact_id, human_id(user))
+    except CompanionRefused as refused:
+        raise refused.http() from refused
+    return {"handed_to_page": True, "checked": False, "ops": len(body.ops), "message": SERVICE_WORKFLOW_PROPOSAL}
+
+
 @router.post("/{artifact_id}/versions/{version}/restore", status_code=201, response_model=WorkflowRestored)
 def restore_version(
     artifact_id: str,
@@ -1002,4 +1040,4 @@ def restore_version(
     return saved
 
 
-__all__ = ["router"]
+__all__ = ["designer_router", "router"]
