@@ -184,6 +184,7 @@ struct ScopePicker: View {
 }
 
 struct AccountToolbar: ToolbarContent {
+  @Environment(AppModel.self) private var app
   let session: AuthSession
   @Binding var confirmingSignOut: Bool
   let signingOut: Bool
@@ -193,6 +194,11 @@ struct AccountToolbar: ToolbarContent {
       Menu {
         Section(session.email) {
           Text(session.displayHost)
+        }
+        if app.push.canEnable {
+          Button(PhoneText.enableNotifications) {
+            Task { await app.push.enableNotifications() }
+          }
         }
         Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
       } label: {

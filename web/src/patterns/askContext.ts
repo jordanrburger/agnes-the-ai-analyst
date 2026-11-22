@@ -6,6 +6,7 @@ export type AskContextKind =
   | 'document'
   | 'metric'
   | 'data_app'
+  | 'code'
 
 export interface AskContext {
   kind: AskContextKind
@@ -21,6 +22,7 @@ const KINDS = new Set<AskContextKind>([
   'document',
   'metric',
   'data_app',
+  'code',
 ])
 
 export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
@@ -31,6 +33,7 @@ export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
   document: 'document',
   metric: 'metric',
   data_app: 'app',
+  code: 'code',
 }
 
 const MAX_LABEL = 80

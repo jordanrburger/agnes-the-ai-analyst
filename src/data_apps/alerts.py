@@ -27,7 +27,7 @@ EVENT_LABELS = {
     EVENT_APP_ERROR: "App error",
     EVENT_TEST: "Test alert",
 }
-ALERT_TRIGGERS_FOR_SUCCESS = ("manual", "rollback")
+ALERT_TRIGGERS_FOR_SUCCESS = ("manual", "rollback", "publish")
 WAKE_TRIGGER = "wake-redeploy"
 DEPLOY_FAILURE_SHADOW_MINUTES = 10
 SHADOWED_BY_DEPLOY_FAILURE = frozenset(

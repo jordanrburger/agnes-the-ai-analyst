@@ -144,7 +144,7 @@ struct AppListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.reload(api: api, scope: scope, query: query, onUnauthorized: app.expire)
+    await model.reload(api: api, scope: scope, query: query, onUnauthorized: { app.expire(rejecting: api) })
   }
 }
 

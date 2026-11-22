@@ -3824,6 +3824,29 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
     ),
+    "data_app.code.read": AuditEvent(
+        "data_app.code.read",
+        "read",
+        "The source code of a hosted data app was listed, opened or compared. Params carry the ref and the path.",
+    ),
+    "data_app.code.save": AuditEvent(
+        "data_app.code.save",
+        "mutation",
+        "Files of a hosted data app's draft were saved, uploaded, renamed, deleted or restored as one commit. "
+        "Params carry the operation counts and the new commit id, never file content.",
+    ),
+    "data_app.code.update": AuditEvent(
+        "data_app.code.update",
+        "mutation",
+        "A hosted data app's draft was updated from live as one merge commit. "
+        "Params carry the counts of merged and resolved paths and the new commit id, never file content.",
+    ),
+    "data_app.draft_publish": AuditEvent(
+        "data_app.draft_publish",
+        "mutation",
+        "A hosted data app's draft was published: live was fast-forwarded to the draft's head and the app deployed. "
+        "Params carry the draft's slug and the published commit id.",
+    ),
     "data_app.alerts_read": AuditEvent(
         "data_app.alerts_read",
         "read",
@@ -3930,6 +3953,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.secret_unset",
         "mutation",
         "One secret of a hosted data app was removed; params carry the name.",
+    ),
+    "data_app.secrets_copy": AuditEvent(
+        "data_app.secrets_copy",
+        "mutation",
+        "Variables and secrets were copied from a live data app into its draft; params carry the names and the live app's slug, never the values.",
     ),
     "data_app.secrets_list": AuditEvent(
         "data_app.secrets_list",

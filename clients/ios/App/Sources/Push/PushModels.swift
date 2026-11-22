@@ -1,0 +1,178 @@
+import AgnesCore
+import Foundation
+
+enum PushAuthorization: Equatable, Sendable {
+  case notDetermined
+  case denied
+  case authorized
+}
+
+struct PushBinding: Codable, Equatable, Sendable {
+  let id: String
+  let generation: Int
+  let origin: String
+  let tokenID: String
+  let environment: String
+
+  func belongs(to session: AuthSession) -> Bool {
+    origin == session.origin && tokenID == session.tokenID
+  }
+}
+
+struct PushPayload: Equatable, Sendable {
+  let sessionID: String
+  let registrationID: String
+  let generation: Int
+
+  init?(userInfo: [AnyHashable: Any]) {
+    guard let sessionID = userInfo["session_id"] as? String, !sessionID.isEmpty,
+      let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+      let generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
+    else { return nil }
+    self.sessionID = sessionID
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+
+  init(sessionID: String, registrationID: String, generation: Int) {
+    self.sessionID = sessionID
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+
+  func matches(_ binding: PushBinding, session: AuthSession) -> Bool {
+    binding.belongs(to: session) && binding.id == registrationID && binding.generation == generation
+  }
+}
+
+enum PushEnvironment {
+  static let infoKey = "AgnesAPNSEnvironment"
+
+  static func value(from info: [String: Any]?) -> String? {
+    guard let raw = info?[infoKey] as? String else { return nil }
+    return ["sandbox", "production"].contains(raw) ? raw : nil
+  }
+
+  static var current: String? { value(from: Bundle.main.infoDictionary) }
+}
+
+enum PushRouting {
+  static func webChatURL(sessionID: String, origin: URL) -> URL? {
+    guard !sessionID.isEmpty, var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+      return nil
+    }
+    var allowed = CharacterSet.urlQueryAllowed
+    allowed.remove(charactersIn: "&=+?#/")
+    guard let value = sessionID.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+    components.percentEncodedPath = "/chat"
+    components.percentEncodedQuery = "session=\(value)"
+    components.fragment = nil
+    return components.url
+  }
+
+  static func route(for sessionID: String, in rows: [AgentConversationRow], nonce: Int) -> AgentRoute? {
+    for row in rows {
+      let name = row.displayName
+      if row.sessionID == sessionID {
+        return AgentRoute(slug: row.agentSlug, name: name, threadID: nil, nonce: nonce)
+      }
+      if row.topics.contains(where: { $0.sessionID == sessionID }) {
+        return AgentRoute(slug: row.agentSlug, name: name, threadID: sessionID, nonce: nonce)
+      }
+    }
+    return nil
+  }
+}
+
+enum PushTeardown {
+  static func run(
+    deviceID: String?,
+    deleteDevice: (String) async throws -> Void,
+    revoke: () async throws -> Void
+  ) async -> Bool {
+    if let deviceID { try? await deleteDevice(deviceID) }
+    return (try? await revoke()) != nil
+  }
+}
+
+struct DeliveredCard: Equatable, Sendable {
+  let identifier: String
+  let sessionID: String?
+  let requestID: String?
+  let kind: String?
+
+  init(identifier: String, userInfo: [AnyHashable: Any]) {
+    self.identifier = identifier
+    sessionID = userInfo["session_id"] as? String
+    requestID = userInfo["request_id"] as? String
+    kind = userInfo["kind"] as? String
+  }
+
+  init(identifier: String, sessionID: String?, requestID: String?, kind: String?) {
+    self.identifier = identifier
+    self.sessionID = sessionID
+    self.requestID = requestID
+    self.kind = kind
+  }
+}
+
+struct RetractPayload: Equatable, Sendable {
+  let requestID: String
+  let chatID: String
+
+  init?(userInfo: [AnyHashable: Any]) {
+    guard userInfo["agnes_kind"] as? String == "retract",
+      let requestID = userInfo["request_id"] as? String, !requestID.isEmpty,
+      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty
+    else { return nil }
+    self.requestID = requestID
+    self.chatID = chatID
+  }
+
+  init(requestID: String, chatID: String) {
+    self.requestID = requestID
+    self.chatID = chatID
+  }
+}
+
+enum Retraction {
+  static let cardKinds: Set<String> = ["approval", "question"]
+  static let maxSessionChecks = 10
+
+  static func matching(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
+    delivered.filter { card in
+      card.requestID == retract.requestID && (card.sessionID == nil || card.sessionID == retract.chatID)
+    }
+    .map(\.identifier)
+  }
+
+  static func cardSessions(in delivered: [DeliveredCard]) -> [String] {
+    var seen: Set<String> = []
+    var ordered: [String] = []
+    for card in delivered where isCard(card) {
+      guard let session = card.sessionID, seen.insert(session).inserted else { continue }
+      ordered.append(session)
+    }
+    return ordered
+  }
+
+  static func nextBatch(_ sessions: [String], checkedAt: [String: Int]) -> [String] {
+    let ranked = sessions.enumerated().sorted { left, right in
+      let leftStamp = checkedAt[left.element] ?? -1
+      let rightStamp = checkedAt[right.element] ?? -1
+      return leftStamp != rightStamp ? leftStamp < rightStamp : left.offset < right.offset
+    }
+    return ranked.prefix(maxSessionChecks).map(\.element)
+  }
+
+  static func settled(sessions: Set<String>, in delivered: [DeliveredCard]) -> [String] {
+    delivered.filter { card in
+      isCard(card) && card.sessionID.map(sessions.contains) == true
+    }
+    .map(\.identifier)
+  }
+
+  private static func isCard(_ card: DeliveredCard) -> Bool {
+    card.kind.map(cardKinds.contains) == true
+  }
+}

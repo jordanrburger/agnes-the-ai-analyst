@@ -32,15 +32,14 @@ struct ArtifactScreen: View {
     _pageID = State(initialValue: route.pageID)
     _fragment = State(initialValue: route.fragment)
     _pinnedVersion = State(initialValue: route.version)
+    _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
   }
 
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
       if homeIsIndex, pageID == nil, pinnedVersion == nil {
-        ListMessage(title: nil, message: PhoneText.artifactSpaceIndex, actionTitle: PhoneText.openInSafari) {
-          if let link = currentReaderLink { UIApplication.shared.open(link) }
-        }
+        SpaceIndexScreen(spaceID: route.id, api: api)
       } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
           if let link = currentReaderLink { UIApplication.shared.open(link) }
@@ -113,10 +112,6 @@ struct ArtifactScreen: View {
   private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
     stopPendingTaps()
     let token = tapToken
-    if id == nil, version == nil, homeIsIndex {
-      UIApplication.shared.open(link)
-      return
-    }
     let known = id == nil || pages.contains(where: { $0.id == id })
     if known, version == nil {
       switchTo(id, fragment: fragment, version: nil)
@@ -157,7 +152,7 @@ struct ArtifactScreen: View {
         if let refreshed { pages = refreshed }
         switchTo(id, fragment: fragment, version: version)
       case .failure(APIError.unauthorized):
-        app.expire()
+        app.expire(rejecting: api)
       case .failure:
         UIApplication.shared.open(link, options: [:], completionHandler: nil)
       }
@@ -272,7 +267,7 @@ struct ArtifactScreen: View {
       embedURL = url
       return true
     } catch APIError.unauthorized {
-      app.expire()
+      app.expire(rejecting: api)
       return false
     } catch {
       guard !Task.isCancelled else { return false }
@@ -283,7 +278,8 @@ struct ArtifactScreen: View {
   }
 
   private func indexOrAuthored() async -> Bool {
-    (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
+    if homeIsIndex { return true }
+    return (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
   }
 
   private func pagesOrEmpty() async -> [ArtifactPageInfo] {

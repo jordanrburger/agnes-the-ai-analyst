@@ -117,7 +117,7 @@ struct AgentListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.load(api: api, onUnauthorized: app.expire)
+    await model.load(api: api, onUnauthorized: { app.expire(rejecting: api) })
   }
 }
 

@@ -888,6 +888,18 @@ _Avoid_: App credential, env secret, vault entry
 A token of another system, kept as an App secret, that belongs to a team or a technical account there rather than to one person, so the App keeps working when people leave. The secret form recommends it over a personal access token, which makes the App act as that person and stops working when they leave or lose access. Not a token of an Agnes Service account.
 _Avoid_: Bot token, system token, team token
 
+**App draft**:
+A private copy of an App's code that its owner, a Collaborator or an Admin changes in the Code tab or with git, with its own preview, variables and secrets, tables and files. The running App does not change until the draft is published. Someone else's App draft opens read-only. Not a Draft Artifact (an Artifact's status) and not a Working copy (a person's unpublished edit of a Markdown Artifact).
+_Avoid_: Branch (except in git commands), dev copy, staging app, Draft Artifact, Working copy
+
+**Live version**:
+The code a running App was deployed from, named by when it was deployed and its short commit, never by a number. Not an App draft, which is code that has not been published.
+_Avoid_: Version 4, release, production copy
+
+**Publish (an app draft)**:
+Making an App draft's code the App's live code: Agnes deploys it and removes the draft; a deploy still starting keeps the draft. It waits until the draft has been updated from live. Not publishing an Artifact version or a Working copy, and not the Publish surface.
+_Avoid_: Merge, promote, ship, release
+
 **Push address**:
 A git address of one App's repository with a credential in it, for pushing the App's code. The owner, a Collaborator or an Admin gets one in the Code section of the App's page or with `agnes app git-credential`; it works for 24 hours and only for that App's repository, and each one is a new credential. Not the App's address, which opens the App.
 _Avoid_: Git credential, clone URL, push token

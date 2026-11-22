@@ -2,7 +2,7 @@ import { ASK_CONTEXT_NOUN, type AskContext, type AskContextKind } from '../../pa
 import type { ResourceKind } from '../../patterns/ResourceChip'
 
 const CONTEXT_LINE =
-  /^About the (artifact|agent|table|collection|document|metric|app) “([^\n]+)” \((artifact|agent|table|collection|document|metric|data_app) id: ([^\n)]+)\)\n\n/
+  /^About the (artifact|agent|table|collection|document|metric|app|code) “([^\n]+)” \((artifact|agent|table|collection|document|metric|data_app|code) id: ([^\n)]+)\)\n\n/
 
 const isKind = (value: string): value is AskContextKind => value in ASK_CONTEXT_NOUN
 
@@ -34,6 +34,7 @@ export const askContextHref = (context: AskContext) => {
       return `/apps/view/${encodeURIComponent(slug)}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
     }
     case 'document':
+    case 'code':
       return ''
   }
 }
@@ -42,6 +43,7 @@ export const askContextResource = (kind: AskContextKind): ResourceKind => {
   switch (kind) {
     case 'artifact':
     case 'data_app':
+    case 'code':
       return 'app'
     case 'document':
       return 'data'

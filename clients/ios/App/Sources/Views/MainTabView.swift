@@ -27,21 +27,50 @@ struct MainTabView: View {
   @State private var loader: CoverLoader?
 
   var body: some View {
-    TabView {
+    @Bindable var app = app
+    TabView(selection: $app.tab) {
+      NeedsYouView(session: session)
+        .tabItem { Label(PhoneText.needsYouTitle, systemImage: "bell.badge") }
+        .badge(app.needsYou.count)
+        .tag(MainTab.needsYou)
       AgentListView(session: session)
         .tabItem { Label(PhoneText.agentsTitle, systemImage: "bubble.left.and.bubble.right") }
+        .tag(MainTab.agents)
       if artifacts == .on {
         ArtifactListView(session: session, loader: loader)
           .tabItem { Label(PhoneText.artifactsTitle, systemImage: "doc.text") }
+          .tag(MainTab.artifacts)
       }
       if apps == .on {
         AppListView(session: session, loader: loader)
           .tabItem { Label(PhoneText.appsTitle, systemImage: "square.grid.2x2") }
+          .tag(MainTab.apps)
       }
       MoreView(session: session)
         .tabItem { Label(PhoneText.moreTitle, systemImage: "ellipsis.circle") }
+        .tag(MainTab.more)
     }
     .tint(Paper.action)
+    .overlay(alignment: .top) {
+      if let notice = app.notice {
+        Text(notice)
+          .font(.callout)
+          .foregroundStyle(Paper.infoInk)
+          .padding(12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(RoundedRectangle(cornerRadius: 10).fill(Paper.infoBackground))
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+          .onTapGesture { app.dismissNotice() }
+          .accessibilityAddTraits(.updatesFrequently)
+          .transition(.move(edge: .top).combined(with: .opacity))
+      }
+    }
+    .animation(.easeOut(duration: 0.2), value: app.notice)
+    .sheet(isPresented: .constant(app.push.explainerVisible)) {
+      PushExplainerView()
+        .interactiveDismissDisabled()
+    }
     .task { await probe() }
   }
 
@@ -57,5 +86,46 @@ struct MainTabView: View {
     let (nextArtifacts, nextApps) = await (artifactState, appState)
     artifacts = nextArtifacts
     apps = nextApps
+  }
+}
+
+struct PushExplainerView: View {
+  @Environment(AppModel.self) private var app
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      Image(systemName: "bell.badge")
+        .font(.largeTitle)
+        .foregroundStyle(Paper.action)
+        .accessibilityHidden(true)
+      Text(PhoneText.pushExplainerTitle)
+        .font(.title2.weight(.semibold))
+        .foregroundStyle(Paper.text)
+        .accessibilityAddTraits(.isHeader)
+      Text(PhoneText.pushExplainerBody)
+        .font(.body)
+        .foregroundStyle(Paper.textSecondary)
+      Spacer(minLength: 0)
+      Button {
+        Task { await app.push.answerExplainer(allow: true) }
+      } label: {
+        Text(PhoneText.pushExplainerAllow)
+          .font(.headline)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 6)
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(Paper.actionFill)
+      .foregroundStyle(Paper.actionInk)
+      Button(PhoneText.pushExplainerLater) {
+        Task { await app.push.answerExplainer(allow: false) }
+      }
+      .frame(maxWidth: .infinity)
+      .foregroundStyle(Paper.textSecondary)
+    }
+    .padding(24)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Paper.canvas.ignoresSafeArea())
+    .presentationDetents([.medium])
   }
 }

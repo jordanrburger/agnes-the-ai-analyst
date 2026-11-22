@@ -26,6 +26,7 @@ import {
   Timer,
   Users,
 } from '@keboola/design/icons'
+import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -54,6 +55,7 @@ import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
 import { JobsSection } from './jobs'
 import { PushAccessSection } from './pushAccess'
+import { CodeSection } from '../data-app-code/CodeSection'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -223,6 +225,8 @@ interface SectionsContext {
   form: FormSections
   canChat: boolean
   openShare?: () => void
+  codeOpen?: boolean | null
+  onCodeOpenChange?: (open: boolean) => void
 }
 
 interface AccessRow {
@@ -880,6 +884,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
+      <CopyFromLiveNote api={api} app={app} />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Both reach the app as environment variables after its next deploy. A variable is stored in
         clear and visible to the owner and admins; a secret is encrypted and never shown again.
@@ -1419,6 +1424,34 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
+  if (app.kind === 'hosted') {
+    const codeAtFirst =
+      !app.deployed_sha ||
+      Boolean(new URLSearchParams(window.location.search).get('file')) ||
+      window.location.hash === '#code'
+    const codeOpen = ctx.codeOpen ?? codeAtFirst
+    sections.push({
+      id: 'code',
+      icon: <Code aria-hidden size={16} />,
+      title: 'Code',
+      meta: 'Browse the app’s files and what changed in the draft',
+      collapsible: codeAtFirst ? 'open' : 'closed',
+      open: ctx.onCodeOpenChange ? codeOpen : undefined,
+      onOpenChange: ctx.onCodeOpenChange,
+      body: (
+        <CodeSection
+          api={ctx.api}
+          app={app}
+          active={codeOpen}
+          below={
+            ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
+              <PushAccessSection api={ctx.api} app={app} />
+            ) : undefined
+          }
+        />
+      ),
+    })
+  }
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
       id: 'settings',
@@ -1428,26 +1461,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
-    if (!app.is_draft) {
-      sections.push({
-        id: 'environment',
-        icon: <KeyRound aria-hidden size={16} />,
-        title: 'Variables & secrets',
-        meta: 'Values the app reads; secrets are encrypted and write-only',
-        collapsible: 'closed',
-        body: <EnvironmentSection api={ctx.api} app={app} />,
-      })
-    }
-    if (!app.is_draft && app.repo_mode === 'internal') {
-      sections.push({
-        id: 'code',
-        icon: <Code aria-hidden size={16} />,
-        title: 'Code',
-        meta: 'Push the app’s code to its git repository',
-        collapsible: app.deployed_sha ? 'closed' : 'open',
-        body: <PushAccessSection api={ctx.api} app={app} />,
-      })
-    }
+    sections.push({
+      id: 'environment',
+      icon: <KeyRound aria-hidden size={16} />,
+      title: 'Variables & secrets',
+      meta: 'Values the app reads; secrets are encrypted and write-only',
+      collapsible: 'closed',
+      body: <EnvironmentSection api={ctx.api} app={app} />,
+    })
     sections.push({
       id: 'deployments',
       icon: <History aria-hidden size={16} />,
