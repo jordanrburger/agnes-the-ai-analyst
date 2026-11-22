@@ -57,8 +57,9 @@ in your own clock, when it last ran, and its last failure with the start of
 its error. A row whose last run failed is marked **Failed**. When the job told
 the admins about the failure in the Inbox (see
 [alerts from built-in jobs](/documentation/admin-internal-job-alerts)), the
-row links to your Inbox item. Filter by **Area** or by **Last run** to find
-the failing ones.
+row links to your Inbox item. A job whose feature is turned off on this
+server, such as the app jobs while apps are off, reads **Turned off** rather
+than failed. Filter by **Area** or by **Last run** to find the failing ones.
 
 The list is read-only: a built-in job's schedule is set by the server's
 configuration, and you cannot pause or start one here.
