@@ -5512,7 +5512,7 @@ emails and aliases of the directory; a row with a `status` other than `approved`
 marks are stored, never a reason, a type of leave, a comment or an approval status. Unknown emails are
 skipped (`unmatched`, listed sorted in `unmatched_emails`, at most 100), the replaced absences the rows no
 longer list are deleted (`removed`), and `stored` counts what the import stored. `dry_run: true` answers
-the same counts and writes nothing. `source` need not be a source that imports people; `admin` and
+the same counts and writes nothing. A ranged import must carry every absence that overlaps its range, also one that starts before it, or that absence is removed. `source` need not be a source that imports people; `admin` and
 `sync:…` are reserved (`422 directory_source_reserved`), and the directory switched off answers `409
 directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--from DATE]
 [--to DATE] [--dry-run] [--json]` (FILE is JSON or CSV; the CLI sends only the six known columns). MCP:

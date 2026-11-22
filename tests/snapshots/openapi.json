@@ -142,6 +142,12 @@
             "title": "Dry Run",
             "type": "boolean"
           },
+          "expired": {
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: always 0, nothing expires.",
+            "title": "Expired",
+            "type": "integer"
+          },
           "from_date": {
             "anyOf": [
               {
@@ -163,6 +169,12 @@
           "outside_range": {
             "description": "Rows wholly outside `from_date`\u2013`to_date`, skipped.",
             "title": "Outside Range",
+            "type": "integer"
+          },
+          "outside_window": {
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: `outside_range`.",
+            "title": "Outside Window",
             "type": "integer"
           },
           "received": {
@@ -209,6 +221,32 @@
             },
             "title": "Unmatched Emails",
             "type": "array"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `to_date`.",
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `from_date`.",
+            "title": "Window Start"
           }
         },
         "required": [

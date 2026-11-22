@@ -88,6 +88,10 @@ class AbsencesImportResult(BaseModel):
     removed: int = Field(
         description="Absences of this source (in the range, if one was given) that the import no longer lists, deleted."
     )
+    window_start: date | None = Field(default=None, description="Kept for CLIs from before ranges: `from_date`.")
+    window_end: date | None = Field(default=None, description="Kept for CLIs from before ranges: `to_date`.")
+    outside_window: int = Field(default=0, description="Kept for CLIs from before ranges: `outside_range`.")
+    expired: int = Field(default=0, description="Kept for CLIs from before ranges: always 0, nothing expires.")
 
 
 class AbsencesJobImportResult(BaseModel):
@@ -174,7 +178,13 @@ def import_directory_absences(
     _gate: None = Depends(require_directory),
 ) -> AbsencesImportResult:
     """Store the approved absences of `source`, so People can show who is away. Agnes is the store and the source decides how much it sends and how often: a whole history, a plan for the year ahead or a few weeks around today. Without `from_date` and `to_date` the rows replace every absence the source holds; with them only the source's absences that overlap that range are replaced, rows wholly outside it are skipped (`outside_range`), and the rest of the source is left alone, so a nightly job can refresh the weeks around today while an older history stays. Nothing is deleted on its own. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. A row with a `status` other than `approved` is skipped (`not_approved`) and any other field is ignored. Emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the absences the import replaces but the rows no longer list are deleted (`removed`); an empty `rows` clears the source, or the range. At most 20,000 rows a call; import a longer history one range at a time. With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:…` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    return AbsencesImportResult(**_import(source, body, user, "admin"))
+    result = _import(source, body, user, "admin")
+    return AbsencesImportResult(
+        **result,
+        window_start=result["from_date"],
+        window_end=result["to_date"],
+        outside_window=result["outside_range"],
+    )
 
 
 @job_router.put(

@@ -13,6 +13,7 @@ from cli.client import api_put
 from cli.lib.user_input import read_user_text
 
 FIELDS = ("email", "start_date", "end_date", "start_half_day", "end_half_day", "status")
+ABSENCES_RANGE_CAPABILITY = "absences-range"
 
 absences_app = typer.Typer(help="Import who is away, so People shows it.")
 
@@ -43,10 +44,10 @@ def _keep(row: dict) -> dict:
     return kept
 
 
-def read_absences(path: Path) -> list[dict]:
+def read_absences_file(path: Path) -> tuple[list[dict], str | None, str | None]:
     text = read_user_text(path)
     if path.suffix.lower() == ".csv":
-        return [_keep(row) for row in csv.DictReader(io.StringIO(text.lstrip("﻿")))]
+        return [_keep(row) for row in csv.DictReader(io.StringIO(text.lstrip("\ufeff")))], None, None
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -56,7 +57,24 @@ def read_absences(path: Path) -> list[dict]:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         typer.echo("Error: the JSON file must be a list of rows or an object with a `rows` list.", err=True)
         raise typer.Exit(1)
-    return [_keep(row) for row in rows]
+    bounds = data if isinstance(data, dict) else {}
+    return [_keep(row) for row in rows], bounds.get("from_date"), bounds.get("to_date")
+
+
+def require_range_support(from_date: str | None, to_date: str | None) -> None:
+    if not (from_date or to_date):
+        return
+    from cli.lib.server_features import fetch_server_features
+
+    live = fetch_server_features()
+    if live is None or ABSENCES_RANGE_CAPABILITY not in live:
+        typer.echo(
+            "Error: this server did not confirm that it imports absences for a range (an older release, or it "
+            "could not be reached). Nothing was sent, because an older server would ignore the range and replace "
+            "more of the source.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 def _count(n: int, one: str, many: str) -> str:
@@ -83,7 +101,9 @@ def import_absences(
     overlap that range, and rows outside the range are skipped. Nothing is deleted on its own. At most 20,000
     rows a call; import a longer history one range at a time. --dry-run shows the counts and writes nothing.
     """
-    rows = read_absences(file)
+    rows, file_from, file_to = read_absences_file(file)
+    from_date, to_date = from_date or file_from, to_date or file_to
+    require_range_support(from_date, to_date)
     resp = api_put(
         f"/api/admin/directory/sources/{quote(source, safe='')}/absences",
         json={"rows": rows, "dry_run": dry_run, "from_date": from_date, "to_date": to_date},

@@ -27782,9 +27782,11 @@ export interface components {
         };
         AbsencesImportResult: {
             dry_run: boolean;
+            expired: number;
             from_date: string | null;
             not_approved: number;
             outside_range: number;
+            outside_window: number;
             received: number;
             removed: number;
             source: string;
@@ -27792,6 +27794,8 @@ export interface components {
             to_date: string | null;
             unmatched: number;
             unmatched_emails: string[];
+            window_end?: string | null;
+            window_start?: string | null;
         };
         AbsencesJobImportResult: {
             dry_run: boolean;

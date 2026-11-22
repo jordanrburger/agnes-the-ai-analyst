@@ -520,7 +520,11 @@ any other column of the file. The answer says how many absences were stored,
 how many rows fell outside the range, were not approved or name an email the
 directory does not know (listed, so you can add an alias or import the person
 first), and how many absences were removed. One call takes at most 20,000
-rows; import a longer history one range at a time.
+rows; import a longer history one range at a time. Each call must carry every
+absence that overlaps its range, also one that starts before the range or ends
+after it, or the import removes it: an absence that spans two ranges goes in
+both. A JSON file may carry the range itself, as `from_date` and `to_date` next
+to `rows`; `--from` and `--to` win over it.
 
 The source is a name for where the absences come from, such as `hr`; it does
 not need to be a source that imports people. Over the API it is

@@ -916,11 +916,19 @@ def import_absences_from_job(
     replaces every absence the source holds; with them only the absences overlapping that range. Output has
     counts only, never emails.
     """
-    from cli.commands.admin_directory_absences import range_flags, read_absences, report
+    from cli.commands.admin_directory_absences import (
+        range_flags,
+        read_absences_file,
+        report,
+        require_range_support,
+    )
 
+    rows, file_from, file_to = read_absences_file(file)
+    from_date, to_date = from_date or file_from, to_date or file_to
+    require_range_support(from_date, to_date)
     resp = api_put(
         f"/api/directory/sources/{quote(source, safe='')}/absences",
-        json={"rows": read_absences(file), "dry_run": dry_run, "from_date": from_date, "to_date": to_date},
+        json={"rows": rows, "dry_run": dry_run, "from_date": from_date, "to_date": to_date},
         timeout=300.0,
     )
     if resp.status_code != 200:
