@@ -240,7 +240,8 @@ ones). When neither the delete nor the revocation reaches the server, the
 binding and the old token are kept, best effort, in a Keychain record per
 origin, registration and token, written before the account is removed; if it
 cannot be written, sign-out does not proceed and the app says so. The app
-retries on launch, foreground and device-token change, no earlier than the
+retries only on launch, foreground and device-token change (there is no timer
+while it stays open), no earlier than the
 record's next attempt time (`Retry-After`, otherwise exponential backoff from
 30 seconds up to an hour), until the server confirms or answers 401 or 404, and
 then clears that binding's delivered notifications. Only one retry run is in

@@ -236,8 +236,9 @@ the first sign-in screen. If the app cannot save what it needs to finish
 signing out, it says **Could not sign out** and stays signed in to that server;
 try again. If you sign out of a server while the phone is
 offline, or the server cannot be reached, that server may keep sending
-notifications for a while. The app asks it again to stop, waiting longer
-between attempts, until the server confirms; while you have the app open it
+notifications for a while. The app asks it again to stop each time you open
+it or bring it back to the foreground, waiting longer between attempts, until
+the server confirms; while you have the app open it
 does not show those notifications and it clears the ones from that server when
 it next tries. This is best effort: if notifications from a server you signed
 out of keep arriving, revoke the app's token on that server's

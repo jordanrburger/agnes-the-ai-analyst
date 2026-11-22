@@ -370,6 +370,7 @@ final class AppModel {
     }
     let result = await teardown(pending.session, pending.binding)
     if result.stopsPushes {
+      await retireCards(of: pending.binding)
       pendingStore.remove(pending)
     } else {
       _ = pendingStore.save(pending.retried(after: result, at: now()))
