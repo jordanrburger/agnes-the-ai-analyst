@@ -31,6 +31,9 @@ def _coerce_to_bytes(data) -> bytes:
     return str(data).encode("utf-8", errors="replace")
 
 
+RUNNER_STDERR_TAIL_BYTES = 4000
+
+
 class _StreamReaderAdapter:
     """asyncio.StreamReader-like wrapper around an asyncio.Queue of bytes.
 
@@ -41,29 +44,26 @@ class _StreamReaderAdapter:
 
     _EOF = object()
 
-    def __init__(self) -> None:
+    def __init__(self, *, tail_bytes: int = 0) -> None:
         self._buf = bytearray()
         self._queue: asyncio.Queue = asyncio.Queue()
         self._eof = False
+        self._tail_bytes = tail_bytes
+        self._tail = bytearray()
 
     def feed(self, chunk: bytes) -> None:
         # Called from the provider's callback context. Non-blocking; the
         # queue is unbounded so a slow consumer never blocks the producer.
         self._queue.put_nowait(chunk)
+        if self._tail_bytes:
+            self._tail.extend(chunk[-self._tail_bytes :])
+            del self._tail[: -self._tail_bytes]
 
     def feed_eof(self) -> None:
         self._queue.put_nowait(self._EOF)
 
     def tail(self, limit: int) -> bytes:
-        while not self._queue.empty():
-            item = self._queue.get_nowait()
-            if item is self._EOF:
-                self._eof = True
-                continue
-            self._buf.extend(item)
-            if len(self._buf) > limit:
-                del self._buf[:-limit]
-        return bytes(self._buf[-limit:])
+        return bytes(self._tail[-limit:])
 
     async def _pump(self) -> bool:
         """Consume one queue item; True if got data, False on EOF."""

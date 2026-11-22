@@ -113,7 +113,13 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import (
+    RUNNER_STDERR_TAIL_BYTES,
+    RUNNER_UNREACHABLE_RC,
+    SandboxCapacityError,
+    SandboxHandle,
+    SandboxProvider,
+)
 from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
@@ -322,9 +328,19 @@ TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
 _RUNNER_CRASH_LOG_MESSAGE_CHARS = 500
-_RUNNER_CRASH_LOG_STDERR_BYTES = 4000
-_RUNNER_CRASH_LOG_KIND_CHARS = 64
-_LOG_SAFE_KIND = re.compile(r"[^a-z0-9_]")
+_CRASH_LOG_KINDS = frozenset(
+    {
+        "runner_exception",
+        "context_exhausted",
+        "human_input_timeout",
+        "turn_idle_timeout",
+        "model_unavailable",
+        "subprocess_crashed",
+        "server_restarting",
+        "delivery_failed",
+    }
+)
+_CREDENTIAL_LINE = re.compile(r"(?im)^.*\b(?:cookie|set-cookie|authorization|proxy-authorization)\b.*$")
 _CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
@@ -1727,6 +1743,7 @@ _TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
 
 
 def _redacted_for_log(text: str) -> str:
+    text = _CREDENTIAL_LINE.sub("[credential line removed]", text)
     text = _CREDENTIAL_LITERAL.sub(r"\1\2[REDACTED]", text)
     return _TOKEN_LIKE.sub("[hidden]", _AUTH_SCHEME_VALUE.sub(r"\1 [REDACTED]", text))
 
@@ -1746,10 +1763,11 @@ def _runner_stderr_tail(handle: Any, limit: int) -> str:
 def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
     from src.observability.content_policy import export_text
 
-    return (
-        export_text(_redacted_for_log(message)) if message else "",
-        export_text(_redacted_for_log(stderr_tail)) if stderr_tail else "",
-    )
+    message = _redacted_for_log(message)[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:]
+    stderr_tail = _redacted_for_log(stderr_tail)
+    if "\n" in stderr_tail:
+        stderr_tail = stderr_tail.split("\n", 1)[1]
+    return (export_text(message) if message else "", export_text(stderr_tail) if stderr_tail else "")
 
 
 def _outstanding_turn_ids(live: LiveSession) -> list[str]:
@@ -10108,6 +10126,8 @@ class ChatManager:
         for turn_id in lost:
             try:
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
+                if turn_id != head:
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
                 await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
             except Exception:
                 logger.warning(
@@ -10117,13 +10137,14 @@ class ChatManager:
     async def _log_runner_crash_detail(self, live: LiveSession, handle: Any) -> None:
         from src.observability.content_policy import content_export_mode
 
-        kind = _LOG_SAFE_KIND.sub("_", str(live.turn_error_kind or ""))[:_RUNNER_CRASH_LOG_KIND_CHARS]
-        message = (live.turn_error_message or "")[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:]
+        kind = str(live.turn_error_kind or "")
+        kind = kind if kind in _CRASH_LOG_KINDS else ("unknown" if kind else "")
+        message = live.turn_error_message or ""
         had_message = bool(message)
         if content_export_mode(workload="chat") == "off":
             message, stderr_tail = "", ""
         else:
-            stderr_tail = _runner_stderr_tail(handle, _RUNNER_CRASH_LOG_STDERR_BYTES)
+            stderr_tail = _runner_stderr_tail(handle, RUNNER_STDERR_TAIL_BYTES)
             message, stderr_tail = await asyncio.to_thread(_crash_detail_for_log, message, stderr_tail)
         logger.warning(
             "session %s: crashed runner's last error %s: %s",

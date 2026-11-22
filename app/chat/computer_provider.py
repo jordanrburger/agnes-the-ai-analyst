@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.chat.docker_provider import EntryInfo
-from app.chat.provider import RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, _StreamReaderAdapter
+from app.chat.provider import RUNNER_STDERR_TAIL_BYTES, RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, _StreamReaderAdapter
 from app.chat.workdir import user_root_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END
 from src.computers import service as computers_service
@@ -511,7 +511,7 @@ class ComputerSandboxProvider:
             session_id=session_id,
             stdin=_StdinWriter(client, name, session_id),
             stdout=_StreamReaderAdapter(),
-            stderr=_StreamReaderAdapter(),
+            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES),
             _client=client,
             boot_dir=boot_dir_for(session_id),
             share_root=share_root,

@@ -51,7 +51,13 @@ from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
 # Reused rather than re-implemented: the queue-backed reader is the exact
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
-from app.chat.provider import RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
+from app.chat.provider import (
+    RUNNER_STDERR_TAIL_BYTES,
+    RUNNER_UNREACHABLE_RC,
+    SANDBOX_WORKDIR,
+    SandboxCapacityError,
+    _StreamReaderAdapter,
+)
 from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError, SandboxRunnerUnavailable
 from app.chat.sandbox_staging import SANDBOX_WHEEL_DIR, AgnesWheelMount, validate_agnes_wheel_mount
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
@@ -779,7 +785,7 @@ class DockerSandboxProvider:
             container_id=container_id,
             stdin=_StdinWriter(self._client, name),
             stdout=_StreamReaderAdapter(),
-            stderr=_StreamReaderAdapter(),
+            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES),
             _client=self._client,
             _stream=stream,
         )

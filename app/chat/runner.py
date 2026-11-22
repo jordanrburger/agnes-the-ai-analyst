@@ -5011,6 +5011,7 @@ async def _real_agent_loop(
                 if model_error is not None:
                     print(f"set_model({requested_model!r}) failed: {model_error}", file=sys.stderr, flush=True)
                     current_model = _MODEL_UNKNOWN
+                    merge.cut_short = False
                     _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
                     _emit({"type": "done"})
                     continue
