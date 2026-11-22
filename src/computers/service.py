@@ -392,7 +392,7 @@ def check_restore(computer: dict, snapshot: str) -> None:
 def check_reset(computer: dict) -> None:
     _require_enabled()
     if computer["status"] not in ("starting", "running"):
-        _check_capacity(computer["owner_user_id"])
+        _check_capacity()
 
 
 def restore_snapshot(computer: dict, snapshot: str) -> dict:
