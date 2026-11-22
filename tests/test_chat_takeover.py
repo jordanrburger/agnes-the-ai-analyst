@@ -379,12 +379,17 @@ def test_old_owner_renew_fails_tears_down_without_second_destroy(two_gateways, m
         destroyed_after_takeover = list(provider.destroyed)
         assert handle_a.sandbox_id in destroyed_after_takeover
 
+        live_a.pending_questions["q-old"] = {"type": "question_request", "request_id": "q-old"}
+        retired: list[tuple[str, str]] = []
+        monkeypatch.setattr(mgr_a._card_inbox, "card_retired", lambda live, kind, rid: retired.append((kind, rid)))
+
         # A's own reaper tick tries to renew and discovers the lease is gone.
         _as_gateway(monkeypatch, "gw-a")
         await mgr_a._renew_routing_leases()
 
         # A stopped serving the session locally.
         assert chat_id not in mgr_a._live
+        assert retired == [("question_resolved", "q-old")]
         assert chat_id not in mgr_a._known_protocol_sessions
 
         await _wait_until(  # let cancellation propagate

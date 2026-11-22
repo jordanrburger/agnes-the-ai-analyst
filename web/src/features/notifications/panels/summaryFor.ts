@@ -41,7 +41,12 @@ function actionFor(item: SummaryItem): SummaryAction | null {
   return null
 }
 
+const TITLED_KINDS = new Set(['chat_approval', 'chat_question'])
+
 export function summaryFor(item: SummaryItem): SummaryView {
+  if (TITLED_KINDS.has(item.kind)) {
+    return { headline: item.title, detail: item.body ?? null, action: actionFor(item) }
+  }
   const { event, details } = bodyParts(item.body)
   return {
     headline: event || item.title,

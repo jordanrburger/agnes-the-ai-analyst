@@ -566,10 +566,20 @@ class NotificationsInboxPgRepository:
         user_id: str | None = None,
         except_event_key: str | None = None,
         by_user_id: str | None = None,
+        *,
+        resolved_at: datetime | None = None,
     ) -> int:
         with self._engine.begin() as conn:
             return self.resolve_target_on(
-                conn, kind, target_type, target_id, resolution, user_id, except_event_key, by_user_id
+                conn,
+                kind,
+                target_type,
+                target_id,
+                resolution,
+                user_id,
+                except_event_key,
+                by_user_id,
+                resolved_at=resolved_at,
             )
 
     def resolve_target_on(
@@ -584,6 +594,7 @@ class NotificationsInboxPgRepository:
         by_user_id: str | None = None,
         *,
         keep_user_ids: Sequence[str] = (),
+        resolved_at: datetime | None = None,
     ) -> int:
         where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
         if target_id is not None:
@@ -596,8 +607,8 @@ class NotificationsInboxPgRepository:
             where += " AND NOT (user_id = ANY(CAST(:keep AS text[])))"
         result = conn.execute(
             sa.text(
-                "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
-                f"resolved_by = CAST(:by AS text) WHERE {where}"
+                "UPDATE notifications SET resolved_at = COALESCE(CAST(:at AS timestamptz), now()), "
+                f"resolution = CAST(:res AS text), resolved_by = CAST(:by AS text) WHERE {where}"
             ),
             {
                 "kind": kind,
@@ -608,6 +619,7 @@ class NotificationsInboxPgRepository:
                 "xek": except_event_key,
                 "by": by_user_id,
                 "keep": list(keep_user_ids),
+                "at": resolved_at,
             },
         )
         return int(result.rowcount or 0)

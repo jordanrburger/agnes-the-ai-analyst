@@ -160,4 +160,19 @@ describe('summaryFor', () => {
       action: null,
     })
   })
+
+  it('keeps the agent and the ask as the headline of a waiting chat card', () => {
+    expect(
+      summaryFor({
+        kind: 'chat_approval',
+        title: 'Data analyst: Needs your approval',
+        body: 'Quarterly revenue',
+        url: '/chat?session=s1',
+      }),
+    ).toEqual({
+      headline: 'Data analyst: Needs your approval',
+      detail: 'Quarterly revenue',
+      action: { label: 'Open the chat', href: '/chat?session=s1' },
+    })
+  })
 })

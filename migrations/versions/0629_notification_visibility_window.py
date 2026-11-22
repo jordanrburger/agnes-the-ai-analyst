@@ -1,9 +1,3 @@
-"""Inbox items carry an optional window in which they are shown.
-
-Revision ID: 0629_notification_visibility_window
-Revises: 0628_decision_idempotency
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

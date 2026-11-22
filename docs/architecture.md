@@ -946,13 +946,20 @@ answering cards and the first-answer rule work with the switch off.
    is written at once with an absolute `visible_after` (card arrival + 5 s) and
    `expires_at` (card arrival + `timeout_seconds`, or 30 minutes), and closed by
    `resolve_target_notifications` on the same resolved frames and kill retirement
-   that retract push. The hooks only schedule work: insert and close of one card
-   run in order on one task chain, off the event loop, a closure is recorded in
-   memory at once, so an insert that has not started is skipped, and a closed
-   card is never written again. The inbox list and every count leave out a row
-   before `visible_after` and after `expires_at`, judged at the time it was
-   resolved for a handled row, so a card answered in the grace never shows and an
-   expired one never becomes an unread update; a handled card stays in Updates.
+   that retract push, and on the teardown after this gateway lost the chat to a
+   takeover (`Conversation ended`). The hooks only schedule work: insert and
+   close of one card run in order on one task chain, off the event loop. A
+   closure is recorded in memory at once, with the time it was seen, which is
+   the `resolved_at` the row gets however late the write lands; an insert that
+   has not reached its write is skipped, and a closed card is never written
+   again while its tombstone lasts: until the card's own `expires_at`, at least
+   30 minutes, after which it could not be shown anyway. Tombstones past that
+   time are dropped in expiry order; a hard cap of 65536 is only a safety valve
+   and drops the soonest-expiring first. The inbox list and every count leave
+   out a row before `visible_after` and after `expires_at`, judged at the time it
+   was resolved for a handled row, so a card answered in the grace never shows
+   and an expired one never becomes an unread update; a handled card stays in
+   Updates.
    After a gateway crash an open row stays until `expires_at`; nothing reconciles
    it sooner. A background push cannot change the app's badge, so a retract
    leaves the badge as it was until the app refreshes.
@@ -965,7 +972,7 @@ answering cards and the first-answer rule work with the switch off.
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
-| An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility_window`) | Postgres; the per-card order and closures in the memory of the gateway that runs the chat (closures capped at 4096) | the inbox retention; hidden after `expires_at` |
+| An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility_window`) | Postgres; the per-card order and closure tombstones in the memory of the gateway that runs the chat (each kept until its card's expiry, at least 30 minutes; safety cap 65536) | the inbox retention; hidden after `expires_at` |
 | Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
 
 Workflow approvals and human tasks are decided on their row in one transaction,

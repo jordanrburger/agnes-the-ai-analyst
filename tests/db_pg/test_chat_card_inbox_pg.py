@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -156,6 +157,59 @@ def test_a_close_racing_the_insert_leaves_no_open_item_and_a_close_first_writes_
     )
     _drive(inbox, lambda: inbox.card_pending(other, other.frame, ANALYST))
     assert [r["target_id"] for r in _rows()] == [row["target_id"]]
+
+
+def test_an_answer_seen_within_the_grace_stays_hidden_even_when_its_insert_lands_after_the_grace(env, monkeypatch):
+    import app.chat.card_inbox as card_inbox
+    import app.notifications as notifications
+
+    created = datetime.now(UTC) - timedelta(seconds=30)
+    clock = iter([created, created + timedelta(seconds=1)])
+    monkeypatch.setattr(card_inbox, "_now", lambda: next(clock))
+    original = notifications.record_in_inbox
+    started, release = threading.Event(), threading.Event()
+
+    def slow_record(*args, **kwargs):
+        started.set()
+        release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(notifications, "record_in_inbox", slow_record)
+    live = _live(_session())
+    inbox = ChatCardInbox()
+
+    async def run() -> None:
+        inbox.card_pending(live, live.frame, ANALYST)
+        await asyncio.to_thread(started.wait, 10)
+        inbox.card_resolved(live, _resolved(live))
+        release.set()
+        while inbox._tasks:
+            await asyncio.gather(*list(inbox._tasks))
+
+    asyncio.run(run())
+    [row] = _rows()
+    assert row["resolved_at"] < row["visible_after"] < datetime.now(UTC)
+    assert _items(env, "needs_you") == [] and _items(env, "updates") == []
+    assert _counts(env)["needs_you"] == 0
+
+
+def test_a_closed_card_is_not_written_again_after_many_other_cards_close(env, monkeypatch):
+    import app.chat.card_inbox as card_inbox
+
+    live = _live(_session())
+    inbox = ChatCardInbox()
+    _drive(
+        inbox, lambda: inbox.card_pending(live, live.frame, ANALYST), lambda: inbox.card_resolved(live, _resolved(live))
+    )
+    monkeypatch.setattr(card_inbox, "close_card", lambda *args: None)
+
+    def flood() -> None:
+        for n in range(5000):
+            inbox.card_resolved(live, {"type": "approval_resolved", "request_id": f"other-{n}"})
+
+    _drive(inbox, flood)
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    assert _rows() == []
 
 
 def test_an_expired_card_leaves_the_list_and_every_count_and_is_not_an_unread_update(env):

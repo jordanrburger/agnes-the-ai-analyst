@@ -431,6 +431,7 @@ def resolve_target_notifications(
     user_id: str | None = None,
     except_event_key: str | None = None,
     by_user_id: str | None = None,
+    resolved_at: datetime | None = None,
 ) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -440,7 +441,14 @@ def resolve_target_notifications(
         except RequiresPostgresBackend:
             return
         repo.resolve_target(
-            kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key, by_user_id
+            kind,
+            target_type,
+            target_id,
+            clip_text(resolution, INBOX_TITLE_MAX),
+            user_id,
+            except_event_key,
+            by_user_id,
+            resolved_at=resolved_at,
         )
     except Exception:
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
