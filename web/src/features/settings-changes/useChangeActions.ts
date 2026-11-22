@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useRef, useState } from 'react'
 import { useAgentConversationHost, type AgentConversationHost } from '../agent-conversation/host'
 import { refreshAbout } from '../agent-panel-compact/useSettingsSave'
+import { agentReachKey } from '../agents-list/agentQueries'
 import { reloadRail } from '../chat/railBridge'
 import { toast } from '../../patterns/toast'
 import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
@@ -30,7 +31,7 @@ const refreshAgent = (
   void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
   void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
   void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
-  void queryClient.invalidateQueries({ queryKey: ['agent-reach', agentId] })
+  void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
   void refreshAbout(queryClient, agentId)
   reloadRail()
   host?.onSchedulesChanged(agentId)

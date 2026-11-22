@@ -113,7 +113,13 @@ import { peekHomeAsk } from '../../patterns/askHandoff'
 import { userBlocks } from './userBlocks'
 import { failedTurnNotice } from './failedTurn'
 import { handoffQuestion, seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorStatus, type PickerAgent, type SessionFile } from './api'
+import {
+  chatApi,
+  errorStatus,
+  unavailableToolCount,
+  type PickerAgent,
+  type SessionFile,
+} from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
@@ -175,6 +181,7 @@ import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { StatusMark } from '../../patterns'
@@ -601,7 +608,8 @@ export const ChatPage = ({
   const sharedLine = sharedAgentLine(pickerAgent)
   const sharedTools = useQuery({
     queryKey: ['chat', 'agent-unavailable-tools', pickerAgent?.id ?? ''],
-    queryFn: () => client.unavailableToolCount(pickerAgent?.id ?? ''),
+    queryFn: async () =>
+      unavailableToolCount(await fetchAgentDetail(queryClient, api, pickerAgent?.id ?? '')),
     enabled: sharedLine !== null && Boolean(pickerAgent?.id),
     staleTime: 60_000,
     retry: false,

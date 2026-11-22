@@ -278,3 +278,41 @@ def test_the_resolver_agrees_with_the_listing_on_who_gets_which_tools(seeded_app
     }
     resolved = {t.tool_id for t in _owner_view(seed).tools if t.status in ("available", "limited")}
     assert resolved == listed == {seed["tool_id"]}
+
+
+@pytest.mark.parametrize("engine", ["kai", "docker"])
+def test_one_request_reads_the_same_verdicts_as_a_check_per_tool(seeded_app, engine):
+    from src.request_memo import request_memo
+
+    seed = _seed(scope="per_user", mutating=True, colleague_granted=True)
+    tools = tool_registry_repo()
+    readonly_group = user_groups_repo().create(name=f"readers-{uuid.uuid4().hex[:8]}", description="no writes")
+    for member in (seed["owner_id"], seed["caller_id"]):
+        user_group_members_repo().add_member(member, readonly_group["id"], source="admin")
+    for name, enabled in (("delete_run", True), ("archive_run", False)):
+        tool_id = f"{seed['source_id']}.{name}"
+        tools.upsert(
+            tool_id=tool_id,
+            source_id=seed["source_id"],
+            original_name=name,
+            exposed_name=f"{name}_{uuid.uuid4().hex[:6]}",
+            mode=PASSTHROUGH,
+            mutating=True,
+            enabled=enabled,
+        )
+        tools.add_grant(tool_id, readonly_group["id"])
+    per_user_secrets_repo().upsert(seed["source_id"], seed["caller_id"], "caller-token")
+
+    def views():
+        return [
+            resolve_agent_toolset(
+                seed["agent"], evaluated_user_id=person, surface="api", viewer=viewer, engine=engine
+            ).model_dump(exclude={"checked_at"})
+            for person, viewer in ((seed["owner_id"], "owner"), (seed["caller_id"], "person"))
+        ]
+
+    per_tool = views()
+    with request_memo():
+        batched = views()
+    assert batched == per_tool
+    assert {t["code"] for view in per_tool for t in view["tools"]} >= {"tool_disabled", "mutating_not_allowed"}

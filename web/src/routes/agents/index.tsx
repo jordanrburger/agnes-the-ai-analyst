@@ -5,6 +5,7 @@ import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
+import { agentReachKey } from '../../features/agents-list/agentQueries'
 import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
 import {
   SaveTemplateDialog,
@@ -1478,7 +1479,7 @@ function AgentsRoute() {
           )
         }
         onConnectionsChanged={() =>
-          void queryClient.invalidateQueries({ queryKey: ['agent-reach', openAgent.id] })
+          void queryClient.invalidateQueries({ queryKey: agentReachKey(openAgent.id) })
         }
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
