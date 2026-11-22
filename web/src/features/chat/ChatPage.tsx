@@ -609,6 +609,14 @@ export const ChatPage = ({
   })
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const pageAgent = parentPanel.agent
+  const listedTopic = parentPanel.topics?.find((t) => t.session_id === chatId)
+  const listedClosed = listedTopic === undefined ? null : listedTopic.closed_at !== null
+  const shownClosed = topic.data === undefined ? null : !!topic.data.closed_at
+  useEffect(() => {
+    if (chatId === null || listedClosed === null || shownClosed === null) return
+    if (listedClosed !== shownClosed)
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'topic', chatId], exact: true })
+  }, [chatId, listedClosed, shownClosed, queryClient])
   const embeddedIdentity = embeddedProfile ?? pageAgent ?? undefined
   const isDefault =
     row?.agent_is_default ??

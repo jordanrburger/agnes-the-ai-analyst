@@ -31,6 +31,7 @@ import {
   SHOW_RUN_MESSAGE,
 } from '../agent-conversation/model'
 import { FramedPage } from '../notifications/FramedPage'
+import { claimNewChatDraft } from '../chat/useComposerDraft'
 
 const PANEL_MESSAGE = 'agnes:agent-panel'
 const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
@@ -151,12 +152,25 @@ export function conversationSrc(agentId: string, sessionId?: string, question?: 
   return `/chat?${params.toString()}`
 }
 
+const openingSrc = (
+  agentId: string,
+  sessionId: string | undefined,
+  question: string | undefined,
+  main: string | undefined,
+  email: string | undefined,
+): string => {
+  const known = sessionId ?? (question ? undefined : main)
+  if (!sessionId && known && email) claimNewChatDraft(email, known)
+  return conversationSrc(agentId, known, question)
+}
+
 export function ConversationPane({
   agentId,
   agentName,
   agentAliases = [],
   sessionId,
   mainSessionId,
+  viewerEmail,
   context,
   question,
   fullScreen,
@@ -185,6 +199,7 @@ export function ConversationPane({
   agentAliases?: string[]
   sessionId?: string
   mainSessionId?: string
+  viewerEmail?: string
   context?: {
     agent: AgentIndexRow
     schedules: ScheduleRow[]
@@ -221,7 +236,7 @@ export function ConversationPane({
   const [pane, setPane] = useState(() => {
     const first = keepFrame(
       store.current,
-      conversationSrc(agentId, sessionId ?? (question ? undefined : mainSessionId), question),
+      openingSrc(agentId, sessionId, question, mainSessionId, viewerEmail),
     )
     store.current.identities.set(first.key, `${agentId}:${sessionId ?? ''}`)
     return { frames: [first], active: first.key }
@@ -233,6 +248,8 @@ export function ConversationPane({
   aliasesRef.current = agentAliases
   const mainSessionRef = useRef(mainSessionId)
   mainSessionRef.current = mainSessionId
+  const emailRef = useRef(viewerEmail)
+  emailRef.current = viewerEmail
 
   const contextRef = useRef(context)
   contextRef.current = context
@@ -274,7 +291,7 @@ export function ConversationPane({
     } else {
       target = keepFrame(
         store.current,
-        conversationSrc(agentId, sessionId ?? mainSessionRef.current),
+        openingSrc(agentId, sessionId, undefined, mainSessionRef.current, emailRef.current),
       )
     }
     ids.set(target.key, next)

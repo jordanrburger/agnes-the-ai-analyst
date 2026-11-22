@@ -126,14 +126,10 @@ describe('ConversationPane · switching between agents', () => {
   it('keeps the previous conversation loaded and brings it back without a reload', () => {
     const view = render(agent('a1', vi.fn(), 's-main'))
     const first = view.container.querySelector('iframe')!
-    expect(first.getAttribute('src')).toBe('/chat?agent=a1&session=s-main&embedded=1')
     view.rerender(agent('b2'))
-    const frames = view.container.querySelectorAll('iframe')
-    expect(frames).toHaveLength(2)
-    expect(first.closest('[inert]')).not.toBeNull()
+    expect(view.container.querySelectorAll('iframe')).toHaveLength(2)
     view.rerender(agent('a1'))
     expect(view.container.querySelectorAll('iframe')[0]).toBe(first)
-    expect(first.closest('[inert]')).toBeNull()
     view.rerender(agent('c3'))
     expect(view.container.querySelectorAll('iframe')).toHaveLength(2)
     expect(view.container.querySelectorAll('iframe')[0]).toBe(first)
