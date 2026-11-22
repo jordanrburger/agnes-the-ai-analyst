@@ -120,7 +120,7 @@ def test_chat_history_newest_page_carries_the_artifact_strip(world, monkeypatch)
     from app.chat.persistence import ChatRepository
     from src.repositories import agent_conversation_repo, artifacts_repo, chat_message_repo
 
-    monkeypatch.setattr(world.client.app.state, "chat_repo", ChatRepository(None), raising=False)
+    monkeypatch.setitem(world.client.app.state._state, "chat_repo", ChatRepository(None))
 
     readable = artifacts_repo().create(
         owner_user_id="grantee1", title="Report", visibility="private", instance_audience="shared", reader_menu=False
