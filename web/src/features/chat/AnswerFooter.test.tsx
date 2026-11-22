@@ -9,7 +9,7 @@ import { Transcript, type TranscriptProps } from './Transcript'
 import { emptyTranscript } from './model'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
-import { openAgentRunDetails } from './useAgentPage'
+import { openAgentRunDetails } from './agentPage'
 
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -204,7 +204,7 @@ describe('scheduled result actions', () => {
         })
       }
       const onRunDetails = vi.fn((runId: string) => {
-        if (standalone) openAgentRunDetails('agent-1', runId, true)
+        if (standalone) openAgentRunDetails(null, 'agent-1', runId, true)
       })
       const answer = 'The scheduled revenue total is 400 USD.'
       const client = {} as TranscriptProps['notes']['client']

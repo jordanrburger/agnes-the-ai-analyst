@@ -1,83 +1,86 @@
 import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { StateView } from '../../patterns'
-import { useLookNext } from '../../patterns/look'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { ApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
-import type { TopicItem } from '../agent-conversation/model'
+import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
+import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
+import { AgentChat } from './AgentChat'
 import type { AgentIndexRow } from './model'
-import {
-  AGENT_CONTEXT_MESSAGE,
-  AGENT_CREATED_MESSAGE,
-  AGENT_DELETED_MESSAGE,
-  DELETE_MESSAGE,
-  DUPLICATE_MESSAGE,
-  HEADER_SHOWN_MESSAGE,
-  PANEL_FOCUS_MESSAGE,
-  RUN_DETAILS_MESSAGE,
-  SAVE_TEMPLATE_MESSAGE,
-  SCHEDULES_CHANGED_MESSAGE,
-  LOOK_MESSAGE,
-  SESSION_MESSAGE,
-  ARTIFACTS_MESSAGE,
-  FILE_ACTION_MESSAGE,
-  CONNECTION_PICK_MESSAGE,
-  CONNECTIONS_CHANGED_MESSAGE,
-  CONNECTION_AVAILABLE_MESSAGE,
-  panelConversationOf,
-  type PanelConversation,
-  type PanelFileAction,
-  SHARE_MESSAGE,
-  SHOW_RUN_MESSAGE,
-} from '../agent-conversation/model'
-import { FramedPage } from '../notifications/FramedPage'
 
-const PANEL_MESSAGE = 'agnes:agent-panel'
-const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
-const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
-const COVER_MAX_MS = 6000
 const FOCUS_SETTLE_MS = 600
-const MAX_FRAMES = 2
-const REPLAYED = [SESSION_MESSAGE, ARTIFACTS_MESSAGE, CONNECTION_AVAILABLE_MESSAGE] as const
+const MAX_KEPT = 4
+const NO_SCHEDULES: readonly ScheduleRow[] = []
 
-type FrameMessage = { message: Record<string, unknown>; source: MessageEventSource | null }
+export interface ConversationContext {
+  agent: AgentIndexRow
+  schedules: readonly ScheduleRow[]
+  topicsVersion: number
+}
 
-interface KeptConversation {
+type FileRequest = { n: number; request: PanelFileAction }
+
+export interface ConversationPaneProps {
+  api: ApiClient
+  bootstrap: Bootstrap
+  agentId: string
+  agentName: string
+  agentAliases?: string[]
+  sessionId?: string
+  mainSessionId?: string
+  context?: ConversationContext
+  question?: string
+  fullScreen: boolean
+  panelOpen: boolean
+  onPanel: (open: boolean | 'toggle') => void
+  onClose: () => void
+  show?: { id: string; n: number } | null
+  onRunDetails?: (runId: string, inChat: boolean) => void
+  onSession?: (sessionId: string | null, pinned: boolean) => void
+  onArtifacts?: (conversation: PanelConversation) => void
+  onHistoryPainted?: () => void
+  fileAction?: FileRequest | null
+  connectionPick?: number
+  onConnectionsChanged?: () => void
+  onConnectionAvailable?: (available: boolean) => void
+  onSaveTemplate?: () => void
+  onChangeLook?: () => void
+  onShare?: () => void
+  onDuplicate?: () => void
+  onDelete?: () => void
+  onSchedulesChanged?: () => void
+  onAgentCreated?: () => void
+  onAgentDeleted?: (agentId: string) => void
+}
+
+interface Kept {
   key: string
-  src: string
+  agentRef: string
+  startSession: string | null
+  question?: string
   used: number
-  openedAt: number
-  headerShown: boolean
-  unavailable: boolean
 }
 
-interface FrameStore {
-  count: number
-  windows: Map<string, MessageEventSource | null>
-  identities: Map<string, string>
-  replays: Map<string, Map<string, FrameMessage>>
+interface Replay {
+  session?: { sessionId: string | null; pinned: boolean }
+  artifacts?: PanelConversation
+  connection?: { agentId: string; available: boolean }
 }
 
-const keepFrame = (store: FrameStore, src: string): KeptConversation => {
-  store.count += 1
-  return {
-    key: `conversation-${store.count}`,
-    src,
-    used: store.count,
-    openedAt: Date.now(),
-    headerShown: false,
-    unavailable: false,
-  }
+interface PaneLink {
+  panel: (key: string, open: boolean | 'toggle') => void
+  runDetails: (key: string, runId: string, inChat: boolean) => void
+  session: (key: string, sessionId: string | null, pinned: boolean) => void
+  artifacts: (key: string, conversation: PanelConversation) => void
+  painted: (key: string) => void
+  connectionAvailable: (key: string, agentId: string, available: boolean) => void
+  connectionsChanged: (key: string, agentId: string | null) => void
+  schedulesChanged: (key: string, agentId: string) => void
+  agentCreated: (key: string) => void
+  agentDeleted: (key: string, agentId: string) => void
 }
-
-const forgetFrame = (store: FrameStore, key: string) => {
-  store.windows.delete(key)
-  store.identities.delete(key)
-  store.replays.delete(key)
-}
-
-const windowOf = (store: FrameStore, key: string): Window | null =>
-  (store.windows.get(key) as Window | null | undefined) ?? null
 
 const sameConversation = (
   identity: string | undefined,
@@ -90,40 +93,73 @@ const sameConversation = (
   return (agent === agentId || aliases.includes(agent)) && session.join(':') === (sessionId ?? '')
 }
 
-function KeptFrame({
-  frameKey,
-  src,
-  title,
+const KeptConversation = memo(function KeptConversation({
+  api,
+  bootstrap,
+  entry,
   active,
+  title,
+  view,
+  panelOpen,
+  showRun,
+  fileAction,
+  connectionPick,
+  actions,
+  link,
   boxRef,
-  onFrameMessage,
-  onFrameUnavailable,
 }: {
-  frameKey: string
-  src: string
-  title: string
+  api: ApiClient
+  bootstrap: Bootstrap
+  entry: Kept
   active: boolean
+  title: string
+  view: ConversationContext | null
+  panelOpen: boolean
+  showRun: { id: string; n: number } | null
+  fileAction: FileRequest | null
+  connectionPick: { n: number } | null
+  actions: AgentMenuActions
+  link: PaneLink
   boxRef?: RefObject<HTMLDivElement | null>
-  onFrameMessage: (
-    key: string,
-    message: Record<string, unknown>,
-    source: MessageEventSource | null,
-  ) => void
-  onFrameUnavailable: (key: string) => void
 }) {
-  const ignore = useCallback(() => undefined, [])
-  const onMessage = useCallback(
-    (message: Record<string, unknown>, source: MessageEventSource | null) =>
-      onFrameMessage(frameKey, message, source),
-    [frameKey, onFrameMessage],
+  const { key } = entry
+  const callbacks = useMemo(
+    () => ({
+      onPanel: (open: boolean | 'toggle') => link.panel(key, open),
+      onRunDetails: (runId: string, inChat: boolean) => link.runDetails(key, runId, inChat),
+      onSession: (sessionId: string | null, pinned: boolean) =>
+        link.session(key, sessionId, pinned),
+      onArtifacts: (conversation: PanelConversation) => link.artifacts(key, conversation),
+      onHistoryPainted: () => link.painted(key),
+      onConnectionAvailable: (agentId: string, available: boolean) =>
+        link.connectionAvailable(key, agentId, available),
+      onConnectionsChanged: (agentId: string | null) => link.connectionsChanged(key, agentId),
+      onSchedulesChanged: (agentId: string) => link.schedulesChanged(key, agentId),
+      onAgentCreated: () => link.agentCreated(key),
+      onAgentDeleted: (agentId: string) => link.agentDeleted(key, agentId),
+    }),
+    [key, link],
   )
-  const onUnavailable = useCallback(
-    () => onFrameUnavailable(frameKey),
-    [frameKey, onFrameUnavailable],
+  const host = useMemo<AgentConversationHost>(
+    () => ({
+      ...callbacks,
+      active,
+      agent: view?.agent ?? null,
+      schedules: view?.schedules ?? NO_SCHEDULES,
+      topicsVersion: view?.topicsVersion ?? 0,
+      panelOpen,
+      showRun,
+      fileAction,
+      connectionPick,
+      actions,
+    }),
+    [callbacks, active, view, panelOpen, showRun, fileAction, connectionPick, actions],
   )
   return (
     <div
       ref={boxRef}
+      role="region"
+      aria-label={title}
       className={
         active
           ? 'agents-conversation__frame'
@@ -131,231 +167,158 @@ function KeptFrame({
       }
       inert={!active}
     >
-      <FramedPage
-        src={src}
-        title={title}
-        onLocation={ignore}
-        onEscape={ignore}
-        onUnavailable={onUnavailable}
-        onMessage={onMessage}
+      <AgentChat
+        api={api}
+        bootstrap={bootstrap}
+        agentRef={entry.agentRef}
+        startSession={entry.startSession}
+        question={entry.question}
+        host={host}
       />
     </div>
   )
-}
+})
 
-export function conversationSrc(agentId: string, sessionId?: string, question?: string): string {
-  const params = new URLSearchParams({ agent: agentId })
-  if (sessionId) params.set('session', sessionId)
-  if (question) params.set('q', question)
-  params.set('embedded', '1')
-  return `/chat?${params.toString()}`
-}
-
-export function ConversationPane({
-  agentId,
-  agentName,
-  agentAliases = [],
-  sessionId,
-  mainSessionId,
-  context,
-  question,
-  fullScreen,
-  panelOpen,
-  onPanel,
-  onClose,
-  show = null,
-  onRunDetails,
-  onSession,
-  onArtifacts,
-  fileAction = null,
-  connectionPick = 0,
-  onConnectionsChanged,
-  onConnectionAvailable,
-  onSaveTemplate,
-  onChangeLook,
-  onShare,
-  onDuplicate,
-  onDelete,
-  onSchedulesChanged,
-  onAgentCreated,
-  onAgentDeleted,
-}: {
-  agentId: string
-  agentName: string
-  agentAliases?: string[]
-  sessionId?: string
-  mainSessionId?: string
-  context?: {
-    agent: AgentIndexRow
-    schedules: ScheduleRow[]
-    topics?: { managed: boolean; items: TopicItem[] | null | undefined; version?: number }
-  }
-  question?: string
-  fullScreen: boolean
-  panelOpen: boolean
-  onPanel: (open: boolean | 'toggle') => void
-  onClose: () => void
-  show?: { id: string; n: number } | null
-  onRunDetails?: (runId: string, inChat: boolean) => void
-  onSession?: (sessionId: string | null, pinned: boolean) => void
-  onArtifacts?: (conversation: PanelConversation) => void
-  fileAction?: { n: number; request: PanelFileAction } | null
-  connectionPick?: number
-  onConnectionsChanged?: () => void
-  onConnectionAvailable?: (available: boolean) => void
-  onSaveTemplate?: () => void
-  onChangeLook?: () => void
-  onShare?: () => void
-  onDuplicate?: () => void
-  onDelete?: () => void
-  onSchedulesChanged?: () => void
-  onAgentCreated?: () => void
-  onAgentDeleted?: (agentId: string) => void
-}) {
-  const store = useRef<FrameStore>({
-    count: 0,
-    windows: new Map(),
-    identities: new Map(),
-    replays: new Map(),
-  })
+export function ConversationPane(props: ConversationPaneProps) {
+  const {
+    api,
+    bootstrap,
+    agentId,
+    agentName,
+    sessionId,
+    question,
+    context,
+    onSession,
+    fullScreen,
+    panelOpen,
+    onClose,
+    show = null,
+    fileAction = null,
+    connectionPick = 0,
+  } = props
+  const latest = useRef(props)
+  latest.current = props
+  const count = useRef(1)
+  const identities = useRef(new Map<string, string>())
+  const replays = useRef(new Map<string, Replay>())
+  const views = useRef(new Map<string, ConversationContext>())
   const [pane, setPane] = useState(() => {
-    const first = keepFrame(
-      store.current,
-      conversationSrc(agentId, sessionId ?? (question ? undefined : mainSessionId), question),
-    )
-    store.current.identities.set(first.key, `${agentId}:${sessionId ?? ''}`)
-    return { frames: [first], active: first.key }
+    const first: Kept = {
+      key: 'conversation-1',
+      agentRef: agentId,
+      startSession: sessionId ?? (question ? null : (props.mainSessionId ?? null)),
+      question,
+      used: 1,
+    }
+    identities.current.set(first.key, `${agentId}:${sessionId ?? ''}`)
+    return { kept: [first], active: first.key }
   })
-  const framesRef = useRef(pane.frames)
-  framesRef.current = pane.frames
+  const keptRef = useRef(pane.kept)
+  keptRef.current = pane.kept
   const activeKey = useRef(pane.active)
-  const aliasesRef = useRef(agentAliases)
-  aliasesRef.current = agentAliases
-  const mainSessionRef = useRef(mainSessionId)
-  mainSessionRef.current = mainSessionId
+  const missedSession = useRef<Replay['session'] | null>(null)
 
-  const contextRef = useRef(context)
-  contextRef.current = context
-  const sendContext = useCallback((target: MessageEventSource | null) => {
-    const current = contextRef.current
-    if (!current) return
-    ;(target as Window | null)?.postMessage(
-      {
-        type: AGENT_CONTEXT_MESSAGE,
-        agent: current.agent,
-        schedules: current.schedules,
-        topicsManaged: current.topics?.managed === true,
-        topics: current.topics?.items,
-        topicsVersion: current.topics?.version ?? 0,
+  const link = useMemo<PaneLink>(() => {
+    const live = (key: string) => key === activeKey.current
+    const ours = (agent: string | null) => {
+      const now = latest.current
+      return agent !== null && (agent === now.agentId || (now.agentAliases ?? []).includes(agent))
+    }
+    const remember = (key: string, part: Replay) =>
+      replays.current.set(key, { ...replays.current.get(key), ...part })
+    return {
+      panel: (key, open) => {
+        if (live(key)) latest.current.onPanel(open)
       },
-      window.location.origin,
-    )
+      runDetails: (key, runId, inChat) => {
+        if (live(key)) latest.current.onRunDetails?.(runId, inChat)
+      },
+      session: (key, sessionId, pinned) => {
+        remember(key, { session: { sessionId, pinned } })
+        if (!live(key)) return
+        const now = latest.current
+        identities.current.set(key, `${now.agentId}:${pinned ? (sessionId ?? '') : ''}`)
+        if (now.onSession) now.onSession(sessionId, pinned)
+        else missedSession.current = { sessionId, pinned }
+      },
+      artifacts: (key, conversation) => {
+        remember(key, { artifacts: conversation })
+        if (live(key)) latest.current.onArtifacts?.(conversation)
+      },
+      painted: (key) => {
+        if (live(key)) latest.current.onHistoryPainted?.()
+      },
+      connectionAvailable: (key, agent, available) => {
+        remember(key, { connection: { agentId: agent, available } })
+        if (live(key) && ours(agent)) latest.current.onConnectionAvailable?.(available)
+      },
+      connectionsChanged: (key, agent) => {
+        if (live(key) && ours(agent)) latest.current.onConnectionsChanged?.()
+      },
+      schedulesChanged: (key, agent) => {
+        if (live(key) && ours(agent)) latest.current.onSchedulesChanged?.()
+      },
+      agentCreated: (key) => {
+        if (live(key)) latest.current.onAgentCreated?.()
+      },
+      agentDeleted: (key, agent) => {
+        if (live(key)) latest.current.onAgentDeleted?.(agent)
+      },
+    }
   }, [])
 
+  const actions = useMemo<AgentMenuActions>(
+    () => ({
+      share: () => latest.current.onShare?.(),
+      changeLook: () => latest.current.onChangeLook?.(),
+      saveTemplate: () => latest.current.onSaveTemplate?.(),
+      duplicate: () => latest.current.onDuplicate?.(),
+      remove: () => latest.current.onDelete?.(),
+    }),
+    [],
+  )
+
   useLayoutEffect(() => {
-    const ids = store.current.identities
+    const ids = identities.current
     const next = `${agentId}:${sessionId ?? ''}`
     const current = activeKey.current
-    const aliases = aliasesRef.current
+    const aliases = latest.current.agentAliases ?? []
     if (sameConversation(ids.get(current), agentId, sessionId, aliases)) {
       ids.set(current, next)
       return
     }
-    const frames = framesRef.current
-    const kept = frames.find(
-      (f) =>
-        f.key !== current &&
-        !f.unavailable &&
-        sameConversation(ids.get(f.key), agentId, sessionId, aliases),
+    const kept = keptRef.current.find(
+      (k) => k.key !== current && sameConversation(ids.get(k.key), agentId, sessionId, aliases),
     )
-    let target: KeptConversation
-    if (kept) {
-      store.current.count += 1
-      target = { ...kept, used: store.current.count }
-    } else {
-      target = keepFrame(
-        store.current,
-        conversationSrc(agentId, sessionId ?? mainSessionRef.current),
-      )
-    }
+    count.current += 1
+    const target: Kept = kept
+      ? { ...kept, used: count.current }
+      : {
+          key: `conversation-${count.current}`,
+          agentRef: agentId,
+          startSession: sessionId ?? latest.current.mainSessionId ?? null,
+          used: count.current,
+        }
     ids.set(target.key, next)
     activeKey.current = target.key
-    const others = frames
-      .filter((f) => f.key !== target.key && !(f.key === current && f.unavailable))
+    const others = keptRef.current
+      .filter((k) => k.key !== target.key)
       .sort((a, b) => b.used - a.used)
-    const dropped = new Set([
-      ...others.slice(MAX_FRAMES - 1).map((f) => f.key),
-      ...frames.filter((f) => f.key === current && f.unavailable).map((f) => f.key),
-    ])
-    for (const key of dropped) forgetFrame(store.current, key)
+    const dropped = new Set(others.slice(MAX_KEPT - 1).map((k) => k.key))
+    for (const key of dropped) {
+      ids.delete(key)
+      replays.current.delete(key)
+      views.current.delete(key)
+    }
     setPane((pending) => ({
-      frames: (kept
-        ? pending.frames.map((f) => (f.key === target.key ? { ...f, used: target.used } : f))
-        : [...pending.frames, target]
-      ).filter((f) => !dropped.has(f.key)),
+      kept: (kept
+        ? pending.kept.map((k) => (k.key === target.key ? target : k))
+        : [...pending.kept, target]
+      ).filter((k) => !dropped.has(k.key)),
       active: target.key,
     }))
   }, [agentId, sessionId])
 
-  useEffect(() => {
-    sendContext(windowOf(store.current, activeKey.current))
-  }, [
-    context?.agent,
-    context?.schedules,
-    context?.topics?.items,
-    context?.topics?.version,
-    sendContext,
-  ])
-
-  const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
-    ;(target as Window | null)?.postMessage(
-      { type: PANEL_STATE_MESSAGE, open },
-      window.location.origin,
-    )
-  }, [])
-
-  useEffect(() => tell(windowOf(store.current, activeKey.current), panelOpen), [panelOpen, tell])
-
-  const activeBox = useRef<HTMLDivElement>(null)
-  const wasOpen = useRef(panelOpen)
-  useEffect(() => {
-    const closed = wasOpen.current && !panelOpen
-    wasOpen.current = panelOpen
-    if (!closed) return
-    const target = windowOf(store.current, activeKey.current)
-    const iframe = activeBox.current?.querySelector('iframe') ?? null
-    const settled = () => {
-      const active = document.activeElement
-      return !active || active === document.body || active === iframe
-    }
-    if (!target || !iframe) {
-      if (settled())
-        document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
-      return
-    }
-    let timer = 0
-    const stop = () => {
-      window.clearTimeout(timer)
-      iframe.removeEventListener('focus', handBack)
-    }
-    const handBack = () => {
-      stop()
-      iframe.focus()
-      target.postMessage({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
-    }
-    if (settled()) {
-      handBack()
-      return
-    }
-    timer = window.setTimeout(() => {
-      if (settled()) handBack()
-      else stop()
-    }, FOCUS_SETTLE_MS)
-    iframe.addEventListener('focus', handBack)
-    return stop
-  }, [panelOpen, agentId])
-
-  const missedSession = useRef<{ sessionId: string | null; pinned: boolean } | null>(null)
   useEffect(() => {
     const missed = missedSession.current
     if (!onSession || !missed) return
@@ -363,179 +326,67 @@ export function ConversationPane({
     onSession(missed.sessionId, missed.pinned)
   }, [onSession])
 
-  const showRef = useRef(show)
-  const showRun = useCallback((target: MessageEventSource | null, id: string) => {
-    const frame =
-      (target as Window | null) ?? activeBox.current?.querySelector('iframe')?.contentWindow
-    frame?.postMessage({ type: SHOW_RUN_MESSAGE, runId: id }, window.location.origin)
-  }, [])
   useEffect(() => {
-    if (!fileAction) return
-    const frame =
-      windowOf(store.current, activeKey.current) ??
-      activeBox.current?.querySelector('iframe')?.contentWindow
-    frame?.postMessage({ type: FILE_ACTION_MESSAGE, ...fileAction.request }, window.location.origin)
-  }, [fileAction])
-  useEffect(() => {
-    if (connectionPick === 0) return
-    const frame =
-      windowOf(store.current, activeKey.current) ??
-      activeBox.current?.querySelector('iframe')?.contentWindow
-    frame?.postMessage({ type: CONNECTION_PICK_MESSAGE }, window.location.origin)
-  }, [connectionPick])
-  useEffect(() => {
-    showRef.current = show
-    if (show) showRun(windowOf(store.current, activeKey.current), show.id)
-  }, [show, showRun])
+    const stored = replays.current.get(pane.active)
+    if (!stored) return
+    if (stored.session) link.session(pane.active, stored.session.sessionId, stored.session.pinned)
+    if (stored.artifacts) link.artifacts(pane.active, stored.artifacts)
+    if (stored.connection)
+      link.connectionAvailable(pane.active, stored.connection.agentId, stored.connection.available)
+  }, [pane.active, link])
 
-  const onMessage = useCallback(
-    (message: Record<string, unknown>, source: MessageEventSource | null) => {
-      if (message.type === PANEL_READY_MESSAGE) {
-        sendContext(source)
-        tell(source, panelOpen)
-        if (showRef.current) showRun(source, showRef.current.id)
-      } else if (message.type === RUN_DETAILS_MESSAGE) {
-        if (typeof message.runId === 'string' && message.runId)
-          onRunDetails?.(message.runId, message.inChat === true)
-      } else if (message.type === SESSION_MESSAGE) {
-        if (message.agentId === agentId) {
-          const reported = typeof message.sessionId === 'string' ? message.sessionId : null
-          const pinned = message.pinned === true
-          store.current.identities.set(
-            activeKey.current,
-            `${agentId}:${pinned ? (reported ?? '') : ''}`,
-          )
-          sendContext(source)
-          if (onSession) onSession(reported, pinned)
-          else missedSession.current = { sessionId: reported, pinned }
-        }
-      } else if (message.type === ARTIFACTS_MESSAGE) {
-        if (message.agentId === agentId) onArtifacts?.(panelConversationOf(message))
-      } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
-        if (message.agentId === agentId) onSaveTemplate?.()
-      } else if (message.type === LOOK_MESSAGE) {
-        if (message.agentId === agentId) onChangeLook?.()
-      } else if (message.type === SHARE_MESSAGE) {
-        if (message.agentId === agentId) onShare?.()
-      } else if (message.type === DUPLICATE_MESSAGE) {
-        if (message.agentId === agentId) onDuplicate?.()
-      } else if (message.type === DELETE_MESSAGE) {
-        if (message.agentId === agentId) onDelete?.()
-      } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
-        if (message.agentId === agentId) onSchedulesChanged?.()
-      } else if (message.type === CONNECTION_AVAILABLE_MESSAGE) {
-        if (message.agentId === agentId) onConnectionAvailable?.(message.available === true)
-      } else if (message.type === CONNECTIONS_CHANGED_MESSAGE) {
-        if (message.agentId === agentId) onConnectionsChanged?.()
-      } else if (message.type === AGENT_CREATED_MESSAGE) {
-        onAgentCreated?.()
-      } else if (message.type === AGENT_DELETED_MESSAGE) {
-        if (typeof message.agentId === 'string') onAgentDeleted?.(message.agentId)
-      } else if (message.type === PANEL_MESSAGE) {
-        const open = message.open
-        if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
-      }
-    },
-    [
-      agentId,
-      onDelete,
-      onDuplicate,
-      onPanel,
-      onSchedulesChanged,
-      onAgentCreated,
-      onAgentDeleted,
-      onConnectionsChanged,
-      onConnectionAvailable,
-      onRunDetails,
-      onSaveTemplate,
-      onChangeLook,
-      onSession,
-      onArtifacts,
-      onShare,
-      panelOpen,
-      sendContext,
-      showRun,
-      tell,
-    ],
+  const viewAgent = context?.agent
+  const viewSchedules = context?.schedules
+  const viewTopics = context?.topicsVersion ?? 0
+  const view = useMemo<ConversationContext | null>(
+    () =>
+      viewAgent && viewSchedules
+        ? { agent: viewAgent, schedules: viewSchedules, topicsVersion: viewTopics }
+        : null,
+    [viewAgent, viewSchedules, viewTopics],
   )
-  const onMessageRef = useRef(onMessage)
-  onMessageRef.current = onMessage
-  const panelOpenRef = useRef(panelOpen)
-  panelOpenRef.current = panelOpen
+  useEffect(() => {
+    if (view) views.current.set(pane.active, view)
+  }, [view, pane.active])
 
-  const markShown = useCallback((key: string) => {
-    setPane((current) =>
-      current.frames.some((f) => f.key === key && !f.headerShown)
-        ? {
-            ...current,
-            frames: current.frames.map((f) => (f.key === key ? { ...f, headerShown: true } : f)),
-          }
-        : current,
-    )
-  }, [])
+  const fileTarget = useRef<{ request: FileRequest | null; key: string }>({
+    request: fileAction,
+    key: '',
+  })
+  if (fileTarget.current.request !== fileAction)
+    fileTarget.current = { request: fileAction, key: pane.active }
+  const pick = useMemo(() => (connectionPick > 0 ? { n: connectionPick } : null), [connectionPick])
+  const pickTarget = useRef<{ request: { n: number } | null; key: string }>({
+    request: pick,
+    key: '',
+  })
+  if (pickTarget.current.request !== pick) pickTarget.current = { request: pick, key: pane.active }
 
-  const onFrameMessage = useCallback(
-    (key: string, message: Record<string, unknown>, source: MessageEventSource | null) => {
-      if (message.type === PANEL_READY_MESSAGE) store.current.windows.set(key, source)
-      if (message.type === HEADER_SHOWN_MESSAGE) {
-        markShown(key)
-        return
-      }
-      if (REPLAYED.some((type) => type === message.type)) {
-        const stored = store.current.replays.get(key) ?? new Map<string, FrameMessage>()
-        stored.set(String(message.type), { message, source })
-        store.current.replays.set(key, stored)
-      }
-      if (key === activeKey.current) onMessageRef.current(message, source)
-    },
-    [markShown],
-  )
-
-  const onFrameUnavailable = useCallback((key: string) => {
-    if (key === activeKey.current) {
-      setPane((current) => ({
-        ...current,
-        frames: current.frames.map((f) => (f.key === key ? { ...f, unavailable: true } : f)),
-      }))
+  const activeBox = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(panelOpen)
+  useEffect(() => {
+    const closed = wasOpen.current && !panelOpen
+    wasOpen.current = panelOpen
+    if (!closed) return
+    const lost = () => {
+      const focused = document.activeElement
+      return !focused || focused === document.body || !focused.isConnected
+    }
+    const handBack = () => {
+      const toggle = activeBox.current?.querySelector<HTMLElement>(AGENT_PANEL_TOGGLE)
+      if (toggle) toggle.focus()
+      else document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
+    }
+    if (lost()) {
+      handBack()
       return
     }
-    forgetFrame(store.current, key)
-    setPane((current) => ({ ...current, frames: current.frames.filter((f) => f.key !== key) }))
-  }, [])
-
-  useEffect(() => {
-    const target = windowOf(store.current, pane.active)
-    if (!target) return
-    sendContext(target)
-    tell(target, panelOpenRef.current)
-    const stored = store.current.replays.get(pane.active)
-    for (const type of REPLAYED) {
-      const kept = stored?.get(type)
-      if (kept) onMessageRef.current(kept.message, kept.source)
-    }
-  }, [pane.active, sendContext, tell])
-
-  const active = pane.frames.find((f) => f.key === pane.active)
-  const activeShown = active?.headerShown ?? true
-  const activeOpenedAt = active?.openedAt ?? 0
-  useEffect(() => {
-    if (activeShown) return
-    const key = pane.active
-    const timer = window.setTimeout(
-      () => markShown(key),
-      Math.max(0, COVER_MAX_MS - (Date.now() - activeOpenedAt)),
-    )
+    const timer = window.setTimeout(() => {
+      if (lost()) handBack()
+    }, FOCUS_SETTLE_MS)
     return () => window.clearTimeout(timer)
-  }, [pane.active, activeShown, activeOpenedAt, markShown])
+  }, [panelOpen, agentId])
 
-  const lookNext = useLookNext()
-  const covered =
-    lookNext &&
-    active !== undefined &&
-    !active.unavailable &&
-    !active.headerShown &&
-    context?.agent !== undefined &&
-    !context.agent.is_default
   const title = agentName ? `Conversation with ${agentName}` : 'Conversation'
 
   return (
@@ -548,25 +399,32 @@ export function ConversationPane({
           </Button>
         </div>
       ) : null}
-      {active?.unavailable ? (
-        <StateView state="failed" message="This conversation could not be opened here." />
-      ) : null}
       <div className="agents-conversation__stack">
-        {pane.frames.map((f) =>
-          f.unavailable ? null : (
-            <KeptFrame
-              key={f.key}
-              frameKey={f.key}
-              src={f.src}
-              title={f.key === pane.active ? title : 'Conversation'}
-              active={f.key === pane.active}
-              boxRef={f.key === pane.active ? activeBox : undefined}
-              onFrameMessage={onFrameMessage}
-              onFrameUnavailable={onFrameUnavailable}
+        {pane.kept.map((entry) => {
+          const active = entry.key === pane.active
+          return (
+            <KeptConversation
+              key={entry.key}
+              api={api}
+              bootstrap={bootstrap}
+              entry={entry}
+              active={active}
+              title={active ? title : 'Conversation'}
+              view={active ? view : (views.current.get(entry.key) ?? null)}
+              panelOpen={active && panelOpen}
+              showRun={active ? show : null}
+              fileAction={
+                active && fileTarget.current.key === entry.key ? fileTarget.current.request : null
+              }
+              connectionPick={
+                active && pickTarget.current.key === entry.key ? pickTarget.current.request : null
+              }
+              actions={actions}
+              link={link}
+              boxRef={active ? activeBox : undefined}
             />
-          ),
-        )}
-        {covered ? <div className="agents-conversation__cover" aria-hidden /> : null}
+          )
+        })}
       </div>
     </div>
   )

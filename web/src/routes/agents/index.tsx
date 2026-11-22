@@ -186,6 +186,7 @@ export const Route = createFileRoute('/agents/')({
 
 const QUERY_KEY = ['agents-index'] as const
 const SCHEDULES_KEY = ['agent-schedules'] as const
+const NO_SCHEDULES: readonly ScheduleRow[] = []
 const TEMPLATE_GONE =
   "We couldn't find that template. It may have been deleted or not shared with you."
 const ADMIN_HINT_KEY = 'agnes.agents.adminHintDismissed'
@@ -248,7 +249,7 @@ function AgentsRoute() {
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
-  const paintGate = usePaintGate()
+  const { open: paintGate, release: releasePaint } = usePaintGate()
   const simpleListPolling =
     bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel
       ? 30_000
@@ -1412,6 +1413,8 @@ function AgentsRoute() {
       />
     ) : (
       <ConversationPane
+        api={api}
+        bootstrap={bootstrap}
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
@@ -1432,13 +1435,10 @@ function AgentsRoute() {
         }}
         context={{
           agent: openAgent,
-          schedules: schedulesByAgent.get(openAgent.id) ?? [],
-          topics: {
-            managed: topicsOn,
-            items: listTopics.isError ? null : listTopics.data,
-            version: topicsVersion,
-          },
+          schedules: schedulesByAgent.get(openAgent.id) ?? NO_SCHEDULES,
+          topicsVersion,
         }}
+        onHistoryPainted={releasePaint}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1490,8 +1490,11 @@ function AgentsRoute() {
     )
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
     <ConversationPane
+      api={api}
+      bootstrap={bootstrap}
       agentId={search.open}
       agentName=""
+      onHistoryPainted={releasePaint}
       sessionId={search.session}
       question={search.ask}
       fullScreen={narrow}

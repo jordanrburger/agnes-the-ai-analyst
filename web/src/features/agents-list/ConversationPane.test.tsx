@@ -1,149 +1,111 @@
-import { act, render } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  AGENT_DELETED_MESSAGE,
-  PANEL_FOCUS_MESSAGE,
-  PANEL_READY_MESSAGE,
-  SESSION_MESSAGE,
-} from '../agent-conversation/model'
-import { ConversationPane } from './ConversationPane'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import type { AgentConversationHost } from '../agent-conversation/host'
+import { ConversationPane, type ConversationPaneProps } from './ConversationPane'
 
-function pane(panelOpen: boolean) {
+const hosts = new Map<string, AgentConversationHost>()
+const mounts: string[] = []
+
+vi.mock('./AgentChat', () => ({
+  AgentChat: ({ agentRef, host }: { agentRef: string; host: AgentConversationHost }) => {
+    hosts.set(agentRef, host)
+    useEffect(() => {
+      mounts.push(agentRef)
+    }, [agentRef])
+    return (
+      <button type="button" data-agent-panel-toggle="">
+        {`Panel of ${agentRef}`}
+      </button>
+    )
+  },
+}))
+
+const api = createApiClient('csrf-test', 'http://localhost')
+const bootstrap = {} as Bootstrap
+
+function pane(props: Partial<ConversationPaneProps> = {}) {
   return (
     <ConversationPane
+      api={api}
+      bootstrap={bootstrap}
       agentId="a1"
       agentName="Close checker"
       fullScreen={false}
-      panelOpen={panelOpen}
+      panelOpen={false}
       onPanel={vi.fn()}
       onClose={vi.fn()}
+      {...props}
     />
   )
 }
 
-function row() {
-  const link = document.createElement('a')
-  link.href = '/agents?open=a1'
-  link.dataset.agentRow = 'a1'
-  document.body.appendChild(link)
-  return link
-}
+const host = (agent: string) => hosts.get(agent)!
 
 afterEach(() => {
+  hosts.clear()
+  mounts.length = 0
   document.querySelectorAll('[data-agent-row]').forEach((el) => el.remove())
 })
 
 describe('ConversationPane · closing the agent panel', () => {
   it('hands focus back to the panel toggle inside the conversation', () => {
-    const view = render(pane(true))
-    const iframe = view.container.querySelector('iframe')!
-    const frame = iframe.contentWindow!
-    const post = vi.spyOn(frame, 'postMessage')
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          source: frame,
-          data: { type: PANEL_READY_MESSAGE },
-        }),
-      )
-    })
+    const view = render(pane({ panelOpen: true }))
     ;(document.activeElement as HTMLElement | null)?.blur()
-    view.rerender(pane(false))
-    expect(post).toHaveBeenCalledWith({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
-    expect(document.activeElement).toBe(iframe)
-  })
-
-  it('falls back to the agent row when the conversation is not ready', () => {
-    const link = row()
-    const view = render(pane(true))
-    view.rerender(pane(false))
-    expect(document.activeElement).toBe(link)
+    view.rerender(pane({ panelOpen: false }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panel of a1' }))
   })
 
   it('leaves focus alone when it is still somewhere on the page', () => {
-    const link = row()
     const other = document.createElement('button')
     document.body.appendChild(other)
-    const view = render(pane(true))
+    const view = render(pane({ panelOpen: true }))
     other.focus()
-    view.rerender(pane(false))
+    view.rerender(pane({ panelOpen: false }))
     expect(document.activeElement).toBe(other)
-    expect(document.activeElement).not.toBe(link)
     other.remove()
   })
 })
 
-describe('ConversationPane · deleting the open agent from its chat', () => {
-  it('reports the deleted agent id to the page', () => {
+describe('ConversationPane · talking to the conversation', () => {
+  it('passes the panel and menu requests of the shown conversation to the page', () => {
+    const onPanel = vi.fn()
+    const onShare = vi.fn()
     const onAgentDeleted = vi.fn()
-    const view = render(
-      <ConversationPane
-        agentId="a1"
-        agentName="Close checker"
-        fullScreen={false}
-        panelOpen
-        onPanel={vi.fn()}
-        onClose={vi.fn()}
-        onAgentDeleted={onAgentDeleted}
-      />,
-    )
+    render(pane({ onPanel, onShare, onAgentDeleted }))
     act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          source: view.container.querySelector('iframe')!.contentWindow,
-          data: { type: AGENT_DELETED_MESSAGE, agentId: 'a1' },
-        }),
-      )
+      host('a1').onPanel('toggle')
+      host('a1').actions.share()
+      host('a1').onAgentDeleted('a1')
     })
+    expect(onPanel).toHaveBeenCalledWith('toggle')
+    expect(onShare).toHaveBeenCalled()
     expect(onAgentDeleted).toHaveBeenCalledWith('a1')
   })
 })
 
 describe('ConversationPane · switching between agents', () => {
-  function agent(agentId: string, onSession = vi.fn(), mainSessionId?: string) {
-    return (
-      <ConversationPane
-        agentId={agentId}
-        agentName={agentId}
-        mainSessionId={mainSessionId}
-        fullScreen={false}
-        panelOpen={false}
-        onPanel={vi.fn()}
-        onClose={vi.fn()}
-        onSession={onSession}
-      />
-    )
-  }
-  const post = (source: Window, data: Record<string, unknown>) =>
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', { origin: window.location.origin, source, data }),
-      )
-    })
-
-  it('keeps the previous conversation loaded and brings it back without a reload', () => {
-    const view = render(agent('a1', vi.fn(), 's-main'))
-    const first = view.container.querySelector('iframe')!
-    view.rerender(agent('b2'))
-    expect(view.container.querySelectorAll('iframe')).toHaveLength(2)
-    view.rerender(agent('a1'))
-    expect(view.container.querySelectorAll('iframe')[0]).toBe(first)
-    view.rerender(agent('c3'))
-    expect(view.container.querySelectorAll('iframe')).toHaveLength(2)
-    expect(view.container.querySelectorAll('iframe')[0]).toBe(first)
+  it('keeps recent conversations mounted and brings them back without a reload', () => {
+    const view = render(pane())
+    for (const agentId of ['b2', 'c3', 'a1', 'd4', 'b2']) view.rerender(pane({ agentId }))
+    expect(mounts).toEqual(['a1', 'b2', 'c3', 'd4'])
+    expect(view.container.querySelector('iframe')).toBeNull()
+    view.rerender(pane({ agentId: 'e5' }))
+    expect(mounts).toEqual(['a1', 'b2', 'c3', 'd4', 'e5'])
+    view.rerender(pane({ agentId: 'c3' }))
+    expect(mounts.at(-1)).toBe('c3')
+    expect(screen.getAllByRole('button', { hidden: true })).toHaveLength(4)
   })
 
   it('ignores a hidden conversation and replays its session once it is shown again', () => {
     const onSession = vi.fn()
-    const view = render(agent('a1', onSession))
-    const first = view.container.querySelector('iframe')!.contentWindow!
-    view.rerender(agent('b2', onSession))
-    post(first, { type: SESSION_MESSAGE, agentId: 'a1', sessionId: 's-a1', pinned: false })
+    const view = render(pane({ onSession }))
+    view.rerender(pane({ agentId: 'b2', onSession }))
+    act(() => host('a1').onSession('s-a1', false))
     expect(onSession).not.toHaveBeenCalled()
-    post(first, { type: PANEL_READY_MESSAGE })
-    view.rerender(agent('a1', onSession))
+    view.rerender(pane({ agentId: 'a1', onSession }))
     expect(onSession).toHaveBeenCalledWith('s-a1', false)
   })
 })
