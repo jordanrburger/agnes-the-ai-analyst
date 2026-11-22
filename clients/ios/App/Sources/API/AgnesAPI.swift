@@ -44,7 +44,7 @@ struct HistoryPage: Equatable, Sendable {
       if let sources = message["sources"], !sources.isNull { extra["sources"] = sources }
       if let files = message["files"], !files.isNull { extra["files"] = files }
       if !extra.isEmpty { extras[id] = .object(extra) }
-      if message["role"]?.stringValue == "assistant", let list = message["artifacts"], list.arrayValue != nil {
+      if let list = message["artifacts"], list.arrayValue != nil {
         let createdAt = message["created_at"]?.stringValue ?? ""
         if newestArtifacts == nil || createdAt >= newestArtifacts!.createdAt { newestArtifacts = (createdAt, list) }
       }

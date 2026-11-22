@@ -17,20 +17,25 @@ final class MermaidRenderer: @unchecked Sendable {
       guard let context = prepared() else { return nil }
       context.exception = nil
       context.setObject(code, forKeyedSubscript: "__agnesDiagramSource" as NSString)
+      context.setObject(MermaidRenderer.maxOutputBytes, forKeyedSubscript: "__agnesDiagramLimit" as NSString)
       let result = context.evaluateScript(
         """
         (function () {
           try {
             var out = __agnesPele.render(__agnesDiagramSource, { fontFamily: "-apple-system, system-ui, sans-serif" });
-            return typeof out.svg === "string" ? out.svg : null;
+            return typeof out.svg === "string" && out.svg.length <= __agnesDiagramLimit ? out.svg : null;
           } catch (error) {
             return null;
           }
         })()
         """)
-      guard context.exception == nil, let result, result.isString, let svg = result.toString(), !svg.isEmpty,
-        svg.utf8.count <= MermaidRenderer.maxOutputBytes
+      guard context.exception == nil, let result, result.isString,
+        let length = result.objectForKeyedSubscript("length"), length.isNumber,
+        length.toDouble() <= Double(MermaidRenderer.maxOutputBytes)
       else { return nil }
+      guard let svg = result.toString(), !svg.isEmpty, svg.utf8.count <= MermaidRenderer.maxOutputBytes else {
+        return nil
+      }
       return svg
     }
 

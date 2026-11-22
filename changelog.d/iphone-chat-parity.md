@@ -12,6 +12,6 @@
   messages show attachments and quotes as labels. Pictures and diagrams are
   drawn on the phone with nothing loaded from the network. The newest page
   of a conversation's history (`direction=backward` without a cursor) now
-  carries the conversation's artifacts on its last answer, as the full
-  history does, so the app shows them again when a conversation is
+  carries the conversation's artifacts on its newest answer (or its newest
+  message when the page holds no answer), as the full history does, so the app shows them again when a conversation is
   reopened. See [The app for iPhone](/documentation/iphone-app).

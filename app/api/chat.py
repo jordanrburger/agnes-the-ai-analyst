@@ -3973,6 +3973,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    stamp_any_row: bool = False,
     files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
@@ -4043,6 +4044,8 @@ def _message_rows(
         elif m.role == "assistant":
             prior_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
+    if last_assistant is None and stamp_any_row and out:
+        last_assistant = out[-1]
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
         # Always stamped, an empty list included — the client clears the
@@ -4137,6 +4140,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
         history_rows=history_rows,
         subject_ref=_artifact_subject_ref(s),
         stamp_artifacts=newest,
+        stamp_any_row=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
     )
     body: dict[str, Any] = {
