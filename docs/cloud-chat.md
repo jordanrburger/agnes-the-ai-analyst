@@ -1770,7 +1770,9 @@ all deliberate:
   That replacement is pinned to a Docker sandbox even when the agent has a
   Computer, because a Computer's `HOME`, where plugins are installed, survives a
   respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker written
-  before the old sandbox is stopped and kept from then on, so a failed replacement,
+  once the old sandbox has been stopped (a refused retirement writes none), read by
+  `_computer_for_session` (so composer preparation honours it too) and kept from
+  then on, so a failed replacement,
   a gateway restart or a later respawn of that conversation stays on Docker, where
   it already ran. The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on

@@ -714,11 +714,14 @@ def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F81
             manager._provider.destroy = AsyncMock()
             await manager._pause_live(live)
 
-            async def computer_for(session, **kwargs):
-                return {"id": "agent-box", "status": "running"}
-
             monkeypatch.setattr(manager, "_computer_provider", computer)
-            monkeypatch.setattr(manager, "_computer_for_session", computer_for)
+            monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
+            monkeypatch.setattr(
+                "src.computers.service.computer_for_run",
+                lambda agent, user_id: {"id": "agent-box", "status": "running"},
+            )
+            unpinned = manager._repo.get_session(session.id)
+            assert await manager._computer_for_session(unpinned) == {"id": "agent-box", "status": "running"}
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             manager._provider.spawn.return_value = fresh

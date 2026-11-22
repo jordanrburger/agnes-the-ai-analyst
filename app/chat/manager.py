@@ -6274,6 +6274,10 @@ class ChatManager:
             raise SessionPluginsChanged(session.id)
         return True
 
+    def _retire_native_refs(self, chat_id: str) -> None:
+        self._revoke_native_tickets(chat_id)
+        self._repo.clear_sandbox_ref(chat_id)
+
     async def _resume_live(self, live: LiveSession) -> None:
         try:
             await self._resume_live_unnoted(live)
@@ -6353,12 +6357,12 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
-                    if plugins_stale:
-                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6749,11 +6753,12 @@ class ChatManager:
         if plugins_refusal is not None:
             raise plugins_refusal
         if plugins_stale:
-            await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
+            from app.chat.critical_threads import critical_thread
+
             refs_cleared = await self._destroy_old_sandbox(session)
+            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
-                await asyncio.to_thread(self._revoke_native_tickets, session.id)
-                await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
+                await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
                 refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
                 if refreshed is None:
@@ -7828,8 +7833,6 @@ class ChatManager:
         from src.computers.errors import ComputerError
         from src.computers.runner_client import ComputersRunnerUnavailable
 
-        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
-            return None
         try:
             computer = await self._computer_for_session(session, raise_resolver_errors=True)
         except ComputerError as exc:
@@ -7880,6 +7883,8 @@ class ChatManager:
             or is_action_mode_session(session)
             or self._current_runtime() != "docker"
         ):
+            return None
+        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
             return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
