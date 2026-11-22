@@ -7,13 +7,13 @@ import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
 import { FileEditor } from './FileEditor'
 import type { CodeSession } from './useCodeSession'
-import { FileNotes } from './WorkspaceNotes'
+import { FileNotes, hasFileNotes } from './WorkspaceNotes'
 
 const NARROW_PX = 640
 
 const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeight: '24rem' }
 
-const FRAME: CSSProperties = { borderRadius: 'var(--ds-radius-card)' }
+export const FRAME: CSSProperties = { borderRadius: 'var(--ds-radius-card)' }
 
 function blockingState(session: CodeSession): ReactNode {
   if (session.gone)
@@ -52,12 +52,16 @@ export function CodeView({
   session,
   onAsk,
   fill = false,
+  bare = false,
 }: {
   session: CodeSession
   onAsk?: (context: AskContext) => void
   fill?: boolean
+  bare?: boolean
 }) {
-  return blockingState(session) ?? <CodeFrame session={session} onAsk={onAsk} fill={fill} />
+  const blocked = blockingState(session)
+  if (blocked) return bare ? <div className="tw:p-3">{blocked}</div> : blocked
+  return <CodeFrame session={session} onAsk={onAsk} fill={fill} bare={bare} />
 }
 
 export function CodeCanvas({
@@ -80,10 +84,12 @@ function CodeFrame({
   session,
   onAsk,
   fill,
+  bare,
 }: {
   session: CodeSession
   onAsk?: (context: AskContext) => void
   fill: boolean
+  bare: boolean
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
@@ -92,13 +98,21 @@ function CodeFrame({
   const showFiles = narrow && (filesOpen || !session.openPath)
   return (
     <div
-      className={`tw:flex tw:min-w-0 tw:flex-col tw:gap-3${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+      className={`tw:flex tw:min-w-0 tw:flex-col${bare ? '' : ' tw:gap-3'}${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
     >
-      <FileNotes session={session} />
+      {bare && hasFileNotes(session) ? (
+        <div className="tw:flex tw:flex-col tw:gap-3 tw:px-3 tw:pt-3">
+          <FileNotes session={session} />
+        </div>
+      ) : bare ? null : (
+        <FileNotes session={session} />
+      )}
       <div
         ref={setFrame}
-        className={`tw:flex tw:min-w-0 tw:overflow-hidden tw:border tw:border-border${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
-        style={fill ? FRAME : { ...FRAME, ...FIXED_HEIGHT }}
+        className={`tw:flex tw:min-w-0 tw:overflow-hidden${bare ? '' : ' tw:border tw:border-border'}${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+        style={
+          bare ? (fill ? undefined : FIXED_HEIGHT) : fill ? FRAME : { ...FRAME, ...FIXED_HEIGHT }
+        }
       >
         {!narrow || showFiles ? (
           <div

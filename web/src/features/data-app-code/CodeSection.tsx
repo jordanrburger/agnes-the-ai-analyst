@@ -7,7 +7,9 @@ import { readBootstrap } from '../../bootstrap'
 import { AppLink, IconButton, Note, Segmented, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
+import { ApiError } from '../../api/errors'
 import { CodeWorkspace } from './CodeWorkspace'
+import { FRAME } from './CodeView'
 import { FullScreenLink } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
@@ -42,23 +44,34 @@ function ExternalCode({ app }: { app: DataAppDetail }) {
   )
 }
 
+function hasNoCode(app: DataAppDetail, session: CodeSession): boolean {
+  return (
+    !app.is_draft &&
+    session.tree.isError &&
+    session.tree.error instanceof ApiError &&
+    session.tree.error.status === 404
+  )
+}
+
 function CodeSummary({
   session,
+  noCode,
   onOpen,
-  children,
 }: {
   session: CodeSession
+  noCode: boolean
   onOpen: () => void
-  children: ReactNode
 }) {
   const files = session.tree.data?.entries.filter((entry) => entry.status !== 'D').length
   const changed = session.isDraft ? (session.changes.data?.files.length ?? 0) : 0
-  const facts = session.tree.isError
-    ? ["Couldn't list the files. Open the code to try again."]
-    : [
-        files === undefined ? null : pluralize(files, 'file'),
-        changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
-      ].filter(Boolean)
+  const facts = noCode
+    ? ['No code yet']
+    : session.tree.isError
+      ? ["Couldn't list the files. Open the code to try again."]
+      : [
+          files === undefined ? null : pluralize(files, 'file'),
+          changed > 0 ? `${pluralize(changed, 'file')} changed in the draft` : null,
+        ].filter(Boolean)
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
       <Button variant="secondary" size="small" onClick={onOpen}>
@@ -68,8 +81,38 @@ function CodeSummary({
       {facts.length > 0 ? (
         <span className="tw:text-sm tw:text-muted-foreground">{facts.join(' · ')}</span>
       ) : null}
-      <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">{children}</div>
     </div>
+  )
+}
+
+function NoCodeYet({ pushAccess, onHide }: { pushAccess?: ReactNode; onHide: () => void }) {
+  return (
+    <div
+      className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:border tw:border-border"
+      style={FRAME}
+    >
+      <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
+        <span className="tw:text-sm tw:font-medium">No code yet</span>
+        <div className="tw:ml-auto">
+          <HideCode onHide={onHide} />
+        </div>
+      </div>
+      <div className="tw:p-3">
+        {pushAccess ?? (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            The app&apos;s owner pushes the first version of its code from their computer.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function HideCode({ onHide }: { onHide: () => void }) {
+  return (
+    <IconButton label="Hide code" variant="invisible" size="icon-sm" onClick={onHide}>
+      <ChevronUp aria-hidden size={16} />
+    </IconButton>
   )
 }
 
@@ -85,10 +128,12 @@ function InternalCode({
   api,
   app,
   active,
+  pushAccess,
 }: {
   api: ApiClient
   app: DataAppDetail
   active: boolean
+  pushAccess?: ReactNode
 }) {
   const navigate = useNavigate()
   const onDraftCreated = useCallback(
@@ -117,6 +162,7 @@ function InternalCode({
     : undefined
   const [view, setView] = useState<'code' | 'changes'>('code')
   const [editorOpen, setEditorOpen] = useState(Boolean(initialPath))
+  const noCode = hasNoCode(app, session)
   const root = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!initialPath || window.location.hash !== '#code') return
@@ -142,24 +188,31 @@ function InternalCode({
           confirmLabel: 'Discard',
         }}
       />
-      {myDraft ? (
-        <Note
-          tone="neutral"
-          action={{
-            label: 'Open your draft',
-            href: `/apps/detail/${myDraft.slug}?file=${encodeURIComponent(session.openPath)}`,
-          }}
-        >
-          You have a draft of this app: {myDraft.slug}
-        </Note>
-      ) : null}
-      {editorOpen ? (
+      {!editorOpen ? (
+        <CodeSummary session={session} noCode={noCode} onOpen={() => setEditorOpen(true)} />
+      ) : noCode ? (
+        <NoCodeYet pushAccess={pushAccess} onHide={() => setEditorOpen(false)} />
+      ) : (
         <CodeWorkspace
           session={session}
           view={view}
           isDraft={Boolean(app.is_draft) || session.slug !== app.slug}
           onOpenFile={() => setView('code')}
           askAgnes={{ kind: 'link', href: `/chat?data_app=${encodeURIComponent(session.slug)}` }}
+          framed
+          notes={
+            myDraft ? (
+              <Note
+                tone="neutral"
+                action={{
+                  label: 'Open your draft',
+                  href: `/apps/detail/${myDraft.slug}?file=${encodeURIComponent(session.openPath)}`,
+                }}
+              >
+                You have a draft of this app: {myDraft.slug}
+              </Note>
+            ) : null
+          }
           switcher={
             <Segmented
               type="single"
@@ -176,24 +229,12 @@ function InternalCode({
           }
           actions={
             <>
-              <IconButton
-                label="Hide code"
-                variant="invisible"
-                size="icon-sm"
-                onClick={() => setEditorOpen(false)}
-              >
-                <ChevronUp aria-hidden size={16} />
-              </IconButton>
+              <HideCode onHide={() => setEditorOpen(false)} />
               <FullScreenLink slug={session.slug} path={session.openPath} />
               {publish}
             </>
           }
         />
-      ) : (
-        <CodeSummary session={session} onOpen={() => setEditorOpen(true)}>
-          <FullScreenLink slug={session.slug} path={session.openPath} />
-          {publish}
-        </CodeSummary>
       )}
     </div>
   )
@@ -213,11 +254,13 @@ export function CodeSection({
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6">
       {app.repo_mode === 'external' ? (
-        <ExternalCode app={app} />
+        <>
+          <ExternalCode app={app} />
+          {below}
+        </>
       ) : (
-        <InternalCode api={api} app={app} active={active} />
+        <InternalCode api={api} app={app} active={active} pushAccess={below} />
       )}
-      {below}
     </div>
   )
 }

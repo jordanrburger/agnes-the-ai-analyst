@@ -153,10 +153,10 @@ describe('CodeSection', () => {
         { id: 'd1', slug: 'demo--draft', branch: 'draft', state: 'ready', url: '/x' },
       ],
     })
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the code' }))
     const link = await screen.findByRole('link', { name: 'Open your draft' })
     expect(link.getAttribute('href')).toContain('/apps/detail/demo--draft')
     expect(screen.getByText('You have a draft of this app: demo--draft')).toBeTruthy()
-    await userEvent.click(await screen.findByRole('button', { name: 'Open the code' }))
     const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
     await userEvent.type(editor, 'y')
     await userEvent.keyboard('{Meta>}s{/Meta}')
