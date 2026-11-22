@@ -175,7 +175,7 @@ struct ArtifactScreen: View {
       UIApplication.shared.open(url)
       return
     }
-    opener.open(link, url: url, app: app, push: push)
+    opener.open(url, app: app, push: push)
   }
 
   private func refused(status: Int, signIn: Bool) {

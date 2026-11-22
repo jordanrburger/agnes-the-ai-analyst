@@ -32,7 +32,7 @@ final class NotificationReconciler {
   }
 
   func retractDirectly(_ payload: RetractPayload) async {
-    let direct = Retraction.matching(payload, in: await tray.delivered())
+    let direct = Retraction.matchingExactly(payload, in: await tray.delivered())
     if !direct.isEmpty { tray.remove(direct) }
   }
 

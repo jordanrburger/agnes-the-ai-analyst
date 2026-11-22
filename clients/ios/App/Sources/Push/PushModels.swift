@@ -186,6 +186,14 @@ enum Retraction {
     .map(\.identifier)
   }
 
+  static func matchingExactly(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
+    delivered.filter { card in
+      card.registrationID == retract.registrationID && card.generation == retract.generation
+        && card.requestID == retract.requestID && card.sessionID == retract.chatID
+    }
+    .map(\.identifier)
+  }
+
   static func cardSessions(in delivered: [DeliveredCard]) -> [String] {
     var seen: Set<String> = []
     var ordered: [String] = []

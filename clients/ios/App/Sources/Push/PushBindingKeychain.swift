@@ -10,18 +10,25 @@ struct PushBindingKeychain: PushBindingStoring {
   var items: SecureItems = KeychainItems()
 
   func load(origin: String) -> PushBinding? {
-    guard case .data(let data) = items.read(service: KeychainLayout.bindingService, account: origin),
-      let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin
-    else { return nil }
+    guard case .data(let data) = items.read(service: KeychainLayout.bindingService, account: origin) else {
+      return LegacyItems(items: items).binding(origin: origin)
+    }
+    guard let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin else {
+      return nil
+    }
     return binding
   }
 
   func save(_ binding: PushBinding) -> Bool {
-    guard let data = try? JSONEncoder().encode(binding) else { return false }
-    return items.write(service: KeychainLayout.bindingService, account: binding.origin, data: data)
+    guard let data = try? JSONEncoder().encode(binding),
+      items.write(service: KeychainLayout.bindingService, account: binding.origin, data: data)
+    else { return false }
+    LegacyItems(items: items).removeBinding(origin: binding.origin)
+    return true
   }
 
   func wipe(origin: String) {
     items.delete(service: KeychainLayout.bindingService, account: origin)
+    LegacyItems(items: items).removeBinding(origin: origin)
   }
 }

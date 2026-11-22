@@ -177,8 +177,10 @@ account; a tapped notification is routed by its `registration_id` and
 unknown or stale one is ignored without any network call), switches to that
 server when needed and becomes an `AgentRoute`. A link to an artifact opens in
 the account of its server: the link's origin, or for a `/p/<share>` reader
-link a reader host already seen for exactly one account (with one account
-signed in, any reader host); anything else opens in Safari. When the Keychain cannot be read because
+link the account whose reader origin (`origin` of `GET /api/page-data/artifacts`)
+it is on, or else a reader host seen in that account's artifacts for exactly
+one account; anything else opens in Safari. Every entry point (links in
+answers, artifacts and Needs you) resolves the account first. When the Keychain cannot be read because
 the phone is locked (`errSecInteractionNotAllowed`, for instance when a silent
 push cold-starts the app), the app waits in a locked phase: it neither signs
 out nor clears notifications, and reads the session again at launch, on
@@ -237,8 +239,8 @@ delivered notifications issued under that binding. Only the last sign-out calls
 the badge. A new device token is registered with every signed-in server
 independently. Delivered cards are reconciled per server with that server's
 API, and a retract push is applied only when its binding is active (while the
-Keychain is locked, only the card with the same registration and request is
-removed). The icon badge is the sum of the latest known new Needs you counts
+Keychain is locked, only the card with the same registration ID, generation,
+request and chat is removed). The icon badge is the sum of the latest known new Needs you counts
 of all signed-in servers, refreshed on every foreground with bounded
 concurrency; the **Needs you** tab shows the selected server's count, and only
 the selected server is marked seen, while its list is on screen.

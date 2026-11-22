@@ -111,8 +111,18 @@ enum ArtifactLinkResolver {
   }
 }
 
+enum ReaderOrigin {
+  static func parse(_ raw: String?) -> URL? {
+    guard let raw, case .success(let origin) = InstanceOrigin.parse(raw), origin.canonical.hasPrefix("https://")
+    else { return nil }
+    return URL(string: origin.canonical)
+  }
+}
+
 enum LinkAccounts {
-  static func origin(for url: URL, accounts: [String], readerHosts: [String: Set<String>]) -> String? {
+  static func origin(
+    for url: URL, accounts: [String], readerOrigins: [String: URL] = [:], readerHosts: [String: Set<String>] = [:]
+  ) -> String? {
     guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty else { return nil }
     if let match = accounts.first(where: { origin in
       URL(string: origin).map { RedirectGuard.sameOrigin(url, $0) } == true
@@ -121,10 +131,10 @@ enum LinkAccounts {
     }
     let parts = url.path.split(separator: "/")
     guard parts.count >= 2, parts[0] == "p" else { return nil }
-    let owners = accounts.filter { readerHosts[$0]?.contains(host) == true }
-    if owners.count == 1 { return owners[0] }
-    if owners.isEmpty, accounts.count == 1 { return accounts[0] }
-    return nil
+    let declared = accounts.filter { readerOrigins[$0].map { RedirectGuard.sameOrigin(url, $0) } == true }
+    if !declared.isEmpty { return declared.count == 1 ? declared[0] : nil }
+    let learned = accounts.filter { readerHosts[$0]?.contains(host) == true }
+    return learned.count == 1 ? learned[0] : nil
   }
 }
 
@@ -135,14 +145,10 @@ final class ArtifactLinkOpener {
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
 
-  func open(
-    _ link: ArtifactLink, url: URL, in account: Account? = nil, app: AppModel,
-    push: @escaping (ArtifactRoute) -> Void
-  ) {
+  func open(_ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void) {
     task?.cancel()
     generation += 1
-    guard let target = account ?? app.selectedAccount, app.isCurrent(target), let api = AppModel.api(for: target)
-    else {
+    guard let (link, target) = app.linkTarget(for: url), let api = AppModel.api(for: target) else {
       resolving = false
       UIApplication.shared.open(url)
       return
@@ -216,10 +222,10 @@ private struct ArtifactLinkHandling: ViewModifier {
       .environment(
         \.openURL,
         OpenURLAction { url in
-          guard let push, let target = app.linkTarget(for: url) else {
+          guard let push, app.linkTarget(for: url) != nil else {
             return .systemAction
           }
-          opener.open(target.link, url: url, in: target.account, app: app, push: push)
+          opener.open(url, app: app, push: push)
           return .handled
         }
       )

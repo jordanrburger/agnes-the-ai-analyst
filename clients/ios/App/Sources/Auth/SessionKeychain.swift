@@ -139,51 +139,59 @@ final class AccountStore: AccountStoring {
       return account
     }
     var selected = defaults.string(forKey: Self.selectedKey)
-    switch items.read(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession) {
+    let legacy = LegacyItems(items: items)
+    switch legacy.session() {
     case .unavailable:
       return .unavailable
     case .none:
       break
     case .data(let data):
       guard let session = try? JSONDecoder().decode(AuthSession.self, from: data) else {
-        items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession)
-        items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding)
+        legacy.removeAll()
         break
       }
+      guard let read = legacy.binding() else { return .unavailable }
+      let legacyBinding = read.value
       if selected == nil || !accounts.contains(where: { $0.origin == selected }) {
         selected = session.origin
         select(session.origin)
       }
-      if !accounts.contains(where: { $0.origin == session.origin }) {
+      if accounts.contains(where: { $0.origin == session.origin }) {
+        if copyBinding(legacyBinding, origin: session.origin) { legacy.removeAll() }
+      } else {
         let migrated = Account.signedIn(session)
-        guard save(migrated) else { return .accounts(Self.ordered(accounts + [migrated]), selected: selected) }
-        accounts.append(migrated)
+        if save(migrated) {
+          if copyBinding(legacyBinding, origin: session.origin) {
+            legacy.removeAll()
+            accounts.append(migrated)
+          } else {
+            items.delete(service: KeychainLayout.accountService, account: migrated.origin)
+            accounts.append(Self.legacyAccount(session))
+          }
+        } else {
+          accounts.append(Self.legacyAccount(session))
+        }
       }
-      guard migrateBinding(of: session.origin) else { return .accounts(Self.ordered(accounts), selected: selected) }
-      items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession)
     }
     return .accounts(Self.ordered(accounts), selected: selected)
   }
 
-  private func migrateBinding(of origin: String) -> Bool {
-    switch items.read(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding) {
-    case .unavailable:
-      return false
-    case .none:
-      return true
-    case .data(let data):
-      if let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin,
-        items.read(service: KeychainLayout.bindingService, account: origin) == .none
-      {
-        guard items.write(service: KeychainLayout.bindingService, account: origin, data: data) else { return false }
-      }
-      items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding)
-      return true
-    }
+  static func legacyAccount(_ session: AuthSession) -> Account {
+    Account(session: session, credential: "legacy-\(session.tokenID)")
+  }
+
+  private func copyBinding(_ data: Data?, origin: String) -> Bool {
+    guard let data, let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin,
+      items.read(service: KeychainLayout.bindingService, account: origin) == .none
+    else { return true }
+    return items.write(service: KeychainLayout.bindingService, account: origin, data: data)
   }
 
   static func ordered(_ accounts: [Account]) -> [Account] {
-    accounts.sorted { $0.session.displayHost == $1.session.displayHost ? $0.origin < $1.origin : $0.session.displayHost < $1.session.displayHost }
+    accounts.sorted {
+      $0.session.displayHost == $1.session.displayHost
+        ? $0.origin < $1.origin : $0.session.displayHost < $1.session.displayHost
+    }
   }
 
   func save(_ account: Account) -> Bool {
@@ -193,6 +201,7 @@ final class AccountStore: AccountStoring {
 
   func remove(origin: String) {
     items.delete(service: KeychainLayout.accountService, account: origin)
+    LegacyItems(items: items).remove(origin: origin)
     if defaults.string(forKey: Self.selectedKey) == origin { defaults.removeObject(forKey: Self.selectedKey) }
   }
 
@@ -201,6 +210,53 @@ final class AccountStore: AccountStoring {
       defaults.set(origin, forKey: Self.selectedKey)
     } else {
       defaults.removeObject(forKey: Self.selectedKey)
+    }
+  }
+}
+
+struct LegacyItems {
+  struct Read {
+    let value: Data?
+  }
+
+  let items: SecureItems
+
+  func session() -> KeychainRead {
+    items.read(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession)
+  }
+
+  func binding() -> Read? {
+    switch items.read(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding) {
+    case .unavailable: return nil
+    case .none: return Read(value: nil)
+    case .data(let data): return Read(value: data)
+    }
+  }
+
+  func binding(origin: String) -> PushBinding? {
+    guard case .data(let data) = items.read(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding),
+      let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin
+    else { return nil }
+    return binding
+  }
+
+  func removeAll() {
+    items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession)
+    items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding)
+  }
+
+  func remove(origin: String) {
+    if case .data(let data) = session(), let session = try? JSONDecoder().decode(AuthSession.self, from: data),
+      session.origin == origin
+    {
+      items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacySession)
+    }
+    removeBinding(origin: origin)
+  }
+
+  func removeBinding(origin: String) {
+    if binding(origin: origin) != nil {
+      items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding)
     }
   }
 }

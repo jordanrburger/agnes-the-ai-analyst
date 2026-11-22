@@ -83,6 +83,10 @@ final class AppModelSignOutTests: XCTestCase {
         identifier: "n2", sessionID: "s2", requestID: "r2", kind: "answer", registrationID: "dev-1", generation: 1),
       DeliveredCard(
         identifier: "n3", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-9", generation: 1),
+      DeliveredCard(
+        identifier: "n4", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-1", generation: 2),
+      DeliveredCard(
+        identifier: "n5", sessionID: nil, requestID: "r1", kind: "approval", registrationID: "dev-1", generation: 1),
     ]
     let model = makeModel(teardown: HangingTeardown(), store: store, system: system, tray: tray)
 

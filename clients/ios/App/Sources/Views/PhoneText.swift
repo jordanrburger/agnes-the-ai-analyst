@@ -4,8 +4,8 @@ import Foundation
 enum PhoneText {
   static let brand = Vocabulary.brandDefaultName
   static let signInTitle = "Sign in to \(brand)"
-  static let signInLede = "Type the address of your \(brand) instance. You confirm the sign-in in your browser."
-  static let instanceLabel = "Instance"
+  static let signInLede = "Type the address of your \(brand) server. You confirm the sign-in in your browser."
+  static let instanceLabel = "Server"
   static let instancePlaceholder = "agnes.example.com"
   static let signInButton = "Sign in"
   static let signingIn = "Signing in…"
@@ -14,8 +14,8 @@ enum PhoneText {
   static let signOutNotConfirmed =
     "You are signed out on this iPhone, but the server did not confirm that the token was revoked. Revoke it in your profile on the web if you no longer trust this device."
   static let sessionExpired = "Your sign-in is no longer valid. Sign in again."
-  static let insecureInstance = "The instance must use https."
-  static let invalidInstance = "That does not look like an instance address."
+  static let insecureInstance = "The server must use https."
+  static let invalidInstance = "That does not look like a server address."
   static let signInFailed = "Sign-in did not finish. Try again."
   static let agentsTitle = Vocabulary.agentsTitle
   static let agentsEmpty = "No agents you can talk to yet."
@@ -48,7 +48,7 @@ enum PhoneText {
   static let sessionPluginsChanged =
     "This conversation's plugins have changed. Its history stays readable; start a new topic to keep working."
   static let sessionAwaitingImport =
-    "This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new topic to keep working."
+    "This conversation was started before chat on this server was upgraded, and its files have not been moved over yet. Its history stays readable; start a new topic to keep working."
   static let sessionRuntimeUnavailable = "This conversation could not start right now. Try again in a moment."
   static let conversationRefused = "Could not get back to this conversation. Try again in a moment."
   static let topicsOffNoWayForward =
@@ -60,7 +60,7 @@ enum PhoneText {
   static let pushExplainerAllow = "Turn on notifications"
   static let enableNotifications = "Turn on notifications"
   static let pushExplainerLater = "Not now"
-  static let pushUnavailable = "Notifications are not set up on this instance."
+  static let pushUnavailable = "Notifications are not set up on this server."
   static let notificationUnavailable = "That conversation is no longer available."
   static let needsYouTitle = Vocabulary.desktopAgentStatusNeedsYou
   static let needsYouEmptyTitle = "Nothing needs you right now"
@@ -101,7 +101,7 @@ enum PhoneText {
   static let share = "Share"
   static let artifactFailed = "Could not open this artifact."
   static let artifactNoVersion = "This artifact has no published version yet."
-  static let artifactNoReader = "This instance does not show artifacts outside the web yet."
+  static let artifactNoReader = "This server does not show artifacts outside the web yet."
   static let appOpensInSafari = "Opens in Safari."
   static let appNotHttps = "This app's address does not use https, so it cannot be opened from the iPhone."
   static let artifactProtected =
@@ -113,7 +113,7 @@ enum PhoneText {
   static let moreTitle = "More"
   static let openAgnesInSafari = "Open \(brand) in Safari"
   static let onTheWeb = "On the web"
-  static let pagesOpenInSafari = "Pages open in Safari. Safari may ask you to sign in to this instance once."
+  static let pagesOpenInSafari = "Pages open in Safari. Safari may ask you to sign in to this server once."
   static let webSettings = "Settings"
   static let webKnowledge = "Knowledge"
   static let webWorkflows = "Workflows"
@@ -128,7 +128,7 @@ enum PhoneText {
   static let addServer = "Add server"
   static let addServerTitle = "Add a server"
   static let addServerLede =
-    "Type the address of another \(brand) instance. You stay signed in to the servers you already use."
+    "Type the address of another \(brand) server. You stay signed in to the servers you already use."
   static let signedIn = "Signed in"
 
   static func signOutOf(_ host: String) -> String { "Sign out of \(host)" }

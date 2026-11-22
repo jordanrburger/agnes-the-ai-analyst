@@ -89,15 +89,15 @@ struct NeedsYouView: View {
 
   private func opensInSafari(_ item: NeedsYouItem) -> Bool {
     guard let api = app.api else { return true }
-    if case .web = NeedsYouAction.of(item, api: api) { return true }
+    if case .web = NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) { return true }
     return false
   }
 
   private func act(on item: NeedsYouItem) {
     guard let api = app.api else { return }
-    switch NeedsYouAction.of(item, api: api) {
-    case .artifact(let link, let url):
-      opener.open(link, url: url, app: app) { route in path.append(route) }
+    switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
+    case .artifact(_, let url):
+      opener.open(url, app: app) { route in path.append(route) }
     case .web(let url):
       UIApplication.shared.open(url)
     case .conversation(let sessionID):
