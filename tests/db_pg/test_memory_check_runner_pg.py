@@ -1395,7 +1395,7 @@ def test_a_group_refused_twice_is_checked_once_its_group_has_a_member(world, mon
         "switch_value",
         lambda name: (
             name == "memory_group_checks"
-            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
+            or (name != "memory_team_hint_scope" and real(name))
         ),
     )
     group_id = world.add_group("Finance", [], [])

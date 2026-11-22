@@ -4,7 +4,6 @@ import { Note } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
 import { ComputerDock } from '../computers/ComputerDock'
 import type { ScreenFollow } from '../computers/ComputerScreen'
-import { isAsleep, type Computer } from '../computers/model'
 
 export const COMPUTER_PANE_BUTTON_ID = 'chat-computer-pane-open'
 
@@ -61,11 +60,3 @@ export const ComputerPaneButton = ({ open, onClick }: { open: boolean; onClick: 
 )
 
 export const usesTheBrowser = (tool: string): boolean => /(^|__)browser_[a-z_]+$/.test(tool)
-
-export const computerIsStarting = (
-  computer: Pick<Computer, 'status' | 'ready'> | undefined,
-): boolean =>
-  computer !== undefined &&
-  (computer.status === 'starting' ||
-    isAsleep(computer) ||
-    (computer.status === 'running' && computer.ready === false))

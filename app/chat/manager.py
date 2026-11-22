@@ -114,6 +114,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -279,10 +280,14 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 COMPUTER_SANDBOX_PREFIX = "computer:"
-COMPUTER_FALLBACK_NOTICE = (
-    "Your computer is unavailable right now, so this conversation runs in a temporary sandbox "
-    "without its files and services."
-)
+
+
+def computer_fallback_notice(message: str) -> str:
+    return (
+        "This conversation runs in a temporary sandbox, not in the person's computer, so the computer's files "
+        f"and services are not here. The person sees this in the chat: {message}"
+    )
+
 
 _CRASH_PUMP_DRAIN_SEC = 5.0
 
@@ -1985,6 +1990,7 @@ class ChatManager:
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
+        self._card_inbox = ChatCardInbox()
         self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
@@ -7200,6 +7206,7 @@ class ChatManager:
         hanging on frames that will never arrive — this process has no way
         to forward them to the new owner), and forget the LiveSession.
         """
+        self._card_inbox.cards_retired(live)
         self._live.pop(chat_id, None)
         self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
@@ -7861,6 +7868,7 @@ class ChatManager:
             )
             from app.chat.workspace_prompt import computer_rail
 
+            self.__dict__.get("_computer_fallbacks", {}).pop(session.id, None)
             self._computer_notices[session.id] = computer_rail(
                 server_url,
                 browser=bool(browser),
@@ -7903,19 +7911,30 @@ class ChatManager:
             if raise_resolver_errors:
                 raise
             logger.warning("computer lookup failed for %s", session.id, exc_info=True)
-        except Exception:
+        except Exception as exc:
             logger.warning("computer lookup failed for %s; using the docker sandbox", session.id, exc_info=True)
+            if raise_resolver_errors:
+                raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
     async def _computer_fallback(self, session: ChatSession, computer_id: str | None, code: str) -> None:
+        from src.computers.service import fallback_message
+
         logger.warning("computer unavailable for %s (%s); falling back to docker", session.id, code)
-        self._computer_notices[session.id] = COMPUTER_FALLBACK_NOTICE
+        message = await asyncio.to_thread(fallback_message, code)
+        self._computer_notices[session.id] = computer_fallback_notice(message)
+        self.__dict__.setdefault("_computer_fallbacks", {})[session.id] = (code, message)
         await asyncio.to_thread(
             write_audit,
             user_email=session.user_email,
             action="computer.fallback",
             details={"session_id": session.id, "computer_id": computer_id, "reason": code},
         )
+
+    async def _tell_computer_fallback(self, live: LiveSession) -> None:
+        told = self.__dict__.get("_computer_fallbacks", {}).pop(live.chat_id, None)
+        if told is not None:
+            await self._broadcast(live, {"type": "computer_fallback", "reason": told[0], "message": told[1]})
 
     def _file_stager(self, handle):
         """An ``async (path, data) -> None`` staging callable for ``handle``,
@@ -8996,7 +9015,9 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype in ("approval_request", "question_request"):
-                self._push.card_pending(live, frame, self._turn_actor_email(live, live.turn_sender_email))
+                card_recipient = self._turn_actor_email(live, live.turn_sender_email)
+                self._push.card_pending(live, frame, card_recipient)
+                self._card_inbox.card_pending(live, frame, card_recipient)
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -9727,6 +9748,7 @@ class ChatManager:
             await append_frame(live.chat_id, frame)
         self._push.card_resolved(live, frame)
         if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+            self._card_inbox.card_resolved(live, frame)
             self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
@@ -10624,6 +10646,7 @@ class ChatManager:
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
+                    await self._tell_computer_fallback(live)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
                     await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
@@ -10872,6 +10895,7 @@ class ChatManager:
         ]
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
+            self._card_inbox.card_retired(live, frame_type, str(request_id))
             self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:
@@ -14637,6 +14661,7 @@ class ChatManager:
         self._known_protocol_sessions.discard(chat_id)
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
+        self.__dict__.get("_computer_fallbacks", {}).pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the

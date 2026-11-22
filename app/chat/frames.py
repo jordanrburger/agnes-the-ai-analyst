@@ -36,6 +36,7 @@ class ReadyFrame(_Stamped):
     turn_in_flight: bool | None = None
     heartbeat: bool | None = None
     steering_supported: bool | None = None
+    computer_starting: bool | None = None
 
 
 class AdmissionReadyFrame(_Frame):
@@ -399,6 +400,14 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
+class ComputerFallbackFrame(_Stamped):
+    """This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do."""
+
+    type: Literal["computer_fallback"]
+    reason: str
+    message: str
+
+
 class ContextClearedFrame(_Stamped):
     """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
 
@@ -441,7 +450,8 @@ ServerFrame = Annotated[
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | ComputerFallbackFrame,
     Field(discriminator="type"),
 ]
 

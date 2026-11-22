@@ -82,12 +82,18 @@ locked takes only that notification with it; the others stay.
 The **Needs you** tab is the first one. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
-number on the tab and on the app icon is how many items wait on you.
+number on the tab and on the app icon counts only the items that arrived or
+came back since you last opened the tab, like the bell on the web, so it
+clears when you open **Needs you** while the items stay listed.
 
 - An item that only points to an artifact to read opens the artifact in the app.
-- Everything you have to act on - a question from an agent, a request for
-  access to your artifact, an offer to take over an artifact, workflow
-  approvals and tasks - opens in Safari, where the controls to answer it are.
+- An approval or a question waiting in a chat opens that agent's conversation
+  or topic in the app, where you answer it. A chat that is not an agent
+  conversation, or any chat while agent conversations are off, opens in Safari.
+- Everything else you have to act on - a question from an agent working on a
+  background task, a request for access to your artifact, an offer to take
+  over an artifact, workflow approvals and tasks - opens in Safari, where the
+  controls to answer it are.
 
 Opening or reading an item does not clear it: it leaves the list once the work
 is handled, by you or by someone else. When nothing waits on you the tab says
@@ -178,6 +184,16 @@ switch away from it, the connection closes; when you come back, the app loads
 the conversation again and reconnects. If the network is gone, a
 **Reconnecting…** line and then **Offline** appear above the conversation, and the app
 keeps trying.
+
+Sometimes the server can no longer continue a conversation, for example when its
+plugin access has changed. The app then keeps the conversation readable but turns
+off the message box, shows the server's explanation above it and stops trying to
+reconnect. Start a new topic, from the notice or from the topics menu, to keep working
+with the same agent; a message the server did not take moves with you into that new
+topic. If topics are switched off on your instance, an administrator needs to turn
+them on before you can start a new conversation with this agent in the app. When the
+server only could not start the conversation this time, the app shows why and stops
+retrying on its own; tap **Retry** when you want to try again.
 
 ## Signing out
 

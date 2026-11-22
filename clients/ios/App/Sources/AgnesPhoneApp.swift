@@ -62,6 +62,9 @@ struct AgnesPhoneApp: App {
       RootView()
         .environment(delegate.model)
         .task { await delegate.model.restore() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+          delegate.model.sceneActive = phase == .active
+        }
         .onChange(of: scenePhase) { _, phase in
           if phase == .active { Task { await delegate.model.didBecomeActive() } }
         }

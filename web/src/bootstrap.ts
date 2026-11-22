@@ -271,6 +271,7 @@ export const BootstrapSchema = z.object({
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
       inline_agent_output: z.boolean().optional(),
+      texting_style: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),

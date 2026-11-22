@@ -38,6 +38,8 @@ final class AppModel {
   private(set) var restored = false
   private(set) var loginRevision = 0
   private(set) var needsYou = NeedsYouModel()
+  private(set) var needsYouListShowing = false
+  var sceneActive = false
   var path = NavigationPath()
   var tab: MainTab = .needsYou
   var typedInstance: String
@@ -51,6 +53,10 @@ final class AppModel {
   @ObservationIgnored private let sessions: SessionStoring
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
+  @ObservationIgnored private let needsYouBackend: (AgnesAPI) -> any NeedsYouBackend
+  @ObservationIgnored private var needsYouRefresh: (revision: Int, model: NeedsYouModel, task: Task<Void, Never>)?
+  @ObservationIgnored private var needsYouFollowUp: Bool?
+  @ObservationIgnored private var needsYouRunSerial = 0
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
@@ -59,7 +65,8 @@ final class AppModel {
 
   init(
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
-    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil
+    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
+    needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -67,6 +74,7 @@ final class AppModel {
     self.sessions = sessions ?? KeychainSessionStore()
     self.teardown = teardown ?? Self.networkTeardown
     self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
+    self.needsYouBackend = needsYouBackend ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     start(self.sessions.load())
@@ -252,16 +260,71 @@ final class AppModel {
   func loadMoreNeedsYou() async {
     guard let api else { return }
     let revision = loginRevision
-    await needsYou.loadMore(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    await needsYou.loadMore(
+      api: needsYouBackend(api), onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
   }
 
   func refreshNeedsYou() async {
-    guard let api else { return }
+    await startNeedsYouRefresh(reload: true)
+  }
+
+  func needsYouListShownAgain(afterSheet: Bool) async {
+    guard needsYouOnScreen, needsYou.phase == .loaded else { return }
+    await startNeedsYouRefresh(reload: afterSheet)
+  }
+
+  private func startNeedsYouRefresh(reload: Bool) async {
     let revision = loginRevision
     let model = needsYou
-    let count = await model.reload(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    if let running = needsYouRefresh, running.revision == revision, running.model === model {
+      needsYouFollowUp = (needsYouFollowUp ?? false) || reload
+      await running.task.value
+      return
+    }
+    needsYouRunSerial += 1
+    let serial = needsYouRunSerial
+    needsYouFollowUp = nil
+    let task = Task {
+      var next = reload
+      while true {
+        await self.runNeedsYouRefresh(revision: revision, model: model, reload: next)
+        guard serial == self.needsYouRunSerial, revision == self.loginRevision, model === self.needsYou,
+          let followUp = self.needsYouFollowUp
+        else { break }
+        self.needsYouFollowUp = nil
+        next = followUp
+      }
+      if serial == self.needsYouRunSerial { self.needsYouRefresh = nil }
+    }
+    needsYouRefresh = (revision, model, task)
+    await task.value
+  }
+
+  private func runNeedsYouRefresh(revision: Int, model: NeedsYouModel, reload: Bool) async {
+    guard let api, revision == loginRevision, model === needsYou else { return }
+    let backend = needsYouBackend(api)
+    let count =
+      reload
+      ? await model.reload(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      : await model.refreshCount(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let count, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(count)
+    guard reload, count > 0, needsYouOnScreen else { return }
+    let seen = await model.markSeen(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard seen, revision == loginRevision, model === needsYou else { return }
+    let after = await model.refreshCount(
+      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard let after, revision == loginRevision, model === needsYou else { return }
+    reconciler.tray.setBadge(after)
+  }
+
+  var needsYouOnScreen: Bool {
+    session != nil && sceneActive && tab == .needsYou && needsYouListShowing && !push.explainerVisible
+  }
+
+  func setNeedsYouListShowing(_ showing: Bool) {
+    needsYouListShowing = showing
   }
 
   func retract(_ payload: RetractPayload) async {
@@ -308,11 +371,16 @@ final class AppModel {
     await openConversation(sessionID: payload.sessionID)
   }
 
-  func openConversation(sessionID: String) async {
+  func openConversation(sessionID: String, webURL: URL? = nil) async {
     guard let api else { return }
     let revision = loginRevision
     do {
-      let rows = try await api.agentConversations()
+      let rows: [AgentConversationRow]
+      do {
+        rows = try await api.agentConversations()
+      } catch let apiError as APIError where PushRouting.lookupUnavailable(apiError) {
+        rows = []
+      }
       guard revision == loginRevision else { return }
       routeSerial += 1
       if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
@@ -322,7 +390,7 @@ final class AppModel {
       }
       _ = try await api.turnState(sessionID: sessionID)
       guard revision == loginRevision else { return }
-      if let url = PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
+      if let url = webURL ?? PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
         notice = nil
         openExternal(url)
       } else {

@@ -5331,7 +5331,7 @@ value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
 {environment}` clears it (204). Read on every send, so a write applies to the
 next alert without a restart. The team ID, topic and key IDs are settings in the
 `push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
-status|set|clear` (the key comes from a hidden prompt or `--value-stdin`).
+status|set|clear` (`set` reads the key from stdin only: `--value-stdin < /path/to/apns-key.p8`).
 Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
 not MCP-exposed.
 
@@ -14869,7 +14869,7 @@ A Computer is a person's own persistent machine that their agents work in. Behin
 
 `GET /api/v1/computers/{computer_id}` — `200` the Computer; for its owner `ready` and `status` come from the runner. An admin can read another person's Computer (audited as `computer.admin_read`) but cannot change it.
 
-`POST /api/v1/computers/{computer_id}/start`, `.../hibernate` — no body → `200` the Computer. `hibernate` keeps the files and refuses with `409 computer_busy` while sessions run on it; `start` refuses with `409 computer_capacity` when every running slot is taken.
+`POST /api/v1/computers/{computer_id}/start`, `.../hibernate` — no body → `200` the Computer. `hibernate` keeps the files and refuses with `409 computer_busy` while sessions run on it; `start` refuses with `409 computer_capacity` when `computers.max_running` is set and that many computers already run on the instance.
 
 `POST /api/v1/computers/{computer_id}/reset` — no body → `200` the Computer, recreated from the current image with its home kept; an interactive session only, `409 computer_busy` while sessions run. `DELETE /api/v1/computers/{computer_id}` — `204`, removes the Computer and its home; an interactive session only.
 
@@ -14891,13 +14891,13 @@ A Computer is a person's own persistent machine that their agents work in. Behin
 
 `GET /api/v1/computers/{computer_id}/services` — `200 [{name, image, status, ports}]`: the containers running on the Computer. `POST /api/v1/computers/{computer_id}/services/{container}/stop` — `204`, audited as `computer.service_stop`; `400 bad_container_name`.
 
-`GET /api/admin/computers` — admin only: `200 {computers: [... , owner_user_id, owner_email], capacity: {running, max}}` for every Computer.
+`GET /api/admin/computers` — admin only: `200 {computers: [... , owner_user_id, owner_email], capacity: {running, max}}` for every Computer; `max` is `computers.max_running`, 0 for no cap.
 
-Every agent has its own Computer by default: the agent's first run creates one named after the agent and assigns it, unless the owner is at `computers.max_per_owner` or the host's storage pool is below `computers.pool_min_free_gb`, in which case the agent works on "My computer". The owner's default agent works on "My computer". An owner shares one Computer between agents by assigning them to it; from the agent's side the assignment is a Settings Change (`computer` in `POST /api/v1/agent-settings-changes`), which the owner can undo.
+An owner's agents share "My computer" by default; it is created the first time one of them needs it. An agent gets a Computer of its own only on request (`own` in the field `computer`), refused with `409 computer_limit_per_owner` when the owner already has `computers.max_per_owner` computers (default 1) and with `409 computer_no_room` when the host's storage pool is below `computers.pool_min_free_gb`. An owner shares one Computer between agents by assigning them to it; from the agent's side the assignment is a Settings Change (`computer` in `POST /api/v1/agent-settings-changes`), which the owner can undo.
 
-`GET /api/v1/agents/{slug}/computer` — `200 {computer: <the Computer> | null, source, view_path}` for an agent you own. `source` is `own` (no other agent is assigned to it), `shared` (other agents are), `owner_default` (no assignment yet: the agent works on "My computer" until its first run creates its own) or `none`. `404 agent_not_found` for an agent you do not own. A session or a personal access token.
+`GET /api/v1/agents/{slug}/computer` — `200 {computer: <the Computer> | null, source, view_path}` for an agent you own. `source` is `own` (no other agent is assigned to it), `shared` (other agents are), `owner_default` (no assignment: the agent works on "My computer") or `none`. `404 agent_not_found` for an agent you do not own. A session or a personal access token.
 
-`POST /api/v1/agents/{slug}/computer/start` — no body → `200` the same shape. Creates the agent's own Computer first when it has none, then starts it; audited as `computer.start`. `POST /api/v1/agents/{slug}/computer/hibernate` — no body → `200` the same shape, `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it; audited as `computer.hibernate`. CLI `agnes agent computer`; MCP `agent_computer`, `agent_computer_start`, `agent_computer_hibernate` (not offered inside a chat sandbox).
+`POST /api/v1/agents/{slug}/computer/start` — no body → `200` the same shape. Starts the agent's assigned Computer, or "My computer" (created when the owner has none); `409 computer_capacity` when `computers.max_running` is set and reached; audited as `computer.start`. `POST /api/v1/agents/{slug}/computer/hibernate` — no body → `200` the same shape, `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it; audited as `computer.hibernate`. CLI `agnes agent computer`; MCP `agent_computer`, `agent_computer_start`, `agent_computer_hibernate` (not offered inside a chat sandbox).
 
 Runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. The screen is served at `/computers/{computer_id}/view/...` for the owner's session only. CLI `agnes computer`.
 

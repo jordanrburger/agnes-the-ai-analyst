@@ -170,6 +170,27 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
 
 
+def _texting_style_state() -> str:
+    from app.switches import switch_value
+
+    return "on" if switch_value("texting_style") else "off"
+
+
+def _texting_style_stale(workspace: Path) -> bool:
+    try:
+        stamped = (workspace / ".claude" / "texting-style").read_text(encoding="utf-8").strip()
+    except OSError:
+        stamped = "off"
+    return stamped != _texting_style_state()
+
+
+def _stamp_texting_style(workspace: Path, state: str) -> None:
+    try:
+        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
+    except OSError:
+        logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
+
+
 def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
     """Put the caller's whole marketplace in the workspace; return plugin names.
 
@@ -664,9 +685,11 @@ class WorkdirManager:
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if not sentinel.exists() or self.needs_reinit(user_email):
+        if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
             early_admission.mark_startup("workspace_init_begin")
+            texting_style = _texting_style_state()
             self.run_init(user_email, ws)
+            _stamp_texting_style(ws, texting_style)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")

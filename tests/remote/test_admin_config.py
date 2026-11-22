@@ -540,9 +540,6 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_group_scoped_knowledge": SweptFlag(
-        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -611,6 +608,7 @@ SWEEP: dict[str, SweptFlag] = {
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
+    "texting_style": SweptFlag(("features", "texting_style")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),

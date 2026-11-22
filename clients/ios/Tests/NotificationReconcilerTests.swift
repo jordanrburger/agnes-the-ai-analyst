@@ -86,9 +86,78 @@ final class NotificationReconcilerTests: XCTestCase {
 final class NeedsYouActionTests: XCTestCase {
   private let api = AgnesAPI(origin: URL(string: "https://agnes.example.com")!, token: nil)
 
-  private func item(kind: String, url: String?) -> NeedsYouItem {
+  private func item(
+    kind: String, url: String?, targetType: String? = nil, targetID: String? = nil
+  ) -> NeedsYouItem {
     NeedsYouItem(
-      id: "n1", kind: kind, title: "t", body: nil, url: url, reason: nil, createdAt: nil, waiting: true)
+      id: "n1", kind: kind, title: "t", body: nil, url: url, reason: nil, createdAt: nil, waiting: true,
+      targetType: targetType, targetID: targetID)
+  }
+
+  func testAChatCardOpensItsConversationInTheApp() {
+    XCTAssertEqual(
+      NeedsYouAction.of(
+        item(
+          kind: "chat_approval", url: "/chat?session=s-1", targetType: "chat_card",
+          targetID: "s-1:approval:appr-3-abc"),
+        api: api),
+      .conversation("s-1"))
+    XCTAssertEqual(
+      NeedsYouAction.of(
+        item(
+          kind: "chat_question", url: "/chat?session=s_2", targetType: "chat_card",
+          targetID: "s_2:chat_question:ques-1-def"),
+        api: api),
+      .conversation("s_2"))
+  }
+
+  func testAMalformedChatCardOpensItsWebLink() {
+    let web = NeedsYouAction.web(URL(string: "https://agnes.example.com/chat?session=s1")!)
+    let malformed: [(String?, String?)] = [
+      ("chat_card", nil),
+      ("chat_card", "s1:approval"),
+      ("chat_card", "s1:approval:r1:extra"),
+      ("chat_card", ":approval:r1"),
+      ("chat_card", "s1:approval:"),
+      ("chat_card", "s1:question:r1"),
+      ("chat_card", "s/1:approval:r1"),
+      ("chat_card", "s 1:approval:r1"),
+      ("agent_question", "s1:approval:r1"),
+      (nil, "s1:approval:r1"),
+    ]
+    for (targetType, targetID) in malformed {
+      XCTAssertEqual(
+        NeedsYouAction.of(
+          item(kind: "chat_approval", url: "/chat?session=s1", targetType: targetType, targetID: targetID),
+          api: api),
+        web, "\(targetType ?? "nil") \(targetID ?? "nil")")
+    }
+  }
+
+  func testOnlyChatCardKindsOpenAConversation() {
+    XCTAssertEqual(
+      NeedsYouAction.of(
+        item(
+          kind: "agent_question", url: "/chat?session=s1", targetType: "chat_card",
+          targetID: "s1:agent_question:r1"),
+        api: api),
+      .web(URL(string: "https://agnes.example.com/chat?session=s1")!))
+    XCTAssertEqual(
+      NeedsYouAction.of(
+        item(kind: "workflow_approval", url: "/workflows/approvals/x", targetType: "chat_card", targetID: "s1:approval:r1"),
+        api: api),
+      .web(URL(string: "https://agnes.example.com/workflows/approvals/x")!))
+  }
+
+  func testAChatCardRowKeepsItsTarget() {
+    let row = NeedsYouItem.decode(
+      .object([
+        "id": .string("n1"), "kind": .string("chat_question"), "title": .string("Analyst needs your answer"),
+        "target_type": .string("chat_card"), "target_id": .string("s1:question:q1"),
+        "url": .string("/chat?session=s1"), "needs_you": .bool(true),
+      ]))
+    XCTAssertEqual(row?.chatSessionID, "s1")
+    XCTAssertEqual(row?.title, "Analyst needs your answer")
   }
 
   func testWorkTheAppCannotDoNativelyOpensOnTheWeb() {
@@ -139,7 +208,8 @@ final class NeedsYouActionTests: XCTestCase {
     XCTAssertEqual(page.nextCursor, "c2")
     XCTAssertNil(NeedsYouPage.decode(.object(["items": .array([]), "next_cursor": .null])).nextCursor)
     let later = NeedsYouItem(
-      id: "n3", kind: "workflow_task", title: "C", body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
+      id: "n3", kind: "workflow_task", title: "C", body: nil, url: nil, reason: nil, createdAt: nil, waiting: true,
+      targetType: nil, targetID: nil)
     XCTAssertEqual(NeedsYouPage.appending([page.items[0], later], to: page.items).map(\.id), ["n1", "n3"])
   }
 
