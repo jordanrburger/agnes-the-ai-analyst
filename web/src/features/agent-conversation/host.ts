@@ -31,6 +31,7 @@ export interface AgentConversationHost {
   onSchedulesChanged: (agentId: string) => void
   onAgentCreated: () => void
   onAgentDeleted: (agentId: string) => void
+  onUnsavedChange: (unsaved: boolean) => void
 }
 
 export const AgentConversationHostContext = createContext<AgentConversationHost | null>(null)
@@ -42,13 +43,14 @@ export const useConversationActive = () => useContext(AgentConversationHostConte
 export const useHostRequest = <T extends object>(
   request: T | null | undefined,
   handle: (request: T) => void,
+  ready = true,
 ) => {
   const handled = useRef<T | null>(null)
   const latest = useRef(handle)
   latest.current = handle
   useEffect(() => {
-    if (!request || handled.current === request) return
+    if (!ready || !request || handled.current === request) return
     handled.current = request
     latest.current(request)
-  }, [request])
+  }, [request, ready])
 }

@@ -382,6 +382,13 @@ export const ChatPage = ({
   const appPreview = useAppPreview(client, chatId, sidePane)
   const appPaneRef = useRef<AppPaneHandle | null>(null)
   const [appPaneDirty, setAppPaneDirty] = useState(false)
+  const unsavedEdits = appPaneDirty && sidePane.isOpen('app')
+  const reportUnsaved = host?.onUnsavedChange
+  useEffect(() => {
+    if (!reportUnsaved) return
+    reportUnsaved(unsavedEdits)
+    return () => reportUnsaved(false)
+  }, [unsavedEdits, reportUnsaved])
   const [codeAsk, setCodeAsk] = useState<AskContext | null>(null)
   const workflowBridge = useWorkflowBridge(workflow, proposeEdits)
   const saves = useLibrarySaves(client, chatId)
@@ -794,7 +801,10 @@ export const ChatPage = ({
     openSession: onCreated,
     onMissing: openRunDetails,
   })
-  useHostRequest(host?.showRun, (request) => showRunHere(request.id))
+  const runsReady =
+    !agentProfiles ||
+    (threadKnown && (runsAgent !== null || isTopic || chatId === null) && !session.loading)
+  useHostRequest(host?.showRun, (request) => showRunHere(request.id), runsReady)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const agentWorking =
     session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
@@ -882,7 +892,7 @@ export const ChatPage = ({
   const starterQuestions = discuss.subject?.suggested_questions ?? []
   const voiceReady = voice?.ready === true
   const voiceAgents = agents.data ?? []
-  const voiceCall = useVoiceCall(api, voiceReady, voiceReady)
+  const voiceCall = useVoiceCall(api, voiceReady, voiceReady && active)
   const refreshAfterCall = useVoiceRefresh(chatId, session.state.turnInFlight, session.reconcile)
   useVoiceFrames(api, voiceReady && (active || voiceCall.view !== null), (frame) => {
     voiceCall.onPresence(frame)
@@ -1657,7 +1667,7 @@ export const ChatPage = ({
             {sidePane.isOpen('citation') && (
               <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
             )}
-            {appPaneDirty && sidePane.isOpen('app') ? (
+            {!host && appPaneDirty && sidePane.isOpen('app') ? (
               <LeaveGuard
                 dirty
                 copy={{

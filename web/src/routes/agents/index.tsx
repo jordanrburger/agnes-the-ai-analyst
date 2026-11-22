@@ -35,7 +35,7 @@ import {
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { stopOffText } from '../../features/agents-list/runStop'
-import { ConversationPane } from '../../features/agents-list/ConversationPane'
+import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { usePaintGate } from '../../features/agents-list/usePaintGate'
@@ -250,6 +250,9 @@ function AgentsRoute() {
   const landingHeld = useRef(false)
 
   const { open: paintGate, release: releasePaint } = usePaintGate()
+  useEffect(() => {
+    if (paintGate) preloadAgentChat()
+  }, [paintGate])
   const simpleListPolling =
     bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel
       ? 30_000
@@ -1417,6 +1420,7 @@ function AgentsRoute() {
         bootstrap={bootstrap}
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
+        chatOff={!canChat}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         mainSessionId={mainSessions.get(openAgent.id)}
@@ -1488,7 +1492,12 @@ function AgentsRoute() {
         }}
       />
     )
-  ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
+  ) : search.open &&
+    index.isPending &&
+    bootstrap.user.can_chat === true &&
+    !search.schedule &&
+    !search.drawer &&
+    !templatesView ? (
     <ConversationPane
       api={api}
       bootstrap={bootstrap}

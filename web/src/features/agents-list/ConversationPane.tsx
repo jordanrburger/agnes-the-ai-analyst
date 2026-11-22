@@ -1,14 +1,33 @@
 import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
-import { AgentChat } from './AgentChat'
+import { StateView } from '../../patterns'
+import { LeaveGuard } from '../../patterns/leaveGuard'
+import { DISCARD_EDITS } from './unsavedEdits'
 import type { AgentIndexRow } from './model'
+
+const loadAgentChat = () => import('./AgentChat')
+const AgentChat = lazy(() => loadAgentChat().then((module) => ({ default: module.AgentChat })))
+
+export const preloadAgentChat = () => {
+  void loadAgentChat()
+}
 
 const FOCUS_SETTLE_MS = 600
 const MAX_KEPT = 4
@@ -28,6 +47,7 @@ export interface ConversationPaneProps {
   agentId: string
   agentName: string
   agentAliases?: string[]
+  chatOff?: boolean
   sessionId?: string
   mainSessionId?: string
   context?: ConversationContext
@@ -80,6 +100,7 @@ interface PaneLink {
   schedulesChanged: (key: string, agentId: string) => void
   agentCreated: (key: string) => void
   agentDeleted: (key: string, agentId: string) => void
+  unsaved: (key: string, unsaved: boolean) => void
 }
 
 const sameConversation = (
@@ -137,6 +158,7 @@ const KeptConversation = memo(function KeptConversation({
       onSchedulesChanged: (agentId: string) => link.schedulesChanged(key, agentId),
       onAgentCreated: () => link.agentCreated(key),
       onAgentDeleted: (agentId: string) => link.agentDeleted(key, agentId),
+      onUnsavedChange: (unsaved: boolean) => link.unsaved(key, unsaved),
     }),
     [key, link],
   )
@@ -167,14 +189,16 @@ const KeptConversation = memo(function KeptConversation({
       }
       inert={!active}
     >
-      <AgentChat
-        api={api}
-        bootstrap={bootstrap}
-        agentRef={entry.agentRef}
-        startSession={entry.startSession}
-        question={entry.question}
-        host={host}
-      />
+      <Suspense fallback={<StateView state="loading" message="Loading conversation…" />}>
+        <AgentChat
+          api={api}
+          bootstrap={bootstrap}
+          agentRef={entry.agentRef}
+          startSession={entry.startSession}
+          question={entry.question}
+          host={host}
+        />
+      </Suspense>
     </div>
   )
 })
@@ -191,7 +215,9 @@ export function ConversationPane(props: ConversationPaneProps) {
     onSession,
     fullScreen,
     panelOpen,
+    onPanel,
     onClose,
+    chatOff = false,
     show = null,
     fileAction = null,
     connectionPick = 0,
@@ -202,6 +228,9 @@ export function ConversationPane(props: ConversationPaneProps) {
   const identities = useRef(new Map<string, string>())
   const replays = useRef(new Map<string, Replay>())
   const views = useRef(new Map<string, ConversationContext>())
+  const [unsavedKeys, setUnsavedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const unsavedRef = useRef(unsavedKeys)
+  unsavedRef.current = unsavedKeys
   const [pane, setPane] = useState(() => {
     const first: Kept = {
       key: 'conversation-1',
@@ -261,6 +290,14 @@ export function ConversationPane(props: ConversationPaneProps) {
       agentCreated: (key) => {
         if (live(key)) latest.current.onAgentCreated?.()
       },
+      unsaved: (key, unsaved) =>
+        setUnsavedKeys((current) => {
+          if (current.has(key) === unsaved) return current
+          const next = new Set(current)
+          if (unsaved) next.add(key)
+          else next.delete(key)
+          return next
+        }),
       agentDeleted: (key, agent) => {
         if (live(key)) latest.current.onAgentDeleted?.(agent)
       },
@@ -304,7 +341,11 @@ export function ConversationPane(props: ConversationPaneProps) {
     const others = keptRef.current
       .filter((k) => k.key !== target.key)
       .sort((a, b) => b.used - a.used)
-    const dropped = new Set(others.slice(MAX_KEPT - 1).map((k) => k.key))
+    const unsaved = others.filter((k) => unsavedRef.current.has(k.key))
+    const clean = others.filter((k) => !unsavedRef.current.has(k.key))
+    const dropped = new Set(
+      clean.slice(Math.max(0, MAX_KEPT - 1 - unsaved.length)).map((k) => k.key),
+    )
     for (const key of dropped) {
       ids.delete(key)
       replays.current.delete(key)
@@ -391,6 +432,7 @@ export function ConversationPane(props: ConversationPaneProps) {
 
   return (
     <div className="agent-detail agents-conversation" data-pane="conversation">
+      <LeaveGuard dirty={unsavedKeys.size > 0} samePage copy={DISCARD_EDITS} />
       {fullScreen ? (
         <div className="agent-detail__back">
           <Button variant="invisible" size="small" onClick={onClose}>
@@ -399,33 +441,49 @@ export function ConversationPane(props: ConversationPaneProps) {
           </Button>
         </div>
       ) : null}
-      <div className="agents-conversation__stack">
-        {pane.kept.map((entry) => {
-          const active = entry.key === pane.active
-          return (
-            <KeptConversation
-              key={entry.key}
-              api={api}
-              bootstrap={bootstrap}
-              entry={entry}
-              active={active}
-              title={active ? title : 'Conversation'}
-              view={active ? view : (views.current.get(entry.key) ?? null)}
-              panelOpen={active && panelOpen}
-              showRun={active ? show : null}
-              fileAction={
-                active && fileTarget.current.key === entry.key ? fileTarget.current.request : null
-              }
-              connectionPick={
-                active && pickTarget.current.key === entry.key ? pickTarget.current.request : null
-              }
-              actions={actions}
-              link={link}
-              boxRef={active ? activeBox : undefined}
-            />
-          )
-        })}
-      </div>
+      {chatOff ? (
+        <StateView
+          state="blocked"
+          size="page"
+          title="Chat isn't available"
+          message="You can still see and manage this agent in its panel."
+          action={
+            panelOpen ? undefined : (
+              <Button variant="secondary" size="small" onClick={() => onPanel(true)}>
+                Open agent panel
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div className="agents-conversation__stack">
+          {pane.kept.map((entry) => {
+            const active = entry.key === pane.active
+            return (
+              <KeptConversation
+                key={entry.key}
+                api={api}
+                bootstrap={bootstrap}
+                entry={entry}
+                active={active}
+                title={active ? title : 'Conversation'}
+                view={active ? view : (views.current.get(entry.key) ?? null)}
+                panelOpen={active && panelOpen}
+                showRun={active ? show : null}
+                fileAction={
+                  active && fileTarget.current.key === entry.key ? fileTarget.current.request : null
+                }
+                connectionPick={
+                  active && pickTarget.current.key === entry.key ? pickTarget.current.request : null
+                }
+                actions={actions}
+                link={link}
+                boxRef={active ? activeBox : undefined}
+              />
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
