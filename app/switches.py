@@ -1955,28 +1955,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_group_scoped_knowledge",
-        purpose="rollout",
-        issue=6527,
-        introduced="2026-11-04",
-        default_on_since="2026-11-18",
-        config_keys=("features", "memory_group_scoped_knowledge"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
-            "someone in exactly one of them is scoped to that group and matched only against what that group can "
-            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
-            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
-            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
-            "`corporate_memory_v2` on. Read when a batch of signals starts."
-        ),
-    ),
-    Switch(
         name="memory_team_hint_scope",
         purpose="rollout",
         issue=7101,
@@ -1995,7 +1973,7 @@ SWITCHES: tuple[Switch, ...] = (
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
-            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "lists groups, the listed groups decide instead. "
             "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
             "when a batch of signals starts and on each Review request."
         ),
@@ -2017,9 +1995,8 @@ SWITCHES: tuple[Switch, ...] = (
             "are on: the check reads what that group's members receive (items for everyone plus that group's), "
             "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
             "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
-            "proposal waits for a person (`group_unavailable`). Off: a group item is checked only while "
-            "`memory_group_scoped_knowledge` or `memory_team_hint_scope` is on, as before. Read on every check "
-            "and recheck."
+            "proposal waits for a person (`group_unavailable`). Off: a group item is checked while its group exists, "
+            "as before. Read on every check and recheck."
         ),
     ),
     Switch(
