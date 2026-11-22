@@ -12,7 +12,9 @@ router = APIRouter(prefix="/api/admin/scheduler", tags=["admin"])
 
 
 class SchedulerResult(BaseModel):
-    state: Literal["ok", "failed"]
+    state: Literal["ok", "failed", "off"] = Field(
+        description="off: the app answered that the job's feature is turned off on this server."
+    )
     at: datetime
     error: str | None = Field(default=None, description="The start of the error; null when the run was ok.")
     source: Literal["scheduler", "job"] = Field(

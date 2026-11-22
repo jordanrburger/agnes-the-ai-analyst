@@ -165,7 +165,10 @@ def list_jobs(
 def scheduled_jobs(
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """List Agnes's built-in jobs: each scheduler row's schedule, last run, last result and last failure."""
+    """List Agnes's built-in jobs with their schedule, last run and last failure.
+
+    One row per scheduler row, grouped by area; admins only.
+    """
     resp = api_get("/api/admin/scheduler/jobs")
     if resp.status_code != 200:
         _fail(resp)

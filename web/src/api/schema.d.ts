@@ -47541,7 +47541,7 @@ export interface components {
             error?: string | null;
             job_id?: string | null;
             source: "scheduler" | "job";
-            state: "ok" | "failed";
+            state: "ok" | "failed" | "off";
         };
         ScimTokenIn: {
             expires_in_days: number;

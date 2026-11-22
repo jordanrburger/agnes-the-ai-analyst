@@ -1359,12 +1359,10 @@ class TestSchedulerJobsSmoke:
             assert rows["jobs-prune"]["last_result"]["state"] == "failed"
             assert rows["jobs-prune"]["last_failure"]["error"] == "disk full"
             assert rows["audit-prune"]["last_failure"]["error"] == "HTTP 500: boom"
+            analyst = c.get("/api/admin/scheduler/jobs", headers=_analyst_headers(seeded_app_both))
+            assert analyst.status_code == 403
         finally:
             status_file.unlink(missing_ok=True)
-
-    def test_requires_admin(self, seeded_app_both):
-        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
-        assert c.get("/api/admin/scheduler/jobs", headers=h).status_code == 403
 
 
 class TestMemorySignalsSmoke:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 STATUS_FILE = "scheduler_status.json"
 LAST_RUN_FILE = "scheduler_last_run.json"
 STALE_AFTER = timedelta(minutes=5)
+_DISABLED = re.compile(r'"detail"\s*:\s*"[a-z_]*disabled"')
 
 
 def _state_dir() -> Path:
@@ -45,6 +47,10 @@ def _moment(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _switched_off(status: Any, error: str | None) -> bool:
+    return status == 404 and bool(error) and _DISABLED.search(error or "") is not None
+
+
 def _call(entry: Any) -> dict[str, Any] | None:
     if not isinstance(entry, Mapping):
         return None
@@ -53,7 +59,14 @@ def _call(entry: Any) -> dict[str, Any] | None:
         return None
     ok = entry.get("ok") is True
     error = entry.get("error") if isinstance(entry.get("error"), str) else None
+    if not ok and _switched_off(entry.get("status"), error):
+        return {"state": "off", "at": at, "error": None, "source": "scheduler"}
     return {"state": "ok" if ok else "failed", "at": at, "error": None if ok else error, "source": "scheduler"}
+
+
+def _failure(entry: Any) -> dict[str, Any] | None:
+    call = _call(entry)
+    return call if call and call["state"] == "failed" else None
 
 
 def _job(entry: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -149,7 +162,7 @@ def scheduler_jobs(user_id: str | None, *, now: datetime | None = None) -> dict[
         kind = kinds_by_row.get(name)
         jobs = history.get(kind or "", {})
         call = _call(outcomes.get(name))
-        call_failure = _call(failures.get(name))
+        call_failure = _failure(failures.get(name))
         if kind:
             last_result = _newest(_job(jobs.get("last")), call if call and call["state"] == "failed" else None)
             last_failure = _newest(_job(jobs.get("failed")), call_failure)

@@ -133822,9 +133822,11 @@
             "type": "string"
           },
           "state": {
+            "description": "off: the app answered that the job's feature is turned off on this server.",
             "enum": [
               "ok",
-              "failed"
+              "failed",
+              "off"
             ],
             "title": "State",
             "type": "string"

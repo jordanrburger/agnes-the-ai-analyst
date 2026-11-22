@@ -8,17 +8,21 @@ import { BUILT_IN_JOBS_KEY, LIST_KEY } from '../../features/workflows/keys'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
-import { jobSearchText } from '../../features/workflows/builtInJobs'
+import { jobGroups, jobSearchText } from '../../features/workflows/builtInJobs'
 import { workflowState } from '../../features/workflows/present'
 import {
   BUILT_IN_JOBS_DOC,
+  BuiltInJobsEmpty,
   JOB_FACETS,
-  ServiceSections,
+  builtInJobColumns,
+  serviceWorkflowsEmpty,
 } from '../../features/workflows/ServiceWorkflows'
 import type { BuiltInJob, WorkflowListItem } from '../../features/workflows/types'
 import {
   IndexPage,
+  IndexSection,
   Note,
+  StateView,
   ViewTabs,
   relativeAgo,
   sharedSection,
@@ -93,6 +97,7 @@ function WorkflowsRoute() {
   })
   const columns = useMemo(() => workflowColumns(viewer), [viewer])
   const serviceColumns = useMemo(() => workflowColumns(viewer, true), [viewer])
+  const jobColumns = useMemo(() => builtInJobColumns(), [])
   const update = (patch: Partial<WorkflowsSearch>) =>
     void navigate({
       resetScroll: false,
@@ -246,27 +251,53 @@ function WorkflowsRoute() {
           ],
         }}
         sections={
-          <ServiceSections
-            workflows={{
-              data: serviceRows,
-              isPending: workflows.isPending,
-              isError: workflows.isError,
-              error: workflows.error,
-            }}
-            workflowColumns={serviceColumns}
-            workflowsFailed={
-              workflows.error ? 'Failed to load: ' + humanError(workflows.error) : undefined
-            }
-            canCreate={canInstance}
-            jobs={{
-              data: jobRows,
-              isPending: jobs.isPending,
-              isError: jobs.isError,
-              error: jobs.error,
-            }}
-            jobsFailed={jobs.error ? 'Failed to load: ' + humanError(jobs.error) : undefined}
-            reported={jobs.data?.reported === true}
-          />
+          <>
+            <IndexSection
+              title="Service workflows"
+              sectionId="workflows"
+              query={{
+                data: serviceRows,
+                isPending: workflows.isPending,
+                isError: workflows.isError,
+                error: workflows.error,
+              }}
+              empty={<StateView state="empty" message={serviceWorkflowsEmpty(canInstance)} />}
+              nothingFound="No service workflows match your search or filters."
+              body={{
+                columns: serviceColumns,
+                rowKey: (row) => row.artifact_id,
+                messages: {
+                  loading: 'Loading service workflows…',
+                  empty: '',
+                  failed: workflows.error
+                    ? 'Failed to load: ' + humanError(workflows.error)
+                    : undefined,
+                },
+              }}
+            />
+            <IndexSection
+              title="Built-in jobs"
+              sectionId="built-in-jobs"
+              query={{
+                data: jobRows,
+                isPending: jobs.isPending,
+                isError: jobs.isError,
+                error: jobs.error,
+              }}
+              empty={<BuiltInJobsEmpty reported={jobs.data?.reported === true} />}
+              nothingFound="No built-in jobs match your search or filters."
+              body={{
+                columns: jobColumns,
+                rowKey: (row) => row.name,
+                groups: jobGroups,
+                messages: {
+                  loading: 'Loading built-in jobs…',
+                  empty: '',
+                  failed: jobs.error ? 'Failed to load: ' + humanError(jobs.error) : undefined,
+                },
+              }}
+            />
+          </>
         }
       >
         {dialogs}
