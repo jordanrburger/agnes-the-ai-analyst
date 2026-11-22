@@ -63,12 +63,12 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     bare token may be either (both have the same shape), so it is tried as a
     share id first and used as the id when that finds nothing.
     """
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        kind, token = parse_artifact_ref(value)
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -92,12 +92,12 @@ def _ref_as_given(ctx: typer.Context, value: str) -> str:
     id, and open a public link only when addressed by its CURRENT share id
     (``app/artifacts/access.py::agent_read_level``) — trading a link for the
     internal id (:func:`_resolve_ref`) would lose exactly that."""
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        kind, token = parse_artifact_ref(value)
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -110,7 +110,7 @@ def by_link_words(value: str, words: str) -> dict[str, Any]:
     from cli.config import get_server_url
     from src.artifacts.refs import link_origin
 
-    same_origin = link_origin(value) == link_origin(get_server_url())
+    same_origin = not link_origin(value) or link_origin(value) == link_origin(get_server_url())
     params = {} if same_origin else {"origin": link_origin(value)}
     resp = api_get(f"{_BASE}/by-code/{quote(words, safe='')}", params=params)
     other_instance = resp.status_code == 404 and "other_instance_link" in resp.text

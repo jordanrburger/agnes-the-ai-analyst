@@ -816,6 +816,8 @@ know, `https://<reader address>/p/<share id>`, keeps working.
 - Typing matters: capital letters are fine, any other change (a typo, a space,
   another kind of dash, a missing word) shows "This link does not exist", and
   {{ brand }} never suggests a near match.
+- The `agnes artifact` commands and the artifact tools an agent uses take the
+  whole link or just its four words (`brisk-otter-lunar-plaza`).
 - A link opened very often from one address or one account slows down: after
   100 opens, one more every two seconds, and a burst beyond that gets "Try again
   in a moment".
