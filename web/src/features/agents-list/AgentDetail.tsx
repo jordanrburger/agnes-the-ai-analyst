@@ -82,6 +82,7 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { agentReachKey } from './agentQueries'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
@@ -363,7 +364,7 @@ export function AgentDetail({
   const ownerFull = agent.ownership.owner_name ?? null
   const ownerFirst = (ownerFull ?? '').split(' ')[0] || 'its owner'
   const reach = useQuery({
-    queryKey: ['agent-reach', agent.id],
+    queryKey: agentReachKey(agent.id),
     queryFn: () => client.reach(agent.id),
     retry: false,
   })

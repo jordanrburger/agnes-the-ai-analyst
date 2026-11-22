@@ -5,6 +5,7 @@ import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips } from '../agent-conversation/ReachChips'
+import { agentReachKey } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
@@ -21,7 +22,7 @@ export function WorksWithCard({
   connectionMarks?: boolean
 }) {
   const reach = useQuery<AgentReach>({
-    queryKey: ['agent-reach', agent.id],
+    queryKey: agentReachKey(agent.id),
     queryFn: () => client.reach(agent.id),
     retry: false,
   })

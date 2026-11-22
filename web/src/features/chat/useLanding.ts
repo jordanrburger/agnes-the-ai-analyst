@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { agentReachKey } from '../agents-list/agentQueries'
 import type { PickerAgent } from './api'
 import { greeting, type Greeting } from './greeting'
 import { landingApi, type Landing } from './landingApi'
@@ -96,7 +97,7 @@ export const useLanding = ({
   })
   const shared = agent?.mine === false
   const sharedReach = useQuery({
-    queryKey: ['chat', 'agent-reach', agent?.id],
+    queryKey: agentReachKey(agent?.id ?? ''),
     queryFn: () => client.agentReach(agent?.id ?? ''),
     enabled: shared && agent !== undefined && !ownerLeft(agent),
     staleTime: 60_000,

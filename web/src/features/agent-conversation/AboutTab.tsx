@@ -12,6 +12,7 @@ import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/mod
 import type { ScheduleRow } from '../agent-schedules/types'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { conversationApi } from './api'
+import { agentReachKey } from '../agents-list/agentQueries'
 import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 
 export const PRIVATE_CONVERSATIONS = 'Conversations stay private to each person.'
@@ -108,7 +109,7 @@ export function AboutTab({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
   const reach = useQuery<AgentReach>({
-    queryKey: ['agent-reach', agent.id],
+    queryKey: agentReachKey(agent.id),
     queryFn: () => client.reach(agent.id),
     retry: false,
   })

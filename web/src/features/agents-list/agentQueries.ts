@@ -1,0 +1,32 @@
+import type { QueryClient } from '@tanstack/react-query'
+import type { Middleware } from 'openapi-fetch'
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+
+export const AGENT_OPEN_FRESH_MS = 10_000
+
+export const agentDetailKey = (agentId: string) => ['agent-detail', agentId] as const
+
+export const agentReachKey = (agentId: string) => ['agent-reach', agentId] as const
+
+export const fetchAgentDetail = (queryClient: QueryClient, api: ApiClient, agentId: string) =>
+  queryClient.fetchQuery({
+    queryKey: agentDetailKey(agentId),
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } })),
+    staleTime: AGENT_OPEN_FRESH_MS,
+  })
+
+export const forgetAgentDetail = (queryClient: QueryClient, agentId: string) =>
+  queryClient.removeQueries({ queryKey: agentDetailKey(agentId) })
+
+const AGENT_PATH = /^\/api\/(?:v1|admin)\/agents\/([^/]+)/
+
+export const forgetAgentDetailOnWrite = (queryClient: QueryClient): Middleware => ({
+  onResponse: ({ request, response }) => {
+    if (request.method === 'GET' || request.method === 'HEAD' || !response.ok) return undefined
+    const id = AGENT_PATH.exec(new URL(request.url).pathname)?.[1]
+    if (id) forgetAgentDetail(queryClient, decodeURIComponent(id))
+    return undefined
+  },
+})

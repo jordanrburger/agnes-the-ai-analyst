@@ -1,11 +1,11 @@
 import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
 import { CodeBlock, Note, StateView, type DetailPageProps } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { agentsListApi } from '../agents-list/api'
 import { StandingInstructions } from '../personal-agent/StandingInstructions'
 import { standingApi } from '../personal-agent/standing'
@@ -47,14 +47,10 @@ export function useAboutPage(
   const agentId = input?.agent.id ?? ''
   const [previewOpen, setPreviewOpen] = useState(false)
   const [focusKey, setFocusKey] = useState(0)
+  const queryClient = useQueryClient()
   const about = useQuery({
     queryKey: ['agent-builder', 'about', agentId],
-    queryFn: async () =>
-      parseAbout(
-        await unwrap(
-          api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
-        ),
-      ),
+    queryFn: async () => parseAbout(await fetchAgentDetail(queryClient, api, agentId)),
     enabled: !!input,
   })
   const reach = useQuery({
