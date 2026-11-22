@@ -384,6 +384,17 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### If your plugins change while a conversation waits
+
+A conversation you come back to after a while keeps working when the plugins
+you have were updated or changed in the meantime: {{ brand }} starts it on a
+fresh sandbox with your current plugins, and it continues where you left off.
+Files the conversation wrote are kept; software it installed may have to be
+installed again. A conversation stops and asks you to start a new one when its
+plugins cannot be matched to your current plugin access, for example when they
+change while it is still active, or when it runs on your computer or is
+co-driven with someone else.
+
 ### If the sandbox stops while an answer is being written
 
 If the sandbox running an answer stops partway through, {{ brand }} starts a

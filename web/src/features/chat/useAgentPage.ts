@@ -70,6 +70,7 @@ export function useAgentPage(enabled: boolean) {
   const [open, setOpen] = useState(false)
   const [agent, setAgent] = useState<AgentIndexRow | null>(null)
   const [schedules, setSchedules] = useState<ScheduleRow[]>([])
+  const [topicsVersion, setTopicsVersion] = useState(0)
   useEffect(() => {
     if (!enabled) return
     const onMessage = (event: MessageEvent) => {
@@ -85,6 +86,8 @@ export function useAgentPage(enabled: boolean) {
           setAgent(row as AgentIndexRow)
           const rows: unknown = Reflect.get(data, 'schedules')
           setSchedules(Array.isArray(rows) ? (rows as ScheduleRow[]) : [])
+          const version: unknown = Reflect.get(data, 'topicsVersion')
+          if (typeof version === 'number') setTopicsVersion(version)
         }
       }
     }
@@ -101,5 +104,14 @@ export function useAgentPage(enabled: boolean) {
       tellParent({ type: SESSION_MESSAGE, agentId, sessionId, pinned }),
     [],
   )
-  return { open, toggle, show, menu, agent: enabled ? agent : null, schedules, tellSession }
+  return {
+    open,
+    toggle,
+    show,
+    menu,
+    agent: enabled ? agent : null,
+    schedules,
+    topicsVersion,
+    tellSession,
+  }
 }
