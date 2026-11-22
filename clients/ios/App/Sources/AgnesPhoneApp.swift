@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
   override init() {
     super.init()
+    AgnesAPI.removeStaleShareFiles()
     UNUserNotificationCenter.current().delegate = self
   }
 

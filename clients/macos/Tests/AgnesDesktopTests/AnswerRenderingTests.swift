@@ -189,3 +189,48 @@ final class UserBlocksTests: XCTestCase {
     XCTAssertFalse(blocks.hasChips)
   }
 }
+
+final class ReviewRegressionTests: XCTestCase {
+  func testAChartThatRepeatsAFieldAcrossChannelsParsesWithoutTrapping() throws {
+    let colour = try XCTUnwrap(
+      AnswerChartSpec.parse(
+        """
+        {"data":{"values":[{"region":"CZ","revenue":10},{"region":"DE","revenue":8}]},"chart_spec":\
+        {"chartType":"Bar Chart","encodings":{"x":{"field":"region"},"y":{"field":"revenue"},"color":{"field":"region"}}}}
+        """))
+    XCTAssertEqual(colour.series, ["CZ", "DE"])
+    XCTAssertEqual(colour.rows.count, 2)
+    let same = AnswerChartSpec.parse(
+      """
+      {"data":{"values":[{"n":3}]},"chart_spec":{"chartType":"Line Chart","encodings":{"x":{"field":"n"},"y":{"field":"n"}}}}
+      """)
+    XCTAssertEqual(same?.data, [["n": .number(3)]])
+    let pie = AnswerChartSpec.parse(
+      """
+      {"data":{"values":[{"n":3}]},"chart_spec":{"chartType":"Pie Chart","encodings":{"size":{"field":"n"},"color":{"field":"n"}}}}
+      """)
+    XCTAssertEqual(pie?.data, [["n": .number(3)]])
+  }
+
+  func testCopiedChartDataNeutralizesFormulas() {
+    XCTAssertEqual(AnswerChartSpec.safeCell("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")")
+    XCTAssertEqual(AnswerChartSpec.safeCell("+1"), "'+1")
+    XCTAssertEqual(AnswerChartSpec.safeCell("@SUM(A1)"), "'@SUM(A1)")
+    XCTAssertEqual(AnswerChartSpec.safeCell("-2"), "'-2")
+    XCTAssertEqual(AnswerChartSpec.safeCell("Jul"), "Jul")
+  }
+
+  func testANestedSvgViewportIsOnePicture() {
+    let svg =
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 400\"><svg viewBox=\"0 0 10 10\" data-x=\"</svg>\"><g/></svg><rect/></svg>"
+    XCTAssertEqual(SvgFence.document(language: "svg", body: svg), svg)
+    XCTAssertTrue(SvgFence.fenceRawSvg("\(svg)\n").hasPrefix("```svg\n"))
+    XCTAssertNil(SvgFence.document(language: "svg", body: "<svg viewBox=\"0 0 1 1\"><svg viewBox=\"0 0 1 1\"></svg>"))
+  }
+
+  func testQuotedCodeKeepsItsIndentation() {
+    XCTAssertEqual(
+      AgentMarkdownParser.parse("> ```python\n> if ready:\n>     run()\n> ```", rich: true),
+      [.quoteBlocks([.code(language: "python", content: "if ready:\n    run()")])])
+  }
+}

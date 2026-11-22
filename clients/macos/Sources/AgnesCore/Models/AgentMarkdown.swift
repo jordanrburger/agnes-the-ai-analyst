@@ -276,7 +276,12 @@ public enum AgentMarkdownParser {
     while index < lines.count {
       let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
       guard trimmed.hasPrefix(">") else { break }
-      quoted.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
+      if rich {
+        let line = lines[index].drop { $0 == " " || $0 == "\t" }.dropFirst()
+        quoted.append(String(line.first == " " ? line.dropFirst() : line))
+      } else {
+        quoted.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
+      }
       index += 1
     }
 

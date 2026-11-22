@@ -35,20 +35,35 @@ extension AgnesAPI {
     request.timeoutInterval = timeout
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    let (data, response): (Data, URLResponse)
-    do {
-      (data, response) = try await session.data(for: request, delegate: SameOriginRedirects.shared)
-    } catch {
-      throw APIError.transport(error.localizedDescription)
-    }
-    guard let http = response as? HTTPURLResponse, let final = http.url, RedirectGuard.sameOrigin(final, origin) else {
-      throw APIError.invalidResponse
-    }
-    guard (200..<300).contains(http.statusCode) else {
-      throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
-    }
-    guard data.count <= Self.maxChatImageBytes else { throw APIError.invalidResponse }
-    return data
+    let session = session
+    let origin = origin
+    return try await Task.detached(priority: .userInitiated) {
+      let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+      do {
+        (bytes, response) = try await session.bytes(for: request, delegate: SameOriginRedirects.shared)
+      } catch {
+        throw APIError.transport(error.localizedDescription)
+      }
+      guard let http = response as? HTTPURLResponse, let final = http.url, RedirectGuard.sameOrigin(final, origin)
+      else { throw APIError.invalidResponse }
+      guard (200..<300).contains(http.statusCode) else {
+        throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
+      }
+      guard http.expectedContentLength <= Int64(Self.maxChatImageBytes) else { throw APIError.invalidResponse }
+      var data = Data()
+      if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
+      do {
+        for try await byte in bytes {
+          guard data.count < Self.maxChatImageBytes else { throw APIError.invalidResponse }
+          data.append(byte)
+        }
+      } catch let error as APIError {
+        throw error
+      } catch {
+        throw APIError.transport(error.localizedDescription)
+      }
+      return data
+    }.value
   }
 
   func downloadSessionFile(sessionID: String, path: String, name: String) async throws -> URL {
@@ -106,13 +121,25 @@ extension AgnesAPI {
     }.value
   }
 
+  static var shareRoot: URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("agnes-files", isDirectory: true)
+  }
+
+  static func removeShareFolder(of file: URL) {
+    let folder = file.deletingLastPathComponent()
+    guard folder.deletingLastPathComponent().standardizedFileURL == shareRoot.standardizedFileURL else { return }
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  static func removeStaleShareFiles() {
+    try? FileManager.default.removeItem(at: shareRoot)
+  }
+
   static func shareURL(named name: String) throws -> URL {
     let base = (name as NSString).lastPathComponent
       .replacingOccurrences(of: ":", with: "-")
       .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
-    let folder = FileManager.default.temporaryDirectory
-      .appendingPathComponent("agnes-files", isDirectory: true)
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let folder = shareRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder.appendingPathComponent(base.isEmpty ? "file" : base)
   }

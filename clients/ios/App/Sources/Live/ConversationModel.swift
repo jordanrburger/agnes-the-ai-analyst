@@ -66,6 +66,7 @@ final class ConversationModel {
   @ObservationIgnored private var visible = false
   @ObservationIgnored private var newestVisible = false
   @ObservationIgnored private var snapshotSeq: Int?
+  @ObservationIgnored private var callItemIDs: [String: String] = [:]
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
@@ -99,15 +100,23 @@ final class ConversationModel {
 
   func sendSuggestion(_ text: String) {
     if let resolved = AnswerExtras.resolvedBlanks(text) {
-      draft = resolved
+      prefill(resolved)
       return
     }
     guard canSendSuggestion else {
-      draft = text
+      prefill(text)
       return
     }
-    draft = text
-    send()
+    send(text: text, fromDraft: false)
+  }
+
+  func prefill(_ text: String) {
+    draft = Self.draft(draft, adding: text)
+  }
+
+  static func draft(_ current: String, adding text: String) -> String {
+    let kept = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    return kept.isEmpty ? text : current + "\n\n" + text
   }
 
   private var canSendSuggestion: Bool {
@@ -151,7 +160,11 @@ final class ConversationModel {
   }
 
   func send() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    send(text: draft, fromDraft: true)
+  }
+
+  private func send(text raw: String, fromDraft: Bool) {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, readOnly == nil else { return }
     guard pending == nil else {
       notice = PhoneText.oneAtATime
@@ -161,18 +174,18 @@ final class ConversationModel {
       notice = PhoneText.offline
       return
     }
-    let frame = beginSubmission(text: text)
+    let frame = beginSubmission(text: text, clearDraft: fromDraft)
     Task {
       do { try await socket.send(frame) } catch { self.abandonPending() }
     }
   }
 
-  func beginSubmission(text: String) -> JSONValue {
+  func beginSubmission(text: String, clearDraft: Bool = true) -> JSONValue {
     let clientMsgID = UUID().uuidString.lowercased()
     let itemID = "local-\(clientMsgID)"
     items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
     pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
-    draft = ""
+    if clearDraft { draft = "" }
     notice = nil
     turnNotice = nil
     reducer.beginTurn()
@@ -649,8 +662,27 @@ final class ConversationModel {
       return
     }
     _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    pairToolResult(event, raw: raw)
     if case .textEnd = event { attachAnswerExtras(raw) }
     if case .runFinished = event { finishTurn() }
+  }
+
+  private func pairToolResult(_ event: AGUIEvent, raw: JSONValue) {
+    guard let toolUseID = raw["tool_use_id"]?.stringValue, !toolUseID.isEmpty, let last = items.last else { return }
+    switch event {
+    case .toolCallStart:
+      callItemIDs[toolUseID] = last.id
+    case .toolCallEnd:
+      guard let callID = callItemIDs.removeValue(forKey: toolUseID),
+        let callIndex = items.firstIndex(where: { $0.id == callID }), callIndex < items.count - 2
+      else { return }
+      let next = items[callIndex + 1]
+      guard next.kind != .activity || next.role != ToolSteps.resultRole else { return }
+      let result = items.removeLast()
+      items.insert(result, at: callIndex + 1)
+    default:
+      return
+    }
   }
 
   private func attachAnswerExtras(_ raw: JSONValue) {

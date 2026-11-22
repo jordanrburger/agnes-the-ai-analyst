@@ -168,6 +168,7 @@ enum Scan {
 
   static func svgEndTagEnd(_ text: [UInt8], from: Int) -> Int {
     var at = from
+    var depth = 0
     while true {
       let ltAt = indexOf(text, "<", from: at)
       if ltAt < 0 { return -1 }
@@ -176,16 +177,51 @@ enum Scan {
         at = skipped
         continue
       }
+      if isSvgRoot(text, ltAt) {
+        let end = tagEnd(text, from: ltAt + 4)
+        if end < 0 { return -1 }
+        if text[end - 1] == UInt8(ascii: "/") {
+          if depth == 0 { return end + 1 }
+        } else {
+          depth += 1
+        }
+        at = end + 1
+        continue
+      }
       if starts(text, "</svg", at: ltAt, caseInsensitive: true), ltAt + 5 < text.count {
         let next = text[ltAt + 5]
         if isSpace(next) || next == UInt8(ascii: "/") || next == gt {
-          var close = ltAt + 5
-          while close < text.count, isSpace(text[close]) { close += 1 }
-          return close < text.count && text[close] == gt ? close + 1 : -1
+          depth -= 1
+          if depth <= 0 {
+            var close = ltAt + 5
+            while close < text.count, isSpace(text[close]) { close += 1 }
+            return close < text.count && text[close] == gt ? close + 1 : -1
+          }
+          let end = tagEnd(text, from: ltAt + 5)
+          if end < 0 { return -1 }
+          at = end + 1
+          continue
         }
       }
       at = ltAt + 1
     }
+  }
+
+  static func tagEnd(_ text: [UInt8], from: Int) -> Int {
+    var at = from
+    var quote: UInt8?
+    while at < text.count {
+      let byte = text[at]
+      if let open = quote {
+        if byte == open { quote = nil }
+      } else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
+        quote = byte
+      } else if byte == gt {
+        return at
+      }
+      at += 1
+    }
+    return -1
   }
 
   static func lineAt(_ text: [UInt8], _ from: Int) -> Range<Int> {

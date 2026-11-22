@@ -226,7 +226,10 @@ struct ActivitySheet: UIViewControllerRepresentable {
   let url: URL
 
   func makeUIViewController(context: Context) -> UIActivityViewController {
-    UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    let file = url
+    controller.completionWithItemsHandler = { _, _, _, _ in AgnesAPI.removeShareFolder(of: file) }
+    return controller
   }
 
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
@@ -238,6 +241,7 @@ struct FileChipsView: View {
   @State private var busy: String?
   @State private var error: String?
   @State private var shared: SharedFile?
+  @State private var sharedURL: URL?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -295,9 +299,14 @@ struct FileChipsView: View {
           .foregroundStyle(Paper.dangerInk)
       }
     }
-    .sheet(item: $shared) { file in
+    .sheet(item: $shared, onDismiss: { removeShared() }) { file in
       ActivitySheet(url: file.url)
     }
+  }
+
+  private func removeShared() {
+    if let sharedURL { AgnesAPI.removeShareFolder(of: sharedURL) }
+    sharedURL = nil
   }
 
   private func download(_ file: MessageFile) {
@@ -307,6 +316,7 @@ struct FileChipsView: View {
     Task {
       do {
         let url = try await api.downloadSessionFile(sessionID: sessionID, path: file.path, name: file.name)
+        sharedURL = url
         shared = SharedFile(url: url)
       } catch {
         self.error = ChatText.downloadFailed

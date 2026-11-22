@@ -75,7 +75,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
       guard let value = field("size") ?? field("y") ?? field("theta"), let name = color ?? field("x") else { return nil }
       let pie: [Row] = rows.compactMap { row in
         guard let amount = number(row[value]), let label = cell(row[name]) else { return nil }
-        return [name: .text(label.label), value: .number(amount)]
+        return makeRow([(name, .text(label.label)), (value, .number(amount))])
       }
       guard !pie.isEmpty else { return nil }
       return AnswerChartSpec(
@@ -87,7 +87,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
     guard let color else {
       let plain: [Row] = rows.compactMap { row in
         guard let label = cell(row[x]), let amount = number(row[y]) else { return nil }
-        return [x: label, y: .number(amount)]
+        return makeRow([(x, label), (y, .number(amount))])
       }
       guard !plain.isEmpty else { return nil }
       return AnswerChartSpec(
@@ -109,12 +109,16 @@ public struct AnswerChartSpec: Equatable, Sendable {
       }
       let previous = wide[key]?[name]?.number ?? 0
       wide[key]?[name] = .number(previous + amount)
-      long.append([x: label, color: group, y: .number(amount)])
+      long.append(makeRow([(x, label), (color, group), (y, .number(amount))]))
     }
     guard !series.isEmpty, series.count <= maxSeries else { return nil }
     return AnswerChartSpec(
       kind: kind, title: title, xKey: x, series: series, data: order.compactMap { wide[$0] }, rows: long,
       columns: [x, color, y], unit: unit(y))
+  }
+
+  static func makeRow(_ pairs: [(String, Cell)]) -> Row {
+    Dictionary(pairs, uniquingKeysWith: { _, last in last })
   }
 
   static func cell(_ value: JSONValue?) -> Cell? {
@@ -153,9 +157,26 @@ public struct AnswerChartSpec: Equatable, Sendable {
   }
 
   public var tsv: String {
-    let header = columns.joined(separator: "\t")
-    let lines = rows.map { row in columns.map { row[$0]?.label ?? "" }.joined(separator: "\t") }
+    let header = columns.map(Self.safeCell).joined(separator: "\t")
+    let lines = rows.map { row in
+      columns.map { column -> String in
+        switch row[column] {
+        case .text(let value)?: Self.safeCell(value)
+        case .number(let value)?: Self.numberText(value)
+        case nil: ""
+        }
+      }
+      .joined(separator: "\t")
+    }
     return ([header] + lines).joined(separator: "\n")
+  }
+
+  static let formulaLeads: Set<Character> = ["=", "+", "-", "@", "\t", "\r"]
+
+  public static func safeCell(_ value: String) -> String {
+    let flat = value.replacingOccurrences(of: "\n", with: " ")
+    guard let first = value.first, formulaLeads.contains(first) else { return flat.replacingOccurrences(of: "\t", with: " ") }
+    return "'" + flat.replacingOccurrences(of: "\t", with: " ")
   }
 
   static let properWords: [String: String] = [

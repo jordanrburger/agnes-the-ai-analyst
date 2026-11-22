@@ -242,7 +242,7 @@ struct MarkdownImageView: View {
   @Environment(\.openURL) private var openURL
 
   var body: some View {
-    if let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+    if let url = MarkdownImageView.destination(link, origin: chat.api?.origin) {
       Button {
         openURL(url)
       } label: {
@@ -253,6 +253,15 @@ struct MarkdownImageView: View {
     } else {
       ImageContent(alt: alt, source: source, api: chat.api, linked: false)
     }
+  }
+}
+
+extension MarkdownImageView {
+  static func destination(_ link: String?, origin: URL?) -> URL? {
+    guard let link, !link.isEmpty, let url = URL(string: link, relativeTo: origin)?.absoluteURL,
+      let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host != nil
+    else { return nil }
+    return url
   }
 }
 
