@@ -51,7 +51,9 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
         now = now or datetime.now(UTC)
         since = now - timedelta(days=cfg["window_days"])
         clusters = group_failures(
-            facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES), known_tool_names()
+            facets.failing_conversations(TRACKED_FAILURE_TYPES, since, FILING_SIGNATURES),
+            known_tool_names(),
+            state_changing_tools(),
         )
         base_url = get_public_url()
         taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, SIGNALS_SURFACE, filing_failure_types(), since)
@@ -71,7 +73,7 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
 _MCP_SERVERS = ("agnes", "agnes-foundation", "host")
 
 
-def _registry_tool_names() -> set[str]:
+def _registry_tool_names(*, mutating_only: bool = False) -> set[str]:
     from src.repositories import mcp_sources_repo, tool_registry_repo
 
     try:
@@ -81,6 +83,8 @@ def _registry_tool_names() -> set[str]:
         return set()
     names: set[str] = set()
     for row in rows:
+        if mutating_only and not row.get("mutating"):
+            continue
         exposed = str(row.get("exposed_name") or "")
         if not exposed:
             continue
@@ -108,6 +112,32 @@ def known_tool_names() -> Callable[[str], bool]:
         return server in _MCP_SERVERS and tool in mcp_tools
 
     return known
+
+
+def _declared_writes(server: Any) -> set[str]:
+    return {
+        tool.name
+        for tool in server._tool_manager.list_tools()
+        if tool.annotations is not None and tool.annotations.read_only_hint is False
+    }
+
+
+def state_changing_tools() -> Callable[[str], bool]:
+    from app.api import mcp_http
+    from cli.mcp import server as stdio
+
+    writes = {
+        "agnes": _declared_writes(stdio.mcp) | _registry_tool_names(mutating_only=True),
+        "agnes-foundation": _declared_writes(mcp_http.mcp),
+    }
+
+    def changes_state(name: str) -> bool:
+        if not name.startswith("mcp__"):
+            return False
+        server, _, tool = name.removeprefix("mcp__").partition("__")
+        return tool in writes.get(server, set())
+
+    return changes_state
 
 
 def _claimed(cluster: FailureCluster, *, since: datetime, links: Any, issues: Any) -> dict[str, str]:

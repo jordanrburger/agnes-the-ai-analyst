@@ -2220,15 +2220,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Use the cheapest model this instance can call.",
         "hidden": "tuning",
     },
-    "session_analysis.failure_issues.enabled": {
-        "label": "File recurring tool failures as issue reports",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "When the same tool keeps failing, or the assistant keeps being "
-        "unable to do something, across several people's conversations, file "
-        "one issue report with links to them. Off by default.",
-    },
     "session_analysis.failure_issues.min_conversations": {
         "label": "Failing conversations before a report",
         "area": "knowledge",
