@@ -44,6 +44,7 @@ final class PushRegistrar {
   @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
   @ObservationIgnored let badges: BadgeStoring?
   @ObservationIgnored var badgeSeed: (String) -> BadgeSeed? = { _ in nil }
+  @ObservationIgnored private var pendingReactivation: Set<BadgeKey> = []
   private static let badgeLog = Logger(subsystem: "com.keboola.agnes.ios", category: "badges")
 
   @ObservationIgnored private let system: PushSystem
@@ -121,25 +122,36 @@ final class PushRegistrar {
     guard let badges else { return }
     let current = Set(bindings.values.map(\.badgeKey))
     persistBadge("retain") { badges.tombstoneAll(except: current) }
-    for binding in bindings.values { activateBadge(binding, reactivate: false) }
+    for binding in bindings.values {
+      activateBadge(binding, reactivate: pendingReactivation.contains(binding.badgeKey))
+    }
   }
 
   private func activateBadge(_ binding: PushBinding, reactivate: Bool) {
     guard let badges else { return }
     let seed = badgeSeed(binding.origin)
-    persistBadge("activate") {
+    let written = persistBadge("activate") {
       badges.activate(binding.badgeKey, account: binding.origin, seed: seed, reactivate: reactivate)
+    }
+    guard reactivate else { return }
+    if written {
+      pendingReactivation.remove(binding.badgeKey)
+    } else {
+      pendingReactivation.insert(binding.badgeKey)
     }
   }
 
   private func tombstoneBadge(_ binding: PushBinding) {
+    pendingReactivation.remove(binding.badgeKey)
     guard let badges else { return }
     persistBadge("tombstone") { badges.tombstone(binding.badgeKey, account: binding.origin) }
   }
 
-  private func persistBadge(_ operation: String, _ write: () -> Bool) {
-    guard !write(), !write() else { return }
+  @discardableResult
+  private func persistBadge(_ operation: String, _ write: () -> Bool) -> Bool {
+    guard !write(), !write() else { return true }
     Self.badgeLog.error("Badge store \(operation, privacy: .public) failed twice")
+    return false
   }
 
   func end(origin: String) -> PushBinding? {

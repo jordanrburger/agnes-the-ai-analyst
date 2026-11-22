@@ -291,7 +291,8 @@ and a tombstone flag; the count stays unknown until the first reading arrives.
 No tokens or other secrets go there. Each operation opens its own connection in
 WAL mode with a busy timeout, runs in one `BEGIN IMMEDIATE` transaction and
 closes, so the app and the extension never lose each other's writes. Every
-store call of the app runs inside a background task assertion, so iOS does not
+store call of the app runs inside a background task assertion (ended by its
+expiration handler at the latest), so iOS does not
 suspend the app in the middle of a transaction while it holds the file lock
 (which iOS punishes by terminating it); when the app is already in the
 background with less than two seconds left, the call is skipped. A count is
@@ -314,7 +315,10 @@ person, does that). It tombstones a binding before it removes it locally on
 sign-out, expiry or replacement, so a push still in flight cannot bring the
 count back. A failed store write is retried once and then logged without
 blocking sign-out; at launch and on every foreground the app tombstones every
-active row that is not a current binding, which repairs a lost tombstone. The
+active row that is not a current binding, which repairs a lost tombstone, and
+again reactivates a binding the server confirmed in this run when that write
+was skipped or failed. A store call is also skipped when the app is not active
+and iOS refuses the background task. The
 app applies its foreground counts from `GET /api/notifications/unread-count`
 (`needs_you_new`, `needs_you_new_as_of`) through the same rule. Removing a
 delivered notification never lowers a count; a retract carries none. An

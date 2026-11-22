@@ -1,6 +1,11 @@
 import Foundation
 import UIKit
 
+@MainActor
+private final class BackgroundTaskBox {
+  var identifier: UIBackgroundTaskIdentifier = .invalid
+}
+
 final class GuardedBadgeStore: BadgeStoring {
   static let minimumBackgroundSeconds: TimeInterval = 2
 
@@ -22,8 +27,19 @@ final class GuardedBadgeStore: BadgeStoring {
       {
         return skipped
       }
-      let task = application.beginBackgroundTask(withName: "AgnesBadgeStore", expirationHandler: nil)
-      defer { if task != .invalid { application.endBackgroundTask(task) } }
+      let box = BackgroundTaskBox()
+      box.identifier = application.beginBackgroundTask(withName: "AgnesBadgeStore") {
+        guard box.identifier != .invalid else { return }
+        application.endBackgroundTask(box.identifier)
+        box.identifier = .invalid
+      }
+      if box.identifier == .invalid, application.applicationState != .active { return skipped }
+      defer {
+        if box.identifier != .invalid {
+          application.endBackgroundTask(box.identifier)
+          box.identifier = .invalid
+        }
+      }
       return body()
     }
   }
