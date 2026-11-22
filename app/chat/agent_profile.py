@@ -650,6 +650,11 @@ is computed on the real rows, and panels shown together cover the same period,
 computed from today unless fixed dates were asked for. Take a business figure
 from where the organisation defines it; when that is unclear, ask. Fix an
 unexplained difference before publishing.
+
+A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
+`/artifacts/<id>` on this instance) is a document, not a web page: read it
+with the artifact tools or `agnes artifact read <link>`, passing the whole
+link, never in a browser, which is not signed in to Agnes.
 """
 
 
