@@ -95,6 +95,11 @@ class CorpusFile(Base):
             sa.text("(LOWER(path)) gin_trgm_ops"),
             postgresql_using="gin",
         ).ddl_if(callable_=_trigram_opclass_visible),
+        sa.Index(
+            "idx_corpus_files_filename_raw_trgm",
+            sa.text("(filename) gin_trgm_ops"),
+            postgresql_using="gin",
+        ).ddl_if(callable_=_trigram_opclass_visible),
         sa.CheckConstraint("sp_origin IN ('non_sharepoint', 'sharepoint')", name="ck_corpus_files_sp_origin"),
     )
 

@@ -92,6 +92,7 @@ from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
 from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_inbox import ChatCardInbox
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -114,7 +115,6 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
-from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -304,7 +304,7 @@ async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: 
             asyncio.to_thread(resolve_document_claim_urls, sources, owner, None, deadline),
             timeout=_DOCUMENT_LINK_BUDGET_SEC,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
         )
@@ -8525,6 +8525,74 @@ class ChatManager:
             values = cached[1]
         return logins.scrub_data(frame, values) if values else frame
 
+    def _stamp_assistant_sources(self, live: LiveSession, frame: dict) -> tuple[list[Any], list[Any]]:
+        frame["parts"] = build_message_parts(live.turn_buffer)
+        frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
+        prior_tool_calls: list[Any] = []
+        prior_tool_results: list[Any] = []
+        recent_messages = self._repo.list_recent_messages(live.chat_id)
+        prior_parts: list[Any] = strip_prior_parts(recent_messages)
+        for earlier_message in reversed(recent_messages):
+            extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
+        frame["sources"] = sources_verdict(
+            frame.get("content", "") or "",
+            prior_tool_calls + (frame.get("tool_calls") or []),
+            prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
+            chat_id=live.chat_id,
+        ).to_dict()
+        attach_card(frame["sources"], frame.get("content", "") or "")
+        attach_cant_help(frame["sources"], frame.get("content", "") or "")
+        return recent_messages, prior_parts
+
+    def _stamp_assistant_artifacts(
+        self,
+        live: LiveSession,
+        frame: dict,
+        owner: dict | None,
+        recent_messages: list[Any],
+        prior_parts: list[Any],
+    ) -> None:
+        if declares_records(frame["sources"]):
+            self._attach_record_sources(live, frame["sources"])
+        turn_parts = frame.get("parts")
+        subject_ref = None
+        session_row = None
+        frame["artifacts"] = []
+        with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
+            if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
+                session_row = self._repo.get_session(live.chat_id)
+                subject_ref = getattr(session_row, "profile_subject_id", None)
+            turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
+            if (
+                subject_ref
+                or grounded_target_of(turn_user_text) is not None
+                or declares_artifacts(frame["sources"])
+                or has_artifact_uses(turn_parts)
+                or any(has_artifact_uses(p) for p in prior_parts)
+            ):
+                if owner is None:
+                    owner = users_repo().get_by_email(live.user_email)
+                if session_row is None:
+                    session_row = self._repo.get_session(live.chat_id)
+                identity: Any = content_principal(session_row, owner) if owner else None
+                if identity is not None:
+                    cache = ArtifactResolver(identity)
+                    attach_artifact_sources(
+                        frame["sources"],
+                        turn_parts,
+                        identity,
+                        cache=cache,
+                        user_text=turn_user_text,
+                        prior_parts=prior_parts,
+                        content=frame.get("content"),
+                        subject_ref=subject_ref,
+                    )
+                    frame["artifacts"] = conversation_artifacts(
+                        [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                    )
+                else:
+                    drop_artifact_claims(frame["sources"])
+
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
         handle = live.handle
@@ -8694,89 +8762,7 @@ class ChatManager:
                 # ``live.pending_confirmation is frame`` for the same race.
                 live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
-                # Stamp provenance BEFORE the fan-out, so the live turn and a
-                # later reload of the same thread agree — `GET
-                # /sessions/{id}/messages` recomputes the identical verdict
-                # from the identical pair. Both derive it rather than store it
-                # (see app/chat/sources.py); this is the only place the pair
-                # exists before it reaches a sink.
-                #
-                # The calls come from the turn buffer, NOT from the frame: the
-                # runner emits each tool call as its own `tool_call` frame and
-                # its final `assistant_message` carries only content/tokens/
-                # model, so `frame.get("tool_calls")` was always None and every
-                # declared source was judged unsupported — an amber UNVERIFIED
-                # badge on correct answers, which teaches readers to ignore the
-                # badge. The buffer is the right source: it holds this turn's
-                # frames and is cleared right after this message is persisted,
-                # so it is exactly the set of calls that produced this answer.
-                # Persisting the same list is what makes the reload path agree
-                # — it recomputes from `m.tool_calls`, which was being stored
-                # as None for the same reason. (Devin Review on this PR.)
-                #
-                # Trimmed to `{tool, args}` rather than stored as whole
-                # frames: the rest of a frame is transport envelope
-                # (`type`, `frame_seq`, ids) that no reader wants, and this
-                # list is persisted on the message row, so the envelope
-                # would be dead weight on every assistant message forever.
-                # It is also the shape `chat.js::formatToolCall` already
-                # expects, and the shape `verify()` serialises into its
-                # haystack.
-                # The turn's ORDERED shape: text and tool entries in the
-                # sequence they arrived, with each tool's result folded onto
-                # the entry where its call already sits. That is what lets a
-                # reloaded conversation keep prose and tool cards interleaved,
-                # and a replayed card show its real outcome instead of only a
-                # name (#1504). `tool_calls` below is now its positionless
-                # projection, derived from the same source so the two cannot
-                # disagree about which calls a turn made — it stays on the
-                # frame and the row for readers that predate `parts` (the
-                # transcript export, the sources verdict, `verify()`'s
-                # haystack) and for rows written before schema v123.
-                frame["parts"] = build_message_parts(live.turn_buffer)
-                frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
-                # Results as well as calls: a document's name only ever
-                # appears in what a tool RETURNED (see `verify`), so a
-                # citation judged on `tool_calls` alone could never verify.
-                # They ride the verdict, not the row — `parts` already
-                # persists them once.
-                #
-                # Nor is this turn's own activity the whole record: a
-                # follow-up answered from context the model already holds,
-                # with no new tool call, must still see what an EARLIER turn
-                # in this same chat ran — otherwise a document read and
-                # verified two messages ago reads as unverified the moment
-                # the model stops re-fetching it (TEAG-216). None of it is
-                # THIS message — `append_message` below has not run yet.
-                #
-                # `list_recent_messages`, NOT `list_messages`: past 500
-                # messages the latter's oldest-first `LIMIT` returns the
-                # OLDEST 500, nowhere near this turn, so a long chat would
-                # fold in ancient history and miss every turn that actually
-                # precedes this one (Devin Review on this PR). Reversed back
-                # to chronological order for the fold, which only cares
-                # about presence, not position.
-                prior_tool_calls: list[Any] = []
-                prior_tool_results: list[Any] = []
-                # Every earlier assistant turn's ordered `parts` too, for the
-                # conversation-level artifact roles below (#2983) — off the
-                # same read, no second repository call, but ONE ROW FEWER
-                # than the verdict fold: the strip's window is
-                # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
-                # reload counts it (`_artifact_history`), so the live path
-                # takes the newest window-1 prior rows (review on #3017).
-                recent_messages = self._repo.list_recent_messages(live.chat_id)
-                prior_parts: list[Any] = strip_prior_parts(recent_messages)
-                for earlier_message in reversed(recent_messages):
-                    extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
-                frame["sources"] = sources_verdict(
-                    frame.get("content", "") or "",
-                    prior_tool_calls + (frame.get("tool_calls") or []),
-                    prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
-                    chat_id=live.chat_id,
-                ).to_dict()
-                attach_card(frame["sources"], frame.get("content", "") or "")
-                attach_cant_help(frame["sources"], frame.get("content", "") or "")
+                recent_messages, prior_parts = await asyncio.to_thread(self._stamp_assistant_sources, live, frame)
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
                 # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
@@ -8788,85 +8774,9 @@ class ChatManager:
                 owner: dict | None = None
                 if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
                     owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
-                if declares_records(frame["sources"]):
-                    self._attach_record_sources(live, frame["sources"])
-                # The artifacts this answer was BUILT from, and what the whole
-                # conversation has done to which artifact (#2983) — both
-                # derived from the tool record, never from the model's text
-                # (see app/chat/artifact_sources.py). `has_artifact_uses` is
-                # pure, so a turn (and a conversation) that never touched an
-                # artifact pays no lookup. `artifacts` is the aggregate AS OF
-                # this message; `GET /sessions/{id}/messages` stamps the same
-                # list on the conversation's last assistant row so a reload
-                # draws the identical strip.
-                #
-                # Resolved for the SESSION'S IDENTITY, not for the owner
-                # (review on PR E and #3017): one stamped frame goes
-                # to every sink and into the replay stream, so the
-                # artifacts resolve for whatever authority this session's
-                # content is delivered under — the participants' grant
-                # INTERSECTION for a co-drive session, a scoped agent's
-                # authority for an agent session — the same answer every
-                # other content-delivery seam takes from
-                # `app.chat.session_identity.content_principal`, which
-                # returns the owner only for a plain solo session. A
-                # participant (or an agent) that cannot read artifact X
-                # never learns its title from the owner's frame. An
-                # unresolvable identity is the fail-closed `None`: the
-                # model's own `artifact:` claims are dropped, `[]` is
-                # stamped, and each reader's own reload (per caller) fills
-                # the chips in.
-                #
-                # Two rules hold whether or not the turn ran an artifact
-                # tool. The model's declared `artifact:` claims NEVER leave
-                # raw: a reader sees one only after the reader-scoped
-                # resolution in `attach_artifact_sources` (which also drops
-                # what the reader cannot open) — so a turn with declared
-                # claims and no tool use is resolved too, and a failure
-                # drops them. And the strip is ALWAYS stamped, an empty
-                # list included: the client clears it on `[]`, so an
-                # artifact whose last use left the window disappears live
-                # exactly as it does on reload. The derivation is fail-soft
-                # (`derivation_guard`): a parsing bug costs this frame its
-                # chips, never the answer.
-                turn_parts = frame.get("parts")
-                subject_ref = None
-                session_row = None
-                frame["artifacts"] = []
-                with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
-                    if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
-                        session_row = self._repo.get_session(live.chat_id)
-                        subject_ref = getattr(session_row, "profile_subject_id", None)
-                    turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
-                    if (
-                        subject_ref
-                        or grounded_target_of(turn_user_text) is not None
-                        or declares_artifacts(frame["sources"])
-                        or has_artifact_uses(turn_parts)
-                        or any(has_artifact_uses(p) for p in prior_parts)
-                    ):
-                        if owner is None:
-                            owner = await asyncio.to_thread(users_repo().get_by_email, live.user_email)
-                        if session_row is None:
-                            session_row = self._repo.get_session(live.chat_id)
-                        identity: Any = content_principal(session_row, owner) if owner else None
-                        if identity is not None:
-                            cache = ArtifactResolver(identity)
-                            attach_artifact_sources(
-                                frame["sources"],
-                                turn_parts,
-                                identity,
-                                cache=cache,
-                                user_text=turn_user_text,
-                                prior_parts=prior_parts,
-                                content=frame.get("content"),
-                                subject_ref=subject_ref,
-                            )
-                            frame["artifacts"] = conversation_artifacts(
-                                [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
-                            )
-                        else:
-                            drop_artifact_claims(frame["sources"])
+                await asyncio.to_thread(
+                    self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts
+                )
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so

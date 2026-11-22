@@ -17,6 +17,7 @@ _LARGE_TABLE_ROW_THRESHOLD = 3_000_000
 _INDEXES = (
     ("idx_corpus_files_filename_trgm", "LOWER(filename)"),
     ("idx_corpus_files_path_trgm", "LOWER(path)"),
+    ("idx_corpus_files_filename_raw_trgm", "filename"),
 )
 
 
@@ -38,15 +39,18 @@ def _statement(name: str, expression: str, *, concurrently: bool) -> str:
     return f"CREATE INDEX {mode}IF NOT EXISTS {name} ON corpus_files USING gin (({expression}) gin_trgm_ops)"
 
 
+def _concurrent_statements() -> str:
+    return "; ".join(_statement(name, expression, concurrently=True) for name, expression in _INDEXES) + ";"
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     if not _trgm_available(bind):
         logger.warning(
             "The pg_trgm extension is not available on this database; skipping the corpus_files filename "
             "indexes. Document-link resolution still works without them, but each lookup scans every file row. "
-            "As a superuser run CREATE EXTENSION IF NOT EXISTS pg_trgm; then %s; and %s;",
-            _statement(*_INDEXES[0], concurrently=True),
-            _statement(*_INDEXES[1], concurrently=True),
+            "As a superuser run CREATE EXTENSION IF NOT EXISTS pg_trgm; then %s",
+            _concurrent_statements(),
         )
         return
     large = bool(
@@ -61,11 +65,10 @@ def upgrade() -> None:
     logger.warning(
         "corpus_files has over %d rows; skipping the filename trigram indexes during the startup migration. "
         "Document-link resolution still works without them, but each lookup scans every file row. Run once, "
-        "off-peak: %s; %s; If a cancelled attempt left an index INVALID, run DROP INDEX CONCURRENTLY IF EXISTS "
+        "off-peak: %s If a cancelled attempt left an index INVALID, run DROP INDEX CONCURRENTLY IF EXISTS "
         "<name>; first.",
         _LARGE_TABLE_ROW_THRESHOLD,
-        _statement(*_INDEXES[0], concurrently=True),
-        _statement(*_INDEXES[1], concurrently=True),
+        _concurrent_statements(),
     )
 
 
