@@ -56,9 +56,20 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   }
 }
 
+struct NeedsYouCountReading: Equatable, Sendable {
+  let count: Int
+  var asOf: Int64? = nil
+}
+
 enum NeedsYouCount {
   static func newItems(_ value: JSONValue) -> Int? {
     value["needs_you_new"]?.intValue.map { max($0, 0) }
+  }
+
+  static func reading(_ value: JSONValue) -> NeedsYouCountReading? {
+    guard let count = newItems(value) else { return nil }
+    let asOf = value["needs_you_new_as_of"]?.intValue.flatMap { $0 > 0 ? Int64($0) : nil }
+    return NeedsYouCountReading(count: count, asOf: asOf)
   }
 }
 
@@ -131,7 +142,7 @@ final class NeedsYouModel {
 
   var hasMore: Bool { nextCursor != nil }
 
-  func reload(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func reload(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> NeedsYouCountReading? {
     generation += 1
     let current = generation
     loadingMore = false
@@ -166,14 +177,14 @@ final class NeedsYouModel {
     }
   }
 
-  func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> NeedsYouCountReading? {
     countSerial += 1
     let current = countSerial
     do {
-      let total = try await api.needsYouNewCount()
-      guard current == countSerial, let total else { return nil }
-      count = total
-      return total
+      let reading = try await api.needsYouNewCountReading()
+      guard current == countSerial, let reading else { return nil }
+      count = reading.count
+      return reading
     } catch APIError.unauthorized {
       guard current == countSerial else { return nil }
       onUnauthorized()

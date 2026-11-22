@@ -17,6 +17,8 @@ struct PushBinding: Codable, Equatable, Sendable {
   func belongs(to session: AuthSession) -> Bool {
     origin == session.origin && tokenID == session.tokenID
   }
+
+  var badgeKey: BadgeKey { BadgeKey(registrationID: id, generation: generation) }
 }
 
 struct PushPayload: Equatable, Sendable {
@@ -222,6 +224,17 @@ struct RetractPayload: Equatable, Sendable {
 enum BadgeTotal {
   static func sum(_ counts: [String: Int], accounts: [String]) -> Int {
     accounts.reduce(0) { total, origin in total + max(0, counts[origin] ?? 0) }
+  }
+
+  static func icon(
+    stored: [BadgeRow]?, keys: [String: BadgeKey], counts: [String: Int], accounts: [String]
+  ) -> Int {
+    guard let stored else { return sum(counts, accounts: accounts) }
+    let active = Dictionary(stored.map { ($0.key, $0.count) }, uniquingKeysWith: { first, _ in first })
+    return accounts.reduce(0) { total, origin in
+      if let key = keys[origin], let count = active[key] { return total + max(0, count) }
+      return total + max(0, counts[origin] ?? 0)
+    }
   }
 }
 

@@ -41,6 +41,7 @@ final class PushRegistrar {
   private(set) var bindings: [String: PushBinding] = [:]
 
   @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
+  @ObservationIgnored let badges: BadgeStoring?
 
   @ObservationIgnored private let system: PushSystem
   @ObservationIgnored private let makeBackend: (AuthSession) -> PushBackend?
@@ -66,8 +67,10 @@ final class PushRegistrar {
     sleep: @escaping @Sendable (UInt64) async -> Void = { seconds in
       try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
     },
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    badges: BadgeStoring? = nil
   ) {
+    self.badges = badges
     self.system = system
     self.makeBackend = makeBackend
     self.store = store
@@ -92,16 +95,39 @@ final class PushRegistrar {
     unavailableOrigins.remove(origin)
     explainerVisible = false
     remoteRegistrationFailed = false
-    if let stored = store.load(origin: origin), stored.belongs(to: account.session) {
+    let previous = bindings[origin]
+    let stored = store.load(origin: origin)
+    if let stored, stored.belongs(to: account.session) {
+      activateBadge(stored)
       bindings[origin] = stored
     } else {
+      for old in [previous, stored].compactMap({ $0 }) where !old.belongs(to: account.session) {
+        tombstoneBadge(old)
+      }
       bindings[origin] = nil
       store.wipe(origin: origin)
     }
     scheduleRegistration(origin)
   }
 
+  func activeBadgeKey(origin: String) -> BadgeKey? {
+    bindings[origin]?.badgeKey
+  }
+
+  func retainCurrentBadges() {
+    _ = badges?.tombstoneAll(except: Set(bindings.values.map(\.badgeKey)))
+  }
+
+  private func activateBadge(_ binding: PushBinding) {
+    _ = badges?.activate(binding.badgeKey, account: binding.origin)
+  }
+
+  private func tombstoneBadge(_ binding: PushBinding) {
+    _ = badges?.tombstone(binding.badgeKey, account: binding.origin)
+  }
+
   func end(origin: String) -> PushBinding? {
+    for binding in [bindings[origin], store.load(origin: origin)].compactMap({ $0 }) { tombstoneBadge(binding) }
     let removed = bindings.removeValue(forKey: origin)
     stop(origin)
     epoch += 1
@@ -115,11 +141,14 @@ final class PushRegistrar {
   func forget(origin: String) -> PushBinding? {
     guard contexts[origin] == nil else { return nil }
     let stored = store.load(origin: origin)
+    if let stored { tombstoneBadge(stored) }
     store.wipe(origin: origin)
     return stored
   }
 
   func endAll() {
+    for binding in bindings.values { tombstoneBadge(binding) }
+    _ = badges?.tombstoneAll(except: [])
     for origin in Array(contexts.keys) { stop(origin) }
     for origin in Array(bindings.keys) { store.wipe(origin: origin) }
     epoch += 1
@@ -272,6 +301,7 @@ final class PushRegistrar {
         let bound = PushBinding(
           id: result.id, generation: result.generation, origin: context.origin,
           tokenID: context.session.tokenID, environment: environment)
+        activateBadge(bound)
         bindings[context.origin] = bound
         registeredToken[context.origin] = token
         assertedAt[context.origin] = now()

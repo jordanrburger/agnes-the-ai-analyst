@@ -130,6 +130,7 @@ final class AppModel {
     }
     accounts = live
     for account in live { push.begin(account) }
+    push.retainCurrentBadges()
     if !live.isEmpty, !expiredBindings.isEmpty {
       let reconciler = reconciler
       cleanupTask = Task {
@@ -172,6 +173,13 @@ final class AppModel {
 
   var badgeTotal: Int {
     BadgeTotal.sum(counts, accounts: accounts.map(\.origin))
+  }
+
+  var iconBadge: Int {
+    let origins = accounts.map(\.origin)
+    var keys: [String: BadgeKey] = [:]
+    for origin in origins { keys[origin] = push.activeBadgeKey(origin: origin) }
+    return BadgeTotal.icon(stored: push.badges?.activeRows(), keys: keys, counts: counts, accounts: origins)
   }
 
   func isCurrent(_ account: Account) -> Bool {
@@ -301,7 +309,7 @@ final class AppModel {
     readerOrigins[account.origin] = nil
     accounts.removeAll { $0.origin == account.origin }
     store.remove(origin: account.origin)
-    if !accounts.isEmpty { reconciler.tray.setBadge(badgeTotal) }
+    if !accounts.isEmpty { reconciler.tray.setBadge(iconBadge) }
     return binding
   }
 
@@ -602,7 +610,7 @@ final class AppModel {
       : await model.refreshCount(api: backend, onUnauthorized: expire)
     guard let count, revision == loginRevision, model === needsYou else { return }
     setCount(count, for: account)
-    guard reload, count > 0, needsYouOnScreen else { return }
+    guard reload, count.count > 0, needsYouOnScreen else { return }
     let seen = await model.markSeen(api: backend, onUnauthorized: expire)
     guard seen, revision == loginRevision, model === needsYou else { return }
     let after = await model.refreshCount(api: backend, onUnauthorized: expire)
@@ -610,10 +618,13 @@ final class AppModel {
     setCount(after, for: account)
   }
 
-  private func setCount(_ count: Int, for account: Account) {
+  private func setCount(_ reading: NeedsYouCountReading, for account: Account) {
     guard isCurrent(account) else { return }
-    counts[account.origin] = max(0, count)
-    reconciler.tray.setBadge(badgeTotal)
+    counts[account.origin] = max(0, reading.count)
+    if let key = push.activeBadgeKey(origin: account.origin) {
+      _ = push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
+    }
+    reconciler.tray.setBadge(iconBadge)
   }
 
   func refreshOtherCounts() async {
@@ -622,7 +633,7 @@ final class AppModel {
   }
 
   private enum CountOutcome: Sendable {
-    case count(Int)
+    case count(NeedsYouCountReading)
     case unauthorized
     case unknown
   }
@@ -637,7 +648,7 @@ final class AppModel {
         guard let (account, backend) = pending.popFirst() else { return }
         group.addTask {
           do {
-            guard let count = try await backend.needsYouNewCount() else { return (account, .unknown) }
+            guard let count = try await backend.needsYouNewCountReading() else { return (account, .unknown) }
             return (account, .count(count))
           } catch APIError.unauthorized {
             return (account, .unauthorized)
