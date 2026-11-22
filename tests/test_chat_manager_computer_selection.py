@@ -64,9 +64,17 @@ async def _stop(mgr, s, task, *handles):
 
 def test_owner_session_uses_computer_when_assigned(wired):
     mgr, _, computer, audits = wired
+    starting = []
+
+    async def spawn(**kw):
+        starting.append(mgr.starting_on_computer(kw["env"]["AGNES_SESSION_ID"]))
+        return computer
+
+    mgr._computer_provider.spawn = AsyncMock(side_effect=spawn)
 
     async def run():
         s, task = await _start(mgr)
+        assert not mgr.starting_on_computer(s.id)
         live = mgr._live[s.id]
         assert live.provider_kind == "computer"
         assert mgr._provider_for_reference(live.handle.sandbox_id) is mgr._computer_provider
@@ -81,6 +89,7 @@ def test_owner_session_uses_computer_when_assigned(wired):
     assert kw["env"]["AGNES_SERVER"] == agnes_server_url()
     assert kw["argv"][:2] == ["python3", "/work/runner.py"]
     mgr._provider.spawn.assert_not_awaited()
+    assert starting == [True]
     texts = _stdin_user_texts(computer)
     assert texts[0].endswith("hello")
     assert texts[0].startswith(computer_rail(agnes_server_url()))
