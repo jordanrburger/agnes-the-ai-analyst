@@ -114,6 +114,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.card_inbox import ChatCardInbox
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -1989,6 +1990,7 @@ class ChatManager:
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
+        self._card_inbox = ChatCardInbox()
         self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
@@ -7204,6 +7206,7 @@ class ChatManager:
         hanging on frames that will never arrive — this process has no way
         to forward them to the new owner), and forget the LiveSession.
         """
+        self._card_inbox.cards_retired(live)
         self._live.pop(chat_id, None)
         self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
@@ -9012,7 +9015,9 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype in ("approval_request", "question_request"):
-                self._push.card_pending(live, frame, self._turn_actor_email(live, live.turn_sender_email))
+                card_recipient = self._turn_actor_email(live, live.turn_sender_email)
+                self._push.card_pending(live, frame, card_recipient)
+                self._card_inbox.card_pending(live, frame, card_recipient)
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -9743,6 +9748,7 @@ class ChatManager:
             await append_frame(live.chat_id, frame)
         self._push.card_resolved(live, frame)
         if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+            self._card_inbox.card_resolved(live, frame)
             self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
@@ -10889,6 +10895,7 @@ class ChatManager:
         ]
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
+            self._card_inbox.card_retired(live, frame_type, str(request_id))
             self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:

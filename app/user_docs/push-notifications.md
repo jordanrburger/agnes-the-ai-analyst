@@ -14,7 +14,7 @@ When you start a chat and leave, {{ brand }} can tell your iPhone the moment som
 - **Needs your approval** - the agent wants to run something that waits for your yes or no.
 - **Needs your answer** - the agent asked you a question and is waiting.
 
-The push notification shows the agent's name and one of those three lines. It never shows what you asked or what the agent wrote; open the chat to read it. It is not kept in your [Inbox](/inbox).
+The push notification shows the agent's name and one of those three lines. It never shows what you asked or what the agent wrote; open the chat to read it. The push notification itself is not kept in your [Inbox](/inbox), but an approval or question that waits on you is also listed in Needs you there until it is answered.
 
 ## When you get one
 
