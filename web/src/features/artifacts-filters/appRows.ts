@@ -1,7 +1,7 @@
 import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
-import { NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
+import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
@@ -13,8 +13,7 @@ export const APP = 'App'
 export const KINDS = [PAGE, SPACE, APP] as const
 export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
-export const HOSTED = 'Hosted'
-export const LINKED = 'Linked'
+export { HOSTED, LINKED }
 export const HOSTING = [HOSTED, LINKED] as const
 export const APP_TYPES = [SERVICE_APP, NOT_SERVICE_APP] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
@@ -84,11 +83,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,
     owner_name: app.owner_name ?? null,
-    head_summary: isUnpublished(app)
-      ? NOT_PUBLISHED
-      : app.name
-        ? plainDescription(app.effective_description) || null
-        : null,
+    head_summary: app.name ? plainDescription(app.effective_description) || null : null,
     created_at: app.created_at,
     updated_at: app.last_deploy_at ?? app.updated_at,
     opens_total: app.opens_total ?? null,
@@ -97,7 +92,12 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
     my_tags: app.my_labels ?? null,
-    capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
+    capabilities: {
+      share: app.can_edit && app.kind !== 'linked',
+      edit: false,
+      public_links: false,
+      ask_agnes: false,
+    },
     app,
   }
 }
