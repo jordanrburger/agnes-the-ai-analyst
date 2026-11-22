@@ -132,6 +132,7 @@ from app.chat.session_status import (
     read_executing_turn,
     session_counts_toward_cap,
 )
+from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -297,6 +298,16 @@ def computer_fallback_notice(message: str) -> str:
 _CRASH_PUMP_DRAIN_SEC = 5.0
 
 _DOCUMENT_LINK_BUDGET_SEC = 2.0
+
+
+def _drop_unresolved_claims(sources: dict[str, Any]) -> None:
+    claims = sources.get("claims")
+    if isinstance(claims, list):
+        sources["claims"] = [
+            c
+            for c in claims
+            if not (isinstance(c, dict) and (c.get("kind") == "artifact" or c.get("kind") in RECORD_KINDS))
+        ]
 
 
 def _owner_by_email(user_email: str) -> dict | None:
@@ -8652,11 +8663,11 @@ class ChatManager:
             await asyncio.to_thread(self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts)
         except Exception:
             logger.warning(
-                "assistant frame artifact stamping failed for chat %s; dropping artifact claims",
+                "assistant frame artifact stamping failed for chat %s; dropping artifact and record claims",
                 live.chat_id,
                 exc_info=True,
             )
-            drop_artifact_claims(frame["sources"])
+            _drop_unresolved_claims(frame["sources"])
             frame["artifacts"] = []
 
     async def _pump_frames(self, live: LiveSession) -> None:

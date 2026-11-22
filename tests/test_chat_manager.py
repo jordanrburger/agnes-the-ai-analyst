@@ -9753,9 +9753,15 @@ class TestAssistantFrameStampingIsFailSoft:
         frame = {"type": "assistant_message", "content": "hi"}
 
         def stamp_sources(live_arg, frame_arg):
+            frame_arg["sources"] = {
+                "claims": [
+                    {"kind": "artifact", "ref": "x"},
+                    {"kind": "memory", "ref": "km_1"},
+                    {"kind": "table", "ref": "t"},
+                ]
+            }
             if sources_error:
                 raise sources_error
-            frame_arg["sources"] = {"claims": [{"kind": "artifact", "ref": "x"}, {"kind": "table", "ref": "t"}]}
             return [], []
 
         def stamp_artifacts(*_args):
@@ -9775,7 +9781,7 @@ class TestAssistantFrameStampingIsFailSoft:
         assert "sources" not in frame
         assert frame["artifacts"] == []
 
-    def test_a_failing_artifact_stamp_keeps_the_sources_and_drops_artifact_claims(self):
+    def test_a_failing_artifact_stamp_keeps_the_sources_and_drops_artifact_and_record_claims(self):
         frame = self._stamp(artifacts_error=RuntimeError("no database connection is free"))
         assert [c["kind"] for c in frame["sources"]["claims"]] == ["table"]
         assert frame["artifacts"] == []
