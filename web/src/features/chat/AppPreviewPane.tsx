@@ -8,6 +8,7 @@ import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
+import { FullScreenLink } from '../data-app-code/FullScreenLink'
 import { DraftJobs } from '../data-app-code/DraftJobs'
 import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
@@ -294,7 +295,9 @@ function CodePane({
           <PreviewBody preview={preview} state={state} hold={false} restarting={restarting} />
         </div>
         {tab !== 'preview' ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-x-hidden tw:overflow-y-auto">
+          <div
+            className={`tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-x-hidden${tab === 'changes' ? ' tw:overflow-y-auto' : ''}`}
+          >
             {turnInFlight && app.can_edit ? (
               <Note tone="neutral">
                 Agnes is working on the app. You can edit again when she finishes.
@@ -316,6 +319,8 @@ function CodePane({
               onOpenFile={() => setTab('code')}
               onAsk={onAsk}
               askAgnes={{ kind: 'send', onSend: onSendToAgnes }}
+              actions={<FullScreenLink slug={session.slug} path={session.openPath} />}
+              fill
             />
           </div>
         ) : null}

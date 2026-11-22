@@ -1,19 +1,21 @@
 import { Button } from '@keboola/design'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Note, StateView } from '../../patterns'
+import { useElementWidth } from '../../patterns/useElementWidth'
 import type { AskContext } from '../../patterns/askContext'
 import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
 import { FileEditor } from './FileEditor'
-import { describeCommitError } from './uploads'
 import type { CodeSession } from './useCodeSession'
+import { FileNotes } from './WorkspaceNotes'
 
-export function CodeView({
-  session,
-  onAsk,
-}: {
-  session: CodeSession
-  onAsk?: (context: AskContext) => void
-}) {
+const NARROW_PX = 640
+
+const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeight: '24rem' }
+
+const FRAME: CSSProperties = { borderRadius: 'var(--ds-radius-card)' }
+
+function blockingState(session: CodeSession): ReactNode {
   if (session.gone)
     return (
       <Note tone="warn" action={{ label: 'Show live', href: `/apps/detail/${session.liveSlug}` }}>
@@ -43,30 +45,77 @@ export function CodeView({
         action={<Button onClick={() => void session.tree.refetch()}>Try again</Button>}
       />
     )
-  const [firstConflict] = session.conflict?.paths ?? []
+  return null
+}
+
+export function CodeView({
+  session,
+  onAsk,
+  fill = false,
+}: {
+  session: CodeSession
+  onAsk?: (context: AskContext) => void
+  fill?: boolean
+}) {
+  return blockingState(session) ?? <CodeFrame session={session} onAsk={onAsk} fill={fill} />
+}
+
+export function CodeCanvas({
+  session,
+  onAsk,
+}: {
+  session: CodeSession
+  onAsk?: (context: AskContext) => void
+}) {
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
-      {session.conflict ? (
-        <Note tone="warn" action={{ label: 'Reload', onClick: session.reloadFromServer }}>
-          Someone changed {firstConflict ?? 'a file'}
-          {session.conflict.paths.length > 1
-            ? ` and ${session.conflict.paths.length - 1} more`
-            : ''}{' '}
-          after you opened it
-        </Note>
-      ) : null}
-      {session.saveError ? (
-        <Note tone="danger" heading="Couldn't save">
-          {describeCommitError(session.saveError, humanError)}
-        </Note>
-      ) : null}
-      <div className="tw:flex tw:min-w-0 tw:flex-wrap tw:gap-4">
-        <div className="tw:w-64 tw:max-w-full tw:min-w-0 tw:shrink">
-          <CodeTree session={session} />
-        </div>
-        <div className="tw:min-w-64 tw:flex-1">
-          <FileEditor session={session} onAsk={onAsk} />
-        </div>
+    blockingState(session) ?? (
+      <div className="tw:flex tw:h-full tw:min-h-0 tw:min-w-0 tw:flex-col">
+        <FileEditor session={session} onAsk={onAsk} />
+      </div>
+    )
+  )
+}
+
+function CodeFrame({
+  session,
+  onAsk,
+  fill,
+}: {
+  session: CodeSession
+  onAsk?: (context: AskContext) => void
+  fill: boolean
+}) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+  const width = useElementWidth(frame)
+  const narrow = width > 0 && width < NARROW_PX
+  const [filesOpen, setFilesOpen] = useState(false)
+  const showFiles = narrow && (filesOpen || !session.openPath)
+  return (
+    <div
+      className={`tw:flex tw:min-w-0 tw:flex-col tw:gap-3${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+    >
+      <FileNotes session={session} />
+      <div
+        ref={setFrame}
+        className={`tw:flex tw:min-w-0 tw:overflow-hidden tw:border tw:border-border${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+        style={fill ? FRAME : { ...FRAME, ...FIXED_HEIGHT }}
+      >
+        {!narrow || showFiles ? (
+          <div
+            className={`tw:min-h-0 tw:shrink-0 tw:overflow-y-auto tw:p-2${narrow ? ' tw:w-full' : ' tw:w-60 tw:border-r tw:border-border'}`}
+          >
+            <CodeTree session={session} onOpened={() => setFilesOpen(false)} />
+          </div>
+        ) : null}
+        {!showFiles ? (
+          <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+            <FileEditor
+              session={session}
+              onAsk={onAsk}
+              onShowFiles={narrow ? () => setFilesOpen(true) : undefined}
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   )

@@ -1,13 +1,12 @@
-import { Note } from '../../patterns'
-import { humanError } from '../../api/errorMessages'
-import { describeCommitError } from './uploads'
+import type { ReactNode } from 'react'
 import type { AskContext } from '../../patterns/askContext'
-import { BehindNote } from './BehindNote'
 import { ChangesView } from './ChangesView'
 import { CodeView } from './CodeView'
 import { DraftSwitcher } from './DraftSwitcher'
 import { ConflictPanel, type AskAgnes } from './ConflictPanel'
+import { CloneButton } from './TreeMenus'
 import type { CodeSession } from './useCodeSession'
+import { WorkspaceNotes } from './WorkspaceNotes'
 
 export function CodeWorkspace({
   session,
@@ -16,6 +15,9 @@ export function CodeWorkspace({
   onOpenFile = () => undefined,
   onAsk,
   askAgnes,
+  switcher,
+  actions,
+  fill = false,
 }: {
   session: CodeSession
   view: 'code' | 'changes'
@@ -23,49 +25,26 @@ export function CodeWorkspace({
   onOpenFile?: (path: string) => void
   onAsk?: (context: AskContext) => void
   askAgnes?: AskAgnes
+  switcher?: ReactNode
+  actions?: ReactNode
+  fill?: boolean
 }) {
   if (session.pendingConflicts) return <ConflictPanel session={session} ask={askAgnes} />
-  const { viewing } = session
-  const backToMine = {
-    label: 'Back to your draft',
-    onClick: () => session.setViewing({ kind: 'mine' }),
-  }
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
+    <div
+      className={`tw:flex tw:min-w-0 tw:flex-col tw:gap-3${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+    >
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <DraftSwitcher session={session} />
+        {switcher}
+        <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          {session.viewing.kind === 'mine' ? <CloneButton session={session} /> : null}
+          {actions}
+        </div>
       </div>
-      {viewing.kind === 'draft' ? (
-        <Note tone="neutral" action={backToMine}>
-          You are looking at {viewing.who}&apos;s draft. It is read-only; the preview and Publish
-          stay on your draft.
-        </Note>
-      ) : viewing.kind !== 'mine' ? (
-        <Note tone="neutral" action={backToMine}>
-          You are looking at {viewing.kind === 'live' ? 'live' : 'main'}. It is read-only; the
-          preview and Publish stay on your draft.
-        </Note>
-      ) : null}
-      {session.foreignDraft ? (
-        <Note tone="neutral">
-          You are looking at {session.foreignDraft}&apos;s draft. It is read-only.
-        </Note>
-      ) : null}
-      {session.startError ? (
-        <Note tone="danger" actions={[{ label: 'Retry', onClick: session.retryStart }]}>
-          Your draft was created but couldn&apos;t start: {session.startError}
-        </Note>
-      ) : null}
-      {session.notice ? <Note tone="neutral">{session.notice}</Note> : null}
-      {session.publishNote ? <Note tone="neutral">{session.publishNote}</Note> : null}
-      {viewing.kind === 'mine' ? <BehindNote session={session} /> : null}
-      {session.updateError ? (
-        <Note tone="danger" heading="Couldn't update the draft">
-          {describeCommitError(session.updateError, humanError)}
-        </Note>
-      ) : null}
+      <WorkspaceNotes session={session} />
       {view === 'code' ? (
-        <CodeView session={session} onAsk={onAsk} />
+        <CodeView session={session} onAsk={onAsk} fill={fill} />
       ) : (
         <ChangesView session={session} isDraft={isDraft} onOpenFile={onOpenFile} />
       )}

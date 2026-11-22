@@ -324,10 +324,18 @@ editing needs the owner, a collaborator or an admin. A file you edit is never
 changed on the running app: your edits go into a **draft** of the app, and the
 live app changes only when you publish.
 
+- **Where things are.** The bar above the files holds whose code you are looking
+  at, Code and Changes, **Clone…**, **Full screen** and **Publish**. The files are
+  on the left, and the open file is on the right with its name, Save and a ⋯ menu.
+  In a narrow pane, **Files** switches between the list of files and the open file.
+- **Full screen** opens the code on its own page: the files on the left, the
+  open file across the rest of the screen, and **Changes** in a panel you open
+  from the bar. The back arrow returns to the app's page.
 - **Save** (⌘S) stores your edits in your draft. The first save on a live app
-  creates your draft and takes you to it. **Discard** drops the edits you have
-  not saved, and **Revert** puts one file back to how it was before your changes.
-  Reverting works per file, not per block.
+  creates your draft and takes you to it. In the file's ⋯ menu, **Discard edits
+  to this file** drops the edits you have not saved, and **Revert file** puts one
+  file back to how it was before your changes. Reverting works per file, not per
+  block.
 - **Files and folders.** The **+** menu adds a file or a folder; you can also
   upload files or whole folders, or drop them on the tree. Before an upload,
   **Add to draft** lists what will be added and skips `node_modules`, `.git`,

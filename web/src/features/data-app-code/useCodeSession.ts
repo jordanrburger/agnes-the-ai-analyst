@@ -173,7 +173,7 @@ export function useCodeSession({
   onDraftCreated,
 }: {
   api: ApiClient
-  app: DataAppDetail
+  app: DataAppDetail | undefined
   slug: string
   locked?: boolean
   active?: boolean
@@ -197,28 +197,27 @@ export function useCodeSession({
   const [saved, setSaved] = useState<CodeSession['saved']>(null)
   const [pendingConflicts, setPendingConflicts] = useState<PendingUpdate | null>(null)
   const lastUpdate = useRef<{ base: string; main: string } | null>(null)
-  const [activeBranch, setActiveBranch] = useState<string | null>(
-    app.is_draft ? (app.draft_branch ?? null) : null,
-  )
+  const [chosenBranch, setActiveBranch] = useState<string | null>(null)
+  const activeBranch = chosenBranch ?? (app?.is_draft ? (app?.draft_branch ?? null) : null)
   const [startError, setStartError] = useState<{ slug: string; message: string } | null>(null)
   const [choices, setChoices] = useState<Record<string, Resolution>>({})
   const [publishNote, setPublishNote] = useState<string | null>(null)
   const [viewing, setViewingState] = useState<Viewing>({ kind: 'mine' })
   const [compareKey, setCompareKey] = useState<string | null>(null)
   const [summariesOn, setSummariesOn] = useState(false)
-  const onDraft = Boolean(app.is_draft) || activeSlug !== slug
-  const liveSlug = app.parent_slug ?? slug
+  const onDraft = Boolean(app?.is_draft) || activeSlug !== slug
+  const liveSlug = app?.parent_slug ?? slug
   const isMine = viewing.kind === 'mine'
   const myEmail = currentEmail()
   const foreignDraft =
     othersReadOnly &&
-    app.is_draft &&
+    app?.is_draft &&
     activeSlug === slug &&
-    !isMyDraftBranch(app.draft_branch, myEmail)
-      ? (app.draft_branch ?? slug)
+    !isMyDraftBranch(app?.draft_branch, myEmail)
+      ? (app?.draft_branch ?? slug)
       : null
-  const canEdit = Boolean(app.can_edit) && foreignDraft === null
-  const editable = isMine && canEdit && app.repo_mode !== 'external' && !locked
+  const canEdit = Boolean(app?.can_edit) && foreignDraft === null
+  const editable = isMine && canEdit && app?.repo_mode !== 'external' && !locked
   const viewRef =
     viewing.kind === 'draft' ? viewing.slug : viewing.kind === 'mine' ? undefined : viewing.kind
 
@@ -226,12 +225,12 @@ export function useCodeSession({
   const parent = useQuery({
     queryKey: DETAIL_QUERY_KEY(liveSlug),
     queryFn: () => detailClient.get(liveSlug),
-    enabled: active && Boolean(app.can_edit) && liveSlug !== slug,
+    enabled: active && Boolean(app?.can_edit) && liveSlug !== slug,
   })
   const deploymentsQuery = useQuery({
     queryKey: DEPLOYMENTS_QUERY_KEY(liveSlug),
     queryFn: () => detailClient.deployments(liveSlug),
-    enabled: active && Boolean(app.can_edit),
+    enabled: active && Boolean(app?.can_edit),
   })
   const mineTree = useQuery({
     queryKey: CODE_TREE_KEY(activeSlug, undefined, undefined),
@@ -246,13 +245,13 @@ export function useCodeSession({
     refetchInterval: active ? 60_000 : false,
   })
   const draftRefs = useMemo<DraftRef[]>(() => {
-    const listed = (app.is_draft ? parent.data?.drafts : app.drafts) ?? []
+    const listed = (app?.is_draft ? parent.data?.drafts : app?.drafts) ?? []
     return listed.map((draft) => ({
       slug: draft.slug,
       who: draft.branch ?? draft.slug,
       mine: onDraft ? draft.slug === activeSlug : isMyDraftBranch(draft.branch, myEmail),
     }))
-  }, [app.is_draft, app.drafts, parent.data, onDraft, activeSlug, myEmail])
+  }, [app?.is_draft, app?.drafts, parent.data, onDraft, activeSlug, myEmail])
   const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
   const compareChoices = useMemo(
     () =>
@@ -379,7 +378,7 @@ export function useCodeSession({
       let base = mineSha
       movedTo.current = null
       if (!onDraft) {
-        const existing = (app.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))
+        const existing = (app?.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))
         if (existing) {
           target = existing.slug
           setActiveBranch(existing.branch ?? null)
@@ -668,7 +667,7 @@ export function useCodeSession({
 
   const draftBranch =
     activeBranch ??
-    (app.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))?.branch ??
+    (app?.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))?.branch ??
     draftBranchFor(myEmail)
 
   const retryStart = useCallback(() => {

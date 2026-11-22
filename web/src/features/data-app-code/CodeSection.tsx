@@ -6,6 +6,7 @@ import { AppLink, Note, Segmented } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
+import { FullScreenLink } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
 import { useCodeSession } from './useCodeSession'
@@ -103,33 +104,38 @@ function InternalCode({
           You have a draft of this app: {myDraft.slug}
         </Note>
       ) : null}
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-        <PublishControl
-          session={session}
-          onPublished={(result) => {
-            if (result.draft_removed)
-              void navigate({ to: '/apps/detail/$slug', params: { slug: session.liveSlug } })
-          }}
-        />
-      </div>
-      <Segmented
-        type="single"
-        size="small"
-        aria-label="Code or changes"
-        value={view}
-        onValueChange={(value) => {
-          if (value === 'code' || value === 'changes') setView(value)
-        }}
-      >
-        <Segmented.Item value="code">Code</Segmented.Item>
-        <Segmented.Item value="changes">Changes</Segmented.Item>
-      </Segmented>
       <CodeWorkspace
         session={session}
         view={view}
         isDraft={Boolean(app.is_draft) || session.slug !== app.slug}
         onOpenFile={() => setView('code')}
         askAgnes={{ kind: 'link', href: `/chat?data_app=${encodeURIComponent(session.slug)}` }}
+        switcher={
+          <Segmented
+            type="single"
+            size="small"
+            aria-label="Code or changes"
+            value={view}
+            onValueChange={(value) => {
+              if (value === 'code' || value === 'changes') setView(value)
+            }}
+          >
+            <Segmented.Item value="code">Code</Segmented.Item>
+            <Segmented.Item value="changes">Changes</Segmented.Item>
+          </Segmented>
+        }
+        actions={
+          <>
+            <FullScreenLink slug={session.slug} path={session.openPath} />
+            <PublishControl
+              session={session}
+              onPublished={(result) => {
+                if (result.draft_removed)
+                  void navigate({ to: '/apps/detail/$slug', params: { slug: session.liveSlug } })
+              }}
+            />
+          </>
+        }
       />
     </div>
   )
