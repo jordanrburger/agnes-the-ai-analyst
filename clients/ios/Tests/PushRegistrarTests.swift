@@ -237,7 +237,8 @@ final class PushRegistrarTests: XCTestCase {
         throw APIError.transport("offline")
       },
       revoke: { order.append("revoke") })
-    XCTAssertTrue(revoked)
+    XCTAssertTrue(revoked.revoked)
+    XCTAssertFalse(revoked.deviceRemoved)
     XCTAssertEqual(order, ["delete", "revoke"])
   }
 

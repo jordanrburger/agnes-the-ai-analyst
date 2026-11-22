@@ -57,7 +57,7 @@ final class AppModel {
   let push: PushRegistrar
   let reconciler: NotificationReconciler
 
-  typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> Bool
+  typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
 
   @ObservationIgnored private let webSignIn = WebSignIn()
   @ObservationIgnored private let store: AccountStoring
@@ -68,6 +68,9 @@ final class AppModel {
   @ObservationIgnored private var needsYouFollowUp: Bool?
   @ObservationIgnored private var needsYouRunSerial = 0
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
+  @ObservationIgnored private(set) var cleanupTask: Task<Void, Never>?
+  @ObservationIgnored private let pendingStore: PendingUnregisterStoring
+  @ObservationIgnored private var unregistering: Set<String> = []
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
   @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
@@ -81,7 +84,8 @@ final class AppModel {
     push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, accounts: AccountStoring? = nil,
     teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil,
-    readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil
+    readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil,
+    pendingUnregisters: PendingUnregisterStoring? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -91,6 +95,7 @@ final class AppModel {
     self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
     self.needsYouBackend = needsYouBackend ?? { $0 }
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
+    self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     start(store.load())
@@ -103,16 +108,23 @@ final class AppModel {
       return
     }
     var live: [Account] = []
+    var expiredBindings: [PushBinding] = []
     for account in stored {
       if Self.isExpired(account.session) {
         store.remove(origin: account.origin)
-        push.forget(origin: account.origin)
+        if let binding = push.forget(origin: account.origin) { expiredBindings.append(binding) }
       } else {
         live.append(account)
       }
     }
     accounts = live
     for account in live { push.begin(account) }
+    if !live.isEmpty, !expiredBindings.isEmpty {
+      let reconciler = reconciler
+      cleanupTask = Task {
+        for binding in expiredBindings { await reconciler.removeAll(issuedUnder: binding) }
+      }
+    }
     if let chosen = live.first(where: { $0.origin == selected }) ?? live.first {
       show(chosen)
     } else {
@@ -232,10 +244,9 @@ final class AppModel {
     show(account)
     if let replaced, replaced.session.tokenID != account.session.tokenID {
       let teardown = teardown
-      let reconciler = reconciler
-      Task {
+      Task { [weak self] in
         _ = await teardown(replaced.session, replacedBinding)
-        if let replacedBinding { await reconciler.removeAll(issuedUnder: replacedBinding) }
+        if let replacedBinding { await self?.retireCards(of: replacedBinding) }
       }
     }
   }
@@ -290,13 +301,11 @@ final class AppModel {
       showSignedOut(notice: nil)
     }
     let revision = loginRevision
-    let teardown = teardown
-    let reconciler = reconciler
     teardownTask = Task { [weak self] in
-      let confirmed = await teardown(account.session, binding)
-      if others, let binding { await reconciler.removeAll(issuedUnder: binding) }
-      guard !confirmed, let self else { return }
-      guard self.loginRevision == revision else { return }
+      guard let self else { return }
+      let result = await self.unregister(account.session, binding)
+      if others, let binding { await self.retireCards(of: binding) }
+      guard !result.revoked, self.loginRevision == revision else { return }
       if case .signedOut = self.phase {
         self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
       } else {
@@ -325,8 +334,7 @@ final class AppModel {
     let wasSelected = session?.origin == account.origin
     let binding = removeLocally(account)
     if let binding, !accounts.isEmpty {
-      let reconciler = reconciler
-      Task { await reconciler.removeAll(issuedUnder: binding) }
+      Task { [weak self] in await self?.retireCards(of: binding) }
     }
     guard wasSelected else {
       if session != nil { say(PhoneText.serverSessionExpired(account.session.displayHost)) }
@@ -340,8 +348,36 @@ final class AppModel {
     }
   }
 
+  private func unregister(_ session: AuthSession, _ binding: PushBinding?) async -> TeardownResult {
+    guard let binding else { return await teardown(session, nil) }
+    let pending = PendingUnregister(session: session, binding: binding)
+    _ = pendingStore.save(pending)
+    unregistering.insert(session.origin)
+    let result = await teardown(session, binding)
+    unregistering.remove(session.origin)
+    if result.stopsPushes, pendingStore.loadAll().contains(pending) { pendingStore.remove(origin: session.origin) }
+    return result
+  }
+
+  func retryPendingUnregisters() async {
+    for pending in pendingStore.loadAll() {
+      await retireCards(of: pending.binding)
+      guard !unregistering.contains(pending.origin) else { continue }
+      _ = await unregister(pending.session, pending.binding)
+    }
+  }
+
+  func retireCards(of old: PushBinding) async {
+    await push.waitForRegistration()
+    if let current = push.bindings[old.origin], current.id == old.id, current.generation <= old.generation {
+      await reconciler.removeAll(predating: old)
+    } else {
+      await reconciler.removeAll(issuedUnder: old)
+    }
+  }
+
   private static let networkTeardown: Teardown = { session, binding in
-    guard let origin = session.originURL else { return false }
+    guard let origin = session.originURL else { return TeardownResult(confirmed: false) }
     let api = AgnesAPI(origin: origin, token: session.token, timeout: teardownTimeout)
     return await PushTeardown.run(
       deviceID: binding?.id,
@@ -430,6 +466,7 @@ final class AppModel {
     await reconcileDelivered()
     await refreshOtherCounts()
     await refreshReaderOrigins()
+    await retryPendingUnregisters()
   }
 
   func didBecomeActive() async {
@@ -446,6 +483,7 @@ final class AppModel {
     await refreshNeedsYou()
     await refreshOtherCounts()
     await refreshReaderOrigins()
+    await retryPendingUnregisters()
   }
 
   func loadMoreNeedsYou() async {

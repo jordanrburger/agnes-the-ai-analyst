@@ -234,7 +234,13 @@ of a previous account that the server committed late is still overwritten.
 Sign-out and 401 of one server first drop its local binding and its badge
 count, then, independently, `DELETE /api/v1/me/push-devices/{id}` and revoke
 the token (a failed delete never blocks the revocation), then remove only the
-delivered notifications issued under that binding. Only the last sign-out calls
+delivered notifications issued under that binding (or, when a new sign-in to the
+same server got the same registration and generation back, only the older
+ones). When neither the delete nor the revocation reaches the server, the
+binding and the old token stay in a Keychain record per origin, and the app
+retries on launch, foreground and device-token change, clearing that binding's
+delivered notifications each time, until the server confirms or answers 401 or
+404. Only the last sign-out calls
 `unregisterForRemoteNotifications` and clears every delivered notification and
 the badge. A new device token is registered with every signed-in server
 independently. Delivered cards are reconciled per server with that server's

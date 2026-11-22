@@ -117,12 +117,14 @@ final class MultiServerTests: XCTestCase {
     let tray: FakeTray
     let backends: [String: FakePushBackend]
     let store: FakeAccountStore
+    let pending: FakePendingStore
   }
 
   private func makeHarness(
     teardown: HangingTeardown = HangingTeardown(), counts: [String: FakeNeedsYouBackend] = [:],
     bindings: FakePushStore = FakePushStore(), locked: Bool = false, register: Bool = true,
-    readerOrigin: @escaping (AgnesAPI) async -> ReaderOriginOutcome = { _ in .found(nil) }
+    readerOrigin: @escaping (AgnesAPI) async -> ReaderOriginOutcome = { _ in .found(nil) },
+    scripted: AppModel.Teardown? = nil
   ) async -> Harness {
     let backendA = FakePushBackend()
     backendA.results = [.success(PushRegistration(id: "dev-a", generation: 1))]
@@ -138,16 +140,17 @@ final class MultiServerTests: XCTestCase {
       sessions: [session(originA, tokenID: "tok-a"), session(originB, tokenID: "tok-b")], selected: originA)
     store.locked = locked
     let fallback = FakeNeedsYouBackend(newCount: 0)
+    let pending = FakePendingStore()
     let model = AppModel(
       push: push, reconciler: NotificationReconciler(tray: tray), accounts: store,
-      teardown: { _, _ in await teardown.run() },
+      teardown: scripted ?? { _, _ in TeardownResult(confirmed: await teardown.run()) },
       needsYouBackend: { api in counts[api.origin.absoluteString] ?? fallback },
-      readerOrigin: readerOrigin)
+      readerOrigin: readerOrigin, pendingUnregisters: pending)
     if register {
       push.receive(deviceToken: token)
       await push.waitForRegistration()
     }
-    return Harness(model: model, system: system, tray: tray, backends: backends, store: store)
+    return Harness(model: model, system: system, tray: tray, backends: backends, store: store, pending: pending)
   }
 
   func testAPushIsRoutedOnlyByAnExactActiveBinding() async {
@@ -182,19 +185,19 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
   }
 
-  func testAnOldCredentialNeverTouchesTheNextSignInOfTheSameServer() async {
+  func testARenewedSignInWithTheSameRegistrationAndGenerationKeepsItsNewAlerts() async {
     let hang = HangingTeardown()
     let harness = await makeHarness(teardown: hang)
     let old = harness.model.selectedAccount!
     await harness.model.signOut()
-    harness.backends[originA]?.results = [.success(PushRegistration(id: "dev-a", generation: 2))]
+    harness.backends[originA]?.results = [.success(PushRegistration(id: "dev-a", generation: 1))]
     harness.model.adopt(session(originA, tokenID: "tok-a2"))
     await harness.model.push.waitForRegistration()
     harness.tray.cards = [
       DeliveredCard(
-        identifier: "a-old", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 1),
+        identifier: "a-old", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 0),
       DeliveredCard(
-        identifier: "a-new", sessionID: "s1", requestID: "r2", kind: "approval", registrationID: "dev-a", generation: 2),
+        identifier: "a-new", sessionID: "s1", requestID: "r2", kind: "approval", registrationID: "dev-a", generation: 1),
     ]
 
     harness.model.expire(origin: old.origin, credential: old.credential)
@@ -204,9 +207,89 @@ final class MultiServerTests: XCTestCase {
     await harness.model.teardownTask?.value
 
     XCTAssertEqual(harness.model.session?.tokenID, "tok-a2")
-    XCTAssertEqual(harness.model.push.bindings[originA]?.generation, 2)
+    XCTAssertEqual(harness.model.push.bindings[originA]?.generation, 1)
     XCTAssertEqual(harness.tray.cards.map(\.identifier), ["a-new"])
     XCTAssertNil(harness.model.notice)
+  }
+
+  func testAnOfflineSignOutIsRetriedUntilTheServerStopsPushing() async {
+    let script = TeardownScript([
+      TeardownResult(deviceRemoved: false, revoked: false), TeardownResult(deviceRemoved: true, revoked: false),
+    ])
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) })
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+    XCTAssertEqual(harness.pending.records[originA]?.binding.id, "dev-a")
+    XCTAssertNil(harness.model.push.target(registrationID: "dev-a", generation: 1))
+
+    harness.tray.cards = [
+      DeliveredCard(
+        identifier: "a1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 1),
+      DeliveredCard(
+        identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
+    ]
+    await harness.model.retryPendingUnregisters()
+
+    XCTAssertNil(harness.pending.records[originA])
+    XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
+    let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a"])
+  }
+
+  func testAColdLaunchClearsOnlyTheAlertsOfAnExpiredServer() async {
+    let expired = AuthSession(
+      origin: originA, token: "secret-a", tokenID: "tok-a", email: "a@example.com", expiresAt: "2000-01-01T00:00:00Z")
+    let store = FakeAccountStore(sessions: [expired, session(originB, tokenID: "tok-b")], selected: originA)
+    let bindings = FakePushStore()
+    bindings.saved = [
+      originA: PushBinding(id: "dev-a", generation: 1, origin: originA, tokenID: "tok-a", environment: "sandbox"),
+      originB: PushBinding(id: "dev-b", generation: 5, origin: originB, tokenID: "tok-b", environment: "sandbox"),
+    ]
+    let tray = FakeTray()
+    tray.cards = [
+      DeliveredCard(
+        identifier: "a1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 1),
+      DeliveredCard(
+        identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
+    ]
+    let system = FakePushSystem(status: .authorized)
+    let push = PushRegistrar(
+      system: system, makeBackend: { _ in FakePushBackend() }, store: bindings, environment: "sandbox",
+      defaults: UserDefaults(suiteName: "MultiServerTests-\(UUID().uuidString)")!, sleep: { _ in })
+    let model = AppModel(
+      push: push, reconciler: NotificationReconciler(tray: tray), accounts: store,
+      teardown: { _, _ in TeardownResult(confirmed: true) }, readerOrigin: { _ in .found(nil) },
+      pendingUnregisters: FakePendingStore())
+
+    await model.cleanupTask?.value
+
+    XCTAssertEqual(model.session?.origin, originB)
+    XCTAssertEqual(tray.cards.map(\.identifier), ["b1"])
+    XCTAssertEqual(system.clearedDelivered, 0)
+    XCTAssertNil(bindings.saved[originA])
+  }
+
+  func testAKeychainWriteUpdatesAnExistingItemAndNeverDeletesIt() {
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "s"]
+    var adds = 0
+    XCTAssertTrue(
+      KeychainItems.store(Data("x".utf8), query: query, update: { _, _ in errSecSuccess }, add: { _ in
+        adds += 1
+        return errSecSuccess
+      }))
+    XCTAssertEqual(adds, 0)
+    XCTAssertFalse(
+      KeychainItems.store(Data("x".utf8), query: query, update: { _, _ in errSecInteractionNotAllowed }, add: { _ in
+        adds += 1
+        return errSecSuccess
+      }))
+    XCTAssertEqual(adds, 0)
+    XCTAssertTrue(
+      KeychainItems.store(Data("x".utf8), query: query, update: { _, _ in errSecItemNotFound }, add: { _ in
+        adds += 1
+        return errSecSuccess
+      }))
+    XCTAssertEqual(adds, 1)
   }
 
   func testAPendingTapSurvivesUnlockingAndOpensItsServer() async {
@@ -307,5 +390,19 @@ actor ReaderOriginGate {
   func answer(_ outcome: ReaderOriginOutcome) {
     guard !pending.isEmpty else { return }
     pending.removeLast().resume(returning: outcome)
+  }
+}
+
+actor TeardownScript {
+  private var results: [TeardownResult]
+  private(set) var calls: [String] = []
+
+  init(_ results: [TeardownResult]) {
+    self.results = results
+  }
+
+  func run(_ session: AuthSession, _ binding: PushBinding?) -> TeardownResult {
+    calls.append("\(session.tokenID):\(binding?.id ?? "-")")
+    return results.isEmpty ? TeardownResult(confirmed: true) : results.removeFirst()
   }
 }

@@ -10,7 +10,10 @@ struct AuthSession: Codable, Equatable, Sendable {
 
   var originURL: URL? { URL(string: origin) }
 
-  var displayHost: String { originURL?.host ?? origin }
+  var displayHost: String {
+    guard let url = originURL, let host = url.host else { return origin }
+    return url.port.map { "\(host):\($0)" } ?? host
+  }
 }
 
 struct Account: Codable, Equatable, Sendable, Identifiable {
@@ -61,6 +64,7 @@ enum KeychainLayout {
   static let legacyBinding = "push-binding"
   static let accountService = "com.keboola.agnes.ios.account"
   static let bindingService = "com.keboola.agnes.ios.push-binding"
+  static let retireService = "com.keboola.agnes.ios.push-retire"
 }
 
 struct KeychainItems: SecureItems {
@@ -107,11 +111,27 @@ struct KeychainItems: SecureItems {
   }
 
   func write(service: String, account: String, data: Data) -> Bool {
-    SecItemDelete(query(service: service, account: account) as CFDictionary)
-    var item = query(service: service, account: account)
-    item[kSecValueData as String] = data
-    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    Self.store(
+      data, query: query(service: service, account: account),
+      update: { SecItemUpdate($0, $1) }, add: { SecItemAdd($0, nil) })
+  }
+
+  static func store(
+    _ data: Data, query: [String: Any], update: (CFDictionary, CFDictionary) -> OSStatus,
+    add: (CFDictionary) -> OSStatus
+  ) -> Bool {
+    let changes: [String: Any] = [kSecValueData as String: data]
+    switch update(query as CFDictionary, changes as CFDictionary) {
+    case errSecSuccess:
+      return true
+    case errSecItemNotFound:
+      var item = query
+      item[kSecValueData as String] = data
+      item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      return add(item as CFDictionary) == errSecSuccess
+    default:
+      return false
+    }
   }
 
   func delete(service: String, account: String) {
@@ -272,5 +292,41 @@ struct LegacyItems {
     if binding(origin: origin) != nil {
       items.delete(service: KeychainLayout.legacyService, account: KeychainLayout.legacyBinding)
     }
+  }
+}
+
+struct PendingUnregister: Codable, Equatable, Sendable {
+  let session: AuthSession
+  let binding: PushBinding
+
+  var origin: String { session.origin }
+}
+
+protocol PendingUnregisterStoring {
+  func loadAll() -> [PendingUnregister]
+  func save(_ pending: PendingUnregister) -> Bool
+  func remove(origin: String)
+}
+
+struct PendingUnregisterKeychain: PendingUnregisterStoring {
+  var items: SecureItems = KeychainItems()
+
+  func loadAll() -> [PendingUnregister] {
+    guard case .items(let stored) = items.readAll(service: KeychainLayout.retireService) else { return [] }
+    return stored.compactMap { origin, data in
+      guard let pending = try? JSONDecoder().decode(PendingUnregister.self, from: data), pending.origin == origin
+      else { return nil }
+      return pending
+    }
+    .sorted { $0.origin < $1.origin }
+  }
+
+  func save(_ pending: PendingUnregister) -> Bool {
+    guard let data = try? JSONEncoder().encode(pending) else { return false }
+    return items.write(service: KeychainLayout.retireService, account: pending.origin, data: data)
+  }
+
+  func remove(origin: String) {
+    items.delete(service: KeychainLayout.retireService, account: origin)
   }
 }

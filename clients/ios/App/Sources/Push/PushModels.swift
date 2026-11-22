@@ -88,14 +88,55 @@ enum PushRouting {
   }
 }
 
+struct TeardownResult: Equatable, Sendable {
+  let deviceRemoved: Bool
+  let revoked: Bool
+
+  init(deviceRemoved: Bool, revoked: Bool) {
+    self.deviceRemoved = deviceRemoved
+    self.revoked = revoked
+  }
+
+  init(confirmed: Bool) {
+    self.init(deviceRemoved: confirmed, revoked: confirmed)
+  }
+
+  var stopsPushes: Bool { deviceRemoved || revoked }
+}
+
 enum PushTeardown {
   static func run(
     deviceID: String?,
     deleteDevice: (String) async throws -> Void,
     revoke: () async throws -> Void
-  ) async -> Bool {
-    if let deviceID { try? await deleteDevice(deviceID) }
-    return (try? await revoke()) != nil
+  ) async -> TeardownResult {
+    var removed = deviceID == nil
+    if let deviceID {
+      do {
+        try await deleteDevice(deviceID)
+        removed = true
+      } catch let error as APIError {
+        removed = settles(error)
+      } catch {
+        removed = false
+      }
+    }
+    do {
+      try await revoke()
+      return TeardownResult(deviceRemoved: removed, revoked: true)
+    } catch let error as APIError {
+      return TeardownResult(deviceRemoved: removed, revoked: settles(error))
+    } catch {
+      return TeardownResult(deviceRemoved: removed, revoked: false)
+    }
+  }
+
+  static func settles(_ error: APIError) -> Bool {
+    switch error {
+    case .unauthorized: true
+    case .server(let status, _, _): status == 404
+    default: false
+    }
   }
 }
 

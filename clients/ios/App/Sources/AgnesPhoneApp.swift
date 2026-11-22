@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {
     model.push.receive(deviceToken: deviceToken)
+    Task { await model.retryPendingUnregisters() }
   }
 
   func application(

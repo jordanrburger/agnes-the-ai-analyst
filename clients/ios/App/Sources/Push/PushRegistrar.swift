@@ -112,9 +112,11 @@ final class PushRegistrar {
     return removed
   }
 
-  func forget(origin: String) {
-    guard contexts[origin] == nil else { return }
+  func forget(origin: String) -> PushBinding? {
+    guard contexts[origin] == nil else { return nil }
+    let stored = store.load(origin: origin)
     store.wipe(origin: origin)
+    return stored
   }
 
   func endAll() {

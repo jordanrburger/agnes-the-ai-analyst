@@ -54,6 +54,11 @@ final class NotificationReconciler {
     if !identifiers.isEmpty { tray.remove(identifiers) }
   }
 
+  func removeAll(predating binding: PushBinding) async {
+    let identifiers = await tray.delivered().filter { $0.predates(binding) }.map(\.identifier)
+    if !identifiers.isEmpty { tray.remove(identifiers) }
+  }
+
   func removeAll(issuedUnder binding: PushBinding) async {
     checkedAt[binding.id] = nil
     let identifiers = await tray.delivered().filter { $0.issued(under: binding) }.map(\.identifier)

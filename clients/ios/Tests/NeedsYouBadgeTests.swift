@@ -88,7 +88,8 @@ final class NeedsYouBadgeTests: XCTestCase {
       defaults: UserDefaults(suiteName: "NeedsYouBadgeTests-\(UUID().uuidString)")!)
     let model = AppModel(
       push: push, reconciler: NotificationReconciler(tray: tray), accounts: FakeAccountStore(),
-      teardown: { _, _ in true }, needsYouBackend: { _ in backend })
+      teardown: { _, _ in TeardownResult(confirmed: true) }, needsYouBackend: { _ in backend },
+      pendingUnregisters: FakePendingStore())
     model.adopt(session)
     model.sceneActive = true
     model.setNeedsYouListShowing(true)

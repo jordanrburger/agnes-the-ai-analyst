@@ -163,7 +163,10 @@ reader link, and the Safari button opens it in Safari. Reading in the app is
 read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
-to; tap **Back** to return to where you were. The share button and the Safari
+to; tap **Back** to return to where you were. A link to an artifact on
+another of your servers switches the app to that server and opens the
+artifact there; **Back** then stays on that server, so use the account menu to
+switch back. The share button and the Safari
 button then use that version too. A Space that opens on its list of
 artifacts shows that list in the app, whether you choose it in the
 **Artifacts** tab, follow a link to it or pick its **Home Page** from the
@@ -229,7 +232,10 @@ asks the server to revoke its token and removes it from the iPhone either way,
 together with that server's notifications; the other servers stay signed
 in and keep notifying you. When you sign out of the last one, the app tells
 iOS to stop delivering notifications until you sign in again and returns to
-the first sign-in screen.
+the first sign-in screen. If you sign out of a server while the phone is
+offline, that server may still send notifications until the phone is back
+online: the app keeps asking it to stop each time you open it, hides those
+notifications while it is open and clears the ones already on screen.
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.

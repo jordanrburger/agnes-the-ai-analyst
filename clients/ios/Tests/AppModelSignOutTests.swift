@@ -38,6 +38,17 @@ final class FakeAccountStore: AccountStoring {
   }
 }
 
+final class FakePendingStore: PendingUnregisterStoring {
+  var records: [String: PendingUnregister] = [:]
+
+  func loadAll() -> [PendingUnregister] { records.values.sorted { $0.origin < $1.origin } }
+  func save(_ pending: PendingUnregister) -> Bool {
+    records[pending.origin] = pending
+    return true
+  }
+  func remove(origin: String) { records[origin] = nil }
+}
+
 final class HangingTeardown: @unchecked Sendable {
   private(set) var calls = 0
   private var continuation: CheckedContinuation<Bool, Never>?
@@ -68,7 +79,7 @@ final class AppModelSignOutTests: XCTestCase {
       defaults: UserDefaults(suiteName: "AppModelSignOutTests-\(UUID().uuidString)")!)
     return AppModel(
       push: push, reconciler: NotificationReconciler(tray: tray ?? FakeTray()), accounts: store,
-      teardown: { _, _ in await teardown.run() })
+      teardown: { _, _ in TeardownResult(confirmed: await teardown.run()) }, pendingUnregisters: FakePendingStore())
   }
 
   func testALockedKeychainAtLaunchNeitherSignsOutNorClearsNotifications() async {
