@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import time
 import uuid
 
 import pytest
@@ -335,10 +334,9 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
     _add(env, env["analyst"], "artifact_access_request", "r1")
     _add(env, env["analyst"], "admin_queue", "q1")
     _add(env, env["analyst"], "artifact_mention", "m1")
-    before = time.time_ns() // 1_000_000
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
-    after = time.time_ns() // 1_000_000
-    assert before <= counts.pop("needs_you_new_as_of") <= after
+    first = counts.pop("needs_you_new_as_of")
+    assert isinstance(first, int) and first > 0
     assert counts == {
         "count": 3,
         "needs_you": 2,
@@ -347,7 +345,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
     }
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
-    counts.pop("needs_you_new_as_of")
+    assert counts.pop("needs_you_new_as_of") >= first
     assert counts == {
         "count": 3,
         "needs_you": 2,

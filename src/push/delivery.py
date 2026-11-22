@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -110,9 +109,9 @@ def _agent_title(user: dict[str, Any], session_id: str) -> str:
 def _badge(user_id: str) -> tuple[int, int] | None:
     from app.notifications import inbox_counts
 
-    as_of = time.time_ns() // 1_000_000
     try:
-        return max(0, int(inbox_counts(user_id)["needs_you_new"])), as_of
+        counts = inbox_counts(user_id)
+        return max(0, int(counts["needs_you_new"])), int(counts["needs_you_new_as_of"])
     except Exception:
         logger.warning("push badge count failed for user %s", user_id, exc_info=True)
         return None

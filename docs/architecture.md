@@ -911,11 +911,12 @@ answering cards and the first-answer rule work with the switch off.
    `GET /api/notifications/unread-count`; when that read fails the alert goes
    out without a badge. Every alert also sets `aps.mutable-content: 1` and
    carries the same count at the top level as `agnes_badge`, with
-   `agnes_badge_as_of`, the server time in epoch milliseconds taken before the
-   count was read, so an app signed in to several servers can keep the newest
-   count per server and show their sum; when the count read fails, both fields
-   are left out. `GET /api/notifications/unread-count` returns the same
-   timestamp as `needs_you_new_as_of`. The retract carries no badge fields:
+   `agnes_badge_as_of`, the database statement time in epoch milliseconds of
+   the query that counted it (`statement_timestamp()` in the same `SELECT`), so
+   an app signed in to several servers can keep the newest count per server and
+   show their sum; when the count read fails, both fields are left out.
+   `GET /api/notifications/unread-count` returns the same value as
+   `needs_you_new_as_of`. The retract carries no badge fields:
    its send is queued independently of the Inbox resolution and could read the
    count before that resolution is written, so the app reconciles the count
    when it becomes active.

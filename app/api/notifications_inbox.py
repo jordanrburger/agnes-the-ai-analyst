@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-import time
 from datetime import datetime
 from typing import Any, Literal
 
@@ -250,17 +249,16 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
     items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
-    so this poll never runs them itself. ``needs_you_new_as_of`` is the server time in epoch
-    milliseconds taken before ``needs_you_new`` was counted, so a client can drop an older count.
+    so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
+    epoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.
     """
-    as_of = time.time_ns() // 1_000_000
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     extras = _needs_you_extras_on(request)
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
-        needs_you_new_as_of=as_of,
+        needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
         agents_need_you=agent_attention_count(user["id"]) if extras else None,
         admin_signals=_cached_admin_signals(user) if extras else None,

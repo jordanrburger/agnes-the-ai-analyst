@@ -352,19 +352,8 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
     assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
-    assert body["agnes_badge"] == needs_you_new and isinstance(body["agnes_badge_as_of"], int)
-
-
-def test_the_badge_snapshot_time_is_taken_before_the_count_is_read(monkeypatch):
-    from app import notifications
-    from src.push import delivery
-
-    order: list[str] = []
-    clock = SimpleNamespace(time_ns=lambda: order.append("clock") or 1_700_000_000_123_456_789)
-    monkeypatch.setattr(delivery, "time", clock)
-    monkeypatch.setattr(notifications, "inbox_counts", lambda _user: order.append("count") or {"needs_you_new": 4})
-    assert delivery._badge("analyst1") == (4, 1_700_000_000_123)
-    assert order == ["clock", "count"]
+    as_of = body["agnes_badge_as_of"]
+    assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and as_of > 0
 
 
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
