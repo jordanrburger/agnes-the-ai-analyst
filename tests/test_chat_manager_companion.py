@@ -828,6 +828,11 @@ def test_the_owning_consumer_writes_only_the_first_of_two_forwarded_answers_and_
                         "idempotency_key": key,
                     },
                 )
+            await inbound.publish_control(
+                s.id,
+                "question",
+                extra={"request_id": "q-settle", "answers": None, "dismissed": True, "sender": OWNER["email"]},
+            )
             published.append(await asyncio.to_thread(inbound.peek_seq, s.id))
 
         await _run_consumer_until(
