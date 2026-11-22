@@ -323336,6 +323336,9 @@
           "403": {
             "description": "Insufficient permissions"
           },
+          "404": {
+            "description": "Not that workflow's own designer chat session, its owner is no admin, or it is not a live service workflow with service operations on: {error: artifact_not_found}."
+          },
           "422": {
             "content": {
               "application/json": {

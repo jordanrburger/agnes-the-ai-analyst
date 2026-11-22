@@ -110,6 +110,16 @@ def resolve_session(session: Any) -> ChatProfile:
     return dataclasses.replace(profile, claude_md=profile.claude_md.rstrip() + "\n\n" + text.strip() + "\n")
 
 
+def _admin_member(user_id: str) -> bool:
+    from app.auth.access import _get_group_id_by_name, _user_group_ids
+    from app.auth.super_admin import is_super_admin_in_mode, user_reaches_private_content
+    from src.db import SYSTEM_ADMIN_GROUP
+
+    admin_group = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
+    member = admin_group is not None and admin_group in _user_group_ids(user_id)
+    return (member or is_super_admin_in_mode(user_id)) and user_reaches_private_content(user_id)
+
+
 def check_proposal(session_id: str, artifact_id: str, caller_id: str) -> None:
     from app.artifacts import access
     from src.repositories import artifacts_repo, chat_session_repo, workflows_repo
@@ -124,7 +134,9 @@ def check_proposal(session_id: str, artifact_id: str, caller_id: str) -> None:
         or getattr(session, "profile_subject_id", None) != artifact_id
         or str(owner["id"]) != caller_id
         or not exposure.visible()
+        or not exposure.instance_ops_on()
         or not access.artifacts_enabled()
+        or not _admin_member(caller_id)
     ):
         raise CompanionRefused("artifact_not_found", 404)
     pub = artifacts_repo().get(artifact_id)

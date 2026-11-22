@@ -398,3 +398,17 @@ def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_
     ):
         refused = c.post(f"/api/workflows/{path}/edits/propose", json=ops, headers=headers)
         assert refused.status_code == 404, (path, refused.text)
+
+    on.discard("agent_workflows_engine")
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
+    on.add("agent_workflows_engine")
+    import sqlalchemy as sa
+
+    with repo._sessions_pg._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "DELETE FROM user_group_members WHERE user_id = 'admin1' AND group_id IN "
+                "(SELECT id FROM user_groups WHERE name = 'Admin')"
+            )
+        )
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404

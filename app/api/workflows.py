@@ -982,7 +982,16 @@ class WorkflowEditProposalOut(BaseModel):
     message: str
 
 
-@designer_router.post("/{artifact_id}/edits/propose", response_model=WorkflowEditProposalOut)
+@designer_router.post(
+    "/{artifact_id}/edits/propose",
+    response_model=WorkflowEditProposalOut,
+    responses={
+        404: {
+            "description": "Not that workflow's own designer chat session, its owner is no admin, or it is not a "
+            "live service workflow with service operations on: {error: artifact_not_found}."
+        }
+    },
+)
 def propose_workflow_edits(
     artifact_id: str, body: WorkflowEditProposalIn, request: Request, user: Any = Depends(get_current_user)
 ) -> dict:
