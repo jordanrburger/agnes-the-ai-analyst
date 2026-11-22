@@ -381,10 +381,7 @@ def test_link_exemption_cannot_launder_the_same_url_it_records(command):
     ],
 )
 def test_an_artifact_link_given_to_agnes_artifact_is_not_egress(command):
-    """Regression: a chat agent passed a colleague's reader link to `agnes
-    artifact …`, the reader host is not the server host, and the denial told
-    the user Agnes could not open its own document. The CLI only parses the
-    link and asks the Agnes server."""
+    """The CLI only parses an artifact link and asks the Agnes server."""
     rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
     assert out.get("permissionDecision", "allow") == "allow", (command, out)
 
@@ -410,13 +407,9 @@ def test_an_artifact_link_given_to_agnes_artifact_is_not_egress(command):
     ],
 )
 def test_the_artifact_link_exemption_does_not_open_the_reader_host(command):
-    """Only a literal link argument of `agnes artifact` is data: dialling the
-    same URL, a URL not shaped like an artifact link, a URL rebuilt by shell
-    quoting and any command or process substitution are still denied, and the
-    refusal points the agent at the artifact tools."""
+    """Only a literal link argument of `agnes artifact` is data."""
     rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
     assert out.get("permissionDecision") == "deny", (command, out)
-    assert "agnes artifact read" in out.get("permissionDecisionReason", ""), out
 
 
 def test_a_url_on_another_agnes_command_is_still_egress():

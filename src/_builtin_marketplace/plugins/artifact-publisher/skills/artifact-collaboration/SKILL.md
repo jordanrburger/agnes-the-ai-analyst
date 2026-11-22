@@ -54,16 +54,20 @@ public reader URLs for existing Artifact Pages. See the publisher's
 1. **Read it through the Agnes tools or the CLI, never by fetching the
    link.** The link names the artifact; it is not a page to download. In a
    chat sandbox the reader host is not reachable at all, and a large
-   artifact does not fit in one download anyway.
+   artifact does not fit in one download anyway. In chat, prefer the tools:
+   the CLI there refuses a four-word link (`https://<agnes>/a/<four-words>`)
+   as another instance's, and the tools do not.
    - Start with `artifact_knowledge(<link>)` (load it with tool search if it
-     is deferred) or `agnes artifact knowledge <link>`: one bounded map of
-     status, Pages, space members, versions, outline, decisions and
-     comments. Inspect `omitted`.
+     is deferred) or `agnes artifact knowledge <link> --json`: one bounded
+     map of status, Pages, space members, versions, outline, decisions and
+     comments. Inspect `omitted`. When it is not available (an instance
+     without knowledge spaces), start with `artifact_read` below.
    - Then read only the sections you need: `artifact_read(<link>,
      offset=N)` or `agnes artifact read <link> --offset N`, pages of text
-     that each tell you the next offset. For one Page of a multi-page
-     artifact, `artifact_page_read` with the Page id from the map. Never
-     read every Page and space member.
+     that each tell you the next offset. A link to one version (`/v/N`)
+     needs `version=N` (`--version N`), or you read the current text
+     instead. For one Page of a multi-page artifact, `artifact_page_read`
+     with the Page id from the map. Never read every Page and space member.
    - `artifact_comments(<link>)` or `agnes artifact comments <link>`, so you
      do not repeat a point already made.
    - A long document: say how much you read ("the outline and 2 of its 10
@@ -76,7 +80,8 @@ public reader URLs for existing Artifact Pages. See the publisher's
      people. Outside a chat sandbox you may also read `/meta`,
      `/export/markdown` and `/comments` on the reader host with the user's
      token, and comment there (step 3, REST). When none of these opens it,
-     your user cannot read it: ask the owner to share it.
+     say so: a password-protected link may still open in your user's
+     browser, so ask them to paste the text or ask the owner to share it.
    - `status: "final"`: the content is frozen, but comments stay open
      unless the author limited who can comment.
 2. **Discuss it with your user.** The comment is theirs; you draft it. Ask

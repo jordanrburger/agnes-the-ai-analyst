@@ -970,16 +970,7 @@ def _catalogued_urls(cmd: str) -> collections.Counter[str]:
     (`agnes artifact read https://<reader host>/p/<share_id>`). The CLI only
     parses the link into a share id and asks the Agnes server; it never dials
     the reader host, which is a different hostname from the server and so not
-    in `ALLOWED_HOSTS`. Denying it told a chat agent, and through it the user,
-    that Agnes could not open its own document. Only a token shaped like an
-    artifact link counts, so any other URL on such a segment is still egress.
-
-    Both cases count a URL only as often as it is written literally in its
-    own segment, and not at all when the command has command or process
-    substitution or does not tokenize: shell quoting can rebuild
-    a URL that appears literally only in a dialling command elsewhere on the
-    line, a substitution flattens a nested `curl` into the outer command's
-    arguments, and an unbalanced quote makes the splitter repeat a segment.
+    in `ALLOWED_HOSTS`.
     """
     out: collections.Counter[str] = collections.Counter()
     if _SUBSTITUTION_RE.search(cmd) or _SUBSTITUTION_RE.search(cmd.replace("\\\n", "")):
