@@ -1563,8 +1563,12 @@ nothing (`decided_since`); one that ends after the decision can raise it again.
 
 **Private conversations take their reports along.** When a conversation is
 made private, held for sensitivity review or deleted, its session-analysis
-reports are deleted with its facets. A request session analysis opened is
-deleted with its last report, or renamed to the next report's name.
+reports are deleted with its facets. A request that took its name from one of
+them is renamed to its next report's name. With no report left, an open request
+is deleted, and a resolved one (a duplicate included) keeps its decision under
+the name *Removed with a private conversation*, matched from then on only by a
+digest of its normalised name. Filing re-checks, under the conversation's lock,
+that the conversation is still visible (`private` otherwise).
 
 **Limits.** One report per conversation, ever: a conversation that already has
 a Can't-Answer Report (keyed on session kind and id) adds nothing, which also

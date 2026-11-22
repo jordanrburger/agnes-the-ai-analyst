@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import hashlib
 import json
 import re
 import secrets
@@ -20,6 +21,7 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_REJECTED,
     TARGET_KIND_DATA_REQUEST,
 )
+from src.repositories.session_taxonomy_pg import not_private_sql
 
 DESTINATION_DATA_REQUEST = "data_request"
 DESTINATION_SEMANTIC_FEEDBACK = "semantic_feedback"
@@ -36,6 +38,8 @@ OPEN_DATA_REQUEST = f"target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status IN {
 _NON_WORD = re.compile(r"[^\w\s]")
 _FILE_RETRIES = 3
 _RUN_LOCK = "session-data-requests"
+ANALYST_SOURCE = "analyst"
+REMOVED_REQUEST_NAME = "Removed with a private conversation"
 _REPORT_FIELDS = (
     "id",
     "user_id",
@@ -92,6 +96,14 @@ def _fold(text: str) -> str:
 
 def normalise_key(text: str) -> str:
     return " ".join(_NON_WORD.sub(" ", str(text or "").lower()).split())
+
+
+def key_digest(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _conversation_lock(chat: bool, session_id: str) -> str:
+    return f"cant_answer_conversation:{'chat' if chat else 'laptop'}:{session_id}"
 
 
 def _report_id() -> str:
@@ -187,7 +199,12 @@ class CantAnswerReportsPgRepository:
             {
                 "id": _request_id(),
                 "subject": report["what"],
-                "payload": json.dumps({"request_key": key}),
+                "payload": json.dumps(
+                    {
+                        "request_key": key,
+                        **({"opened_from": report["opened_from"]} if report.get("opened_from") else {}),
+                    }
+                ),
                 "created_by": report.get("opened_by") or report["user_id"],
             },
         ).scalar()
@@ -298,43 +315,85 @@ class CantAnswerReportsPgRepository:
     def delete_found_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         deleted = 0
-        touched: set[str] = set()
         with self._engine.begin() as conn:
             for source, thread_id in wanted:
-                same_corpus = "session_kind = :chat" if source == CHAT_SESSION else "session_kind <> :chat"
-                rows = conn.execute(
-                    sa.text(
-                        f"DELETE FROM cant_answer_reports WHERE surface = '{SESSION_ANALYSIS_SURFACE}' "
-                        f"AND session_id = :s AND {same_corpus} RETURNING destination_kind, destination_id"
-                    ),
-                    {"s": thread_id, "chat": CHAT_SESSION},
-                ).all()
-                deleted += len(rows)
-                touched.update(row[1] for row in rows if row[0] == DESTINATION_DATA_REQUEST and row[1])
-            for request_id in sorted(touched):
-                self._settle_found_request(conn, request_id)
+                deleted += self._delete_found(conn, source == CHAT_SESSION, thread_id)
         return deleted
 
-    def _settle_found_request(self, conn: Connection, request_id: str) -> None:
-        remaining = conn.execute(
-            sa.text(
-                "SELECT what FROM cant_answer_reports "
-                f"WHERE destination_kind = '{DESTINATION_DATA_REQUEST}' AND destination_id = :id "
-                "ORDER BY created_at, id LIMIT 1"
-            ),
-            {"id": request_id},
-        ).first()
-        opened_by_analysis = conn.execute(
-            sa.text("SELECT created_by = :opener FROM improvement_proposals WHERE id = :id"),
-            {"id": request_id, "opener": SESSION_ANALYSIS_OPENER},
-        ).scalar()
-        if opened_by_analysis and remaining is None:
-            conn.execute(sa.text("DELETE FROM improvement_proposals WHERE id = :id"), {"id": request_id})
+    def _delete_found(self, conn: Connection, chat: bool, thread_id: str) -> int:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _conversation_lock(chat, thread_id)})
+        same_corpus = "session_kind = :chat" if chat else "session_kind <> :chat"
+        params = {"s": thread_id, "chat": CHAT_SESSION}
+        locked: set[str] = set()
+        report_ids: builtins.list[str] = []
+        while True:
+            found = conn.execute(
+                sa.text(
+                    "SELECT id, destination_kind, destination_id FROM cant_answer_reports "
+                    f"WHERE surface = '{SESSION_ANALYSIS_SURFACE}' AND session_id = :s AND {same_corpus}"
+                ),
+                params,
+            ).all()
+            report_ids = [row[0] for row in found]
+            if not report_ids:
+                return 0
+            requests = {row[2] for row in found if row[1] == DESTINATION_DATA_REQUEST and row[2]}
+            requests.update(
+                conn.execute(
+                    sa.text(
+                        f"SELECT id FROM improvement_proposals WHERE target_kind = '{TARGET_KIND_DATA_REQUEST}' "
+                        "AND payload ->> 'opened_from' IN :ids"
+                    ).bindparams(sa.bindparam("ids", expanding=True)),
+                    {"ids": report_ids},
+                ).scalars()
+            )
+            unlocked = sorted(requests - locked)
+            if not unlocked:
+                break
+            for request_id in unlocked:
+                self._request_row(conn, request_id, lock=True)
+            locked.update(unlocked)
+        conn.execute(
+            sa.text("DELETE FROM cant_answer_reports WHERE id IN :ids").bindparams(sa.bindparam("ids", expanding=True)),
+            {"ids": report_ids},
+        )
+        for request_id in sorted(locked):
+            self._settle_found_request(conn, request_id, set(report_ids))
+        return len(report_ids)
+
+    def _settle_found_request(self, conn: Connection, request_id: str, purged: set[str]) -> None:
+        row = self._request_row(conn, request_id)
+        if row is None:
             return
-        if opened_by_analysis and remaining is not None:
+        payload = dict(row["payload"] or {})
+        if payload.get("opened_from") in purged:
+            remaining = conn.execute(
+                sa.text(
+                    "SELECT id, what, surface FROM cant_answer_reports "
+                    f"WHERE destination_kind = '{DESTINATION_DATA_REQUEST}' AND destination_id = :id "
+                    "ORDER BY created_at, id LIMIT 1"
+                ),
+                {"id": request_id},
+            ).first()
+            if remaining is None and row["status"] in OPEN_STATUSES:
+                conn.execute(sa.text("DELETE FROM improvement_proposals WHERE id = :id"), {"id": request_id})
+                return
+            if remaining is None:
+                key = str(payload.pop("request_key", "") or "")
+                payload.pop("opened_from", None)
+                payload["request_key_digest"] = key_digest(key)
+                subject = REMOVED_REQUEST_NAME
+            else:
+                payload.pop("opened_from", None)
+                if remaining[2] == SESSION_ANALYSIS_SURFACE:
+                    payload["opened_from"] = remaining[0]
+                subject = remaining[1]
             conn.execute(
-                sa.text("UPDATE improvement_proposals SET subject = :what WHERE id = :id"),
-                {"what": remaining[0], "id": request_id},
+                sa.text(
+                    "UPDATE improvement_proposals SET subject = :subject, payload = CAST(:payload AS jsonb), "
+                    "updated_at = now() WHERE id = :id"
+                ),
+                {"subject": subject, "payload": json.dumps(payload), "id": request_id},
             )
         self._refresh_people(conn, request_id)
 
@@ -356,9 +415,17 @@ class CantAnswerReportsPgRepository:
             with self._engine.begin() as conn:
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"cant_answer:{user_id}"})
                 conn.execute(
-                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
-                    {"k": f"cant_answer_conversation:{'chat' if chat else 'laptop'}:{session_id}"},
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _conversation_lock(chat, session_id)}
                 )
+                visible = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM session_facets f WHERE f.source = :source AND f.thread_id = :s "
+                        f"AND {not_private_sql('f')} LIMIT 1"
+                    ),
+                    {"source": CHAT_SESSION if chat else ANALYST_SOURCE, "s": session_id},
+                ).first()
+                if visible is None:
+                    return "private", None
                 reported = conn.execute(
                     sa.text(f"SELECT 1 FROM cant_answer_reports r WHERE r.session_id = :s AND {same_corpus} LIMIT 1"),
                     {"s": session_id, "chat": CHAT_SESSION},
@@ -389,20 +456,25 @@ class CantAnswerReportsPgRepository:
                         sa.text(
                             "SELECT 1 FROM improvement_proposals "
                             f"WHERE target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status NOT IN {OPEN_SQL} "
-                            "AND payload ->> 'request_key' = :key AND decided_at >= :ended LIMIT 1"
+                            "AND (payload ->> 'request_key' = :key OR payload ->> 'request_key_digest' = :digest) "
+                            "AND decided_at >= :ended LIMIT 1"
                         ),
-                        {"key": report["request_key"], "ended": ended_at},
+                        {"key": report["request_key"], "digest": key_digest(report["request_key"]), "ended": ended_at},
                     ).first()
                 )
                 if decided_since:
                     return "decided_since", None
-                request_id, opened = self._open_request(conn, {**report, "opened_by": SESSION_ANALYSIS_OPENER})
+                report_id = _report_id()
+                request_id, opened = self._open_request(
+                    conn, {**report, "opened_by": SESSION_ANALYSIS_OPENER, "opened_from": report_id}
+                )
                 if request_id is None:
                     continue
                 row = self._insert_report(
                     conn,
                     {
                         **report,
+                        "id": report_id,
                         "surface": SESSION_ANALYSIS_SURFACE,
                         "destination_kind": DESTINATION_DATA_REQUEST,
                         "destination_id": request_id,

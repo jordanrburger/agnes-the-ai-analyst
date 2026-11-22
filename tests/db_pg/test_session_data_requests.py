@@ -150,7 +150,7 @@ def test_only_transcript_readers_see_who_and_the_conversation(env, monkeypatch):
 
 def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env):
     _client, _admin, job = env
-    from src.repositories import cant_answer_reports_repo
+    from src.repositories import cant_answer_reports_repo, session_facets_repo
     from src.session_purge import CHAT_SOURCE, purge_session_analysis, withdraw_held_signals
 
     _gap("hosted-profile", "analyst1", "churn by plan", tools=("mcp__agnes_server-work__catalog",))
@@ -160,13 +160,51 @@ def test_private_conversations_take_their_reports_and_decided_requests_stay_deci
     [request], _more = repo.list_requests(state="open", limit=10, offset=0)
 
     assert withdraw_held_signals(["hosted-profile"], CHAT_SOURCE).data_request_reports == 1
+    session_facets_repo().delete_threads([(CHAT_SOURCE, "hosted-profile")])
     assert repo.get_request(request["id"])["found"] == 1
     assert purge_session_analysis(["joins-later"], CHAT_SOURCE).data_request_reports == 1
     assert repo.get_request(request["id"]) is None
 
-    asked = _assistant_report("analyst2", "margin by region", "person-chat")
-    repo.resolve(
-        asked["destination_id"], resolution="added", actor="admin", note=None, added_table_ids=[], duplicate_of=None
-    )
-    _gap("before-decision", "analyst1", "margin by region", hours=3)
+    _gap("declined-then-private", "analyst1", "margin by region", hours=4)
+    assert job.run(now=NOW)["opened"] == 1
+    [declined], _more = repo.list_requests(state="open", limit=10, offset=0)
+    repo.resolve(declined["id"], resolution="declined", actor="admin", note="no", added_table_ids=[], duplicate_of=None)
+    _gap("before-decision", "analyst2", "margin by region", hours=3)
+    purge_session_analysis(["declined-then-private"], CHAT_SOURCE)
+    kept = repo.get_request(declined["id"])
+    assert (kept["state"], kept["what"]) == ("declined", "Removed with a private conversation")
     assert job.run(now=NOW)["decided_since"] == 1
+
+    _gap("found-duplicate", "analyst1", "seats by tier", hours=2)
+    job.run(now=NOW)
+    asked = _assistant_report("analyst2", "seat counts by tier", "person-chat")
+    [duplicate] = [r for r in repo.list_requests(state="open", limit=10, offset=0)[0] if r["what"] == "seats by tier"]
+    repo.resolve(
+        duplicate["id"],
+        resolution="duplicate",
+        actor="admin",
+        note=None,
+        added_table_ids=[],
+        duplicate_of=asked["destination_id"],
+    )
+    purge_session_analysis(["found-duplicate"], CHAT_SOURCE)
+    assert repo.get_request(duplicate["id"])["what"] == "Removed with a private conversation"
+    assert repo.get_request(asked["destination_id"])["people"] == 1
+
+
+def test_filing_rechecks_that_the_conversation_is_still_visible(env):
+    _client, _admin, job = env
+    from src.repositories import cant_answer_reports_repo, session_facets_repo
+
+    _gap("gone-before-filing", "analyst1", "returns by store")
+    row = next(r for r in session_facets_repo().data_gap_candidates(NOW - timedelta(days=7)))
+    session_facets_repo().delete_threads([("chat", "gone-before-filing")])
+    outcome, filed = cant_answer_reports_repo().file_found(
+        job.report_for(row),
+        ended_at=row["ended_at"],
+        day_since=NOW - timedelta(days=1),
+        per_day=50,
+        user_since=NOW - timedelta(days=7),
+        per_user=3,
+    )
+    assert (outcome, filed) == ("private", None)
