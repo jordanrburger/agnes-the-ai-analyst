@@ -11,16 +11,25 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
   private var firstPage = ["n1"]
   private(set) var calls: [String] = []
   private var heldCount: CheckedContinuation<Int?, Never>?
+  private var holdsList: Bool
+  private var heldList: CheckedContinuation<Void, Never>?
 
-  init(newCount: Int, seenFails: Bool = false, listFails: Bool = false, holdsCount: Bool = false) {
+  init(newCount: Int, seenFails: Bool = false, listFails: Bool = false, holdsCount: Bool = false,
+    holdsList: Bool = false
+  ) {
     self.newCount = newCount
     self.seenFails = seenFails
     self.listFails = listFails
     self.holdsCount = holdsCount
+    self.holdsList = holdsList
   }
 
   func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage {
     calls.append(cursor == nil ? "list" : "more")
+    if holdsList {
+      holdsList = false
+      await withCheckedContinuation { heldList = $0 }
+    }
     if listFails { throw APIError.transport("offline") }
     let items = (cursor == nil ? firstPage : ["n2"]).map {
       NeedsYouItem(
@@ -47,6 +56,13 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
   func arrive(_ id: String) {
     firstPage.insert(id, at: 0)
     newCount += 1
+  }
+
+  var isHoldingList: Bool { heldList != nil }
+
+  func releaseList() {
+    heldList?.resume()
+    heldList = nil
   }
 
   var isHoldingCount: Bool { heldCount != nil }
@@ -253,11 +269,45 @@ final class NeedsYouBadgeTests: XCTestCase {
     model.setNeedsYouListShowing(false)
     await backend.arrive("n3")
     model.setNeedsYouListShowing(true)
-    await model.needsYouListShownAgain()
+    await model.needsYouListShownAgain(afterSheet: false)
 
     let calls = await backend.calls
     XCTAssertEqual(calls, ["list", "count", "seen", "count", "more", "count"])
     XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
     XCTAssertEqual(tray.badge, 1)
+  }
+
+  func testClosingTheNotificationSheetDoesAFullLoadThatMarksSeen() async {
+    let backend = FakeNeedsYouBackend(newCount: 4)
+    let tray = FakeTray()
+    let model = makeModel(backend: backend, tray: tray, push: .notDetermined)
+    await model.push.refresh()
+    await model.refreshNeedsYou()
+    XCTAssertEqual(tray.badge, 4)
+
+    await model.push.answerExplainer(allow: false)
+    await model.needsYouListShownAgain(afterSheet: true)
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count", "list", "count", "seen", "count"])
+    XCTAssertEqual(tray.badge, 0)
+  }
+
+  func testShowingTheListBeforeItsFirstPageLoadedAddsNoSecondLoad() async {
+    let backend = FakeNeedsYouBackend(newCount: 4, holdsList: true)
+    let tray = FakeTray()
+    let model = makeModel(backend: backend, tray: tray)
+
+    let startup = Task { await model.refreshNeedsYou() }
+    let held = await eventually { await backend.isHoldingList }
+    XCTAssertTrue(held)
+    await model.needsYouListShownAgain(afterSheet: false)
+    await model.needsYouListShownAgain(afterSheet: true)
+    await backend.releaseList()
+    await startup.value
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count", "seen", "count"])
+    XCTAssertEqual(tray.badge, 0)
   }
 }

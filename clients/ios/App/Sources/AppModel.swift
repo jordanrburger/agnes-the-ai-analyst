@@ -268,8 +268,9 @@ final class AppModel {
     await startNeedsYouRefresh(reload: true)
   }
 
-  func needsYouListShownAgain() async {
-    await startNeedsYouRefresh(reload: needsYou.phase != .loaded)
+  func needsYouListShownAgain(afterSheet: Bool) async {
+    guard needsYouOnScreen, needsYou.phase == .loaded else { return }
+    await startNeedsYouRefresh(reload: afterSheet)
   }
 
   private func startNeedsYouRefresh(reload: Bool) async {
