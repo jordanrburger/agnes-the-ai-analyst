@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from src.directory.absences import away_by_email
+from src.directory.absences import absences_between, away_by_email
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
@@ -128,6 +129,7 @@ def search(
     offset: int,
     agents_visible: bool = True,
     admin: bool = False,
+    away_range: tuple[date, date] | None = None,
 ) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
@@ -311,7 +313,13 @@ def search(
     away = away_by_email([r["email"] for r in people]) if people else {}
     for r in people:
         r["away"] = away.get(r["email"])
-    away_now = [r for r in people if r["away"] and r["away"]["today"]]
+    if away_range is not None:
+        between = absences_between([r["email"] for r in people], *away_range) if people else {}
+        for r in people:
+            r["absences"] = between.get(r["email"], [])
+        away_now = [r for r in people if r["absences"]]
+    else:
+        away_now = [r for r in people if r["away"] and r["away"]["today"]]
     covered = [r for r in found if "coverage_reason" in r]
     response["view_counts"] = {
         "everyone": len(people),

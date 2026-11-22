@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
@@ -23,6 +23,7 @@ from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
+from src.directory.absences import RANGE_DAYS_MAX
 from src.people import changes as people_changes
 from src.people import groups as people_groups
 from src.people import roles as people_roles
@@ -56,6 +57,20 @@ def _job_description(user_id: str, row: dict[str, Any] | None) -> dict[str, Any]
     }
 
 
+def _away_range(start: date | None, end: date | None) -> tuple[date, date] | None:
+    if start is None and end is None:
+        return None
+    if start is None or end is None or end < start or (end - start).days > RANGE_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "away_range_invalid",
+                "message": f"Give both away_from and away_to, with away_to on or after away_from and at most {RANGE_DAYS_MAX} days later.",
+            },
+        )
+    return start, end
+
+
 @router.get("/people", response_model=PeopleSearchResponse)
 def search_people(
     q: str = Query(default="", max_length=200, description="Words to find in a name, title, unit or Responsibility."),
@@ -67,10 +82,17 @@ def search_people(
     include_agents: bool = Query(default=False, description="Also list the agents you may run or own."),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    away_from: date | None = Query(
+        default=None, description="With `away_to`, the first day of a range: each person row carries `absences`."
+    ),
+    away_to: date | None = Query(
+        default=None, description="With `away_from`, the last day of the range, at most 366 days after it."
+    ),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    """Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). With `away_from` and `away_to` (both, ISO dates, at most 366 days apart) each person row also carries `absences`, their approved absences that overlap that range, overlapping and back-to-back ones joined, and `view=away` and `view_counts.away` then mean away at any time in that range: use it for who is away next week or during a holiday period. One of the two alone, a range that ends before it starts or a longer one answers `422 away_range_invalid`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    away_range = _away_range(away_from, away_to)
     offset = decode_offset(cursor)
     found = people_search.search(
         _caller(user),
@@ -82,6 +104,7 @@ def search_people(
         admin=sees_private_agents(user),
         limit=limit,
         offset=offset,
+        away_range=away_range,
     )
     rows = found.pop("items")
     found.pop("limit", None)

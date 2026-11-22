@@ -2466,3 +2466,34 @@ class TestAbsences:
         assert (mine["away"]["start_half_day"], mine["away"]["end_half_day"]) == (False, False)
         petra = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=viewer).json()
         assert (petra["away"]["start_date"], petra["away"]["end_date"]) == (day(-5), day(2))
+
+    def test_a_range_lists_each_persons_absences_and_who_is_away_in_it(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "petra@test.com", "start_date": day(20), "end_date": day(22)},
+            {"email": "petra@test.com", "start_date": day(23), "end_date": day(25)},
+            {"email": "analyst@test.com", "start_date": day(40), "end_date": day(41)},
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        week = {"away_from": day(18), "away_to": day(30)}
+        everyone = client.get("/api/directory/people", params=week, headers=viewer).json()
+        absences = {row["key"]: row["absences"] for row in everyone["data"]}
+        assert absences["petra@test.com"] == [
+            {"start_date": day(20), "end_date": day(25), "start_half_day": False, "end_half_day": False}
+        ]
+        assert absences["analyst@test.com"] == []
+        assert everyone["view_counts"]["away"] == 1
+        away = client.get("/api/directory/people", params={**week, "view": "away"}, headers=viewer).json()
+        assert [row["key"] for row in away["data"]] == ["petra@test.com"]
+        plain = client.get("/api/directory/people", headers=viewer).json()["data"]
+        assert all(row.get("absences") is None for row in plain)
+        for bad in (
+            {"away_from": day(1)},
+            {"away_from": day(10), "away_to": day(1)},
+            {"away_from": day(0), "away_to": day(400)},
+        ):
+            refused = client.get("/api/directory/people", params=bad, headers=viewer)
+            assert refused.status_code == 422 and refused.json()["detail"]["error"] == "away_range_invalid"

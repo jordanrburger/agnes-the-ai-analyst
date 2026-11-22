@@ -16,6 +16,40 @@
         "title": "AboutBody",
         "type": "object"
       },
+      "AbsenceOut": {
+        "properties": {
+          "end_date": {
+            "description": "The last day away.",
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "end_half_day": {
+            "default": false,
+            "description": "The absence ends at midday on `end_date`.",
+            "title": "End Half Day",
+            "type": "boolean"
+          },
+          "start_date": {
+            "description": "The first day away.",
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "start_half_day": {
+            "default": false,
+            "description": "The absence starts at midday on `start_date`.",
+            "title": "Start Half Day",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "AbsenceOut",
+        "type": "object"
+      },
       "AbsenceRow": {
         "description": "One approved absence of one person. Any other field of the row is ignored and never stored.",
         "properties": {
@@ -114466,6 +114500,21 @@
       },
       "PeopleSearchRow": {
         "properties": {
+          "absences": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AbsenceOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined; an empty list when they have none. Null without a range and on an agent row.",
+            "title": "Absences"
+          },
           "accountable": {
             "anyOf": [
               {
@@ -257707,7 +257756,7 @@
     },
     "/api/directory/people": {
       "get": {
-        "description": "Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: \"not_in_directory\"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: \"not_in_directory\"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). With `away_from` and `away_to` (both, ISO dates, at most 366 days apart) each person row also carries `absences`, their approved absences that overlap that range, overlapping and back-to-back ones joined, and `view=away` and `view_counts.away` then mean away at any time in that range: use it for who is away next week or during a holiday period. One of the two alone, a range that ends before it starts or a longer one answers `422 away_range_invalid`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "search_people_api_directory_people_get",
         "parameters": [
           {
@@ -257797,6 +257846,44 @@
               ],
               "description": "`next_cursor` of the previous page.",
               "title": "Cursor"
+            }
+          },
+          {
+            "description": "With `away_to`, the first day of a range: each person row carries `absences`.",
+            "in": "query",
+            "name": "away_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `away_to`, the first day of a range: each person row carries `absences`.",
+              "title": "Away From"
+            }
+          },
+          {
+            "description": "With `away_from`, the last day of the range, at most 366 days after it.",
+            "in": "query",
+            "name": "away_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `away_from`, the last day of the range, at most 366 days after it.",
+              "title": "Away To"
             }
           },
           {

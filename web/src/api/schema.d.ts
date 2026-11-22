@@ -27766,6 +27766,12 @@ export interface components {
         AboutBody: {
             about: string;
         };
+        AbsenceOut: {
+            end_date: string;
+            end_half_day: boolean;
+            start_date: string;
+            start_half_day: boolean;
+        };
         AbsenceRow: {
             email: string;
             end_date: string;
@@ -44549,6 +44555,7 @@ export interface components {
             view_unavailable?: "not_in_directory" | null;
         };
         PeopleSearchRow: {
+            absences?: components["schemas"]["AbsenceOut"][] | null;
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
@@ -102405,6 +102412,8 @@ export interface operations {
                 include_agents?: boolean;
                 limit?: number;
                 cursor?: string | null;
+                away_from?: string | null;
+                away_to?: string | null;
             };
             header?: {
                 authorization?: string | null;

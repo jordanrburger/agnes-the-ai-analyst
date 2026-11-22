@@ -10,6 +10,7 @@ from src.user_identity import normalize_email
 
 JOIN_LOOKBACK_DAYS = 30
 UPCOMING_DAYS = 14
+RANGE_DAYS_MAX = 366
 UNMATCHED_SHOWN = 100
 APPROVED = "approved"
 
@@ -142,3 +143,29 @@ def away_by_email(emails: Iterable[str] | None = None) -> dict[str, dict[str, An
 
 def away_today(emails: Iterable[str] | None = None) -> set[str]:
     return {email for email, view in away_by_email(emails).items() if view["today"]}
+
+
+def absences_between(emails: Iterable[str], start: date, end: date) -> dict[str, list[dict[str, Any]]]:
+    wanted = sorted({normalize_email(e) for e in emails if e})
+    if not wanted:
+        return {}
+    margin = timedelta(days=JOIN_LOOKBACK_DAYS)
+    try:
+        found = directory_absences_repo().periods(start - margin, wanted, until=end + margin)
+    except RequiresPostgresBackend:
+        return {}
+    shown: dict[str, list[dict[str, Any]]] = {}
+    for email, periods in found.items():
+        overlapping = [
+            {
+                "start_date": p.start_date,
+                "end_date": p.end_date,
+                "start_half_day": p.start_half_day,
+                "end_half_day": p.end_half_day,
+            }
+            for p in merged(Period(*row) for row in periods)
+            if p.start_date <= end and p.end_date >= start
+        ]
+        if overlapping:
+            shown[email] = overlapping
+    return shown

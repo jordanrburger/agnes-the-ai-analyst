@@ -10614,8 +10614,10 @@ def register_foundation_tools(
         include_agents: bool = False,
         limit: int = 20,
         cursor: str = "",
+        away_from: str = "",
+        away_to: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today. For who is away in a period, such as next week or the holidays, pass ``away_from`` and ``away_to`` (ISO dates, both days included, at most 366 days apart): each person row then carries ``absences``, their absences overlapping that range with the same half-day flags, and ``view`` ``away`` keeps the people away at any time in it, even for half a day. An empty ``absences`` or no one kept means no approved absence is imported for that range, not that everyone is in: the source decides how far back and ahead it imports.
 
         Args:
             query: Words to find; empty lists everyone in the view.
@@ -10624,6 +10626,8 @@ def register_foundation_tools(
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
+            away_from: ISO ``YYYY-MM-DD``, with ``away_to``: the first day of a range; rows carry ``absences``.
+            away_to: ISO ``YYYY-MM-DD``, with ``away_from``: the last day of the range.
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
@@ -10636,6 +10640,10 @@ def register_foundation_tools(
             params["unit"] = unit.strip()
         if include_agents:
             params["include_agents"] = "true"
+        if away_from.strip():
+            params["away_from"] = away_from.strip()
+        if away_to.strip():
+            params["away_to"] = away_to.strip()
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/people", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
