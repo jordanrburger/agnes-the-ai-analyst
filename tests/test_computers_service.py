@@ -245,8 +245,26 @@ def test_start_refuses_at_the_servers_cap_only_when_one_is_set(world):
         "another has been idle for 60 minutes, or an admin can raise the limit."
     )
     assert "up" not in world.client.names()
+    with pytest.raises(ComputerError) as err:
+        service.check_reset(target)
+    assert err.value.code == "computer_capacity"
     world.cfg["settings"] = make_settings(max_running=0)
+    service.check_reset(target)
     assert service.start(target)["status"] == "running"
+
+
+def test_a_default_created_by_a_racing_request_is_reused(world, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    winner = row(world, "alice", default=True)
+    reads = iter([None, winner])
+    monkeypatch.setattr(world.repo, "get_default", lambda owner: next(reads))
+
+    def lost(*args):
+        raise IntegrityError("INSERT", {}, Exception("duplicate default"))
+
+    monkeypatch.setattr(world.repo, "create", lost)
+    assert service.ensure_default("alice")["id"] == winner["id"]
 
 
 def test_start_builds_the_spec_and_sets_running_even_when_not_ready(world, tmp_path):

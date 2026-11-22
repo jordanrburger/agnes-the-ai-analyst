@@ -4880,7 +4880,7 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
         return
     while not stop.is_set():
         wait = 0.5
-        if starting(chat_id):
+        if starting(chat_id) is True:
             try:
                 await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True, "computer_starting": True})
             except Exception:
@@ -4893,6 +4893,27 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
 
 
 async def _deliver_user_msg(
+    ws: WebSocket,
+    mgr: Any,
+    chat_id: str,
+    text: str,
+    *,
+    sender_email: str,
+    client_msg_id: str | None,
+    outcome: dict[str, bool] | None = None,
+) -> None:
+    stop = asyncio.Event()
+    heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id, stop))
+    try:
+        await _deliver_user_msg_unwatched(
+            ws, mgr, chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id, outcome=outcome
+        )
+    finally:
+        stop.set()
+        await heartbeat
+
+
+async def _deliver_user_msg_unwatched(
     ws: WebSocket,
     mgr: Any,
     chat_id: str,

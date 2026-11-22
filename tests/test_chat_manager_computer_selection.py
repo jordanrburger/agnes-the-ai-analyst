@@ -203,11 +203,18 @@ def test_without_a_computer_provider_everything_is_docker(manager):  # noqa: F81
     assert manager._provider_for_reference("computer:c1:s1") is manager._provider
 
 
-def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        (ComputerError(404, "computer_not_found", "gone"), "computer_not_found"),
+        (RuntimeError("database down"), "computer_lookup_failed"),
+    ],
+)
+def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch, failure, reason):
     mgr, docker, _, audits = wired
 
     def refuse(agent, user_id):
-        raise ComputerError(404, "computer_not_found", "gone")
+        raise failure
 
     monkeypatch.setattr(computers_service, "computer_for_run", refuse)
 
@@ -217,10 +224,10 @@ def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
         await _stop(mgr, s, task, docker)
         return notice
 
-    assert asyncio.run(run()) == computer_fallback_notice(computers_service.fallback_message("computer_not_found"))
+    assert asyncio.run(run()) == computer_fallback_notice(computers_service.fallback_message(reason))
     mgr._computer_provider.spawn.assert_not_awaited()
     fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
-    assert [a["details"]["reason"] for a in fallbacks] == ["computer_not_found"]
+    assert [a["details"]["reason"] for a in fallbacks] == [reason]
     assert fallbacks[0]["details"]["computer_id"] is None
 
 

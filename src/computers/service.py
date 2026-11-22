@@ -14,6 +14,7 @@ from urllib.parse import quote
 from urllib.request import getproxies
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 
 from app.chat.audit import write_audit
 from app.chat.workdir import user_root_dir
@@ -148,7 +149,13 @@ def ensure_default(owner_user_id: str) -> dict:
     existing = computers_repo().get_default(owner_user_id)
     if existing is not None:
         return existing
-    row = _new_row(owner_user_id, DEFAULT_NAME, settings().kind, True)
+    try:
+        row = _new_row(owner_user_id, DEFAULT_NAME, settings().kind, True)
+    except IntegrityError:
+        raced = computers_repo().get_default(owner_user_id)
+        if raced is None:
+            raise
+        return raced
     _audit("computer.create", row, default=True)
     return row
 
@@ -252,21 +259,21 @@ def fallback_message(code: str) -> str:
     if code == "computer_capacity":
         return (
             f"The host that runs computers is already running as many as it allows, {FALLBACK_SANDBOX}. "
-            "Send your next message once one of them has gone to sleep, or ask an admin to raise the limit."
+            "Start a new conversation once one of them has gone to sleep, or ask an admin to raise the limit."
         )
     if code == "computers_runner_unavailable":
         return (
             f"The host that runs computers is not reachable right now, {FALLBACK_SANDBOX}. "
-            "Try again in a few minutes, and tell an admin if it keeps happening."
+            "Start a new conversation in a few minutes, and tell an admin if it keeps happening."
         )
     if code == "computer_not_ready":
         return (
             f"Your computer did not get ready in time, {FALLBACK_SANDBOX}. "
-            "Send your next message in a minute to use it here."
+            "Start a new conversation in a minute to use it."
         )
     return (
         f"Your computer could not start, {FALLBACK_SANDBOX}. "
-        "Open it on the Computers page to check it, and tell an admin if it keeps failing."
+        "Open it on the Computers page to check it, then start a new conversation; tell an admin if it keeps failing."
     )
 
 
