@@ -51,6 +51,12 @@ App-owned files (``app/api/data_apps_files.py``):
   - ``files put <slug> <file> [--as PATH]``    PUT    /api/data-apps/{slug}/files/{path}
   - ``files rm <slug> <path>``                 DELETE /api/data-apps/{slug}/files/{path}
 
+App code (``app/api/data_apps_code.py``):
+
+  - ``code ls <slug> [--ref]``                 GET    /api/data-apps/{slug}/code/tree
+  - ``code show <slug> <path> [--ref]``        GET    /api/data-apps/{slug}/code/file
+  - ``code diff <slug> [--base] [--head]``     GET    /api/data-apps/{slug}/code/changes
+
 ``link`` is ``create``'s counterpart for an app Agnes does NOT host: a
 ``repo_mode='linked'`` catalogue entry pointing at an app that already runs
 somewhere else (a static site, a dashboard, a BI report, a legacy internal
@@ -106,6 +112,7 @@ from __future__ import annotations
 
 import json as json_lib
 import mimetypes
+import os
 import sys
 import time
 from enum import Enum, StrEnum
@@ -147,6 +154,11 @@ _AGNES_PREFIX_RESERVED = f"Names starting with {PLATFORM_PREFIX} are reserved fo
 _ERROR_MESSAGES = {
     "app_quota_exceeded": "You've hit your data-app quota for this account. Stop or delete one before creating another.",
     "slug_exists": "That slug is already taken. Pick a different one.",
+    "stale_base": "Someone saved the same file in this draft since you read it. Run `agnes app code diff` and try again.",
+    "draft_moved": "The draft changed since you looked. Review it again and retry.",
+    "draft_behind": "Live has changes this draft lacks. Update the draft from live, then publish again.",
+    "upload_too_large": "The upload is over the instance limit for one file, one save or the number of files.",
+    "env_file_refused": "Put secrets in Variables & secrets, not in code. .env files are not saved.",
     "invalid_slug": "Invalid slug — use lowercase letters, numbers, and hyphens only.",
     "reserved_slug": "That slug is reserved for a web-UI route and can't be used for a data app. Pick a different one.",
     "invalid_repo_mode": "Invalid --repo-url/--repo-branch combination.",
@@ -1032,6 +1044,48 @@ def draft_delete(
     typer.echo(f"Deleted draft {draft_slug}")
 
 
+@draft_app.command("publish")
+def draft_publish(
+    slug: str = typer.Argument(..., help="PROD app slug (the draft's parent)"),
+    draft_slug: str = typer.Argument(..., help="Draft's own slug"),
+    expected_head: str = typer.Option(
+        "", "--expected-head", help="Commit you reviewed; empty publishes the current head"
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Publishes a draft: moves main to the draft, deploys it, removes the draft.
+
+    Owner, collaborator or admin. Refused when main has commits the draft
+    lacks (update the draft first) or when the draft changed after
+    ``--expected-head``. A failed deploy keeps the draft; so does a deploy
+    that is still starting, and a draft that got newer changes meanwhile.
+    """
+    resp = api_post(
+        f"/api/data-apps/{slug}/drafts/{draft_slug}/publish",
+        json={"expected_head": expected_head},
+    )
+    if resp.status_code == 404:
+        _draft_not_found(slug, draft_slug)
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    short = str(body.get("sha", ""))[:7]
+    if resp.status_code == 202:
+        typer.echo(
+            f"Published draft {draft_slug} as {short}; the app is still starting, so the draft stays until it serves."
+        )
+        return
+    if body.get("draft_has_newer"):
+        typer.echo(f"Published draft {draft_slug} as {short}; the draft got newer changes meanwhile, so it stays.")
+        return
+    typer.echo(f"Published draft {draft_slug} as {short}")
+
+
 # ---------------------------------------------------------------------------
 # logs
 # ---------------------------------------------------------------------------
@@ -1644,6 +1698,74 @@ def secrets_unset(
     typer.echo(f"{name} removed.")
     if body.get("redeploy_required"):
         typer.echo(f"The app still runs with it - run `agnes app deploy {slug}` to drop it.")
+
+
+def _classify_copy_names(slug: str, names: list[str]) -> dict:
+    draft = api_get(f"/api/data-apps/{slug}")
+    if draft.status_code == 404:
+        _not_found(slug)
+    if draft.status_code != 200:
+        _fail(draft)
+    parent_slug = draft.json().get("parent_slug")
+    if not parent_slug:
+        typer.echo(f"{slug} is not a draft.", err=True)
+        raise typer.Exit(1)
+    live = api_get(f"/api/data-apps/{parent_slug}")
+    live_secrets = api_get(f"/api/data-apps/{parent_slug}/secrets")
+    for resp in (live, live_secrets):
+        if resp.status_code != 200:
+            _fail(resp)
+    raw_env = live.json().get("env") or {}
+    if isinstance(raw_env, str):
+        try:
+            raw_env = json_lib.loads(raw_env)
+        except ValueError:
+            raw_env = {}
+    variables = set(raw_env) if isinstance(raw_env, dict) else set()
+    secrets = {row["name"] for row in live_secrets.json().get("secrets", [])}
+    unknown = [n for n in names if n not in variables and n not in secrets]
+    if unknown:
+        typer.echo(f"The live app has no variable or secret named: {', '.join(unknown)}", err=True)
+        raise typer.Exit(1)
+    return {
+        "variables": [n for n in names if n in variables],
+        "secrets": [n for n in names if n in secrets],
+    }
+
+
+@secrets_app.command("copy-from-live")
+def secrets_copy_from_live(
+    slug: str = typer.Argument(..., help="Draft slug"),
+    name: list[str] = typer.Option(
+        None, "--name", help="Copy only this name (repeatable); default: every name the draft lacks"
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Copy variables and secrets the live app has and this draft lacks.
+
+    Values are copied inside the server vault and never shown. A name the
+    draft already has keeps its own value.
+    """
+    body: dict = {"variables": None, "secrets": None}
+    if name:
+        body = _classify_copy_names(slug, list(name))
+    resp = api_post(f"/api/data-apps/{slug}/secrets/copy-from-live", json=body)
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp, names=tuple(name or ()))
+    out = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        return
+    typer.echo(
+        f"Copied {len(out['copied_variables'])} variables and {len(out['copied_secrets'])} secrets "
+        f"into {slug}; {len(out['skipped'])} skipped."
+    )
+    if out.get("redeploy_required"):
+        typer.echo(
+            f"The draft is running with its old settings - run `agnes app deploy {slug} --mode dev` to apply them."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -3301,3 +3423,249 @@ def alerts_log(
         )
     typer.echo("source: server")
     _print_jobs_result(body.get("jobs"))
+
+
+code_app = typer.Typer(help="Read and save an app's code.")
+data_apps_app.add_typer(code_app, name="code", rich_help_panel=_SECTION_DEPLOY)
+
+_CODE_REF_HELP = (
+    "Where to read: live, main, a draft slug, deployment:<id> or a full commit id. Default: the app's own head"
+)
+
+
+@code_app.command("ls")
+def code_ls(
+    slug: str = typer.Argument(..., help="App slug"),
+    ref: str = typer.Option("", "--ref", help=_CODE_REF_HELP),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List the files in an app's code.
+
+    The owner, Collaborators, Admins and anyone the app is shared with. For a draft, files changed since it
+    started are marked A (added), M (modified) or D (deleted).
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/code/tree", params={"ref": ref} if ref else None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    for entry in body.get("entries", []):
+        mark = entry.get("status") or " "
+        kind = "binary" if entry.get("binary") else f"{entry.get('size', 0)} B"
+        typer.echo(f"{mark} {entry.get('path', ''):60s} {kind:>12s}")
+    if body.get("truncated"):
+        typer.echo("The list was cut at the instance limit; use --ref or a narrower ref to see the rest.")
+    typer.echo(f"{body.get('ref')} @ {str(body.get('sha', ''))[:10]}")
+    typer.echo("source: server")
+
+
+@code_app.command("show")
+def code_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    path: str = typer.Argument(..., help="File path inside the app"),
+    ref: str = typer.Option("", "--ref", help=_CODE_REF_HELP),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Print one file from an app's code.
+
+    Binary files and files over the instance's open limit are described, not printed.
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    params = {"path": path}
+    if ref:
+        params["ref"] = ref
+    resp = api_get(f"/api/data-apps/{slug}/code/file", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    if body.get("binary"):
+        typer.echo(f"{path} is a binary file ({body.get('size')} bytes).")
+    elif body.get("too_large"):
+        typer.echo(f"{path} is too large to open ({body.get('size')} bytes).")
+    else:
+        text = body.get("text") or ""
+        typer.echo(text if text.endswith("\n") else text + "\n", nl=False)
+    typer.echo("source: server")
+
+
+@code_app.command("diff")
+def code_diff(
+    slug: str = typer.Argument(..., help="App slug"),
+    base: str = typer.Option("", "--base", help="Compare from this ref. Default: where the draft started from live"),
+    head: str = typer.Option("", "--head", help="Compare up to this ref. Default: the app's own head"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show what changed in an app's code.
+
+    A draft is compared with the live version it started from. If live moved on, the commits the draft lacks are
+    listed.
+
+    Server-only: an app's code lives in its repository on the server and is never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    params = {}
+    if base:
+        params["base"] = base
+    if head:
+        params["head"] = head
+    resp = api_get(f"/api/data-apps/{slug}/code/changes", params=params or None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    files = body.get("files", [])
+    if not files:
+        typer.echo("No changes.")
+    for f in files:
+        typer.echo(f"{f.get('status')} {f.get('path')}  +{f.get('added')} -{f.get('removed')}")
+    for c in body.get("commits", []):
+        typer.echo(
+            f"  {str(c.get('sha', ''))[:10]} {c.get('author_name')}: {c.get('message', '').splitlines()[0] if c.get('message') else ''}"
+        )
+    behind = body.get("behind")
+    if behind:
+        typer.echo(f"Draft is behind live by {behind.get('count')} commit(s).")
+    typer.echo("source: server")
+
+
+_PUT_SKIP_DIRS = {"node_modules", ".git"}
+
+
+def _skipped_name(name: str) -> bool:
+    return name == ".DS_Store" or name == ".env" or name.startswith(".env.")
+
+
+def _collect_put_files(paths: list[str], to: str) -> list[tuple[str, Path]]:
+    prefix = to.strip("/")
+    found: dict[str, Path] = {}
+    for raw in paths:
+        source = Path(raw)
+        if source.is_dir():
+            for root, dirs, names in os.walk(source):
+                dirs[:] = sorted(d for d in dirs if d not in _PUT_SKIP_DIRS)
+                for name in sorted(names):
+                    if _skipped_name(name):
+                        continue
+                    full = Path(root) / name
+                    rel = full.relative_to(source).as_posix()
+                    found[f"{prefix}/{rel}" if prefix else rel] = full
+        elif source.is_file():
+            if _skipped_name(source.name):
+                continue
+            found[f"{prefix}/{source.name}" if prefix else source.name] = source
+        else:
+            typer.echo(f"Failed: {raw} is not a file or folder.", err=True)
+            raise typer.Exit(1)
+    return sorted(found.items())
+
+
+@code_app.command("put")
+def code_put(
+    draft: str = typer.Argument(..., help="Draft slug"),
+    paths: list[str] = typer.Argument(..., help="Files or folders to save"),
+    to: str = typer.Option("", "--to", help="Folder inside the app to put them in."),
+    message: str = typer.Option("", "--message", "-m", help="Commit message."),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Save local files or whole folders to a draft as one commit.
+
+    A file lands in --to under its own name; a folder keeps its layout under --to. node_modules, .git,
+    .DS_Store and .env files are skipped. The draft restarts to pick the change up.
+
+    Server-only: the commit is made on the server, nothing is pulled locally.
+    """
+    files = _collect_put_files(paths, to)
+    if not files:
+        typer.echo("Failed: nothing to save.", err=True)
+        raise typer.Exit(1)
+    tree = api_get(f"/api/data-apps/{draft}/code/tree")
+    if tree.status_code != 200:
+        _fail(tree)
+    ops = [{"op": "put", "path": dest, "part": f"f{i}"} for i, (dest, _) in enumerate(files)]
+    manifest = {"base": tree.json().get("sha"), "message": message or None, "ops": ops}
+    parts = {f"f{i}": (src.name, src.read_bytes()) for i, (_, src) in enumerate(files)}
+    resp = api_post(
+        f"/api/data-apps/{draft}/code/commit",
+        files=parts,
+        data={"manifest": json_lib.dumps(manifest)},
+        timeout=120.0,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Saved {len(files)} file(s) to {draft} as {str(body.get('sha', ''))[:10]}.")
+    if body.get("reload") == "restart":
+        typer.echo("The draft is restarting.")
+    typer.echo("source: server")
+
+
+@code_app.command("update")
+def code_update(
+    draft: str = typer.Argument(..., help="Draft slug"),
+    take: list[str] = typer.Option([], "--take", metavar="mine:PATH|live:PATH", help="Settle a conflicted file."),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Update a draft with what was published to live since it was made.
+
+    Files changed on both sides that cannot merge are listed and nothing is written; run again with
+    --take mine:<path> or --take live:<path> for each. The draft restarts to pick the change up.
+
+    Server-only: the merge is made on the server, nothing is pulled locally.
+    """
+    resolutions: dict[str, dict[str, str]] = {}
+    for item in take:
+        choice, _, path = item.partition(":")
+        if choice not in ("mine", "live") or not path:
+            typer.echo("Failed: --take needs mine:<path> or live:<path>.", err=True)
+            raise typer.Exit(1)
+        resolutions[path] = {"take": choice}
+    head = api_get(f"/api/data-apps/{draft}/code/tree")
+    if head.status_code != 200:
+        _fail(head)
+    main = api_get(f"/api/data-apps/{draft}/code/tree", params={"ref": "main"})
+    if main.status_code != 200:
+        _fail(main)
+    resp = api_post(
+        f"/api/data-apps/{draft}/code/update",
+        json={"base": head.json().get("sha"), "main": main.json().get("sha"), "resolutions": resolutions},
+        timeout=120.0,
+    )
+    if resp.status_code == 409:
+        try:
+            problem = resp.json()
+        except Exception:
+            problem = {}
+        if problem.get("detail") == "update_conflicts":
+            if json:
+                typer.echo(json_lib.dumps(problem, indent=2, default=str))
+            else:
+                typer.echo("Changed in both drafts; nothing was written:", err=True)
+                for c in problem.get("conflicts", []):
+                    typer.echo(f"  {c.get('path')} ({c.get('kind')})", err=True)
+                typer.echo("Run again with --take mine:<path> or --take live:<path> for each.", err=True)
+            raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Updated {draft} from live as {str(body.get('sha', ''))[:10]}.")
+    if body.get("reload") == "restart":
+        typer.echo("The draft is restarting.")
+    typer.echo("source: server")

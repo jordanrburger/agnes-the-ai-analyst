@@ -13109,6 +13109,18 @@
             "title": "Id",
             "type": "string"
           },
+          "origin_checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the request's `origin` matched this instance's public URL.",
+            "title": "Origin Checked"
+          },
           "share_id": {
             "title": "Share Id",
             "type": "string"
@@ -28987,6 +28999,55 @@
         "title": "BatchItemIn",
         "type": "object"
       },
+      "BehindOut": {
+        "properties": {
+          "commits": {
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "title": "Commits",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "deployed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed At"
+          },
+          "deployed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed By"
+          },
+          "live_sha": {
+            "title": "Live Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "live_sha",
+          "commits"
+        ],
+        "title": "BehindOut",
+        "type": "object"
+      },
       "BigQueryTestConnectionResponse": {
         "properties": {
           "billing_project": {
@@ -39349,6 +39410,254 @@
         "title": "CoSessionToolCall",
         "type": "object"
       },
+      "CodeChangesOut": {
+        "properties": {
+          "base_sha": {
+            "title": "Base Sha",
+            "type": "string"
+          },
+          "behind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BehindOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commits": {
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "title": "Commits",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CodeFileChangeOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "undeployed_main": {
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "title": "Undeployed Main",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_sha",
+          "head_sha",
+          "files",
+          "commits",
+          "undeployed_main"
+        ],
+        "title": "CodeChangesOut",
+        "type": "object"
+      },
+      "CodeCommitOut": {
+        "properties": {
+          "reload": {
+            "enum": [
+              "restart",
+              "none"
+            ],
+            "title": "Reload",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "reload"
+        ],
+        "title": "CodeCommitOut",
+        "type": "object"
+      },
+      "CodeEntryOut": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "M",
+                  "D"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "binary"
+        ],
+        "title": "CodeEntryOut",
+        "type": "object"
+      },
+      "CodeFileChangeOut": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "agent": {
+            "title": "Agent",
+            "type": "boolean"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Authors",
+            "type": "array"
+          },
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "old_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Path"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "A",
+              "M",
+              "D",
+              "R"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status",
+          "added",
+          "removed",
+          "binary",
+          "authors",
+          "agent"
+        ],
+        "title": "CodeFileChangeOut",
+        "type": "object"
+      },
+      "CodeFileOut": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "too_large": {
+            "title": "Too Large",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "sha",
+          "size",
+          "binary",
+          "too_large"
+        ],
+        "title": "CodeFileOut",
+        "type": "object"
+      },
+      "CodeLimitsOut": {
+        "properties": {
+          "open_max_bytes": {
+            "title": "Open Max Bytes",
+            "type": "integer"
+          },
+          "upload_max_bytes": {
+            "title": "Upload Max Bytes",
+            "type": "integer"
+          },
+          "upload_max_file_bytes": {
+            "title": "Upload Max File Bytes",
+            "type": "integer"
+          },
+          "upload_max_files": {
+            "title": "Upload Max Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open_max_bytes",
+          "upload_max_file_bytes",
+          "upload_max_bytes",
+          "upload_max_files"
+        ],
+        "title": "CodeLimitsOut",
+        "type": "object"
+      },
       "CodeReviewAuthor": {
         "properties": {
           "approved": {
@@ -39602,6 +39911,115 @@
           }
         },
         "title": "CodeReviewRerun",
+        "type": "object"
+      },
+      "CodeTreeOut": {
+        "properties": {
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Sha"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEntryOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/CodeLimitsOut"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ref",
+          "sha",
+          "entries",
+          "truncated",
+          "limits"
+        ],
+        "title": "CodeTreeOut",
+        "type": "object"
+      },
+      "CodeUpdateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "title": "Base",
+            "type": "string"
+          },
+          "main": {
+            "title": "Main",
+            "type": "string"
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/_TakeIn"
+                },
+                {
+                  "$ref": "#/components/schemas/_ContentIn"
+                }
+              ]
+            },
+            "title": "Resolutions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "base",
+          "main"
+        ],
+        "title": "CodeUpdateIn",
+        "type": "object"
+      },
+      "CodeUpdateOut": {
+        "properties": {
+          "merged": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged",
+            "type": "array"
+          },
+          "reload": {
+            "enum": [
+              "restart",
+              "none"
+            ],
+            "title": "Reload",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "merged",
+          "reload"
+        ],
+        "title": "CodeUpdateOut",
         "type": "object"
       },
       "CollaborativeSessionInviteBody": {
@@ -41021,6 +41439,48 @@
           "status"
         ],
         "title": "CommentStatusUpdate",
+        "type": "object"
+      },
+      "CommitOut": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "boolean"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "author_name": {
+            "title": "Author Name",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "author_name",
+          "at",
+          "message",
+          "files",
+          "agent"
+        ],
+        "title": "CommitOut",
         "type": "object"
       },
       "CompanionBinding": {
@@ -46605,6 +47065,77 @@
         "title": "CopyContributionsBody",
         "type": "object"
       },
+      "CopyFromLiveBody": {
+        "properties": {
+          "secrets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variables"
+          }
+        },
+        "title": "CopyFromLiveBody",
+        "type": "object"
+      },
+      "CopyFromLiveOut": {
+        "properties": {
+          "copied_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copied Secrets",
+            "type": "array"
+          },
+          "copied_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copied Variables",
+            "type": "array"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "copied_variables",
+          "copied_secrets",
+          "skipped",
+          "redeploy_required"
+        ],
+        "title": "CopyFromLiveOut",
+        "type": "object"
+      },
       "CorpusImpactOut": {
         "properties": {
           "attributable": {
@@ -51719,16 +52250,29 @@
       "DataAppJobOut": {
         "description": "One job an app's deployed `agnes-config/jobs.json` declares.",
         "properties": {
+          "applies_after_publish": {
+            "default": false,
+            "description": "A draft's job with a schedule: the schedule applies once the draft is published.",
+            "title": "Applies After Publish",
+            "type": "boolean"
+          },
           "command": {
             "description": "What the job's container runs with its shell, in the app's code directory.",
             "title": "Command",
             "type": "string"
           },
           "defined_at": {
-            "description": "When the job first appeared with this schedule.",
-            "format": "date-time",
-            "title": "Defined At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the job first appeared with this schedule; null for a draft's job.",
+            "title": "Defined At"
           },
           "deployment_id": {
             "anyOf": [
@@ -51802,8 +52346,7 @@
           "command",
           "schedule",
           "schedule_words",
-          "timeout_s",
-          "defined_at"
+          "timeout_s"
         ],
         "title": "DataAppJobOut",
         "type": "object"
@@ -52113,6 +52656,18 @@
             "default": false,
             "title": "Has More",
             "type": "boolean"
+          },
+          "jobs_file_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a draft: why its `agnes-config/jobs.json` could not be read, when it could not.",
+            "title": "Jobs File Error"
           },
           "next_cursor": {
             "anyOf": [
@@ -102858,6 +103413,16 @@
             "title": "Id",
             "type": "string"
           },
+          "last_known": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonitoringLastKnownOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "outdated": {
             "title": "Outdated",
             "type": "boolean"
@@ -103250,6 +103815,34 @@
           "updated_at"
         ],
         "title": "MonitoringIndicatorOut",
+        "type": "object"
+      },
+      "MonitoringLastKnownOut": {
+        "properties": {
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/MonitoringObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "observations"
+        ],
+        "title": "MonitoringLastKnownOut",
         "type": "object"
       },
       "MonitoringObservationOut": {
@@ -118750,6 +119343,56 @@
           "with_live_data"
         ],
         "title": "PublicLinkTiles",
+        "type": "object"
+      },
+      "PublishDraftOut": {
+        "properties": {
+          "deploying": {
+            "default": false,
+            "title": "Deploying",
+            "type": "boolean"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
+          },
+          "draft_has_newer": {
+            "default": false,
+            "title": "Draft Has Newer",
+            "type": "boolean"
+          },
+          "draft_removed": {
+            "title": "Draft Removed",
+            "type": "boolean"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "draft_removed"
+        ],
+        "title": "PublishDraftOut",
+        "type": "object"
+      },
+      "PublishDraftRequest": {
+        "properties": {
+          "expected_head": {
+            "default": "",
+            "title": "Expected Head",
+            "type": "string"
+          }
+        },
+        "title": "PublishDraftRequest",
         "type": "object"
       },
       "PublishFileBody": {
@@ -176481,6 +177124,20 @@
         "title": "_AppendRowsBody",
         "type": "object"
       },
+      "_ContentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "_ContentIn",
+        "type": "object"
+      },
       "_ContributeRequest": {
         "properties": {
           "grant_group": {
@@ -176571,6 +177228,24 @@
           "reason"
         ],
         "title": "_OverrideRequest",
+        "type": "object"
+      },
+      "_TakeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "take": {
+            "enum": [
+              "mine",
+              "live"
+            ],
+            "title": "Take",
+            "type": "string"
+          }
+        },
+        "required": [
+          "take"
+        ],
+        "title": "_TakeIn",
         "type": "object"
       },
       "_TokenResponse": {
@@ -177659,7 +178334,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -228585,7 +229260,7 @@
     },
     "/api/artifacts/by-code/{words}": {
       "get": {
-        "description": "``{id, share_id, title, status, head_version, url, share_url}`` for the\nartifact a readable link (``https://<main host>/a/<words>``) points at,\nonly when the caller may read it. Draws from the same slowdown as the\nlink itself; a slowed-down caller gets ``429`` with ``Retry-After``.",
+        "description": "``{id, share_id, title, status, head_version, url, share_url}`` for the\nartifact a readable link (``https://<main host>/a/<words>``) points at,\nonly when the caller may read it. Draws from the same slowdown as the\nlink itself; a slowed-down caller gets ``429`` with ``Retry-After``.\n\n``origin`` is the link's own ``scheme://host``. A link of another\ninstance answers ``404`` with ``other_instance_link`` rather than\nresolving the same four words here; the caller cannot always tell,\nbecause a chat sandbox reaches this server through a loopback relay.",
         "operationId": "resolve_link_words_api_artifacts_by_code__words__get",
         "parameters": [
           {
@@ -228595,6 +229270,22 @@
             "schema": {
               "title": "Words",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
             }
           },
           {
@@ -249858,6 +250549,425 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/code/changes": {
+      "get": {
+        "operationId": "get_code_changes_api_data_apps__slug__code_changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
+          },
+          {
+            "in": "query",
+            "name": "head",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Head"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeChangesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Code Changes",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/code/commit": {
+      "post": {
+        "operationId": "commit_code_api_data_apps__slug__code_commit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCommitOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Commit Code",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/code/file": {
+      "get": {
+        "operationId": "get_code_file_api_data_apps__slug__code_file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ref"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeFileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Code File",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/code/tree": {
+      "get": {
+        "operationId": "get_code_tree_api_data_apps__slug__code_tree_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ref"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTreeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Code Tree",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/code/update": {
+      "post": {
+        "operationId": "update_code_from_live_api_data_apps__slug__code_update_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Code From Live",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/collaborators": {
       "get": {
         "description": "The people and groups who can change this app (owner, Admin or a collaborator may read).",
@@ -250686,6 +251796,100 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": {
+      "post": {
+        "description": "Publishes a draft: moves main to the draft, deploys it, removes the\ndraft. Owner, collaborator or admin; fast-forward only. 409\n``draft_moved`` when the draft is not at ``expected_head``; 409\n``draft_behind`` when ``main`` has commits the draft lacks. A failed\ndeploy keeps the draft and answers with the deploy error and\n``draft_removed: false``; a deploy still starting answers 202 with\n``deploying: true`` and keeps the draft. A draft that got newer commits\nwhile it went live stays too, with ``draft_has_newer: true``.",
+        "operationId": "publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "draft_slug",
+            "required": true,
+            "schema": {
+              "title": "Draft Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishDraftOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Draft",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/files": {
       "get": {
         "operationId": "list_data_app_files_api_data_apps__slug__files_get",
@@ -250987,7 +252191,7 @@
     },
     "/api/data-apps/{slug}/jobs": {
       "get": {
-        "description": "The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.\n\nThe app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback\nreplaces it with the jobs of the code it deploys.",
+        "description": "The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.\n\nThe app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback\nreplaces it with the jobs of the code it deploys. For a draft it follows the draft's latest commit, a job's\nschedule is marked `applies_after_publish` and the draft's jobs are never scheduled.",
         "operationId": "list_data_app_jobs_api_data_apps__slug__jobs_get",
         "parameters": [
           {
@@ -251154,7 +252358,7 @@
         ]
       },
       "post": {
-        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`params` are checked against the job's declared params: `422 data_app_job_params_invalid` with the problems\nwhen a name is unknown, a required param is missing or a value has the wrong type.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account.",
+        "description": "Start one run of a job now, outside its schedule.\n\nThe app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it\nback with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.\n`params` are checked against the job's declared params: `422 data_app_job_params_invalid` with the problems\nwhen a name is unknown, a required param is missing or a value has the wrong type.\n`409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs\nswitch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`\nwhen the app runs as a deactivated service account. A draft runs the job once from its latest commit as the\napp's owner, never as a service account, with `AGNES_RUN_MODE=draft`; anything the job sends outside Agnes\nhappens for real.",
         "operationId": "start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post",
         "parameters": [
           {
@@ -251860,6 +253064,81 @@
           }
         },
         "summary": "Set Data App Secrets",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/secrets/copy-from-live": {
+      "post": {
+        "description": "Copy variables and secrets the live app has and this draft lacks, inside the vault.\n\nEditor of the draft and of its live app. ``null`` for a list means every\nname the draft does not have; a name the draft already has is skipped and\nkeeps its own value. The values never leave the server; the response\ncarries names only. A running draft keeps its old environment until it is\nredeployed (``redeploy_required``).",
+        "operationId": "copy_data_app_secrets_from_live_api_data_apps__slug__secrets_copy_from_live_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyFromLiveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyFromLiveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Copy Data App Secrets From Live",
         "tags": [
           "data-apps"
         ]
@@ -311332,7 +312611,7 @@
     },
     "/api/v1/sessions/{session_id}/approvals/{request_id}": {
       "post": {
-        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. No `409`: while the card is\nstill open a second answer is a no-op at the gate (the future is gone) and\nstill reports `delivered: true`. An id the session is NOT holding \u2014 already\nresolved, never raised, or a question id sent to this route \u2014 reports\n`outcome: \"failed\", reason: \"unknown_request\"`, on the native runner and\nthe embedded engine alike (`ChatManager._card_is_open`) \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.\nThat refusal cannot fire for an answer that merely arrives EARLY: the\nrunner's gate registers its pending future before emitting the card, and\nthe session registers the card before the fan-out that makes it visible\n(Devin review round 3).",
+        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. The first answer to a\ncard wins: a later one while the card is still open, from any surface, is\nnot sent and reports `outcome: \"failed\", reason: \"already_answered\"`. With an\n`Idempotency-Key` header, a resend of the same answer returns the first\nresult while this server still remembers the card (not after a restart),\nand the same key with a different answer is a `409\nidempotency_key_reused`. An id the session is NOT holding \u2014 already\nresolved, never raised, or a question id sent to this route \u2014 reports\n`outcome: \"failed\", reason: \"unknown_request\"`, on the native runner and\nthe embedded engine alike (`ChatManager._card_is_open`) \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.\nThat refusal cannot fire for an answer that merely arrives EARLY: the\nrunner's gate registers its pending future before emitting the card, and\nthe session registers the card before the fan-out that makes it visible\n(Devin review round 3).",
         "operationId": "answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post",
         "parameters": [
           {
@@ -311351,6 +312630,25 @@
             "schema": {
               "title": "Request Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A key you choose per answer. Resending with the same key and body returns the first result; the same key with a different body is refused with 409.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key you choose per answer. Resending with the same key and body returns the first result; the same key with a different body is refused with 409.",
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -312043,7 +313341,7 @@
     },
     "/api/v1/sessions/{session_id}/questions/{request_id}": {
       "post": {
-        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`.\n\nAn `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only\nvalues, non-string keys/values) is rejected here with `400\ninvalid_answer` rather than silently delivered as a dismissal \u2014 a caller\nwho sent answers asked for those answers to be recorded, and turning that\ninto a decline with no signal back is exactly the silent-coercion failure\nmode the no-silent-defaults convention exists to prevent. `dismissed:\ntrue` remains the only way to actually decline the question.\n\nSame unknown-id posture as the approval route: an engine question id the\nhandle no longer holds is reported as `outcome: \"failed\", reason:\n\"unknown_request\"`, never `accepted_local` for an answer the engine is\nabout to drop (Devin review round 2).",
+        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`.\n\nAn `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only\nvalues, non-string keys/values) is rejected here with `400\ninvalid_answer` rather than silently delivered as a dismissal \u2014 a caller\nwho sent answers asked for those answers to be recorded, and turning that\ninto a decline with no signal back is exactly the silent-coercion failure\nmode the no-silent-defaults convention exists to prevent. `dismissed:\ntrue` remains the only way to actually decline the question.\n\nSame first-answer-wins and `Idempotency-Key` rules as the approval route,\nand the same unknown-id posture: an engine question id the\nhandle no longer holds is reported as `outcome: \"failed\", reason:\n\"unknown_request\"`, never `accepted_local` for an answer the engine is\nabout to drop (Devin review round 2).",
         "operationId": "answer_session_question_api_v1_sessions__session_id__questions__request_id__post",
         "parameters": [
           {
@@ -312062,6 +313360,25 @@
             "schema": {
               "title": "Request Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A key you choose per answer. Resending with the same key and body returns the first result; the same key with a different body is refused with 409.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key you choose per answer. Resending with the same key and body returns the first result; the same key with a different body is refused with 409.",
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -318480,6 +319797,25 @@
             }
           },
           {
+            "description": "A key you choose per decision. Resending the same decision with it returns the first result; the same key with a different decision is refused with 409.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key you choose per decision. Resending the same decision with it returns the first result; the same key with a different decision is refused with 409.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -319002,6 +320338,25 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A key you choose per answer. Resending the same answer with it returns the first result; the same key with a different answer is refused with 409.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key you choose per answer. Resending the same answer with it returns the first result; the same key with a different answer is refused with 409.",
+              "title": "Idempotency-Key"
             }
           },
           {

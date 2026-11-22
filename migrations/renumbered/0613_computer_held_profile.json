@@ -14,7 +14,8 @@
     "0624_unit_groups",
     "0625_watch_google_chat",
     "0626_data_app_job_params",
-    "0627_directory_absences"
+    "0627_directory_absences",
+    "0628_decision_idempotency"
   ],
-  "stamp": "0628_computer_held_profile"
+  "stamp": "0629_computer_held_profile"
 }

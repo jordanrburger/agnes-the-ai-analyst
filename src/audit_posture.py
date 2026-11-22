@@ -848,6 +848,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/runner-events": "data_app.container_up",
     "POST /api/data-apps/{slug}/deploy": "data_app.deploy",
     "POST /api/data-apps/{slug}/drafts": "data_app.draft_create",
+    "POST /api/data-apps/{slug}/drafts/{draft_slug}/publish": "data_app.draft_publish",
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
@@ -865,6 +866,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
     "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
     "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
+    "POST /api/data-apps/{slug}/secrets/copy-from-live": "data_app.secrets_copy",
     # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
     # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
     # triggered) compaction sweep over EVERY declared app-owned table across
@@ -1638,6 +1640,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/directory/me/capabilities/{capability_id}": "capability.retire",
     "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
     "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
+    "POST /api/data-apps/{slug}/code/commit": "data_app.code.save",
+    "POST /api/data-apps/{slug}/code/update": "data_app.code.update",
 }
 
 
@@ -2362,6 +2366,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/labels": "exempt:self",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
+    "GET /api/data-apps/{slug}/code/tree": "data_app.code.read",
+    "GET /api/data-apps/{slug}/code/file": "data_app.code.read",
+    "GET /api/data-apps/{slug}/code/changes": "data_app.code.read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
     "GET /api/data-apps/{slug}/query-cost": "data_app.query_cost_read",
     "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
@@ -3153,6 +3160,9 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/data-apps/{slug}/code/tree",
+        "GET /api/data-apps/{slug}/code/file",
+        "GET /api/data-apps/{slug}/code/changes",
         "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
         "GET /api/artifacts/thumbs",
@@ -3914,8 +3924,12 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_create": "data_app.create",
     "data_app_create_draft": "data_app.draft_create",
     "data_app_delete_draft": "data_app.draft_delete",
+    "data_app_publish_draft": "data_app.draft_publish",
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
+    "data_app_code_tree": "data_app.code.read",
+    "data_app_code_read": "data_app.code.read",
+    "data_app_code_diff": "data_app.code.read",
     "data_app_usage": "data_app.usage_read",
     "data_app_query_cost": "data_app.query_cost_read",
     "data_app_set_description": "data_app.set_description",

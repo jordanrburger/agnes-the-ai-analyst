@@ -3618,6 +3618,11 @@ _DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
     "files_max_files_per_app",
     "files_max_total_bytes_per_app",
     "deployments_keep",
+    "code_open_max_bytes",
+    "code_tree_max_entries",
+    "code_upload_max_file_bytes",
+    "code_upload_max_bytes",
+    "code_upload_max_files",
 )
 
 
@@ -3801,11 +3806,17 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    from src.data_apps.code_store import MAX_COMMIT_OPS
+
+    ceilings = {"code_upload_max_files": MAX_COMMIT_OPS}
     for key in _DATA_APPS_FILE_LIMIT_KEYS:
         if key in patch:
             value = patch[key]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+            ceiling = ceilings.get(key)
+            if ceiling is not None and value > ceiling:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be at most {ceiling}")
     if "alerts" in patch:
         _validate_data_apps_alerts(patch["alerts"])
     if "object_store" not in patch:
@@ -5395,6 +5406,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("code_open_max_bytes",),
+        ("code_tree_max_entries",),
+        ("code_upload_max_file_bytes",),
+        ("code_upload_max_bytes",),
+        ("code_upload_max_files",),
         ("trash_retention_days",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
@@ -7122,6 +7138,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 1073741824,
             "hint": "Total bytes one app may hold across all its files.",
+        },
+        "code_open_max_bytes": {
+            "kind": "int",
+            "default": 524288,
+            "hint": "Largest file the Code tab opens as text, in bytes. Read on every call.",
+        },
+        "code_tree_max_entries": {
+            "kind": "int",
+            "default": 5000,
+            "hint": "Files the Code tab lists before it cuts the tree. Read on every call.",
+        },
+        "code_upload_max_file_bytes": {
+            "kind": "int",
+            "default": 5242880,
+            "hint": "Largest single file added to a draft in the Code tab, in bytes. Read on every call.",
+        },
+        "code_upload_max_bytes": {
+            "kind": "int",
+            "default": 26214400,
+            "hint": "Total bytes of one upload to a draft in the Code tab. Read on every call.",
+        },
+        "code_upload_max_files": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most files in one upload to a draft in the Code tab (1-5000). Read on every call.",
         },
         "credential_refresh_days": {
             "kind": "int",

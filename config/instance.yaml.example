@@ -1538,6 +1538,12 @@ data_apps:
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3
+  # Code tab limits, read on every call.
+  code_open_max_bytes: 524288          # largest file the Code tab opens as text
+  code_tree_max_entries: 5000          # files listed before the tree says it was cut
+  code_upload_max_file_bytes: 5242880  # largest single uploaded file
+  code_upload_max_bytes: 26214400      # total size of one upload
+  code_upload_max_files: 500           # files in one upload
   # Container-hardening posture, instance-wide (not per-app overridable).
   # `cap_drop: ALL` and `no-new-privileges` are always applied and have no
   # knob. Only these two are configurable:

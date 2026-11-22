@@ -55,6 +55,17 @@ struct MoreView: View {
           Text(PhoneText.pagesOpenInSafari)
             .foregroundStyle(Paper.textMuted)
         }
+        if app.push.canEnable {
+          Section {
+            Button {
+              Task { await app.push.enableNotifications() }
+            } label: {
+              Label(PhoneText.enableNotifications, systemImage: "bell")
+                .foregroundStyle(Paper.action)
+            }
+            .listRowBackground(Paper.surface)
+          }
+        }
         Section {
           Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
             .foregroundStyle(Paper.dangerInk)

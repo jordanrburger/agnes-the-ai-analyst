@@ -62,11 +62,13 @@ export type MetricTileState =
 
 export interface MetricTileProps {
   label: string
+  showSource?: boolean
   state: MetricTileState
   href?: string
   source?: string
   updated?: string | null
   stale?: boolean
+  staleLabel?: string
   onAsk?: () => void
   onRemove?: () => void
   removeLabel?: string
@@ -184,11 +186,19 @@ function Unavailable({ state }: { state: Extract<MetricTileState, { kind: 'unava
   )
 }
 
-function Freshness({ updated, stale }: { updated?: string | null; stale?: boolean }) {
+function Freshness({
+  updated,
+  stale,
+  staleLabel = 'Stale',
+}: {
+  updated?: string | null
+  stale?: boolean
+  staleLabel?: string
+}) {
   if (!updated && !stale) return null
   return (
     <span className="metric-tile__updated">
-      {stale && <span className="metric-tile__stale">Stale</span>}
+      {stale && <span className="metric-tile__stale">{staleLabel}</span>}
       {stale && updated && ' · '}
       {updated && <Timestamp value={updated} mode="relative" focusable={false} />}
     </span>
@@ -199,10 +209,12 @@ function Foot({
   source,
   updated,
   stale,
+  staleLabel,
 }: {
   source?: string
   updated?: string | null
   stale?: boolean
+  staleLabel?: string
 }) {
   const fresh = updated || stale
   if (!source && !fresh) return null
@@ -218,7 +230,7 @@ function Foot({
           ·
         </span>
       )}
-      <Freshness updated={updated} stale={stale} />
+      <Freshness updated={updated} stale={stale} staleLabel={staleLabel} />
     </>
   )
 }
@@ -251,11 +263,11 @@ function Actions({
       )}
       {onRemove && (
         <TooltipProvider>
-          <Tooltip tooltip={removeLabel ?? 'Remove from Home'} placement="top" triggerAsChild>
+          <Tooltip tooltip={removeLabel ?? 'Unpin from Home'} placement="top" triggerAsChild>
             <Button
               variant="invisible"
               size="icon-sm"
-              aria-label={removeLabel ? `${removeLabel}: ${label}` : `Remove ${label} from Home`}
+              aria-label={removeLabel ? `${removeLabel}: ${label}` : `Unpin ${label} from Home`}
               onClick={onRemove}
             >
               <PinOff size={14} aria-hidden />
@@ -271,7 +283,7 @@ function CardMenu({
   label,
   onAsk,
   onRemove,
-  removeLabel = 'Remove from Home',
+  removeLabel = 'Unpin from Home',
 }: {
   label: string
   onAsk?: () => void
@@ -358,6 +370,7 @@ function ReadyTile({
     <MetricCard
       {...picked}
       label={label}
+      showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
       mark={picked.mark}
@@ -390,7 +403,7 @@ function ReadyTile({
       }
       foot={
         source || updated || stale ? (
-          <Foot source={source} updated={updated} stale={stale} />
+          <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} />
         ) : undefined
       }
       actions={
@@ -430,11 +443,16 @@ export function MetricTile(props: MetricTileProps) {
     <MetricCard
       {...picked}
       label={label}
+      showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
       state={state.kind}
       stale={stale}
-      foot={fresh ? <Foot source={source} updated={updated} stale={stale} /> : undefined}
+      foot={
+        fresh ? (
+          <Foot source={source} updated={updated} stale={stale} staleLabel={props.staleLabel} />
+        ) : undefined
+      }
       actions={
         select ? (
           picked.actions

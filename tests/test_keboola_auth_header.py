@@ -186,6 +186,16 @@ class TestHeaderAuth:
         )
         assert resp.status_code == 403
 
+    def test_cannot_publish_a_data_app_draft(self, client, monkeypatch):
+        monkeypatch.setattr(kv, "verify_storage_token", lambda tok: _identity())
+        resp = client.post(
+            "/api/data-apps/some-app/drafts/some-app--zs/publish",
+            json={},
+            headers={"X-StorageApi-Token": "tok-publish"},
+        )
+        assert resp.status_code == 403
+        assert "not a Storage API token" in resp.json()["detail"]
+
     def test_cannot_mint_a_kai_engine_session(self, client, monkeypatch):
         # Same laundering hole for the embedded turn engine's handshake
         # (app/api/kai.py create_kai_session): it mints an engine session JWT

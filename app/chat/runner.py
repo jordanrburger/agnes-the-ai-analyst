@@ -267,6 +267,9 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collections_search",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -407,6 +410,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_list",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -5697,6 +5703,7 @@ async def _start_relay() -> int:
     # has pip-installed the uploaded wheel, so this MUST run after that step
     # (see amain()). Importing at module scope crashed the runner at startup.
     from app.chat.relay import Relay
+    from src.data_apps.code_store import AGENT_GIT_EMAIL, AGENT_GIT_NAME
 
     real_server = os.environ.get("AGNES_SERVER", "").strip()
     _relay = Relay(server_url=real_server)
@@ -5721,6 +5728,9 @@ async def _start_relay() -> int:
     # Set here rather than derived in the skill so there is one definition of
     # where the relay lives. (Devin Review on #1252.)
     os.environ["AGNES_SERVER_BASE"] = f"http://127.0.0.1:{port}"
+    for role in ("AUTHOR", "COMMITTER"):
+        os.environ[f"GIT_{role}_NAME"] = AGENT_GIT_NAME
+        os.environ[f"GIT_{role}_EMAIL"] = AGENT_GIT_EMAIL
     os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}/anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "sk-dummy-broker"
     # Vertex mode (AGNES_LLM_PROVIDER=vertex, set by the manager from

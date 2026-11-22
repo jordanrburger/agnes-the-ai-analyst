@@ -68,6 +68,8 @@ import {
   reviewHref,
   tileBlocked,
   humanFailure,
+  nameKey,
+  repeatedNames,
   tileLabel,
   tileStatus,
   tileView,
@@ -201,6 +203,7 @@ function PinnedTile({
   brand,
   onRemove,
   shaped = false,
+  sameName = false,
 }: {
   client: Client
   pin: HomePin
@@ -209,11 +212,16 @@ function PinnedTile({
   brand: string
   onRemove: (pin: HomePin) => void
   shaped?: boolean
+  sameName?: boolean
 }) {
   const monitoring = useMonitoringHome()
   const flagged = tileStatus({ kind: 'loading' }, !!monitoring?.attention(pin))
   const after = monitoring?.decoration(pin)
   const label = tileLabel(pin.query_name, pin.query_description)
+  const removeLabel =
+    monitoring?.tracks(pin) && !monitoring.followedOnly(pin)
+      ? 'Unpin and stop checking'
+      : 'Unpin from Home'
   const href = pinHref(pin)
   const retry = () => void data.refetch()
   const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
@@ -237,6 +245,7 @@ function PinnedTile({
         after={after}
         status={flagged}
         label={label}
+        showSource={sameName}
         state={{
           kind: 'unavailable',
           title: why.title,
@@ -257,8 +266,10 @@ function PinnedTile({
         after={after}
         status={flagged}
         label={label}
+        showSource={sameName}
         href={href}
         onRemove={remove}
+        removeLabel={removeLabel}
         onOpen={openEarly}
         state={{ kind: 'loading' }}
       />
@@ -276,9 +287,11 @@ function PinnedTile({
           after={after}
           status={flagged}
           label={label}
+          showSource={sameName}
           href={href}
           source={source}
           onRemove={remove}
+          removeLabel={removeLabel}
           onOpen={openEarly}
           state={{
             kind: 'unavailable',
@@ -298,9 +311,11 @@ function PinnedTile({
         after={after}
         status={flagged}
         label={label}
+        showSource={sameName}
         href={href}
         source={source}
         onRemove={remove}
+        removeLabel={removeLabel}
         onOpen={openEarly}
         state={{
           kind: 'unavailable',
@@ -320,9 +335,11 @@ function PinnedTile({
         after={after}
         status={flagged}
         label={label}
+        showSource={sameName}
         href={href}
         source={source}
         onRemove={remove}
+        removeLabel={removeLabel}
         onOpen={openEarly}
         updated={value.refreshed_at}
         state={{
@@ -343,9 +360,11 @@ function PinnedTile({
     <MetricTile
       after={after}
       label={label}
+      showSource={sameName}
       href={href}
       source={source}
       onRemove={remove}
+      removeLabel={removeLabel}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       onOpen={opener}
       status={status}
@@ -1085,6 +1104,10 @@ export function Tiles({
   const [report, setReport] = useState<string | null>(null)
   const suggested = suggestedNumbers(results, ROW - list.length)
   const monitoredExtras = monitoring?.extras(list, byAttention) ?? []
+  const repeated = repeatedNames([
+    ...list.map((pin) => tileLabel(pin.query_name, pin.query_description)),
+    ...monitoredExtras.map((extra) => extra.label),
+  ])
   const numberSearch = monitoring?.search ?? ''
   const filled = list.length + suggested.length + monitoredExtras.length
   const canAdd = list.length < limit
@@ -1168,7 +1191,7 @@ export function Tiles({
     const order = list.map((p) => p.id)
     unpin.mutate(pin, {
       onSuccess: () =>
-        toast(`Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`, '', {
+        toast(`Unpinned “${tileLabel(pin.query_name, pin.query_description)}” from Home`, '', {
           action: {
             label: 'Undo',
             onClick: () =>
@@ -1224,6 +1247,7 @@ export function Tiles({
             brand={brand}
             onRemove={remove}
             shaped={byAttention}
+            sameName={repeated.has(nameKey(tileLabel(pin.query_name, pin.query_description)))}
           />
         ),
       },
