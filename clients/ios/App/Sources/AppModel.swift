@@ -2,16 +2,28 @@ import AgnesCore
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 struct AgentRoute: Hashable, Sendable {
   let slug: String
   let name: String
+  var threadID: String? = nil
+  var nonce: Int = 0
+}
+
+enum MainTab: Hashable {
+  case needsYou
+  case agents
+  case artifacts
+  case apps
+  case more
 }
 
 @MainActor
 @Observable
 final class AppModel {
   enum Phase: Equatable {
+    case locked
     case signedOut(notice: String?)
     case signedIn(AuthSession)
   }
@@ -21,30 +33,66 @@ final class AppModel {
   private(set) var phase: Phase
   private(set) var signingIn = false
   private(set) var signInError: String?
+  private(set) var notice: String?
+  private(set) var visibleSessionID: String?
+  private(set) var restored = false
   private(set) var loginRevision = 0
+  private(set) var needsYou = NeedsYouModel()
   var path = NavigationPath()
+  var tab: MainTab = .needsYou
   var typedInstance: String
 
-  typealias Teardown = @Sendable (AuthSession) async -> Bool
+  let push: PushRegistrar
+  let reconciler: NotificationReconciler
+
+  typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> Bool
 
   @ObservationIgnored private let webSignIn = WebSignIn()
   @ObservationIgnored private let sessions: SessionStoring
   @ObservationIgnored private let teardown: Teardown
+  @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
   @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
+  @ObservationIgnored private var pendingTap: PushPayload?
+  @ObservationIgnored private var routeSerial = 0
 
-  static let teardownTimeout: TimeInterval = 10
+  nonisolated static let teardownTimeout: TimeInterval = 10
 
-  init(sessions: SessionStoring? = nil, teardown: Teardown? = nil) {
+  init(
+    push: PushRegistrar? = nil, reconciler: NotificationReconciler? = nil, sessions: SessionStoring? = nil,
+    teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil
+  ) {
+    let push = push ?? PushRegistrar.live()
+    self.push = push
+    self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.sessions = sessions ?? KeychainSessionStore()
     self.teardown = teardown ?? Self.networkTeardown
+    self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
-    if let session = self.sessions.load(), !Self.isExpired(session) {
+    phase = .locked
+    start(self.sessions.load())
+    push.onUnauthorized = { [weak self] revision in self?.expireIfCurrent(revision) }
+  }
+
+  private func start(_ loaded: SessionLoad) {
+    switch loaded {
+    case .unavailable:
+      phase = .locked
+    case .session(let session) where !Self.isExpired(session):
       phase = .signedIn(session)
-      loginRevision = 1
-    } else {
-      self.sessions.wipe()
+      loginRevision += 1
+      push.begin(session: session, revision: loginRevision)
+    case .session, .none:
+      sessions.wipe()
       phase = .signedOut(notice: nil)
+      _ = push.endLocally()
     }
+  }
+
+  @discardableResult
+  func resumeIfLocked() -> Bool {
+    guard phase == .locked else { return true }
+    start(sessions.load())
+    return phase != .locked
   }
 
   var session: AuthSession? {
@@ -96,9 +144,8 @@ final class AppModel {
         return
       }
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
-      path = NavigationPath()
-      phase = .signedIn(session)
-      loginRevision += 1
+      adopt(session)
+      Task { await push.refresh() }
     } catch WebSignIn.Failure.cancelled {
       return
     } catch let error as APIError {
@@ -108,33 +155,203 @@ final class AppModel {
     }
   }
 
+  func adopt(_ session: AuthSession) {
+    path = NavigationPath()
+    tab = .needsYou
+    needsYou = NeedsYouModel()
+    phase = .signedIn(session)
+    loginRevision += 1
+    push.begin(session: session, revision: loginRevision)
+  }
+
   func signOut() async {
     guard let session else { return }
-    loginRevision += 1
+    let binding = invalidatePushRouting()
     sessions.wipe()
     path = NavigationPath()
     phase = .signedOut(notice: nil)
     let revision = loginRevision
     let teardown = teardown
     teardownTask = Task { [weak self] in
-      let confirmed = await teardown(session)
+      let confirmed = await teardown(session, binding)
       guard !confirmed, let self, self.loginRevision == revision, case .signedOut = self.phase else { return }
       self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
     }
   }
 
-  func expire() {
+  func expireIfCurrent(_ revision: Int) {
+    guard revision == loginRevision else { return }
+    expire()
+  }
+
+  func expire(rejecting api: AgnesAPI) {
+    guard let token = api.token, token == session?.token else { return }
+    expire()
+  }
+
+  private func expire() {
     guard session != nil else { return }
-    loginRevision += 1
+    _ = invalidatePushRouting()
     sessions.wipe()
     path = NavigationPath()
     phase = .signedOut(notice: PhoneText.sessionExpired)
   }
 
-  private static let networkTeardown: Teardown = { session in
+  private func invalidatePushRouting() -> PushBinding? {
+    loginRevision += 1
+    pendingTap = nil
+    notice = nil
+    visibleSessionID = nil
+    tab = .needsYou
+    needsYou = NeedsYouModel()
+    return push.endLocally()
+  }
+
+  private static let networkTeardown: Teardown = { session, binding in
     guard let origin = session.originURL else { return false }
     let api = AgnesAPI(origin: origin, token: session.token, timeout: teardownTimeout)
-    return (try? await api.revokeToken(id: session.tokenID)) != nil
+    return await PushTeardown.run(
+      deviceID: binding?.id,
+      deleteDevice: { try await api.deletePushDevice(id: $0) },
+      revoke: { try await api.revokeToken(id: session.tokenID) })
+  }
+
+  func open(_ route: AgentRoute) {
+    guard session != nil else { return }
+    var next = NavigationPath()
+    next.append(route)
+    path = next
+    tab = .agents
+  }
+
+  func restore() async {
+    resumeIfLocked()
+    await push.refresh()
+    restored = true
+    if let tap = pendingTap {
+      pendingTap = nil
+      await handleTap(tap)
+    }
+    await reconcileDelivered()
+  }
+
+  func didBecomeActive() async {
+    guard restored else { return }
+    if phase == .locked {
+      guard resumeIfLocked() else { return }
+      if let tap = pendingTap {
+        pendingTap = nil
+        await handleTap(tap)
+      }
+    }
+    await push.refresh()
+    await reconcileDelivered()
+    await refreshNeedsYou()
+  }
+
+  func loadMoreNeedsYou() async {
+    guard let api else { return }
+    let revision = loginRevision
+    await needsYou.loadMore(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+  }
+
+  func refreshNeedsYou() async {
+    guard let api else { return }
+    let revision = loginRevision
+    let model = needsYou
+    let count = await model.reload(api: api, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+    guard let count, revision == loginRevision, model === needsYou else { return }
+    reconciler.tray.setBadge(count)
+  }
+
+  func retract(_ payload: RetractPayload) async {
+    await reconciler.retract(payload, settled: settledCheck())
+  }
+
+  private func reconcileDelivered() async {
+    guard session != nil else { return }
+    await reconciler.reconcile(settled: settledCheck())
+  }
+
+  private func settledCheck() -> NotificationReconciler.SettledCheck {
+    guard let api else { return { _ in false } }
+    return { sessionID in
+      do {
+        return try await api.turnState(sessionID: sessionID) == "idle"
+      } catch APIError.server(404, _, _) {
+        return true
+      } catch {
+        return false
+      }
+    }
+  }
+
+  func setSessionVisible(_ sessionID: String, _ visible: Bool) {
+    if visible {
+      visibleSessionID = sessionID
+    } else if visibleSessionID == sessionID {
+      visibleSessionID = nil
+    }
+  }
+
+  func showsBanner(for payload: PushPayload) -> Bool {
+    guard let session, push.accepts(payload, session: session) else { return false }
+    return payload.sessionID != visibleSessionID
+  }
+
+  func handleTap(_ payload: PushPayload) async {
+    guard restored, resumeIfLocked() else {
+      pendingTap = payload
+      return
+    }
+    guard let session, push.accepts(payload, session: session) else { return }
+    await openConversation(sessionID: payload.sessionID)
+  }
+
+  func openConversation(sessionID: String) async {
+    guard let api else { return }
+    let revision = loginRevision
+    do {
+      let rows = try await api.agentConversations()
+      guard revision == loginRevision else { return }
+      routeSerial += 1
+      if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
+        notice = nil
+        open(route)
+        return
+      }
+      _ = try await api.turnState(sessionID: sessionID)
+      guard revision == loginRevision else { return }
+      if let url = PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
+        notice = nil
+        openExternal(url)
+      } else {
+        say(PhoneText.notificationUnavailable)
+      }
+    } catch APIError.server(let status, _, _) where status == 403 || status == 404 {
+      guard revision == loginRevision else { return }
+      say(PhoneText.notificationUnavailable)
+    } catch APIError.unauthorized {
+      guard revision == loginRevision else { return }
+      expire()
+    } catch let apiError as APIError {
+      guard revision == loginRevision else { return }
+      say(apiError.userMessage)
+    } catch {
+      return
+    }
+  }
+
+  func dismissNotice() {
+    notice = nil
+  }
+
+  private func say(_ text: String) {
+    notice = text
+    Task {
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      if notice == text { notice = nil }
+    }
   }
 
   static func isExpired(_ session: AuthSession, now: Date = Date()) -> Bool {

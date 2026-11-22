@@ -8,6 +8,7 @@ struct ArtifactRoute: Hashable, Sendable {
   var pageID: String?
   var fragment: String?
   var version: Int?
+  var spaceIndex = false
 }
 
 @MainActor
@@ -186,12 +187,12 @@ struct ArtifactListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.reload(api: api, scope: scope, query: query, onUnauthorized: app.expire)
+    await model.reload(api: api, scope: scope, query: query, onUnauthorized: { app.expire(rejecting: api) })
   }
 
   private func loadMore() async {
     guard let api = app.api else { return }
-    await model.loadMore(api: api, onUnauthorized: app.expire)
+    await model.loadMore(api: api, onUnauthorized: { app.expire(rejecting: api) })
   }
 }
 
