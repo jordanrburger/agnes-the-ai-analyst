@@ -279,21 +279,47 @@ def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_p
 
 
 def test_a_prepared_row_taken_by_another_gateway_is_fenced_before_destructive_recovery(tmp_path, durable, server):
-    mgr = _manager(tmp_path, VerifyingProvider())
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
 
     async def run():
-        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        await mgr._durable.prepare(session.id)
-        await mgr._durable.renew_prepared(session.id)
-        fake.owners[session.id]["lease_live"] = False
-        server["id"] = "gw-b"
-        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
-        server["id"] = "gw-a"
-        with pytest.raises(ChatOwnedElsewhere):
-            await mgr._durable.renew_prepared(session.id)
+        session, _ws, live = await _open(mgr)
+        for task in [*live.tasks, live.inbound_task]:
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+        mgr._live.pop(session.id)
+        destroyed = []
 
-    asyncio.run(run())
+        async def stale_while_taken_over(row):
+            fake.owners[row.id]["lease_live"] = False
+            server["id"] = "gw-b"
+            assert fake.acquire_owner(row.id, "gw-b", 60) is not None
+            server["id"] = "gw-a"
+            return True
+
+        async def destroy(row):
+            destroyed.append(row.id)
+            return False
+
+        mgr._retained_marketplace_snapshot_stale = stale_while_taken_over
+        mgr._destroy_old_sandbox = destroy
+        spawned_before = len(provider.spawned)
+        row = mgr._repo.get_session(session.id)
+        with pytest.raises(ChatOwnedElsewhere):
+            await mgr._resume_from_row(row)
+        after = mgr._repo.get_session(session.id)
+        result = (
+            destroyed,
+            len(provider.spawned) - spawned_before,
+            after.sandbox_id == row.sandbox_id,
+            mgr._workdir_mgr.session_pinned_to_docker(session.id),
+        )
+        await _stop(mgr, provider)
+        return result
+
+    assert asyncio.run(run()) == ([], 0, True, False)
 
 
 def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server):

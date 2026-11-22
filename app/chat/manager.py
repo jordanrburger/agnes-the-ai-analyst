@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections import Counter, OrderedDict, deque
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -6274,17 +6274,6 @@ class ChatManager:
             raise SessionPluginsChanged(session.id)
         return True
 
-    @contextlib.contextmanager
-    def _docker_only_spawn(self, chat_id: str):
-        pinned = self.__dict__.setdefault("_docker_only_spawns", Counter())
-        pinned[chat_id] += 1
-        try:
-            yield
-        finally:
-            pinned[chat_id] -= 1
-            if pinned[chat_id] <= 0:
-                del pinned[chat_id]
-
     async def _resume_live(self, live: LiveSession) -> None:
         try:
             await self._resume_live_unnoted(live)
@@ -6364,6 +6353,8 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
@@ -6378,11 +6369,7 @@ class ChatManager:
                 # though the old sandbox is gone. (Devin review on #851)
                 if not refs_cleared:
                     self._revoke_native_tickets(live.chat_id)
-                if not plugins_stale:
-                    await self._respawn_fresh(live)
-                    return
-                with self._docker_only_spawn(live.chat_id):
-                    await self._respawn_fresh(live)
+                await self._respawn_fresh(live)
                 return
             if session.sandbox_id is None or session.runner_pid is None:
                 await self._respawn_fresh(live)
@@ -6731,7 +6718,8 @@ class ChatManager:
             lambda: self._prepare_resume_persona(prepared_session, slug, context),
             threaded=True,
         )
-        if await self._durable.prepare(session.id) is not None:
+        prepared = await self._durable.prepare(session.id)
+        if prepared is not None:
             refreshed = self._repo.get_session(session.id)
             if refreshed is None:
                 raise SessionNotFound(session.id)
@@ -6757,11 +6745,11 @@ class ChatManager:
             plugins_stale = await self._retained_marketplace_snapshot_stale(session)
         except SessionPluginsChanged as exc:
             plugins_stale, plugins_refusal = False, exc
-        if plugins_stale or plugins_refusal is not None:
-            await self._durable.renew_prepared(session.id)
+        await self._durable.renew_prepared(session.id, prepared)
         if plugins_refusal is not None:
             raise plugins_refusal
         if plugins_stale:
+            await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
@@ -6771,8 +6759,7 @@ class ChatManager:
                 if refreshed is None:
                     return None
                 session = refreshed
-            with self._docker_only_spawn(session.id):
-                return await self._spawn_live(session)
+            return await self._spawn_live(session)
         if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
@@ -7841,7 +7828,7 @@ class ChatManager:
         from src.computers.errors import ComputerError
         from src.computers.runner_client import ComputersRunnerUnavailable
 
-        if session.id in self.__dict__.get("_docker_only_spawns", ()):
+        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
             return None
         try:
             computer = await self._computer_for_session(session, raise_resolver_errors=True)

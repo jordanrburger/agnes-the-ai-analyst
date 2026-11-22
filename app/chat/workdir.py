@@ -979,12 +979,33 @@ class WorkdirManager:
             with os.fdopen(fd, "w") as stream:
                 json.dump({"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}, stream)
             os.replace(temporary, f"{chat_id}.json", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            try:
+                os.unlink(f"{chat_id}.docker-only", dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
         finally:
             try:
                 os.unlink(temporary, dir_fd=parent_fd)
             except FileNotFoundError:
                 pass
             os.close(parent_fd)
+
+    def pin_session_to_docker(self, chat_id: str) -> None:
+        validate_chat_session_id(chat_id)
+        root = self._data_dir / "native_runtime"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.close(
+                os.open(f"{chat_id}.docker-only", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+            )
+        finally:
+            os.close(parent_fd)
+
+    def session_pinned_to_docker(self, chat_id: str) -> bool:
+        validate_chat_session_id(chat_id)
+        marker = self._data_dir / "native_runtime" / f"{chat_id}.docker-only"
+        return marker.is_file() and not marker.is_symlink()
 
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:

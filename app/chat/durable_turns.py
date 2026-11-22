@@ -377,10 +377,11 @@ class DurableTurns:
             and int(owner["generation"]) == live.owner_generation
         )
 
-    async def renew_prepared(self, chat_id: str) -> None:
-        generation = self._owned.get(chat_id)
-        if not enabled() or generation is None:
+    async def renew_prepared(self, chat_id: str, generation: int | None) -> None:
+        if generation is None:
             return
+        if self._owned.get(chat_id) != generation:
+            raise ChatOwnedElsewhere(chat_id)
         renewed = await asyncio.wait_for(
             asyncio.to_thread(self._repo().renew_owner, chat_id, _gateway(), generation, owner_lease_seconds()),
             timeout=OPERATION_TIMEOUT_SECONDS,

@@ -1764,14 +1764,19 @@ all deliberate:
   including a runner a gateway left running when it exited) finds the record
   missing, bound to another sandbox, or behind the person's current fingerprint
   (a nightly marketplace sync or a release changes it), the old sandbox is
-  destroyed and its broker tickets revoked, and a fresh one starts with the
+  asked to stop (the same provider `destroy` the old-protocol branch uses) and its
+  broker tickets revoked, and a fresh one starts with the
   current plugins and the restored transcript; the conversation stays writable.
   That replacement is pinned to a Docker sandbox even when the agent has a
   Computer, because a Computer's `HOME`, where plugins are installed, survives a
-  respawn. The live verdict is taken after the companion check; the lease is
+  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker written
+  before the old sandbox is stopped and removed only when the replacement's new
+  snapshot is saved, so a failed replacement or a gateway restart keeps it. The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
-  the row left after ownership preparation, and the prepared ownership is renewed
-  (`renew_prepared`) before the old sandbox is destroyed or a refusal is raised. A session still refuses with
+  the row left after ownership preparation, and the generation `prepare` returned is
+  renewed (`renew_prepared`) after every verdict, before any branch that stops the
+  old sandbox or raises a refusal; a released or taken-over claim raises
+  `ChatOwnedElsewhere`. A session still refuses with
   `session_plugins_changed` where a fresh process would keep state the snapshot
   does not cover: a co-session (its intersection-filtered skills stay in the
   reused directory) and a session whose old runner is on a Computer. A live runner

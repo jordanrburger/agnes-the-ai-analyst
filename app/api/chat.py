@@ -3602,8 +3602,9 @@ async def prepare_session(
     errors all answer ``{"started": false}`` and leave the next message to pay
     what it would have paid anyway. The refusals are 404 for an unknown
     session or someone else's, and 409 when the conversation's runtime can no
-    longer start at all (``session_plugins_changed`` when its plugin access
-    changed since it began) — the composer then offers a new conversation.
+    longer start at all (``session_plugins_changed`` when its plugins cannot
+    be matched to current plugin access) — the composer then offers a new
+    conversation.
     """
     # Before anything subscripts `user`: a restricted principal arrives as a
     # frozen dataclass, so the ownership check below would raise TypeError and
