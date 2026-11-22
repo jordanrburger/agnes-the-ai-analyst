@@ -123,9 +123,12 @@ final class NeedsYouModel {
     return await refreshCount(api: api, onUnauthorized: onUnauthorized)
   }
 
-  func markSeen(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func markSeen(
+    api: any NeedsYouBackend, stillShowing: () -> Bool, onUnauthorized: () -> Void
+  ) async -> Int? {
     var latest: Int?
     for _ in 0..<Self.seenAttempts {
+      guard stillShowing(), !Task.isCancelled else { return latest }
       do {
         try await api.markNeedsYouSeen()
       } catch APIError.unauthorized {

@@ -38,6 +38,8 @@ final class AppModel {
   private(set) var restored = false
   private(set) var loginRevision = 0
   private(set) var needsYou = NeedsYouModel()
+  private(set) var needsYouListShowing = false
+  var sceneActive = false
   var path = NavigationPath()
   var tab: MainTab = .needsYou
   var typedInstance: String
@@ -268,11 +270,24 @@ final class AppModel {
       api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard revision == loginRevision, model === needsYou else { return }
     if let count { reconciler.tray.setBadge(count) }
-    guard tab == .needsYou, model.count > 0 else { return }
+    guard needsYouOnScreen, model.count > 0 else { return }
     let cleared = await model.markSeen(
-      api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
+      api: backend,
+      stillShowing: { [weak self] in
+        guard let self else { return false }
+        return revision == self.loginRevision && model === self.needsYou && self.needsYouOnScreen
+      },
+      onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let cleared, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(cleared)
+  }
+
+  var needsYouOnScreen: Bool {
+    session != nil && sceneActive && tab == .needsYou && needsYouListShowing
+  }
+
+  func setNeedsYouListShowing(_ showing: Bool) {
+    needsYouListShowing = showing
   }
 
   func retract(_ payload: RetractPayload) async {
