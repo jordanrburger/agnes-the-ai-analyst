@@ -115,7 +115,8 @@ def without_refused_writes(row: dict[str, Any], changes_state: Callable[[str], b
             kept[code] = remaining
     by_name = row.get("tool_error_count_by_name")
     if by_name is not None:
-        by_name = {name: count for name, count in by_name.items() if name not in refused}
+        by_name = {name: count - (name in refused) for name, count in by_name.items()}
+        by_name = {name: count for name, count in by_name.items() if count > 0}
     return {**row, "failure_signatures": kept, "tool_error_count_by_name": by_name}
 
 

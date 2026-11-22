@@ -85,7 +85,8 @@ access, a connection) is not filed: see [Session analysis](/admin/session-analys
 Neither is an action that changes something and was refused because the run
 had nobody to approve it, since that is the approval working as designed; a
 lookup refused that way is still filed. Without a support tracker configured,
-the reports stay in [Issue reports](/admin/issues). The
+the reports stay in [Issue reports](/admin/issues); an issues webhook, if you
+set one (`issues.webhook_url`), still gets its short summary of each. The
 report holds only the error's code, the tools, who started the conversations
 and counts, never what was said; people with Transcript access open each
 conversation from its panel. It never goes to the support team while super
@@ -181,7 +182,8 @@ Your operator does the setup. Tell them:
 2. **Your coordinators:** a group name and the people in it.
 3. **Your teams:** for each, a name, its people, and what it takes and does
    not take.
-4. **Whether you want triage and failure reports.**
+4. **Whether you want triage.** Failure reports need no decision: they come
+   with session analysis.
 
 They then create the groups, write the rubric, turn triage on and check the
 first reports with you. Groups are explained in

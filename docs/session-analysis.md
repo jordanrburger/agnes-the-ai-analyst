@@ -1397,10 +1397,12 @@ attached by link.
   included, or whose `failure_type` is `tool_error`. A refused write is by
   design and does not count: a tool whose own declaration says it changes
   state (`readOnlyHint: false` on the `agnes` or `agnes-foundation` MCP
-  server, or `mutating` in the tool registry) and that returned
-  `unattended_denied` is dropped from that conversation's `unattended_denied`
-  and `not_declared_read_only` tool lists and its per-tool error counts before
-  grouping, and a code left with no tool no longer keys it. A lookup gated the
+  server, or `mutating` on a tool-registry row either server serves) and that
+  returned `unattended_denied` is dropped from that conversation's
+  `unattended_denied` and `not_declared_read_only` tool lists before grouping,
+  and one error is taken off its per-tool error count for the refusal, so
+  another call of the same tool that genuinely failed still counts. A code left
+  with no tool no longer keys the conversation. A lookup gated the
   same way (one declared read-only, or not declared at all) still counts,
   because its missing declaration is the bug. A `capability_gap` without
   a filing code is not filed: the data, access or skill a person lacked is the

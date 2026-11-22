@@ -122,13 +122,23 @@ def _declared_writes(server: Any) -> set[str]:
     }
 
 
+def _served_passthrough_writes(server: Any) -> set[str]:
+    from app.api.mcp.tools_generator import passthrough_catalog
+
+    try:
+        catalog = passthrough_catalog(lambda name: server._tool_manager.get_tool(name) is not None)
+    except RequiresPostgresBackend:
+        return set()
+    return {name for name, row in catalog.serveable.items() if row.get("mutating")}
+
+
 def state_changing_tools() -> Callable[[str], bool]:
     from app.api import mcp_http
     from cli.mcp import server as stdio
 
     writes = {
         "agnes": _declared_writes(stdio.mcp) | _registry_tool_names(mutating_only=True),
-        "agnes-foundation": _declared_writes(mcp_http.mcp),
+        "agnes-foundation": _declared_writes(mcp_http.mcp) | _served_passthrough_writes(mcp_http.mcp),
     }
 
     def changes_state(name: str) -> bool:

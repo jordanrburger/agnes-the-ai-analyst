@@ -1806,7 +1806,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   the same failing tool comes back across several people's conversations. An
   action that changes something and was refused because nobody could approve
   it is not filed: that refusal is how unattended runs are meant to behave.
-  Without a support tracker configured, these reports stay here. How reports
+  Without a support tracker configured, these reports stay here; an issues
+  webhook, if one is set, still gets its short summary. How reports
   reach your teams or a support team, which settings to turn on and what to
   agree with your operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
