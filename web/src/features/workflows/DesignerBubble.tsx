@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
 import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import {
+  WORKFLOW_FIRST_ASK_MESSAGE,
+  WORKFLOW_FRAME_READY_MESSAGE,
   designerSessionsOf,
   proposeChatSrc,
   type DesignerConversation,
@@ -60,7 +62,7 @@ export function DesignerBubble({
   })
   const want = pick.base === base ? pick.want : 'current'
   const frameKey = `${base}:${pick.seq}`
-  const sendAsk = ask?.send === true && want === 'current' && attempt === 0 && pick.seq === 0
+  const firstAsk = ask?.send === true && want === 'current' ? ask.text : null
   const [hasEarlier, setHasEarlier] = useState(false)
   const [reported, setReported] = useState<{ key: string; earlier: boolean } | null>(null)
   const viewingEarlier = reported?.key === frameKey ? reported.earlier : want === 'earlier'
@@ -73,6 +75,18 @@ export function DesignerBubble({
   )
   const relay = useCallback(
     (message: Record<string, unknown>, source: MessageEventSource | null) => {
+      if (
+        firstAsk &&
+        message.type === WORKFLOW_FRAME_READY_MESSAGE &&
+        message.artifactId === artifactId &&
+        source &&
+        'postMessage' in source
+      ) {
+        ;(source as Window).postMessage(
+          { type: WORKFLOW_FIRST_ASK_MESSAGE, artifactId, text: firstAsk },
+          window.location.origin,
+        )
+      }
       const sessions = designerSessionsOf(message, artifactId)
       if (!sessions) {
         onMessage(message, source)
@@ -81,7 +95,7 @@ export function DesignerBubble({
       setHasEarlier(sessions.earlier)
       setReported({ key: frameKey, earlier: sessions.viewing === 'earlier' })
     },
-    [artifactId, frameKey, onMessage],
+    [artifactId, firstAsk, frameKey, onMessage],
   )
   const panel = useRef<HTMLElement>(null)
   const bubble = useRef<HTMLButtonElement>(null)
@@ -209,9 +223,8 @@ export function DesignerBubble({
                 key={frameKey}
                 src={proposeChatSrc(
                   artifactId,
-                  want === 'earlier' || (ask?.send === true && !sendAsk) ? null : ask?.text,
+                  want === 'earlier' || ask?.send === true ? null : ask?.text,
                   want,
-                  sendAsk,
                 )}
                 title="Workflow designer chat"
                 onLocation={IGNORE}

@@ -42,7 +42,6 @@ export interface BootHandoffsOptions {
   chatId: string | null
   ready: boolean
   question: string | undefined
-  sendQuestion?: boolean
   holdQuestion: boolean
   value: string
   setValue: (text: string) => void
@@ -72,12 +71,6 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
       latest.current
     const newChat = chatId === null
     if (question && holdQuestion) return latest.current.settled(false)
-    if (question && latest.current.sendQuestion) {
-      latest.current.settled(true)
-      clearQuestion()
-      latest.current.submit(question)
-      return
-    }
     if (question) {
       latest.current.settled(false)
       const next = value ? seededDraft(question, value) : question

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  WORKFLOW_FIRST_ASK_MESSAGE as WORKFLOW_FIRST_ASK,
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
   WORKFLOW_SESSIONS_MESSAGE,
@@ -151,17 +152,32 @@ describe('Designer conversations', () => {
     expect(src(region)).not.toContain('fresh')
   })
 
-  it('sends the first message of a new workflow in its first frame and never puts it back', async () => {
+  it('hands the first message of a new workflow to its frame, never in the address', async () => {
     handFirstAsk(WF_ID, 'Every Monday, tell finance')
     renderAt(PAGE, EDITING)
     const region = await screen.findByRole('dialog', { name: 'Designer' })
-    const params = () => new URL(src(region) ?? '', window.location.origin).searchParams
-    expect(params().get('q')).toBe('Every Monday, tell finance')
-    expect(params().get('send')).toBe('1')
+    expect(src(region)).toBe(FRAME)
+    const frame = region.querySelector('iframe')!
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const firstAsks = () =>
+      told.mock.calls.filter(([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK)
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    expect(firstAsks()).toEqual([
+      [
+        { type: WORKFLOW_FIRST_ASK, artifactId: WF_ID, text: 'Every Monday, tell finance' },
+        window.location.origin,
+      ],
+    ])
     fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
-    expect(params().get('send')).toBeNull()
-    expect(params().get('q')).toBeNull()
-    expect(params().get('fresh')).toBe('1')
+    expect(src(region)).toBe(`${FRAME}&fresh=1`)
+    const fresh = region.querySelector('iframe')!
+    const freshTold = vi.spyOn(fresh.contentWindow!, 'postMessage')
+    post(fresh, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    expect(
+      freshTold.mock.calls.some(
+        ([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK,
+      ),
+    ).toBe(false)
   })
 
   it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {

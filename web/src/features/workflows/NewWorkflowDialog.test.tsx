@@ -68,7 +68,7 @@ describe('NewWorkflowDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(navigate).toHaveBeenCalled())
     expect(create).toHaveBeenCalledWith(
-      'workflow: every-monday-tell-finance-which-cloud-services-cost-more\n' +
+      'workflow: "every-monday-tell-finance-which-cloud-services-cost-more"\n' +
         'goal: "Every Monday, tell finance which cloud services cost more"\n' +
         'trigger: manual\ndo: []\n',
       'Every Monday, tell finance which cloud services cost more',
@@ -92,7 +92,7 @@ describe('NewWorkflowDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(navigate).toHaveBeenCalled())
     expect(create).toHaveBeenCalledWith(
-      'workflow: beta\ngoal: "Beta summary"\ntrigger: manual\ndo: []\n',
+      'workflow: "beta"\ngoal: "Beta summary"\ntrigger: manual\ndo: []\n',
       'Beta',
     )
     const ask = takeFirstAsk('wf-new')

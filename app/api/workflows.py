@@ -473,8 +473,8 @@ def get_dsl(
     contract: list[str] | None = Query(
         default=None,
         max_length=30,
-        description="Only these action contracts, in full, by name (repeat it), without the JSON Schema and the "
-        "editor catalogue.",
+        description="Only these action contracts, in full even with brief, by name (repeat it), without the JSON "
+        "Schema and the editor catalogue.",
     ),
     brief: bool = Query(
         default=False,

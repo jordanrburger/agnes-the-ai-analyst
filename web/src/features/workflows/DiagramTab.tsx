@@ -204,10 +204,6 @@ export function DiagramTab({
     [refreshSaved],
   )
   const designing = designable && designer.view !== 'closed'
-  const editAsYaml = useCallback((start: Required<EditStart>) => {
-    setDesigner((prev) => (prev.ask?.send ? { ...prev, ask: null } : prev))
-    setYamlStart(start)
-  }, [])
   const surface = useDiagramEditor({
     api,
     show,
@@ -218,7 +214,7 @@ export function DiagramTab({
     isOwner,
     canActivate: onActivate !== undefined,
     onSaved: finish,
-    onEditAsYaml: editAsYaml,
+    onEditAsYaml: setYamlStart,
     onAskDesigner: askDesigner,
     designing: designing && head !== null,
     onDesignerProposed: showDraft,

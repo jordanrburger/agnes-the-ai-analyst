@@ -54,7 +54,7 @@ import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
 import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
@@ -205,7 +205,6 @@ export interface ChatPageProps {
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
-  sendQuestion?: boolean
   readOnlyReason?: string
   sessionTitle?: string
   onCannotContinue?: () => void
@@ -330,7 +329,6 @@ export const ChatPage = ({
   link,
   workflow,
   proposeEdits = false,
-  sendQuestion = false,
   readOnlyReason,
   sessionTitle,
   onCannotContinue,
@@ -1365,7 +1363,6 @@ export const ChatPage = ({
     chatId,
     ready: !session.loading,
     question: link.q,
-    sendQuestion: proposeEdits && sendQuestion && !hasTurns,
     holdQuestion: linkedAgent !== null,
     value: draft.value,
     setValue: setDraft,
@@ -1378,6 +1375,13 @@ export const ChatPage = ({
     settled: (sending) => {
       if (!sending) setHandoff(null)
     },
+  })
+  useFirstAskSend({
+    text: proposeEdits ? workflowBridge.firstAsk : null,
+    ready: !session.loading,
+    hasTurns,
+    send: (text) => submit(text),
+    clear: workflowBridge.clearFirstAsk,
   })
   useAgentLink({
     agentRef: linkedAgent,

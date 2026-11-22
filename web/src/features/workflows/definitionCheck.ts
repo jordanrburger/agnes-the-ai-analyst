@@ -174,7 +174,7 @@ export function emptyDraft(goal: string, name: string): string {
   const said = goal.trim()
   const short = said !== '' && Array.from(said).length <= 500
   const lines = [
-    `workflow: ${name}`,
+    `workflow: ${JSON.stringify(name)}`,
     `goal: ${JSON.stringify(short ? said : 'Say in one sentence what this workflow achieves')}`,
   ]
   if (said !== '' && !short) lines.push(`description: ${JSON.stringify(said)}`)

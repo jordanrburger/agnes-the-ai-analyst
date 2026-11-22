@@ -274,7 +274,7 @@ def dsl_description(*, instance: bool = False, names: list[str] | None = None, b
     shown = [c.public() for c in contracts if not wanted or c.name in wanted]
     out: dict[str, Any] = {
         "dsl_version": DSL_VERSION,
-        "contracts": [{key: c[key] for key in _BRIEF_KEYS} for c in shown] if brief else shown,
+        "contracts": [{key: c[key] for key in _BRIEF_KEYS} for c in shown] if brief and not wanted else shown,
     }
     if not wanted:
         out["json_schema"] = workflow_json_schema()

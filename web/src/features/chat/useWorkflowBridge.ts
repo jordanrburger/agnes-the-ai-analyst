@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import { WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from '../workflows/designer'
 import { bareToolName } from './dataApp'
@@ -8,6 +8,7 @@ import {
   WORKFLOW_PROPOSED_MESSAGE,
   WORKING_COPY_WAIT_MS,
   WorkingCopyMissing,
+  firstAskFrom,
   proposedOps,
   tellParent as tell,
   workingCopyFrom,
@@ -25,6 +26,33 @@ interface PreviewCall {
 export interface WorkflowBridge {
   onFrame: (frame: ServerFrame) => void
   workingCopy: () => Promise<WorkingCopy | null>
+  firstAsk: string | null
+  clearFirstAsk: () => void
+}
+
+export function useFirstAskSend({
+  text,
+  ready,
+  hasTurns,
+  send,
+  clear,
+}: {
+  text: string | null
+  ready: boolean
+  hasTurns: boolean
+  send: (text: string) => void
+  clear: () => void
+}) {
+  const latest = useRef({ hasTurns, send, clear })
+  useEffect(() => {
+    latest.current = { hasTurns, send, clear }
+  })
+  useEffect(() => {
+    if (!text || !ready) return
+    const now = latest.current
+    now.clear()
+    if (!now.hasTurns) now.send(text)
+  }, [text, ready])
 }
 
 export function useWorkflowBridge(
@@ -37,6 +65,9 @@ export function useWorkflowBridge(
   const latest = useRef<WorkingCopy | null>(null)
   const sentBase = useRef<number | null>(null)
   const waiting = useRef(new Set<(copy: WorkingCopy) => void>())
+  const firstTaken = useRef(false)
+  const [firstAsk, setFirstAsk] = useState<string | null>(null)
+  const clearFirstAsk = useCallback(() => setFirstAsk(null), [])
   const proposing = propose && !!artifactId
 
   useEffect(() => {
@@ -52,6 +83,13 @@ export function useWorkflowBridge(
     const onMessage = (event: MessageEvent) => {
       if (window.parent === window || event.origin !== window.location.origin) return
       if (event.source !== window.parent) return
+      const asked = firstAskFrom(event.data, artifactId)
+      if (asked !== null) {
+        if (firstTaken.current) return
+        firstTaken.current = true
+        setFirstAsk(asked)
+        return
+      }
       const copy = workingCopyFrom(event.data, artifactId)
       if (!copy) return
       latest.current = copy
@@ -144,5 +182,8 @@ export function useWorkflowBridge(
     [artifactId, proposing, handProposal],
   )
 
-  return useMemo(() => ({ onFrame, workingCopy }), [onFrame, workingCopy])
+  return useMemo(
+    () => ({ onFrame, workingCopy, firstAsk, clearFirstAsk }),
+    [onFrame, workingCopy, firstAsk, clearFirstAsk],
+  )
 }

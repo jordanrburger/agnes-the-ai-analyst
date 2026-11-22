@@ -43,15 +43,17 @@ Nested lists (a decision's case, a loop, a group) still need a step.
 
 1. The dialog creates the draft and goes to `/workflows/<id>`, handing the first
    message to that page in memory (never the URL, never storage).
-2. The page opens the designer bubble with that message. The bubble's chat sends
-   it as soon as it is ready, but only into an empty designer conversation and
-   only in its first frame (a reload, Try again or New conversation puts it in the
-   composer instead). The message carries the working copy as every bubble message
-   does, so the designer proposes steps with `workflow_edit_preview` and the
-   diagram applies them; the person sees the steps appear, adds steps with "+",
-   and saves version 2 with Save.
-3. An example chip sends "Build this workflow from the template X (workflow
-   template <id>) …" as the first message; the designer reads it with
+2. The page opens the designer bubble and hands the message to the frame over the
+   same-origin bridge (`agnes:workflow-first-ask` in answer to the frame's
+   ready message), never in the frame's address, which would put a private
+   description in access logs. The chat sends it once the conversation has
+   loaded, only when it has no messages yet; a frame takes one per mount, and a New
+   conversation never gets it. The message carries the working copy as every
+   bubble message does, so the designer proposes steps with
+   `workflow_edit_preview` and the diagram applies them; the person sees the steps
+   appear, adds steps with "+", and saves version 2 with Save.
+3. An example chip sends "Start from the "X" template (workflow template <id>)
+   and adapt it to my case." as the first message; the designer reads it with
    `workflow_template_get`. The working copy itself always starts empty, so a
    template whose actions are off here never fails at Start.
 
