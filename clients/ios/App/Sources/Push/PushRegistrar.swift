@@ -44,7 +44,7 @@ final class PushRegistrar {
   @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
   @ObservationIgnored let badges: BadgeStoring?
   @ObservationIgnored var badgeSeed: (String) -> BadgeSeed? = { _ in nil }
-  @ObservationIgnored private var pendingReactivation: Set<BadgeKey> = []
+  @ObservationIgnored private var pendingReactivation: [String: BadgeKey] = [:]
   private static let badgeLog = Logger(subsystem: "com.keboola.agnes.ios", category: "badges")
 
   @ObservationIgnored private let system: PushSystem
@@ -123,7 +123,7 @@ final class PushRegistrar {
     let current = Set(bindings.values.map(\.badgeKey))
     persistBadge("retain") { badges.tombstoneAll(except: current) }
     for binding in bindings.values {
-      activateBadge(binding, reactivate: pendingReactivation.contains(binding.badgeKey))
+      activateBadge(binding, reactivate: pendingReactivation[binding.origin] == binding.badgeKey)
     }
   }
 
@@ -133,16 +133,19 @@ final class PushRegistrar {
     let written = persistBadge("activate") {
       badges.activate(binding.badgeKey, account: binding.origin, seed: seed, reactivate: reactivate)
     }
-    guard reactivate else { return }
     if written {
-      pendingReactivation.remove(binding.badgeKey)
-    } else {
-      pendingReactivation.insert(binding.badgeKey)
+      if reactivate || pendingReactivation[binding.origin] != binding.badgeKey {
+        pendingReactivation[binding.origin] = nil
+      }
+    } else if reactivate {
+      pendingReactivation[binding.origin] = binding.badgeKey
+    } else if pendingReactivation[binding.origin] != binding.badgeKey {
+      pendingReactivation[binding.origin] = nil
     }
   }
 
   private func tombstoneBadge(_ binding: PushBinding) {
-    pendingReactivation.remove(binding.badgeKey)
+    if pendingReactivation[binding.origin] == binding.badgeKey { pendingReactivation[binding.origin] = nil }
     guard let badges else { return }
     persistBadge("tombstone") { badges.tombstone(binding.badgeKey, account: binding.origin) }
   }
@@ -176,6 +179,7 @@ final class PushRegistrar {
 
   func endAll() {
     for binding in bindings.values { tombstoneBadge(binding) }
+    pendingReactivation = [:]
     if let badges { persistBadge("retain") { badges.tombstoneAll(except: []) } }
     for origin in Array(contexts.keys) { stop(origin) }
     for origin in Array(bindings.keys) { store.wipe(origin: origin) }
