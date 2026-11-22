@@ -218,6 +218,7 @@ export const stepRowGroups = (parts: readonly ToolPart[], live: boolean): StepRo
 export const repeatMeta = (count: number) => (count > 1 ? pluralize(count, 'time') : '')
 
 const GENERIC_STEP = 'Ran a command'
+const GENERIC_RUNNING = 'Running a command'
 const SUMMARY_GROUPS = 2
 
 const isGenericStep = (part: ToolPart) => stepLabels(part.tool, part.args).past === GENERIC_STEP
@@ -261,7 +262,8 @@ export const progressLine = (
   const active = live ? parts.filter((p) => p.state === 'input-available').at(-1) : undefined
   if (!active) return stepsSummary(parts, recovered)
   if (active.approval === 'waiting') return WAITING_FOR_OK
-  const present = isGenericStep(active) ? 'Working' : partLabels(active).present
+  const running = partLabels(active).present
+  const present = running === GENERIC_RUNNING ? 'Working' : running
   const since = elapsedOf(active, now)
   return since >= SLOW_MS ? `${present}… · ${seconds(since)}` : `${present}…`
 }
