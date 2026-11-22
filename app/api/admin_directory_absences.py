@@ -94,7 +94,23 @@ _COUNTS = ("received", "stored", "outside_window", "not_approved", "unmatched", 
 JOB_BODY_MAX_BYTES = 8 * 1024 * 1024
 
 
+JOB_ERRORS_SHOWN = 50
+
+
+def _parse_job_body(raw: bytes) -> AbsencesImport | list[dict]:
+    try:
+        return AbsencesImport.model_validate_json(raw)
+    except ValidationError as exc:
+        return [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)[:JOB_ERRORS_SHOWN]]
+
+
 async def _read_job_body(request: Request) -> AbsencesImport:
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json" and not media_type.endswith("+json"):
+        raise HTTPException(
+            status_code=415,
+            detail={"error": "unsupported_media_type", "message": "Send the absences as application/json."},
+        )
     declared = request.headers.get("content-length")
     too_large = HTTPException(
         status_code=413,
@@ -109,12 +125,10 @@ async def _read_job_body(request: Request) -> AbsencesImport:
         if total > JOB_BODY_MAX_BYTES:
             raise too_large
         chunks.append(chunk)
-    try:
-        return await run_in_threadpool(AbsencesImport.model_validate_json, b"".join(chunks))
-    except ValidationError as exc:
-        raise RequestValidationError(
-            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]
-        ) from None
+    parsed = await run_in_threadpool(_parse_job_body, b"".join(chunks))
+    if isinstance(parsed, list):
+        raise RequestValidationError(parsed)
+    return parsed
 
 
 def _import(source: str, body: AbsencesImport, user: dict, channel: str) -> dict:
@@ -162,6 +176,6 @@ async def import_directory_absences_from_job(
     user: dict = Depends(require_directory_import_scope),
     _gate: None = Depends(require_directory),
 ) -> AbsencesJobImportResult:
-    """Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`, and a token limited to another source or route is `401`. The body and the window are the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored) and an optional `dry_run`. The body is read and validated off the event loop and may be at most 8 MiB (`413 payload_too_large`). The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`, and a token limited to another source or route is `401`. The body and the window are the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored) and an optional `dry_run`. The body must be `application/json` (`415 unsupported_media_type` otherwise), is read and validated off the event loop and may be at most 8 MiB (`413 payload_too_large`); a malformed body answers `422` with its first 50 errors. The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     body = await _read_job_body(request)
     return AbsencesJobImportResult(**await run_in_threadpool(_import, source, body, user, "job"))

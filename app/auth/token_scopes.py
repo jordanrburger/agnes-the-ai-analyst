@@ -218,7 +218,7 @@ def require_directory_import_scope(
     if not is_service_account(user) or scope_id not in (user.get("token_scopes") or ()):
         command = (
             f"agnes admin directory absences import FILE --source {source}"
-            if request.url.path.endswith("/absences")
+            if str(getattr(request.scope.get("route"), "path", "")).endswith("/{source}/absences")
             else f"agnes admin directory import FILE --source {source}"
         )
         raise HTTPException(
