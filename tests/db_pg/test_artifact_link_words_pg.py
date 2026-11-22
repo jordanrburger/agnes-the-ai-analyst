@@ -327,9 +327,7 @@ def test_by_code_refuses_a_link_of_another_instance(state_backend, seeded_app_bo
     """The CLI in a chat sandbox reaches the server through a loopback relay
     and cannot compare a link with the instance's public origin itself."""
     _skip_unless_pg(state_backend)
-    import app.auth.public_url as public_url
-
-    monkeypatch.setattr(public_url, "shareable_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     words = _words(_create(seeded_app_both))
 
@@ -338,10 +336,8 @@ def test_by_code_refuses_a_link_of_another_instance(state_backend, seeded_app_bo
     other = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://other.example.org"}, headers=tok)
     assert other.status_code == 404
     assert other.json()["detail"]["error"] == "other_instance_link"
-
-    monkeypatch.setattr(public_url, "shareable_origin", lambda: None)
-    unset = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://agnes.example.com"}, headers=tok)
-    assert unset.status_code == 404
+    malformed = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://[::1"}, headers=tok)
+    assert malformed.status_code == 404
 
 
 @pytest.mark.pg_only

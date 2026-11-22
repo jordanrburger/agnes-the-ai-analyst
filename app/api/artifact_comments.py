@@ -164,11 +164,9 @@ async def resolve_link_words(
     from starlette.concurrency import run_in_threadpool
 
     from app.artifacts import link_throttle
-    from app.auth.public_url import shareable_origin
-    from src.artifacts.refs import link_origin
 
-    own = link_origin(shareable_origin() or "")
-    if origin is not None and (not own or link_origin(origin) != own):
+    own = await run_in_threadpool(_own_origin) if origin is not None else ""
+    if origin is not None and (not own or _safe_origin(origin) != own):
         return JSONResponse(
             {
                 "detail": {
@@ -188,6 +186,21 @@ async def resolve_link_words(
     if origin is not None:
         body["origin_checked"] = True
     return body
+
+
+def _own_origin() -> str:
+    from app.auth.public_url import shareable_origin
+
+    return _safe_origin(shareable_origin() or "")
+
+
+def _safe_origin(value: str) -> str:
+    from src.artifacts.refs import link_origin
+
+    try:
+        return link_origin(value)
+    except ValueError:
+        return ""
 
 
 def _link_words_level(user: Any, pub: dict) -> str | None:
