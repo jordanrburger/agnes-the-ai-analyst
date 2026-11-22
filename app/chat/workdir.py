@@ -29,6 +29,11 @@ from app.chat.views_rails import sync_workspace_views_rails
 
 logger = logging.getLogger(__name__)
 
+
+class MarketplaceSnapshotStale(ValueError):
+    pass
+
+
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
 #: Named here rather than in the endpoint because this module is what makes
 #: the directory REACHABLE: it is linked into every session dir below, and
@@ -981,13 +986,55 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
+    def pin_session_to_docker(self, chat_id: str) -> None:
+        validate_chat_session_id(chat_id)
+        root = self._data_dir / "native_runtime"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.close(
+                os.open(f"{chat_id}.docker-only", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+            )
+        finally:
+            os.close(parent_fd)
+
+    def session_pinned_to_docker(self, chat_id: str) -> bool:
+        validate_chat_session_id(chat_id)
+        marker = self._data_dir / "native_runtime" / f"{chat_id}.docker-only"
+        return marker.is_file() and not marker.is_symlink()
+
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        snapshot = self._read_session_marketplace_snapshot(session.id)
+        if snapshot is not None and snapshot.get("session_id") != session.id:
+            raise ValueError("marketplace launch identity mismatch")
+        identity = self._session_marketplace_identity(session)
+        if identity is None:
+            raise ValueError("session marketplace identity unavailable")
+        current = self._marketplace_fingerprint(identity)
+        if not isinstance(current, str):
+            raise ValueError("invalid session marketplace fingerprint")
+        if snapshot is None:
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+        if not isinstance(snapshot.get("fingerprint"), str):
+            raise ValueError("invalid marketplace launch snapshot")
+        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if snapshot["fingerprint"] != current:
+            raise MarketplaceSnapshotStale("session marketplace changed")
+
+    def _read_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
         try:
-            fd = os.open(f"{session.id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fd = os.open(f"{chat_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return None
             with os.fdopen(fd, "r") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
@@ -995,14 +1042,9 @@ class WorkdirManager:
                 snapshot = json.loads(stream.read(65537))
         finally:
             os.close(parent_fd)
-        if snapshot.get("session_id") != session.id or snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
-            raise ValueError("marketplace launch identity mismatch")
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
-            raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
-        if not isinstance(current, str) or snapshot.get("fingerprint") != current:
-            raise ValueError("session marketplace changed")
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid marketplace launch snapshot")
+        return snapshot
 
     #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
     #: copy it creates (content: the profile slug). A real ``.claude`` copy is
