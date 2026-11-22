@@ -148,8 +148,10 @@ def test_only_transcript_readers_see_who_and_the_conversation(env, monkeypatch):
     assert shown["conversation_url"] == "/admin/session-analysis?thread=found-only&source=chat"
 
 
-def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env):
+def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env, monkeypatch):
     _client, _admin, job = env
+    refreshed: list[bool] = []
+    monkeypatch.setattr("app.services.admin_queue_notify.refresh_waiting_counts", lambda: refreshed.append(True))
     from src.repositories import cant_answer_reports_repo, session_facets_repo
     from src.session_purge import CHAT_SOURCE, purge_session_analysis, withdraw_held_signals
 
@@ -158,8 +160,12 @@ def test_private_conversations_take_their_reports_and_decided_requests_stay_deci
     assert job.run(now=NOW)["opened"] == 1
     repo = cant_answer_reports_repo()
     [request], _more = repo.list_requests(state="open", limit=10, offset=0)
+    assert request["id"] in _waiting()
+    refreshed.clear()
 
     assert withdraw_held_signals(["hosted-profile"], CHAT_SOURCE).data_request_reports == 1
+    assert request["id"] not in _waiting()
+    assert refreshed == [True]
     session_facets_repo().delete_threads([(CHAT_SOURCE, "hosted-profile")])
     assert repo.get_request(request["id"])["found"] == 1
     assert purge_session_analysis(["joins-later"], CHAT_SOURCE).data_request_reports == 1
