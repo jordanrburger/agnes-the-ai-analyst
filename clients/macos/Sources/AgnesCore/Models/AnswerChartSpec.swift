@@ -73,26 +73,30 @@ public struct AnswerChartSpec: Equatable, Sendable {
 
     if kind == .pie {
       guard let value = field("size") ?? field("y") ?? field("theta"), let name = color ?? field("x") else { return nil }
+      let measure = measureKey(value, avoiding: [name])
       let pie: [Row] = rows.compactMap { row in
         guard let amount = number(row[value]), let label = cell(row[name]) else { return nil }
-        return makeRow([(name, .text(label.label)), (value, .number(amount))])
+        return makeRow([(name, .text(label.label)), (measure, .number(amount))])
       }
       guard !pie.isEmpty else { return nil }
       return AnswerChartSpec(
-        kind: kind, title: title, xKey: name, series: [value], data: pie, rows: pie, columns: [name, value],
+        kind: kind, title: title, xKey: name, series: [measure], data: pie, rows: pie, columns: [name, measure],
         unit: unit(value))
     }
 
     guard let x = field("x"), let y = field("y") else { return nil }
     guard let color else {
+      let measure = measureKey(y, avoiding: [x])
       let plain: [Row] = rows.compactMap { row in
         guard let label = cell(row[x]), let amount = number(row[y]) else { return nil }
-        return makeRow([(x, label), (y, .number(amount))])
+        return makeRow([(x, label), (measure, .number(amount))])
       }
       guard !plain.isEmpty else { return nil }
       return AnswerChartSpec(
-        kind: kind, title: title, xKey: x, series: [y], data: plain, rows: plain, columns: [x, y], unit: unit(y))
+        kind: kind, title: title, xKey: x, series: [measure], data: plain, rows: plain, columns: [x, measure],
+        unit: unit(y))
     }
+    let measure = measureKey(y, avoiding: [x, color])
 
     var order: [String] = []
     var series: [String] = []
@@ -101,7 +105,7 @@ public struct AnswerChartSpec: Equatable, Sendable {
     for row in rows {
       guard let label = cell(row[x]), let group = cell(row[color]), let amount = number(row[y]) else { continue }
       let key = label.label
-      let name = group.label
+      let name = group.label == x ? measureKey(group.label, avoiding: [x]) : group.label
       if !series.contains(name) { series.append(name) }
       if wide[key] == nil {
         order.append(key)
@@ -109,12 +113,18 @@ public struct AnswerChartSpec: Equatable, Sendable {
       }
       let previous = wide[key]?[name]?.number ?? 0
       wide[key]?[name] = .number(previous + amount)
-      long.append(makeRow([(x, label), (color, group), (y, .number(amount))]))
+      long.append(makeRow([(x, label), (color, group), (measure, .number(amount))]))
     }
     guard !series.isEmpty, series.count <= maxSeries else { return nil }
     return AnswerChartSpec(
       kind: kind, title: title, xKey: x, series: series, data: order.compactMap { wide[$0] }, rows: long,
-      columns: [x, color, y], unit: unit(y))
+      columns: [x, color, measure], unit: unit(y))
+  }
+
+  static func measureKey(_ field: String, avoiding taken: [String]) -> String {
+    var key = field
+    while taken.contains(key) { key += "_value" }
+    return key
   }
 
   static func makeRow(_ pairs: [(String, Cell)]) -> Row {

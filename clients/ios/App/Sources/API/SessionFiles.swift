@@ -35,35 +35,32 @@ extension AgnesAPI {
     request.timeoutInterval = timeout
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    let session = session
-    let origin = origin
-    return try await Task.detached(priority: .userInitiated) {
-      let (bytes, response): (URLSession.AsyncBytes, URLResponse)
-      do {
-        (bytes, response) = try await session.bytes(for: request, delegate: SameOriginRedirects.shared)
-      } catch {
-        throw APIError.transport(error.localizedDescription)
+    let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+    do {
+      (bytes, response) = try await session.bytes(for: request, delegate: SameOriginRedirects.shared)
+    } catch {
+      throw APIError.transport(error.localizedDescription)
+    }
+    guard let http = response as? HTTPURLResponse, let final = http.url, RedirectGuard.sameOrigin(final, origin)
+    else { throw APIError.invalidResponse }
+    guard (200..<300).contains(http.statusCode) else {
+      throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
+    }
+    guard http.expectedContentLength <= Int64(Self.maxChatImageBytes) else { throw APIError.invalidResponse }
+    var data = Data()
+    if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
+    do {
+      for try await byte in bytes {
+        guard data.count < Self.maxChatImageBytes else { throw APIError.invalidResponse }
+        data.append(byte)
       }
-      guard let http = response as? HTTPURLResponse, let final = http.url, RedirectGuard.sameOrigin(final, origin)
-      else { throw APIError.invalidResponse }
-      guard (200..<300).contains(http.statusCode) else {
-        throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
-      }
-      guard http.expectedContentLength <= Int64(Self.maxChatImageBytes) else { throw APIError.invalidResponse }
-      var data = Data()
-      if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
-      do {
-        for try await byte in bytes {
-          guard data.count < Self.maxChatImageBytes else { throw APIError.invalidResponse }
-          data.append(byte)
-        }
-      } catch let error as APIError {
-        throw error
-      } catch {
-        throw APIError.transport(error.localizedDescription)
-      }
-      return data
-    }.value
+    } catch let error as APIError {
+      throw error
+    } catch {
+      throw APIError.transport(error.localizedDescription)
+    }
+    try Task.checkCancellation()
+    return data
   }
 
   func downloadSessionFile(sessionID: String, path: String, name: String) async throws -> URL {

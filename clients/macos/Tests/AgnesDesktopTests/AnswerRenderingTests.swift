@@ -204,12 +204,20 @@ final class ReviewRegressionTests: XCTestCase {
       """
       {"data":{"values":[{"n":3}]},"chart_spec":{"chartType":"Line Chart","encodings":{"x":{"field":"n"},"y":{"field":"n"}}}}
       """)
-    XCTAssertEqual(same?.data, [["n": .number(3)]])
+    XCTAssertEqual(same?.data, [["n": .number(3), "n_value": .number(3)]])
     let pie = AnswerChartSpec.parse(
       """
       {"data":{"values":[{"n":3}]},"chart_spec":{"chartType":"Pie Chart","encodings":{"size":{"field":"n"},"color":{"field":"n"}}}}
       """)
-    XCTAssertEqual(pie?.data, [["n": .number(3)]])
+    XCTAssertEqual(pie?.data, [["n": .text("3"), "n_value": .number(3)]])
+    let codes = try XCTUnwrap(
+      AnswerChartSpec.parse(
+        """
+        {"data":{"values":[{"code":"01"},{"code":"1"}]},"chart_spec":\
+        {"chartType":"Bar Chart","encodings":{"x":{"field":"code"},"y":{"field":"code"}}}}
+        """))
+    XCTAssertEqual(codes.data.map { $0["code"] }, [.text("01"), .text("1")])
+    XCTAssertEqual(codes.data.map { $0[codes.series[0]] }, [.number(1), .number(1)])
   }
 
   func testCopiedChartDataNeutralizesFormulas() {
@@ -278,6 +286,14 @@ final class ToolStepPairingTests: XCTestCase {
     guard case .steps(_, let paired) = blocks[0] else { return XCTFail("expected steps first") }
     XCTAssertEqual(paired.map(\.result), [.string("a-out")])
     XCTAssertEqual(blocks[1].id, "agent-1")
+  }
+
+  func testAResultPairsWithItsCallAcrossAnApprovalCard() {
+    let card = TranscriptItem(id: "card-1", kind: .card, role: "system", text: "")
+    let blocks = ToolSteps.blocks(from: [step(ToolSteps.callRole, "A", "a"), card, step(ToolSteps.resultRole, "A", "a-out")])
+    XCTAssertEqual(blocks.count, 2)
+    guard case .steps(_, let paired) = blocks[0] else { return XCTFail("expected steps first") }
+    XCTAssertEqual(paired.map(\.result), [.string("a-out")])
   }
 
   func testAnIDDoesNotPairAcrossTurns() {
