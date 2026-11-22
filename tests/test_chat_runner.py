@@ -1079,6 +1079,7 @@ def test_real_agent_loop_starts_on_the_spawn_model_and_survives_an_unconfirmed_s
     ]
     errors = [f for f in emitted if f["type"] == "error"]
     assert [f["kind"] for f in errors] == ["model_unavailable"]
+    assert [f.get("completion") for f in emitted if f["type"] == "done"].count("not_submitted") == 1
     assert [f["type"] for f in emitted].count("done") == 4
 
 

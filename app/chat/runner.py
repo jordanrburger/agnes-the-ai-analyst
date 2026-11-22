@@ -4571,9 +4571,9 @@ async def _switch_model(
         try:
             await client.set_model(model)
             return None
-        except transport_errors:
-            raise
         except Exception as exc:  # noqa: BLE001
+            if type(exc) is not Exception or isinstance(exc, transport_errors):
+                raise
             if attempt == 0 and MODEL_UNCONFIRMED_ERROR in str(exc):
                 continue
             return str(exc) or type(exc).__name__
@@ -5022,7 +5022,7 @@ async def _real_agent_loop(
                     print(f"set_model({requested_model!r}) failed: {model_error}", file=sys.stderr, flush=True)
                     current_model = _MODEL_UNKNOWN
                     _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
-                    _emit({"type": "done"})
+                    _emit({"type": "done", "completion": "not_submitted"})
                     continue
                 current_model = requested_model
 

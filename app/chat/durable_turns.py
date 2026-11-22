@@ -1047,6 +1047,7 @@ class DurableTurns:
         chat_id = live.chat_id
         generation = live.owner_generation
         groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, chat_id, generation)
+        partials = self._m._partial_snapshot(live, REASON_RUNNER_LOST)
         for index, group in enumerate(groups):
             ok = await self.quiesce_and_recover(
                 chat_id,
@@ -1055,6 +1056,7 @@ class DurableTurns:
                 int(group["max_generation"]),
                 REASON_RUNNER_LOST,
                 stop_runner=lambda: self._dispose_handle(live),
+                partials=partials,
                 clear_flag=index == len(groups) - 1,
             )
             if not ok:

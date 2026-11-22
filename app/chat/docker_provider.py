@@ -785,7 +785,7 @@ class DockerSandboxProvider:
             container_id=container_id,
             stdin=_StdinWriter(self._client, name),
             stdout=_StreamReaderAdapter(),
-            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES),
+            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES, tail_starts_mid_line=not replay),
             _client=self._client,
             _stream=stream,
         )

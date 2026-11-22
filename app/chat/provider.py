@@ -44,13 +44,13 @@ class _StreamReaderAdapter:
 
     _EOF = object()
 
-    def __init__(self, *, tail_bytes: int = 0) -> None:
+    def __init__(self, *, tail_bytes: int = 0, tail_starts_mid_line: bool = False) -> None:
         self._buf = bytearray()
         self._queue: asyncio.Queue = asyncio.Queue()
         self._eof = False
         self._tail_bytes = tail_bytes
         self._tail = bytearray()
-        self._tail_cut_mid_line = False
+        self._tail_cut_mid_line = tail_starts_mid_line
 
     def feed(self, chunk: bytes) -> None:
         # Called from the provider's callback context. Non-blocking; the

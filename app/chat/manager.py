@@ -1745,7 +1745,7 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
 
 _CREDENTIAL_LITERAL = re.compile(
     r"(?i)([\w-]{0,64}(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]{0,64}[\"']?)"
-    r"(\s{0,8}[:=]?\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,()]{1,512})"
+    r"(\s{0,8}[:=]?\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,]{1,512})"
 )
 _AUTH_SCHEME_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s,()\"']+")
 _TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
@@ -1776,8 +1776,10 @@ def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
 
     window = _RUNNER_CRASH_LOG_MESSAGE_CHARS * 4
     if len(message) > window:
+        starts_mid_line = message[-window - 1] != "\n"
         message = message[-window:]
-        message = message.split("\n", 1)[1] if "\n" in message else ""
+        if starts_mid_line:
+            message = message.split("\n", 1)[1] if "\n" in message else ""
     message = export_text(_redacted_for_log(message))[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:] if message else ""
     stderr_tail = export_text(_redacted_for_log(stderr_tail)) if stderr_tail else ""
     return message, stderr_tail

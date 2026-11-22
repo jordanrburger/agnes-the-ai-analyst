@@ -511,7 +511,7 @@ class ComputerSandboxProvider:
             session_id=session_id,
             stdin=_StdinWriter(client, name, session_id),
             stdout=_StreamReaderAdapter(),
-            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES),
+            stderr=_StreamReaderAdapter(tail_bytes=RUNNER_STDERR_TAIL_BYTES, tail_starts_mid_line=not replay),
             _client=client,
             boot_dir=boot_dir_for(session_id),
             share_root=share_root,
