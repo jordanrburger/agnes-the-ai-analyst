@@ -8656,10 +8656,17 @@ class ChatManager:
             frame.pop("sources", None)
             frame["artifacts"] = []
             return
+        owner: dict | None = None
         try:
-            owner: dict | None = None
             if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
                 owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
+        except Exception:
+            logger.warning(
+                "assistant frame document links failed for chat %s; sending the answer without links",
+                live.chat_id,
+                exc_info=True,
+            )
+        try:
             await asyncio.to_thread(self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts)
         except Exception:
             logger.warning(
