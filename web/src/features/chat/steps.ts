@@ -1,7 +1,6 @@
 import type { ToolPart } from './model'
 import { REFUSED_STEP, STEP_APPROVAL } from './approvalView'
 import { stepLabels, type StepLabels } from './stepLabels'
-import { textingStyleOn } from './textingStyle'
 import { errorLine, notConnectedTarget } from './toolText'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -260,9 +259,6 @@ export const progressLine = (
   recovered: boolean,
 ): string => {
   const active = live ? parts.filter((p) => p.state === 'input-available').at(-1) : undefined
-  const latest = live && textingStyleOn() ? parts.at(-1) : undefined
-  if (!active && latest)
-    return isGenericStep(latest) ? 'Working…' : `${partLabels(latest).present}…`
   if (!active) return stepsSummary(parts, recovered)
   if (active.approval === 'waiting') return WAITING_FOR_OK
   const present = isGenericStep(active) ? 'Working' : partLabels(active).present

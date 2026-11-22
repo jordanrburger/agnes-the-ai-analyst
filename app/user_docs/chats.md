@@ -215,15 +215,15 @@ into a one-line summary such as "Queried data 3 times · 2 more steps" when the
 answer is done. It does not open into a list of steps.
 
 Your administrator can also have {{ brand }} talk the way a colleague texts.
-It then writes a few short messages as the work goes on, each in its own
-bubble: a line that it is on it, a line when it finds something worth telling
-you, such as the table it picked, and a short answer last, with a card, chart
-or view under it when a number says it best. Each message arrives whole,
-not word by word. While it works, one status line
-in its own words says what it is doing, such as "Calculating MRR", and
-replaces itself with each step. When the answer is done the line folds into a
-count such as "3 steps"; open it to see each step, what ran and what came
-back. Sources, questions and requests for permission show as before.
+It then writes short messages, each in its own bubble: a line when it finds
+something worth telling you, such as the table it picked, and a short answer
+last, with a card, chart or view under it when a number says it best. Each
+message arrives whole, not word by word. While it works, one pulsing line in
+its own words says what it is doing, such as "Calculating MRR", and changes
+with each step; it disappears when the answer arrives, and the steps are not
+listed afterwards. A step that failed and left the answer incomplete still
+shows with its reason. Sources, questions and requests for permission show as
+before.
 
 ### Commands {{ brand }} will not run
 

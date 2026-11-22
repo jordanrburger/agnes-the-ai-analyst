@@ -492,11 +492,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Agents talk like a colleague texting. The workspace prompt and every agent's instructions gain a "
-            '"How to talk" section: one short line before the work starts, a short update when something worth '
-            "saying turns up, and a short answer with a view under it when a number or chart helps. Each step "
-            "carries a short status the agent writes itself. In the web chat every update is its own bubble that arrives whole, one "
-            "status line under it replaces itself while the agent works, and when the answer is in the steps fold "
-            "into one line that opens to the full list. Off: one bubble per turn and the existing progress display."
+            '"How to talk" section: a short line before the work, a short update when something worth saying '
+            "turns up, a plain-words description on every step, and a short answer with a view under it when a "
+            "number or chart helps. In the web chat every message is a bubble that arrives whole, one pulsing "
+            "line in the agent's words says what it is doing while it works, and finished steps are not listed. "
+            "Off: one flat message per turn and the existing step display."
         ),
     ),
     Switch(

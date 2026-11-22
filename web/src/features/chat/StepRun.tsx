@@ -3,6 +3,7 @@ import type { ToolPart } from './model'
 import { inlineAgentOutputOn } from './inlineAgentOutput'
 import { ProgressLine } from './ProgressLine'
 import { StepGroup } from './StepGroup'
+import { hasFailedStep } from './steps'
 import { textingStyleOn } from './textingStyle'
 
 export const StepRun = (props: {
@@ -10,12 +11,14 @@ export const StepRun = (props: {
   live: boolean
   recovered: boolean
   failed?: boolean
-  writing?: boolean
 }) => {
+  const texting = textingStyleOn()
   const hands = props.parts.filter((part) => isHandRequestTool(part.tool))
   const rest = props.parts.filter((part) => !isHandRequestTool(part.tool))
   const group =
-    rest.length === 0 ? null : (textingStyleOn() ? props.live : inlineAgentOutputOn()) ? (
+    rest.length === 0 ||
+    (texting && (props.live || !hasFailedStep(rest) || props.recovered)) ? null : texting ||
+      inlineAgentOutputOn() ? (
       <ProgressLine {...props} parts={rest} />
     ) : (
       <StepGroup {...props} parts={rest} />

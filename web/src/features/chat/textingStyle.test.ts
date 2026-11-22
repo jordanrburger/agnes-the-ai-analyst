@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Segment } from './segments'
-import { updateKeys, writtenStatus } from './textingStyle'
+import { liveStatus, updateKeys, writtenStatus } from './textingStyle'
 
 it('treats only text written before the last steps as an update', () => {
   const segments: Segment[] = [
@@ -19,4 +19,20 @@ it('keeps a short one-line status and drops anything else', () => {
   expect(writtenStatus('a\nb')).toBe('')
   expect(writtenStatus('x'.repeat(81))).toBe('')
   expect(writtenStatus(undefined)).toBe('')
+})
+
+it('names what the agent is doing between and during steps', () => {
+  expect(liveStatus([], false)).toEqual({ label: 'Thinking…', moment: 'thinking' })
+  expect(liveStatus([], true)).toEqual({ label: 'Writing…', moment: 'writing' })
+  const running = {
+    type: 'tool' as const,
+    tool: 'query',
+    tool_use_id: 't1',
+    state: 'input-available' as const,
+    args: { sql: 'select 1 from mrr_aggregated' },
+  }
+  expect(liveStatus([running], true)).toEqual({
+    label: 'Looking up MRR aggregated…',
+    moment: 'searching',
+  })
 })
