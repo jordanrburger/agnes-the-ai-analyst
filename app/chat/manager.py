@@ -349,7 +349,7 @@ _CRASH_LOG_KINDS = frozenset(
         "turn_paused",
     }
 )
-_CREDENTIAL_LINE_KEYWORD = re.compile(r"(?i)cookie|authorization")
+_CREDENTIAL_LINE_KEYWORD = re.compile(r"(?i)cookie|authorization|password|passwd|secret|api[_-]?key|bearer")
 _CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
@@ -10139,10 +10139,12 @@ class ChatManager:
         live.live_activity = None
         publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
         for turn_id in lost:
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
-                if turn_id != head:
+            if turn_id != head:
+                with contextlib.suppress(Exception):
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
+            try:
                 await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
             except Exception:
                 logger.warning(
