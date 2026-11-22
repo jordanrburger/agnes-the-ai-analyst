@@ -33,6 +33,7 @@ after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
 - Tapping a push notification opens that chat, or the topic inside it.
+- Each push notification sets the number on the app icon to your count of new Needs you items in your [Inbox](/inbox), even while the app is closed.
 - While you have that chat open in the app, no banner is shown for it.
 - A push notification that does not belong to your current sign-in on the
   phone is ignored, so signing out or signing in as someone else never opens a

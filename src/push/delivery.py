@@ -106,6 +106,16 @@ def _agent_title(user: dict[str, Any], session_id: str) -> str:
         return DEFAULT_TITLE
 
 
+def _badge(user_id: str) -> int | None:
+    from app.notifications import inbox_counts
+
+    try:
+        return max(0, int(inbox_counts(user_id)["needs_you_new"]))
+    except Exception:
+        logger.warning("push badge count failed for user %s", user_id, exc_info=True)
+        return None
+
+
 def _credentials(config: ApnsConfig, environment: str) -> apns.ApnsCredentials:
     return apns.ApnsCredentials(
         environment=environment,
@@ -193,11 +203,12 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
     title = "" if row["kind"] == KIND_RETRACT else _agent_title(user, row["session_id"])
+    badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            result = _send_claimed(scope, config, title)
+            result = _send_claimed(scope, config, title, badge)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
@@ -214,7 +225,7 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     return result
 
 
-def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict:
+def _send_claimed(scope: Any, config: ApnsConfig, title: str, badge: int | None) -> Deferred | dict:
     claimed, device = scope.row, scope.device
     kind = claimed["kind"]
     expiration = int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0
@@ -253,6 +264,7 @@ def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict
             registration_id=device["id"],
             registration_generation=device["binding_generation"],
             request_id=claimed["target_id"] if card else None,
+            badge=badge,
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card
