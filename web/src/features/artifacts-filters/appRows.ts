@@ -23,7 +23,7 @@ export const KIND_HINTS = {
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
-const APP_PREFIX = 'app:'
+export const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
 export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
@@ -92,12 +92,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
     my_tags: app.my_labels ?? null,
-    capabilities: {
-      share: app.can_edit && app.kind !== 'linked',
-      edit: false,
-      public_links: false,
-      ask_agnes: false,
-    },
+    capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
 }

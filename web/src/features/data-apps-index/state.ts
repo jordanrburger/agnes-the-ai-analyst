@@ -54,7 +54,7 @@ export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
   const sort = raw.sort === 'name' || raw.sort === 'created' ? raw.sort : undefined
   const q = text(raw.q)
   const state = text(raw.state)
-  const type = text(raw.type) ?? legacy?.type
+  const type = legacy?.type ?? text(raw.type)
   const hosting = text(raw.hosting) ?? legacy?.hosting
   const sel = text(raw.sel)
   return {

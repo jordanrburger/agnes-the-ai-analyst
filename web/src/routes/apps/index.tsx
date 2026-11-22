@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppRowMenu } from '../../features/data-apps-index/AppRowMenu'
 import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
@@ -24,6 +24,7 @@ import {
 } from '../../features/data-apps-index/state'
 import type { DataAppRow } from '../../features/data-apps-index/types'
 import {
+  APP_PREFIX,
   appDetailsHref,
   appMatches,
   appToRow,
@@ -91,6 +92,21 @@ function AppsIndexRoute() {
   const [creating, setCreating] = useState<NewAppKind | null>(null)
   const [sharing, setSharing] = useState<DataAppRow | null>(null)
   const queryClient = useQueryClient()
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const id = target?.closest<HTMLElement>('[data-row-title]')?.dataset.rowTitle
+      if (!id?.startsWith(APP_PREFIX)) return
+      event.preventDefault()
+      void navigate({
+        resetScroll: false,
+        search: (prev: AppsSearch) => ({ ...prev, sel: id.slice(APP_PREFIX.length) }),
+      })
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navigate])
 
   const userId = bootstrap.user.id ?? ''
   const isAdmin = bootstrap.user.is_admin === true
