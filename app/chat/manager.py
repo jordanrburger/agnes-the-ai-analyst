@@ -9937,6 +9937,11 @@ class ChatManager:
             self._log_runner_crash_detail(live)
             if self._shutting_down:
                 return
+            job_bound_at_crash = [
+                turn
+                for turn in _outstanding_turn_ids(live)
+                if self._agent_job_turns.get(live.chat_id, turn) is not None
+            ]
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
             if runner_outage:
                 live.restart_count += 1
@@ -9960,14 +9965,6 @@ class ChatManager:
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
                     await self._end_headless_waiters(live)
-                # Given up on respawning: whatever turn was in flight ends
-                # here, with no ``done`` and no teardown to follow, so this
-                # is the only chance to stop the rail row pulsing — and, for
-                # the same reason, the only chance to end that turn's span
-                # and close its `agent_runs` row. Both live solely in this
-                # `LiveSession`, which nothing reads again after this
-                # return. Unlike a pause, this turn is not continuing
-                # anywhere, so it is a real failure.
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -9991,11 +9988,10 @@ class ChatManager:
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
-            settled_by_recovery = (
-                [turn for turn in _outstanding_turn_ids(live) if turn in live.durable_turns]
-                if self._durable.active(live)
-                else []
-            )
+            durably_tracked = live.durable_turns if self._durable.active(live) else set()
+            settled_by_recovery = [
+                turn for turn in _outstanding_turn_ids(live) if turn in durably_tracked or turn in job_bound_at_crash
+            ]
             try:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:

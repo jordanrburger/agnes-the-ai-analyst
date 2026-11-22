@@ -382,6 +382,13 @@ keeps arriving below. Press **Retry** to load the earlier messages again; if
 an answer is still being written, they load once it finishes. {{ brand }} also
 tries again by itself after each answer finishes.
 
+### If the model for a chat can't be confirmed
+
+When the model a chat uses cannot be confirmed at the moment you send a
+message, that message is not run. The chat says so and asks you to send it
+again; the chat itself keeps working, and the next message tries the model
+again.
+
 ### If the server restarts while an answer is being written
 
 On an instance with durable answers on, which is the default when {{ brand }} runs on
