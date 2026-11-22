@@ -221,6 +221,32 @@ final class BadgeStoreTests: XCTestCase {
         accounts: ["https://a.invalid"]), 6)
   }
 
+  func testTheFirstBindingTakesOverTheCountOnlyRowUnlessTheAppHasANewerReading() {
+    let store = makeStore()
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 4, asOf: 1_000), .applied(total: 4))
+    XCTAssertTrue(store.activate(keyA, account: "https://a.invalid", seed: nil, reactivate: true))
+    XCTAssertEqual(store.row(keyA)?.count, 4)
+    XCTAssertEqual(store.row(keyA)?.asOf, 1_000)
+    XCTAssertEqual(store.total(), 4)
+
+    XCTAssertEqual(store.applyAccount("https://b.invalid", count: 4, asOf: 1_000), .applied(total: 8))
+    XCTAssertTrue(
+      store.activate(keyB, account: "https://b.invalid", seed: BadgeSeed(count: 1, asOf: 2_000), reactivate: true))
+    XCTAssertEqual(store.row(keyB)?.count, 1)
+    XCTAssertEqual(store.total(), 5)
+  }
+
+  func testReactivatingATombstonedCountOnlyRowStartsFromAnUnknownCount() {
+    let store = makeStore()
+    let accountKey = BadgeKey.account("https://a.invalid")
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 6, asOf: 5_000), .applied(total: 6))
+    XCTAssertTrue(store.tombstone(accountKey, account: "https://a.invalid"))
+
+    XCTAssertEqual(store.applyAccount("https://a.invalid", count: 1, asOf: 1_000), .applied(total: 1))
+    XCTAssertEqual(store.row(accountKey)?.count, 1)
+    XCTAssertEqual(store.row(accountKey)?.asOf, 1_000)
+  }
+
   func testWithoutTheAppGroupContainerTheIconFallsBackToTheInMemorySum() {
     XCTAssertNil(SQLiteBadgeStore(directory: nil))
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("badges-file-\(UUID().uuidString)")

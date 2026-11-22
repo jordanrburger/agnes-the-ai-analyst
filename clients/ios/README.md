@@ -326,8 +326,10 @@ account without an active push binding (for example on a server with push
 off) gets a count-only row keyed by its origin, written only by the app from
 its foreground readings with the same `as_of` rule, counted in the store total
 the extension shows, tombstoned on sign-out and expiry, and retired in the same
-transaction that activates the account's first binding, so an account is never
-counted twice; the extension never writes a count-only row. An account whose
+transaction that activates the account's first binding, which takes over its
+count and `as_of` unless the app's own reading is newer, so an account is never
+counted twice; signing in again to the same server starts the row from an
+unknown count. The extension never writes a count-only row. An account whose
 row has no count yet adds its in-memory count. The app opens the store lazily,
 on its first guarded call, never when it is constructed. When the App Group container is unavailable (for example a
 build signed without the entitlement), the app falls back to the in-memory sum

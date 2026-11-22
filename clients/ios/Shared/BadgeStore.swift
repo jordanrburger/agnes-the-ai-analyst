@@ -190,9 +190,14 @@ final class SQLiteBadgeStore: BadgeStoring {
         """
       let id = Value.text(key.registrationID)
       let generation = Value.int(Int64(key.generation))
+      let accountKey = BadgeKey.account(account)
+      guard let carriedRow = fetch(db, accountKey) else { return nil }
       guard run(db, retire, [.text(account), id, generation]),
         run(db, insert, [id, generation, .text(account)])
       else { return nil }
+      if key != accountKey, let carried = carriedRow, !carried.tombstoned, let count = carried.count {
+        guard write(db, key, count: count, asOf: carried.asOf > 0 ? carried.asOf : nil) != nil else { return nil }
+      }
       guard let seed else { return true }
       return write(db, key, count: seed.count, asOf: seed.asOf) == nil ? nil : true
     } ?? false
@@ -257,7 +262,10 @@ final class SQLiteBadgeStore: BadgeStoring {
       guard active == 0 else { return .unknown }
       let upsert = """
         INSERT INTO badge_bindings (registration_id, generation, account) VALUES (?, ?, ?)
-        ON CONFLICT (registration_id, generation) DO UPDATE SET tombstoned = 0
+        ON CONFLICT (registration_id, generation) DO UPDATE SET
+          count = CASE WHEN tombstoned = 1 THEN NULL ELSE count END,
+          as_of = CASE WHEN tombstoned = 1 THEN 0 ELSE as_of END,
+          tombstoned = 0
         """
       guard run(db, upsert, [id, generation, .text(origin)]) else { return nil }
       return write(db, key, count: count, asOf: asOf)
