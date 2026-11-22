@@ -456,9 +456,9 @@ and its own switch.
    agnes admin push-secret status
    ```
 
-   `status` shows `set` or `unset` per environment. Use `--value-stdin`: the
-   hidden prompt reads a single line, and a `.p8` key has several, so the
-   server refuses what the prompt sends as `invalid_signing_key`.
+   `status` shows `set` or `unset` per environment. A `.p8` key has several
+   lines, so `set` reads it only from stdin; without `--value-stdin` it exits
+   and prints this form.
 4. Turn on the `push_notifications` switch (config key `push.apns.enabled`).
 
 Until all of that is in place the instance answers `503 push_not_enabled` and

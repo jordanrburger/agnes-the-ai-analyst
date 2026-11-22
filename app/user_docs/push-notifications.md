@@ -66,7 +66,7 @@ agnes admin push-secret set sandbox --value-stdin < AuthKey_<KEY_ID>.p8
 agnes admin push-secret status
 ```
 
-Use `--value-stdin`: the hidden prompt reads only one line and a `.p8` key has several, so a key typed or pasted at the prompt is refused. `status` shows `set` or `unset` for each environment. The key is never shown again.
+The key has several lines, so the command reads it only from the file through `--value-stdin`; without that option it stops and shows this form. `status` shows `set` or `unset` for each environment. The key is never shown again.
 
 4. Turn on the push notifications switch in the same settings (`push.apns.enabled`).
 
