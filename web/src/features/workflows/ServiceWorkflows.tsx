@@ -1,12 +1,14 @@
 import { AppLink, StateView, StatusMark, Timestamp, type Column, type Facet } from '../../patterns'
 import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import { failureText, jobFailed, jobScheduleText } from './builtInJobs'
+import { clip } from './present'
 import type { BuiltInJob } from './types'
 
 export const SERVICE_WORKFLOW = 'Service workflow'
 export const BUILT_IN_JOBS_DOC =
   '/documentation/admin-internal-job-alerts#the-list-of-built-in-jobs'
 const TURNED_OFF = 'Turned off'
+const FAILURE_CHARS = 120
 
 function jobOutcome(row: BuiltInJob): string {
   if (jobFailed(row)) return 'Failed'
@@ -60,9 +62,7 @@ function LastFailure({ row }: { row: BuiltInJob }) {
   return (
     <span className="tw:flex tw:flex-col">
       <Timestamp value={failure.at} />
-      <span className="tw:truncate tw:max-w-[32ch]" title={text}>
-        {text}
-      </span>
+      <span title={text}>{clip(text, FAILURE_CHARS)}</span>
     </span>
   )
 }
