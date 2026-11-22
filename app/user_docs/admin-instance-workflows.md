@@ -48,7 +48,9 @@ instance, in two sections under one search and Filter:
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
   They are grouped by area, with Maintenance last. A person who is not an
-  admin does not see the tab.
+  admin does not see the tab. While only `agent_workflows_engine` is on,
+  people's workflows do not exist, so admins see these two sections without
+  tabs.
 
 ### Built-in jobs
 

@@ -89,7 +89,8 @@ function WorkflowsRoute() {
     }),
     [bootstrap.user],
   )
-  const service = viewer.isAdmin && search.view === 'service'
+  const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
+  const service = viewer.isAdmin && (search.view === 'service' || !canAuthor)
   const jobs = useQuery({
     queryKey: BUILT_IN_JOBS_KEY,
     queryFn: client.builtInJobs,
@@ -107,7 +108,6 @@ function WorkflowsRoute() {
   const [creating, setCreating] = useState(false)
   const [writing, setWriting] = useState<{ goal: string } | null>(null)
   const [settingUp, setSettingUp] = useState<{ goal: string } | null>(null)
-  const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
   const canInstance = bootstrap.flags?.guards.agent_workflows_instance_authoring === true
 
   const peopleRows = useMemo(
@@ -127,7 +127,7 @@ function WorkflowsRoute() {
       ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
       : 'Processes written down as steps, checked before they can run and run with one person’s rights.',
   }
-  const views = viewer.isAdmin ? (
+  const views = viewer.isAdmin && canAuthor ? (
     <ViewTabs
       views={[
         { id: 'people', label: 'Workflows', href: '/workflows' },
