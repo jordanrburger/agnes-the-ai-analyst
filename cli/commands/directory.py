@@ -921,10 +921,11 @@ def import_absences_from_job(
         read_absences_file,
         report,
         require_range_support,
+        resolve_range,
     )
 
     rows, file_from, file_to = read_absences_file(file)
-    from_date, to_date = from_date or file_from, to_date or file_to
+    from_date, to_date = resolve_range(from_date, to_date, file_from, file_to)
     require_range_support(from_date, to_date)
     resp = api_put(
         f"/api/directory/sources/{quote(source, safe='')}/absences",

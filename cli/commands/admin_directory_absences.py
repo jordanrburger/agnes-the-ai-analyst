@@ -61,6 +61,16 @@ def read_absences_file(path: Path) -> tuple[list[dict], str | None, str | None]:
     return [_keep(row) for row in rows], bounds.get("from_date"), bounds.get("to_date")
 
 
+def resolve_range(
+    flag_from: str | None, flag_to: str | None, file_from: str | None, file_to: str | None
+) -> tuple[str | None, str | None]:
+    for name, value in (("--from", flag_from), ("--to", flag_to)):
+        if value is not None and not value.strip():
+            typer.echo(f"Error: {name} is empty. Give a date, or leave the option out.", err=True)
+            raise typer.Exit(1)
+    return flag_from or file_from, flag_to or file_to
+
+
 def require_range_support(from_date: str | None, to_date: str | None) -> None:
     if not (from_date or to_date):
         return
@@ -102,7 +112,7 @@ def import_absences(
     rows a call; import a longer history one range at a time. --dry-run shows the counts and writes nothing.
     """
     rows, file_from, file_to = read_absences_file(file)
-    from_date, to_date = from_date or file_from, to_date or file_to
+    from_date, to_date = resolve_range(from_date, to_date, file_from, file_to)
     require_range_support(from_date, to_date)
     resp = api_put(
         f"/api/admin/directory/sources/{quote(source, safe='')}/absences",
