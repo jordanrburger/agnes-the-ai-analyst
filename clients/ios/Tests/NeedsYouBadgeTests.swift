@@ -242,7 +242,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     XCTAssertEqual(model.needsYou.count, 0)
   }
 
-  func testReturningFromAnArtifactKeepsTheOlderPagesAndOnlyRefreshesTheCount() async {
+  func testReturningFromAnArtifactKeepsTheOlderPagesAndOnlyRefreshesTheCountWithoutSeen() async {
     let backend = FakeNeedsYouBackend(newCount: 4)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
@@ -256,8 +256,8 @@ final class NeedsYouBadgeTests: XCTestCase {
     await model.needsYouListShownAgain()
 
     let calls = await backend.calls
-    XCTAssertEqual(calls, ["list", "count", "seen", "count", "more", "count", "seen", "count"])
+    XCTAssertEqual(calls, ["list", "count", "seen", "count", "more", "count"])
     XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
-    XCTAssertEqual(tray.badge, 0)
+    XCTAssertEqual(tray.badge, 1)
   }
 }

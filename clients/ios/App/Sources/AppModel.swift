@@ -308,7 +308,7 @@ final class AppModel {
       : await model.refreshCount(api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard let count, revision == loginRevision, model === needsYou else { return }
     reconciler.tray.setBadge(count)
-    guard count > 0, needsYouOnScreen else { return }
+    guard reload, count > 0, needsYouOnScreen else { return }
     let seen = await model.markSeen(
       api: backend, onUnauthorized: { [weak self] in self?.expireIfCurrent(revision) })
     guard seen, revision == loginRevision, model === needsYou else { return }
