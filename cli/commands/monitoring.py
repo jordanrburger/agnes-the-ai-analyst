@@ -125,6 +125,9 @@ def _evaluation_text(data: dict, indent: str = "") -> None:
         _line(f"Problem: {str(data['error_code']).replace('_', ' ')}", indent + "  ")
     if data.get("outdated"):
         _line("The previous assessment is outdated and unavailable. Evaluate the set again.", indent + "  ")
+        if data.get("last_known"):
+            _line("Last known values, shown while your access to their sources is unchanged:", indent + "  ")
+            _result_text(data["last_known"], indent + "    ")
     elif data.get("result"):
         if data.get("data_stale"):
             _line("Source data is stale; this assessment is historical.", indent + "  ")

@@ -111,7 +111,8 @@ function verification(observation?: Observation) {
 }
 
 function observationFor(entry: Entry) {
-  return entry.set.evaluation?.result?.observations.find(
+  const evaluation = entry.set.evaluation
+  return (evaluation?.result ?? evaluation?.last_known)?.observations.find(
     (row) => row.indicator_id === entry.indicator.id,
   )
 }
@@ -747,10 +748,10 @@ export function MonitoringHome({
         : ''
     const state = paused
       ? 'Checks paused'
-      : observation?.status === 'stale' || evaluation?.data_stale
-        ? 'Last check used stale data'
-        : evaluation?.outdated
-          ? 'Last check is out of date'
+      : evaluation?.outdated
+        ? 'Out of date'
+        : observation?.status === 'stale' || evaluation?.data_stale
+          ? 'Last check used stale data'
           : observation?.status === 'unavailable'
             ? 'Couldn’t read this number at the last check'
             : null
@@ -966,6 +967,11 @@ export function MonitoringHome({
           const candidateHasNumber = hasNumericObservation(candidate)
           const latestHasNumber = hasNumericObservation(latest)
           if (candidateHasNumber !== latestHasNumber) return candidateHasNumber ? candidate : latest
+          if (candidateHasNumber) {
+            const candidateCurrent = !candidate.set.evaluation?.outdated
+            if (candidateCurrent !== !latest.set.evaluation?.outdated)
+              return candidateCurrent ? candidate : latest
+          }
           return observationTime(candidate) > observationTime(latest) ? candidate : latest
         })
         const entry = finding && hasNumericObservation(finding.entry) ? finding.entry : freshest
@@ -973,7 +979,9 @@ export function MonitoringHome({
         const label = readable(entry.indicator.name)
         const result = observation && observationResult(observation)
         const view = result ? tileView(result) : undefined
-        const status = tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
+        const status = entry.set.evaluation?.outdated
+          ? undefined
+          : tileStatus(view?.state ?? { kind: 'loading' }, needsAttention(entries))
         const headline =
           status?.tone === 'bad' && finding?.entry === entry ? finding.headline : undefined
         const moved =
@@ -997,6 +1005,7 @@ export function MonitoringHome({
               stale={
                 !!view && (observation?.status === 'stale' || !!entry.set.evaluation?.outdated)
               }
+              staleLabel={entry.set.evaluation?.outdated ? 'Out of date' : undefined}
               status={status}
               state={
                 view ? calm(view.state, shaped) : emptyState(entry, observation, recheck([entry]))
@@ -1075,7 +1084,7 @@ export function MonitoringHome({
     !!opened?.set.indicators?.length &&
     opened.set.indicators.every((row) => !!row.source.home_pin_id)
   const details = opened?.evaluation ?? opened?.set.evaluation
-  const observation = details?.result?.observations.find(
+  const observation = (details?.result ?? details?.last_known)?.observations.find(
     (row) => row.indicator_id === (opened?.indicator?.id ?? opened?.finding?.indicator_id),
   )
   const assessment = details?.result?.assessments.find(
@@ -1134,7 +1143,11 @@ export function MonitoringHome({
     opened?.finding?.explanation ??
     assessment?.explanation ??
     (details?.outdated
-      ? `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
+      ? observation
+        ? `This is the number from ${brand}’s last check. Its data or access changed since, so ${brand} needs to check it again before saying anything about it.`
+        : wholeSet && details?.last_known
+          ? `These are the numbers from ${brand}’s last check. Their data or access changed since, so ${brand} needs to check them again before saying anything about them.`
+          : `Its data or access changed after ${brand}’s last check, so that check no longer counts. Check again to see the number.`
       : wholeSet
         ? (setResult?.summary ?? `${brand} hasn’t run this check yet.`)
         : `${brand} hasn’t checked this number yet. It joins the next scheduled check.`)
@@ -1144,7 +1157,7 @@ export function MonitoringHome({
       : panelExplanationRaw
   const checkedAt =
     opened?.finding || assessment || observation || (wholeSet && setResult)
-      ? setResult?.evaluated_at
+      ? (setResult?.evaluated_at ?? details?.last_known?.evaluated_at ?? undefined)
       : undefined
   const setNeedsAttention = !!setResult?.assessments.some((row) => row.status === 'attention')
   const panelTone: { tone: StatusTone; label: string } = resolvedFinding
@@ -1185,7 +1198,9 @@ export function MonitoringHome({
     ? (opened.set.indicators ?? [])
         .map((indicator) => {
           const judged = setResult?.assessments.find((row) => row.indicator_id === indicator.id)
-          const seenValue = setResult?.observations.find((row) => row.indicator_id === indicator.id)
+          const seenValue = (setResult ?? details?.last_known)?.observations.find(
+            (row) => row.indicator_id === indicator.id,
+          )
           return { indicator, judged, seenValue }
         })
         .sort(
@@ -1427,8 +1442,12 @@ export function MonitoringHome({
                     ) : checkedAt ? (
                       <>
                         Checked <Timestamp value={checkedAt} mode="relative" />
-                        {behindData && ', before the newest numbers came in'}
                         {oldData && ', on data older than usual'}
+                      </>
+                    ) : null,
+                    details?.outdated && opened.set.next_due_at ? (
+                      <>
+                        Next check <Timestamp value={opened.set.next_due_at} mode="relative" />
                       </>
                     ) : null,
                   ]}
@@ -1636,7 +1655,9 @@ export function MonitoringHome({
                                   ? 'Within its usual range'
                                   : judged
                                     ? 'Couldn’t judge'
-                                    : 'Not checked yet'
+                                    : details?.outdated
+                                      ? 'Out of date'
+                                      : 'Not checked yet'
                               }
                             />
                           )
