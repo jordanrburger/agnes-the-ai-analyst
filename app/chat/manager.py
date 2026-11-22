@@ -10086,13 +10086,13 @@ class ChatManager:
             self._note_turn_outcome(live, "error")
         live.turn_in_flight = False
         self._record_answer_ended(live, head)
-        if not keep_partial:
+        if keep_partial and head is not None and not live.turns_undone:
+            live.turn_id = head
+        else:
             live.turn_buffer.clear()
         live.live_activity = None
         publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
         for turn_id in lost:
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
             if turn_id != head:
                 with contextlib.suppress(Exception):
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
@@ -10102,6 +10102,9 @@ class ChatManager:
                 logger.warning(
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
+        for turn_id in lost:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
 
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
