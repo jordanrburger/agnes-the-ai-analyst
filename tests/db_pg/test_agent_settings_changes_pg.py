@@ -25,12 +25,13 @@ def settings_world(schedule_world, monkeypatch):
 
 
 @pytest.fixture
-def more_computers(settings_world):
+def more_computers(settings_world, monkeypatch):
     import yaml
 
     from app.instance_config import _overlay_file, reset_cache
     from app.secrets import _state_dir
 
+    monkeypatch.delenv("STATE_DIR", raising=False)
     overlay = _overlay_file(_state_dir())
     before = overlay.read_text() if overlay.exists() else None
     current = yaml.safe_load(before or "") or {}
