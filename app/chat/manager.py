@@ -338,9 +338,21 @@ _CRASH_LOG_KINDS = frozenset(
         "subprocess_crashed",
         "server_restarting",
         "delivery_failed",
+        "copilot_error",
+        "budget_exhausted",
+        "run_budget_exhausted",
+        "task_yielded",
+        "engine_error",
+        "engine_session_unusable",
+        "engine_question_failed",
+        "engine_approval_failed",
+        "rate_limited",
+        "turn_paused",
     }
 )
-_CREDENTIAL_LINE = re.compile(r"(?im)^.*\b(?:cookie|set-cookie|authorization|proxy-authorization)\b.*$")
+_CREDENTIAL_LINE = re.compile(
+    r"(?im)^[^\n]{0,256}?[\"']?\b(?:set-cookie|cookie|proxy-authorization|authorization)[\"']?\s{0,8}[:=][^\n]*$"
+)
 _CRASH_DETAIL_WITHHELD = "(detail withheld: observability.content_export is off for chat)"
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
@@ -1735,8 +1747,8 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
 
 
 _CREDENTIAL_LITERAL = re.compile(
-    r"(?i)([\w-]*(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]*[\"']?)"
-    r"(\s*[:=]?\s*)((?:bearer|basic|token)\s+\S+|'[^']*'|\"[^\"]*\"|[^\s,()]+)"
+    r"(?i)([\w-]{0,64}(?:token|secret|password|passwd|apikey|api[_-]key|bearer|authorization|cookie)[\w-]{0,64}[\"']?)"
+    r"(\s{0,8}[:=]\s{0,8})((?:bearer|basic|token)\s{1,8}\S{1,512}|'[^']{0,512}'|\"[^\"]{0,512}\"|[^\s,()]{1,512})"
 )
 _AUTH_SCHEME_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s,()\"']+")
 _TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
@@ -1757,17 +1769,21 @@ def _runner_stderr_tail(handle: Any, limit: int) -> str:
     except Exception:
         logger.debug("reading a crashed runner's stderr failed", exc_info=True)
         return ""
+    if len(data) >= limit:
+        data = data.split(b"\n", 1)[1] if b"\n" in data else b""
     return data.decode("utf-8", errors="replace").strip()
 
 
 def _crash_detail_for_log(message: str, stderr_tail: str) -> tuple[str, str]:
     from src.observability.content_policy import export_text
 
-    message = _redacted_for_log(message)[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:]
-    stderr_tail = _redacted_for_log(stderr_tail)
-    if "\n" in stderr_tail:
-        stderr_tail = stderr_tail.split("\n", 1)[1]
-    return (export_text(message) if message else "", export_text(stderr_tail) if stderr_tail else "")
+    window = _RUNNER_CRASH_LOG_MESSAGE_CHARS * 4
+    if len(message) > window:
+        message = message[-window:]
+        message = message.split(None, 1)[1] if len(message.split(None, 1)) > 1 else ""
+    message = export_text(_redacted_for_log(message))[-_RUNNER_CRASH_LOG_MESSAGE_CHARS:] if message else ""
+    stderr_tail = export_text(_redacted_for_log(stderr_tail)) if stderr_tail else ""
+    return message, stderr_tail
 
 
 def _outstanding_turn_ids(live: LiveSession) -> list[str]:
