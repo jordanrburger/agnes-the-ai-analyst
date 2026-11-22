@@ -1083,7 +1083,7 @@ export function columns(
       id: 'hosting',
       header: 'Hosting',
       cell: (row) => (
-        <span className="tw:text-sm" style={{ color: T.textSecondary }}>
+        <span className="tw:text-sm tw:text-muted-foreground">
           <Hosting row={row} />
         </span>
       ),
