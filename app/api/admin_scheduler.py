@@ -13,12 +13,14 @@ router = APIRouter(prefix="/api/admin/scheduler", tags=["admin"])
 
 class SchedulerResult(BaseModel):
     state: Literal["ok", "failed", "off"] = Field(
-        description="off: the app answered that the job's feature is turned off on this server."
+        description="off: the job's feature is turned off on this server, as the app answered the scheduler or the "
+        "job reported; a call that found the previous run still going counts as ok."
     )
     at: datetime
     error: str | None = Field(default=None, description="The start of the error; null when the run was ok.")
     source: Literal["scheduler", "job"] = Field(
-        description="scheduler: the scheduler's own call to the app; job: the queued job that call started."
+        description="scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, "
+        "whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's."
     )
     job_id: str | None = None
 

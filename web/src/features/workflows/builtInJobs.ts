@@ -1,10 +1,13 @@
-import { clock, pluralize, type IndexGroup } from '../../patterns'
+import { clock, pluralize, weekday, type IndexGroup } from '../../patterns'
 import { scheduleText } from './present'
 import type { BuiltInJob } from './types'
 
 export const MAINTENANCE = 'Maintenance'
 
 const EVERY = /^every (\d+)([mh])$/
+const CRON_WEEKLY = /^cron (\d{1,2}) (\d{1,2}) \* \* ([0-6])$/
+const SUNDAY_UTC = Date.UTC(2026, 0, 4)
+const DAY_MS = 86_400_000
 const CRON_DAILY = /^cron (\d{1,2}) (\d{1,2}) \* \* \*$/
 const DAILY = /^daily ((?:\d{1,2}:\d{2})(?:,\s*\d{1,2}:\d{2})*)$/
 
@@ -41,6 +44,16 @@ export function jobScheduleText(schedule: string, now: Date = new Date()): strin
   if (cronDaily) {
     const minute = cronDaily[1]!.padStart(2, '0')
     return `Every day at ${utcClock(`${cronDaily[2]}:${minute}`, now)}`
+  }
+  const cronWeekly = CRON_WEEKLY.exec(text)
+  if (cronWeekly) {
+    const at = new Date(
+      SUNDAY_UTC +
+        Number(cronWeekly[3]) * DAY_MS +
+        Number(cronWeekly[2]) * 3_600_000 +
+        Number(cronWeekly[1]) * 60_000,
+    )
+    return `Every ${weekday(at)} at ${clock(at)}`
   }
   if (text.startsWith('cron ')) {
     const words = scheduleText(text)

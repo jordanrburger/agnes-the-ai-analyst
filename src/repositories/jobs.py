@@ -128,6 +128,11 @@ def _named_sql_to_positional(sql: str, params: Dict[str, Any]) -> tuple[str, Lis
     return _NAMED_PARAM_RE.sub(_sub, sql), values
 
 
+def _job_result(payload: Any) -> Optional[Dict[str, Any]]:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    return result if isinstance(result, dict) else None
+
+
 class JobsRepository:
     #: Worker-runtime lane identifiers (Task 3 registers job kinds against
     #: one of these). Plain string constants — duplicated (not imported)
@@ -391,21 +396,22 @@ class JobsRepository:
             return out
         placeholders = ",".join(["?"] * len(kinds))
         rows = self.conn.execute(
-            f"SELECT id, kind, status, error, started_at, finished_at, last_rank, status_rank FROM ("
-            f"SELECT id, kind, status, error, started_at, finished_at, "
+            f"SELECT id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank FROM ("
+            f"SELECT id, kind, status, error, started_at, finished_at, payload_json, "
             f"ROW_NUMBER() OVER (PARTITION BY kind ORDER BY finished_at DESC) AS last_rank, "
             f"ROW_NUMBER() OVER (PARTITION BY kind, status ORDER BY finished_at DESC) AS status_rank "
             f"FROM jobs WHERE kind IN ({placeholders}) AND status IN ('done', 'failed') AND finished_at IS NOT NULL"
             f") ranked WHERE last_rank = 1 OR (status = 'failed' AND status_rank = 1)",
             list(kinds),
         ).fetchall()
-        for job_id, kind, status, error, started_at, finished_at, last_rank, status_rank in rows:
+        for job_id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank in rows:
             entry = {
                 "id": job_id,
                 "status": status,
                 "error": error,
                 "started_at": started_at,
                 "finished_at": finished_at,
+                "result": _job_result(self._decode({"payload_json": payload_json})["payload_json"]),
             }
             slot = out.get(kind)
             if slot is None:

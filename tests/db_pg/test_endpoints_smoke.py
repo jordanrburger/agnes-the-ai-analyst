@@ -1337,9 +1337,26 @@ class TestSchedulerJobsSmoke:
                             "endpoint": "/api/admin/run-audit-prune",
                             "method": "POST",
                         },
+                        {
+                            "name": "data-app-idle-reaper",
+                            "schedule": "every 5m",
+                            "endpoint": "/api/data-apps/reap-idle",
+                            "method": "POST",
+                        },
                     ],
-                    "outcomes": {"audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"}},
-                    "failures": {"audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"}},
+                    "outcomes": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {
+                            "at": now,
+                            "ok": False,
+                            "status": 404,
+                            "error": 'HTTP 404: {"detail":"data_apps_disabled"}',
+                        },
+                    },
+                    "failures": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: earlier"},
+                    },
                 }
             )
         )
@@ -1359,6 +1376,8 @@ class TestSchedulerJobsSmoke:
             assert rows["jobs-prune"]["last_result"]["state"] == "failed"
             assert rows["jobs-prune"]["last_failure"]["error"] == "disk full"
             assert rows["audit-prune"]["last_failure"]["error"] == "HTTP 500: boom"
+            assert rows["data-app-idle-reaper"]["last_result"]["state"] == "off"
+            assert rows["data-app-idle-reaper"]["last_failure"]["error"] == "HTTP 500: earlier"
             analyst = c.get("/api/admin/scheduler/jobs", headers=_analyst_headers(seeded_app_both))
             assert analyst.status_code == 403
         finally:

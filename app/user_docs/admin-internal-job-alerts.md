@@ -25,8 +25,11 @@ configuration, and you cannot pause or start one here.
 
 How the list is filled: the scheduler writes what it runs and how each call
 ended to its status file in the server's data folder, at start, every minute
-and after each run. For a job that queues work, the result comes from the job
-itself. If the section says the scheduler has not reported, the scheduler is
+and after each run. For a job that queues work, the result is the newest
+finished run of that job, whoever started it: the schedule, an admin or a
+workflow. So a run an admin starts by hand after a failure shows as the
+job's last result. A call that finds the previous run still going is not a
+failure, and a job that reports its feature is off reads **Turned off**. If the section says the scheduler has not reported, the scheduler is
 not running yet or does not share the data folder with the app. If the page
 says the scheduler last reported more than five minutes ago, check that the
 scheduler is running; an admin can restart it from the server settings.

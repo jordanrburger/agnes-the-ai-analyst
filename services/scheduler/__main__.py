@@ -50,6 +50,7 @@ from src.process_restart import (
     supervisor_detected,
 )
 from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
+from src.scheduler_outcomes import classify, newest
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -156,9 +157,22 @@ def _load_status() -> None:
         logger.warning("scheduler: could not read %s; starting from no outcomes", _STATUS_PATH, exc_info=True)
 
 
+def _on_disk() -> dict:
+    try:
+        if _STATUS_PATH.exists():
+            stored = json.loads(_STATUS_PATH.read_text())
+            return stored if isinstance(stored, dict) else {}
+    except Exception:
+        logger.debug("scheduler: could not read %s before writing it", _STATUS_PATH, exc_info=True)
+    return {}
+
+
 def _persist_status() -> None:
     try:
         with _status_lock:
+            stored = _on_disk()
+            for key in ("outcomes", "failures"):
+                _status[key] = newest(_status[key], stored.get(key))
             payload = {
                 "version": _STATUS_VERSION,
                 "process": _process_identity(),
@@ -182,10 +196,11 @@ def _report_rows(jobs: list) -> None:
 
 
 def _record_outcome(name: str, at: str, ok: bool, status: "int | None", error: "str | None") -> None:
-    entry = {"at": at, "ok": ok, "status": status, "error": error}
+    state = classify(ok, status, error)
+    entry = {"at": at, "ok": ok, "status": status, "error": error, "state": state}
     with _status_lock:
         _status["outcomes"][name] = entry
-        if not ok:
+        if state == "failed":
             _status["failures"][name] = entry
     _persist_status()
 

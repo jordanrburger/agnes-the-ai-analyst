@@ -49,7 +49,7 @@ function LastRun({ row }: { row: BuiltInJob }) {
     <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
       <StatusMark tone="failed" label="Failed" />
       <span>·</span>
-      <Timestamp value={row.last_result?.at ?? at} />
+      <Timestamp value={at} />
       {row.problem?.url ? <AppLink href={row.problem.url}>Open the alert</AppLink> : null}
     </span>
   )

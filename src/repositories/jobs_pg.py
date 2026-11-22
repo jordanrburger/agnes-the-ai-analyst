@@ -149,6 +149,11 @@ def decode_job_row(d: Dict[str, Any]) -> Dict[str, Any]:
     return JobsPgRepository._decode(d)
 
 
+def _job_result(payload: Any) -> Optional[Dict[str, Any]]:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    return result if isinstance(result, dict) else None
+
+
 class JobsPgRepository:
     #: Worker-runtime lane identifiers — see ``JobsRepository.HEAVY_LANE``
     #: for why these are duplicated rather than imported from the DuckDB
@@ -441,8 +446,8 @@ class JobsPgRepository:
         if not kinds:
             return out
         stmt = sa.text(
-            "SELECT id, kind, status, error, started_at, finished_at, last_rank, status_rank FROM ("
-            "SELECT id, kind, status, error, started_at, finished_at, "
+            "SELECT id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank FROM ("
+            "SELECT id, kind, status, error, started_at, finished_at, payload_json, "
             "ROW_NUMBER() OVER (PARTITION BY kind ORDER BY finished_at DESC) AS last_rank, "
             "ROW_NUMBER() OVER (PARTITION BY kind, status ORDER BY finished_at DESC) AS status_rank "
             "FROM jobs WHERE kind IN :kinds AND status IN ('done', 'failed') AND finished_at IS NOT NULL"
@@ -452,6 +457,7 @@ class JobsPgRepository:
             rows = conn.execute(stmt, {"kinds": list(kinds)}).mappings().all()
         for row in rows:
             entry = {k: row[k] for k in ("id", "status", "error", "started_at", "finished_at")}
+            entry["result"] = _job_result(self._decode({"payload_json": row["payload_json"]})["payload_json"])
             slot = out.get(row["kind"])
             if slot is None:
                 continue

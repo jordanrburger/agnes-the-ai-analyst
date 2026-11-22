@@ -167,17 +167,20 @@ def scheduled_jobs(
 ):
     """List Agnes's built-in jobs with their schedule, last run and last failure.
 
-    One row per scheduler row, grouped by area; admins only.
+    One row per scheduler row, grouped by area; admins only. Server-only: the
+    rows and their runs are the server's own state, never pulled to this
+    machine, so there is no --scope.
     """
     resp = api_get("/api/admin/scheduler/jobs")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2))
         return
     if not body.get("reported"):
         typer.echo("The scheduler has not reported its jobs yet.")
+        typer.echo("source: server")
         return
     if body.get("stale"):
         typer.echo(f"The scheduler last reported at {body.get('seen_at')}; it may be down.")
@@ -193,3 +196,9 @@ def scheduled_jobs(
             f"{row.get('area', ''):<22}  {row.get('label', ''):<36}  {row.get('schedule', ''):<16}  "
             f"{row.get('last_run_at') or '-':<26}  {outcome}"
         )
+        failure = row.get("last_failure")
+        if failure:
+            error = " ".join(str(failure.get("error") or "").split())
+            clipped = error[:117] + "..." if len(error) > 120 else error
+            typer.echo(f"{'':<24}last failure {failure.get('at')}: {clipped}")
+    typer.echo("source: server")
