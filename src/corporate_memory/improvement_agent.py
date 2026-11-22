@@ -44,7 +44,6 @@ from src.corporate_memory.knowledge_scope import (
     TEAM_HINT_GROUP_KEY,
     AuthorScope,
     author_scope,
-    listed_group_names,
     load_knowledge_groups,
     outside_team_reason,
     team_hint_scope_on,
@@ -267,7 +266,6 @@ class _Run:
         self.definitions_unreadable = loaded_terms is None
         self.knowledge_groups = load_knowledge_groups()
         self.team_hint_scope = self.knowledge_groups is None and team_hint_scope_on()
-        self.team_pool = listed_group_names() if self.team_hint_scope else frozenset()
         self.active_people: frozenset[str] | None = None
         self.universal_groups: dict[str, bool] = {}
         self.stats = {
@@ -443,11 +441,7 @@ class _Run:
         return self.universal_groups[group_id]
 
     def _team_groups_of(self, user_id: str | None) -> dict[str, str]:
-        named = {
-            name: self.group_ids[name]
-            for name in self._groups_of(user_id)
-            if name in self.group_ids and (not self.team_pool or name in self.team_pool)
-        }
+        named = {name: self.group_ids[name] for name in self._groups_of(user_id) if name in self.group_ids}
         return {name: group_id for name, group_id in named.items() if not self._reaches_everyone(group_id)}
 
     def _team_hinted(self, signal: dict) -> bool:
