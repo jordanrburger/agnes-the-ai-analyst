@@ -58,9 +58,11 @@ def test_an_artifact_past_a_cutoff_or_withholding_its_rows_now_hides_the_last_va
     assert kept() == set()
     policy["sql"] = None
     assert kept() == {"i1"}
-    snapshot.update(row_count=None, last_error="snapshot_unavailable")
+    snapshot.update(last_error="refresh_failed")
     assert kept() == set()
-    snapshot.update(row_count=3, last_error=None)
+    snapshot.update(last_error=None, row_count=None)
+    assert kept() == set()
+    snapshot.update(row_count=3)
     assert kept() == {"i1"}
     snapshot["verification"] = {"status": "lapsed", "reason": "approval_revoked"}
     monkeypatch.setattr("src.artifacts.verified_metrics.withholds_rows", lambda verification: True)
