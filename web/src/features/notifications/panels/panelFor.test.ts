@@ -161,18 +161,14 @@ describe('summaryFor', () => {
     })
   })
 
-  it('keeps the agent and the ask as the headline of a waiting chat card', () => {
-    expect(
-      summaryFor({
-        kind: 'chat_approval',
-        title: 'Data analyst: Needs your approval',
-        body: 'Quarterly revenue',
-        url: '/chat?session=s1',
-      }),
-    ).toEqual({
-      headline: 'Data analyst: Needs your approval',
-      detail: 'Quarterly revenue',
-      action: { label: 'Open the chat', href: '/chat?session=s1' },
-    })
-  })
+  it.each(['chat_approval', 'chat_question'])(
+    '%s keeps its title as the headline and its body as the detail',
+    (kind) => {
+      const item = { kind, title: 'T', body: 'B', url: '/chat?session=s1' }
+      const view = summaryFor(item)
+      expect(view.headline).toBe(item.title)
+      expect(view.detail).toBe(item.body)
+      expect(view.action?.href).toBe(item.url)
+    },
+  )
 })

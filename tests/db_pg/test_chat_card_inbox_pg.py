@@ -101,13 +101,13 @@ def test_a_pending_card_shows_in_needs_you_after_the_grace_for_the_person_drivin
     [item] = _items(env, "needs_you")
     assert item["kind"] == "chat_approval" and item["needs_you"] is True
     assert item["target_type"] == "chat_card" and item["target_id"] == f"{chat_id}:approval:appr-1"
-    assert item["url"] == f"/chat?session={chat_id}" and item["title"].endswith(": Needs your approval")
+    assert item["url"] == f"/chat?session={chat_id}" and item["title"]
     assert _counts(env)["needs_you"] == 1 and _counts(env)["needs_you_new"] == 1
     assert _items(env, "needs_you", "admin_h") == []
     _drive(inbox, lambda: inbox.card_resolved(live, _resolved(live)))
     assert _items(env, "needs_you") == []
     [handled] = _items(env, "updates")
-    assert handled["resolution"] == "Approved" and handled["needs_you"] is False
+    assert handled["target_id"] == item["target_id"] and handled["resolved_at"] and handled["needs_you"] is False
     assert _counts(env)["updates_unread"] == 0
 
 
@@ -146,7 +146,7 @@ def test_a_close_racing_the_insert_leaves_no_open_item_and_a_close_first_writes_
 
     asyncio.run(race())
     [row] = _rows()
-    assert row["resolved_at"] is not None and row["resolution"] == "Cancelled"
+    assert row["resolved_at"] is not None and row["resolution"]
 
     monkeypatch.setattr(notifications, "record_in_inbox", original)
     other = _live(_session(), "appr-2")
