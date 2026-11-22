@@ -19,9 +19,12 @@ function utcClock(time: string, now: Date): string {
 
 function nextUtcWeekday(day: number, hours: number, minutes: number, now: Date): Date {
   const ahead = (day - now.getUTCDay() + 7) % 7
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ahead, hours, minutes),
-  )
+  const slot = (days: number) =>
+    new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days, hours, minutes),
+    )
+  const thisWeek = slot(ahead)
+  return thisWeek.getTime() > now.getTime() ? thisWeek : slot(ahead + 7)
 }
 
 function joined(items: string[]): string {

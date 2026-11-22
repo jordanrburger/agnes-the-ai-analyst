@@ -13367,8 +13367,11 @@ def register_foundation_tools(
         job reported to the admins. ``off`` means the job's feature is turned off
         on this server: the app answered the scheduler so, or the job reported it
         (App job schedules while App jobs are off). A call that found the
-        previous run still going counts as ok, and for a row that queues a job
-        the result is the newest finished run of that kind, whoever started it.
+        previous run still going counts as ok. For a row that queues a job, the
+        result is the newer of two things: the newest finished run of that kind,
+        whoever started it (``source`` job, with its ``job_id``), and a scheduler
+        call that failed to queue it at all (``source`` scheduler, a dispatch
+        failure such as an unreachable app or an HTTP error).
         ``reported`` is false until the scheduler has
         written its status where the app can read it; ``stale`` is true when it
         has not reported for more than 5 minutes.
