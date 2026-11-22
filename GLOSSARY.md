@@ -1810,7 +1810,7 @@ The People Highlight that marks the gaps in who covers whom: an agent without a 
 _Avoid_: Coverage, Cover gaps, bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
 
 **Absence**:
-One approved period a person is away, as an admin imports it per source from the HR or leave system: the person, the first and last day, and whether it starts or ends at midday. Agnes keeps only the absences in a window from 30 days ago to 30 days ahead, and never a reason, a type of leave, a comment or an approval status. An absence is the record; what People shows from it is Away.
+One approved period a person is away, as an admin or a nightly job imports it per source from the HR or leave system: the person, the first and last day, and whether it starts or ends at midday. Agnes stores what the source sends, a history or a plan ahead, and never a reason, a type of leave, a comment or an approval status. An absence is the record; what People shows from it is Away.
 _Avoid_: leave, vacation, holiday, time off, out of office (each names a kind of absence Agnes does not store)
 
 **Away**:

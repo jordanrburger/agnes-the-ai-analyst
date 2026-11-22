@@ -27776,34 +27776,34 @@ export interface components {
         };
         AbsencesImport: {
             dry_run: boolean;
+            from_date?: string | null;
             rows: components["schemas"]["AbsenceRow"][];
+            to_date?: string | null;
         };
         AbsencesImportResult: {
             dry_run: boolean;
-            expired: number;
+            from_date: string | null;
             not_approved: number;
-            outside_window: number;
+            outside_range: number;
             received: number;
             removed: number;
             source: string;
             stored: number;
+            to_date: string | null;
             unmatched: number;
             unmatched_emails: string[];
-            window_end: string;
-            window_start: string;
         };
         AbsencesJobImportResult: {
             dry_run: boolean;
-            expired: number;
+            from_date: string | null;
             not_approved: number;
-            outside_window: number;
+            outside_range: number;
             received: number;
             removed: number;
             source: string;
             stored: number;
+            to_date: string | null;
             unmatched: number;
-            window_end: string;
-            window_start: string;
         };
         AcceptBody: {
             consent: boolean;

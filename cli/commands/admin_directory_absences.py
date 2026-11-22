@@ -67,23 +67,26 @@ def _count(n: int, one: str, many: str) -> str:
 def import_absences(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
     source: str = typer.Option(..., "--source", help="Where the absences come from, e.g. hr"),
+    from_date: str | None = typer.Option(None, "--from", help="First day of the range this import replaces"),
+    to_date: str | None = typer.Option(None, "--to", help="Last day of the range this import replaces"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what the import would do; nothing is written"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Replace one source's approved absences around today from FILE.
+    """Store one source's approved absences from FILE.
 
     FILE is JSON (a list of rows, or an object with `rows`) or CSV with a header. Each row needs `email`,
     `start_date` and `end_date` (ISO dates, the first and last day away); `start_half_day` and `end_half_day`
     (true or false) mark an absence that starts or ends at midday. Export approved absences only: a row whose
     `status` is not `approved` is skipped. Every other column, such as a reason, a type of leave or a comment,
-    stays on this computer and is never sent. Agnes keeps the window from 30 days ago to 30 days ahead: rows
-    outside it are dropped, the source's absences in it are replaced, and absences that ended before it are
-    deleted for every source. An empty file clears the source. --dry-run shows the counts and writes nothing.
+    stays on this computer and is never sent. The file decides how much is stored, a whole history or a plan
+    ahead: without --from and --to it replaces every absence the source holds, with them only the absences that
+    overlap that range, and rows outside the range are skipped. Nothing is deleted on its own. At most 20,000
+    rows a call; import a longer history one range at a time. --dry-run shows the counts and writes nothing.
     """
     rows = read_absences(file)
     resp = api_put(
         f"/api/admin/directory/sources/{quote(source, safe='')}/absences",
-        json={"rows": rows, "dry_run": dry_run},
+        json={"rows": rows, "dry_run": dry_run, "from_date": from_date, "to_date": to_date},
         timeout=300.0,
     )
     if resp.status_code != 200:
@@ -91,8 +94,20 @@ def import_absences(
     report(
         resp.json(),
         as_json,
-        f"agnes admin directory absences import {shlex.quote(str(file))} --source {shlex.quote(source)}",
+        f"agnes admin directory absences import {shlex.quote(str(file))} --source {shlex.quote(source)}"
+        + range_flags(from_date, to_date),
     )
+
+
+def range_flags(from_date: str | None, to_date: str | None) -> str:
+    flags = [f"--from {shlex.quote(from_date)}" if from_date else "", f"--to {shlex.quote(to_date)}" if to_date else ""]
+    return "".join(f" {flag}" for flag in flags if flag)
+
+
+def _range(body: dict) -> str:
+    if not (body.get("from_date") or body.get("to_date")):
+        return ""
+    return f" ({body.get('from_date') or 'start'} to {body.get('to_date') or 'end'})"
 
 
 def report(body: dict, as_json: bool, rerun: str) -> None:
@@ -101,12 +116,11 @@ def report(body: dict, as_json: bool, rerun: str) -> None:
         return
     verb = "Would store" if body["dry_run"] else "Stored"
     typer.echo(
-        f"{verb} {_count(body['stored'], 'absence', 'absences')} for {body['source']} "
-        f"({body['window_start']} to {body['window_end']}); "
-        f"{body['removed']} removed, {body['expired']} expired."
+        f"{verb} {_count(body['stored'], 'absence', 'absences')} for {body['source']}{_range(body)}; "
+        f"{body['removed']} removed."
     )
-    if body["outside_window"]:
-        typer.echo(f"  {_count(body['outside_window'], 'row', 'rows')} outside the window, dropped.")
+    if body["outside_range"]:
+        typer.echo(f"  {_count(body['outside_range'], 'row', 'rows')} outside the range, skipped.")
     if body["not_approved"]:
         typer.echo(f"  {_count(body['not_approved'], 'row', 'rows')} not approved, skipped.")
     if body["unmatched"]:

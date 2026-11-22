@@ -902,6 +902,8 @@ def capabilities(
 def import_absences_from_job(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
     source: str = typer.Option(..., "--source", help="The source the token may refresh, e.g. hr"),
+    from_date: str | None = typer.Option(None, "--from", help="First day of the range this import replaces"),
+    to_date: str | None = typer.Option(None, "--to", help="Last day of the range this import replaces"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what the import would do; nothing is written"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
@@ -910,14 +912,15 @@ def import_absences_from_job(
     A scheduled job runs this with the same service account token as `agnes directory import`, carrying the
     scope `directory-import:<source>`. FILE is the same JSON or CSV as `agnes admin directory absences import`:
     `email`, `start_date`, `end_date` and optional `start_half_day` and `end_half_day`; a row whose `status`
-    is not `approved` is skipped, and every other column stays on this computer. Output has counts only,
-    never emails.
+    is not `approved` is skipped, and every other column stays on this computer. Without --from and --to it
+    replaces every absence the source holds; with them only the absences overlapping that range. Output has
+    counts only, never emails.
     """
-    from cli.commands.admin_directory_absences import read_absences, report
+    from cli.commands.admin_directory_absences import range_flags, read_absences, report
 
     resp = api_put(
         f"/api/directory/sources/{quote(source, safe='')}/absences",
-        json={"rows": read_absences(file), "dry_run": dry_run},
+        json={"rows": read_absences(file), "dry_run": dry_run, "from_date": from_date, "to_date": to_date},
         timeout=300.0,
     )
     if resp.status_code != 200:
@@ -929,7 +932,10 @@ def import_absences_from_job(
         typer.echo(f"Error ({resp.status_code}): {message}", err=True)
         raise typer.Exit(1)
     report(
-        resp.json(), as_json, f"agnes directory import-absences {shlex.quote(str(file))} --source {shlex.quote(source)}"
+        resp.json(),
+        as_json,
+        f"agnes directory import-absences {shlex.quote(str(file))} --source {shlex.quote(source)}"
+        + range_flags(from_date, to_date),
     )
 
 

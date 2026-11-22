@@ -8,7 +8,7 @@ from typing import Any
 from src.repositories import RequiresPostgresBackend, directory_absences_repo
 from src.user_identity import normalize_email
 
-WINDOW_DAYS = 30
+JOIN_LOOKBACK_DAYS = 30
 UPCOMING_DAYS = 14
 UNMATCHED_SHOWN = 100
 APPROVED = "approved"
@@ -26,17 +26,18 @@ def today() -> date:
     return datetime.now(UTC).date()
 
 
-def window(on: date) -> tuple[date, date]:
-    return on - timedelta(days=WINDOW_DAYS), on + timedelta(days=WINDOW_DAYS)
-
-
 def _approved(status: str | None) -> bool:
     return status is None or status.strip().lower() == APPROVED
 
 
-def import_absences(source: str, rows: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
-    on = today()
-    start, end = window(on)
+def import_absences(
+    source: str,
+    rows: list[dict[str, Any]],
+    *,
+    dry_run: bool,
+    from_date: date | None = None,
+    to_date: date | None = None,
+) -> dict[str, Any]:
     kept: list[dict[str, Any]] = []
     not_approved = 0
     outside = 0
@@ -45,7 +46,7 @@ def import_absences(source: str, rows: list[dict[str, Any]], *, dry_run: bool) -
         if not _approved(row.get("status")):
             not_approved += 1
             continue
-        if row["end_date"] < start or row["start_date"] > end:
+        if (from_date and row["end_date"] < from_date) or (to_date and row["start_date"] > to_date):
             outside += 1
             continue
         email = normalize_email(row["email"])
@@ -61,21 +62,20 @@ def import_absences(source: str, rows: list[dict[str, Any]], *, dry_run: bool) -
                 "end_half_day": bool(row.get("end_half_day")),
             }
         )
-    written = directory_absences_repo().replace(source, kept, window_start=start, window_end=end, dry_run=dry_run)
+    written = directory_absences_repo().replace(source, kept, from_date=from_date, to_date=to_date, dry_run=dry_run)
     unmatched = sorted(unreadable | set(written["unmatched"]))
     return {
         "source": source,
         "dry_run": dry_run,
-        "window_start": start,
-        "window_end": end,
+        "from_date": from_date,
+        "to_date": to_date,
         "received": len(rows),
         "stored": written["stored"],
-        "outside_window": outside,
+        "outside_range": outside,
         "not_approved": not_approved,
         "unmatched": len(unmatched),
         "unmatched_emails": unmatched[:UNMATCHED_SHOWN],
         "removed": written["removed"],
-        "expired": written["expired"],
     }
 
 
@@ -129,7 +129,7 @@ def away_by_email(emails: Iterable[str] | None = None) -> dict[str, dict[str, An
     if wanted == []:
         return {}
     try:
-        found = directory_absences_repo().periods(window(on)[0], wanted)
+        found = directory_absences_repo().periods(on - timedelta(days=JOIN_LOOKBACK_DAYS), wanted)
     except RequiresPostgresBackend:
         return {}
     shown: dict[str, dict[str, Any]] = {}

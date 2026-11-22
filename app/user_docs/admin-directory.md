@@ -502,21 +502,31 @@ agnes admin directory absences import absences.csv --source hr --dry-run
 agnes admin directory absences import absences.csv --source hr
 ```
 
-{{ brand }} keeps a **window** from 30 days ago to 30 days ahead. An import
-of a source replaces that source's absences inside the window; rows wholly
-outside it are dropped, and absences that ended before the window are deleted
-for every source on every import. A row with a `status` other than `approved`
-is skipped, and the CLI never sends any other column of the file. The answer
-says how many absences were stored, how many rows fell outside the window,
-were not approved or name an email the directory does not know (listed, so you
-can add an alias or import the person first), and how many absences were
-removed and expired. An empty file clears the source's absences. Import again
-at least weekly, so the window keeps moving; a daily job is best.
+{{ brand }} stores what you send, and you decide how much: a whole history, a
+plan for the year ahead or only the weeks around today. Without a range, an
+import replaces every absence the source holds. With `--from` and `--to` it
+replaces only the source's absences that overlap that range and skips rows
+wholly outside it, so a nightly job can refresh the weeks around today while
+an older history stays:
+
+```bash
+agnes admin directory absences import history-2025.csv --source hr --from 2025-01-01 --to 2025-12-31
+agnes admin directory absences import next-weeks.json --source hr --from 2026-11-01 --to 2027-01-31
+```
+
+Nothing is deleted on its own; an empty file clears the source, or the range.
+A row with a `status` other than `approved` is skipped, and the CLI never sends
+any other column of the file. The answer says how many absences were stored,
+how many rows fell outside the range, were not approved or name an email the
+directory does not know (listed, so you can add an alias or import the person
+first), and how many absences were removed. One call takes at most 20,000
+rows; import a longer history one range at a time.
 
 The source is a name for where the absences come from, such as `hr`; it does
 not need to be a source that imports people. Over the API it is
-`PUT /api/admin/directory/sources/{source}/absences` with `rows` and an
-optional `dry_run`, and over MCP the tool is `admin_directory_absences_import`.
+`PUT /api/admin/directory/sources/{source}/absences` with `rows`, an optional
+range `from_date` and `to_date`, and an optional `dry_run`, and over MCP the
+tool is `admin_directory_absences_import`.
 An admin imports absences by hand, and each import is recorded in the audit log.
 
 A nightly job, such as a workflow that copies absences from your HR system,
@@ -528,8 +538,8 @@ source's absences, and nothing else:
 agnes directory import-absences absences.json --source hr
 ```
 
-It calls `PUT /api/directory/sources/hr/absences` with the same body, at most
-8 MiB. The answer has counts only, never emails. A person, including an admin,
+It calls `PUT /api/directory/sources/hr/absences` with the same body, range
+included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
 gets `403 token_scope_required` on that route and imports with
 `agnes admin directory absences import`; a token limited to another source gets
 `401`.

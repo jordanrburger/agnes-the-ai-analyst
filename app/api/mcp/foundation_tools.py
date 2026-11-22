@@ -10573,12 +10573,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def admin_directory_absences_import(source: str, rows: list[dict[str, Any]], dry_run: bool = False) -> dict:
-        """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. A row that overlaps the window is kept whole; a row wholly outside it is dropped. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
+    async def admin_directory_absences_import(
+        source: str,
+        rows: list[dict[str, Any]],
+        from_date: str = "",
+        to_date: str = "",
+        dry_run: bool = False,
+    ) -> dict:
+        """Store the approved absences of one source, so People shows who is away (admin only). The source decides how much it sends: a whole history, a plan ahead or the weeks around today. Without ``from_date`` and ``to_date`` the rows replace every absence the source holds; with them only the source's absences that overlap that range are replaced and rows wholly outside it are skipped (``outside_range``). Nothing is deleted on its own. Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. At most 20,000 rows a call; send a longer history one range at a time. The answer counts what was ``stored``, skipped ``outside_range``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``) and ``removed``. It deletes the absences it replaces that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
 
         Args:
             source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
-            rows: The absence rows, required; an empty list clears the source's absences.
+            rows: The absence rows, required; an empty list clears the source's absences, or the range.
+            from_date: ISO ``YYYY-MM-DD``; with ``to_date``, the range this import covers. Empty: the whole source.
+            to_date: ISO ``YYYY-MM-DD``; the last day of the range.
             dry_run: Count what the import would do and write nothing.
 
         Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
@@ -10587,7 +10595,12 @@ def register_foundation_tools(
             r = await c.put(
                 f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
                 headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
-                json={"rows": rows, "dry_run": dry_run},
+                json={
+                    "rows": rows,
+                    "dry_run": dry_run,
+                    "from_date": from_date or None,
+                    "to_date": to_date or None,
+                },
                 timeout=300,
             )
             _raise_for_status_with_detail(r)

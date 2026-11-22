@@ -5500,28 +5500,30 @@ unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL AL
 directory is off and refused for anyone who is not an admin.
 
 Absences (who is away, shown in People while the `people` switch is on). `PUT
-/sources/{source}/absences` (`require_admin`, audited as `directory.absences_import`) replaces the
-approved absences of `source` inside the window from today minus 30 days to today plus 30 days. The body
+/sources/{source}/absences` (`require_admin`, audited as `directory.absences_import`) stores the
+approved absences of `source`; the source decides how much it sends, a history or a plan ahead. The body
 is `rows` (each `email`, `start_date` and `end_date` as ISO dates, the first and last day away, optional
-`start_half_day` and `end_half_day`) and an optional `dry_run`. Emails are matched case-insensitively
-against the emails and aliases of the directory; a row with a `status` other than `approved` is skipped
+`start_half_day` and `end_half_day`; at most 20,000 rows a call), an optional range `from_date` and
+`to_date`, and an optional `dry_run`. Without a range the rows replace every absence the source holds;
+with one only the source's absences overlapping it are replaced and rows wholly outside it are skipped
+(`outside_range`). Nothing is deleted on its own. Emails are matched case-insensitively against the
+emails and aliases of the directory; a row with a `status` other than `approved` is skipped
 (`not_approved`), any other field is ignored, and only the person, the source, the days and the half-day
-marks are stored, never a reason, a type of leave, a comment or an approval status. Rows wholly outside
-the window are dropped (`outside_window`), unknown emails are skipped (`unmatched`, listed sorted in
-`unmatched_emails`, at most 100), the source's absences in the window that the rows no longer list are
-deleted (`removed`), and every import deletes the absences of every source that ended before the window
-(`expired`); `stored` is what the source holds in the window afterwards. `dry_run: true` answers the same
-counts and writes nothing. `source` need not be a source that imports people; `admin` and `sync:…` are
-reserved (`422 directory_source_reserved`), and the directory switched off answers `409
-directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--dry-run] [--json]`
-(FILE is JSON or CSV; the CLI sends only the six known columns). MCP: `admin_directory_absences_import`.
-A scheduled job replaces a source's absences with `PUT /api/directory/sources/{source}/absences`: the same
-body, only for a service account token carrying `directory-import:<source>` (the token that refreshes the
+marks are stored, never a reason, a type of leave, a comment or an approval status. Unknown emails are
+skipped (`unmatched`, listed sorted in `unmatched_emails`, at most 100), the replaced absences the rows no
+longer list are deleted (`removed`), and `stored` counts what the import stored. `dry_run: true` answers
+the same counts and writes nothing. `source` need not be a source that imports people; `admin` and
+`sync:…` are reserved (`422 directory_source_reserved`), and the directory switched off answers `409
+directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--from DATE]
+[--to DATE] [--dry-run] [--json]` (FILE is JSON or CSV; the CLI sends only the six known columns). MCP:
+`admin_directory_absences_import` (`from_date`, `to_date`).
+A scheduled job stores a source's absences with `PUT /api/directory/sources/{source}/absences`: the same
+body, range included, only for a service account token carrying `directory-import:<source>` (the token that refreshes the
 source's people), audited as `directory.absences_import` with channel `job`, and an answer of counts only,
 never `unmatched_emails`; the body is read and validated off the event loop, at most 8 MiB (`413
 payload_too_large`); a person, an admin included, is `403 token_scope_required` and a token limited to
 another source or route is `401`. CLI:
-`agnes directory import-absences FILE --source NAME [--dry-run] [--json]`. Not on MCP: an agent run never
+`agnes directory import-absences FILE --source NAME [--from DATE] [--to DATE] [--dry-run] [--json]`. Not on MCP: an agent run never
 holds that token.
 A person card (`GET /api/directory/person`), a search row (`GET /api/directory/people`) and a
 reporting-lines node carry `away`: `start_date`, `end_date`, `start_half_day`, `end_half_day` and
