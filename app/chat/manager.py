@@ -294,24 +294,21 @@ _CRASH_PUMP_DRAIN_SEC = 5.0
 _DOCUMENT_LINK_BUDGET_SEC = 2.0
 
 
-def _lookup_owner_and_document_urls(sources: dict[str, Any], user_email: str) -> tuple[dict | None, dict[int, str]]:
-    owner = users_repo().get_by_email(user_email)
-    if not owner:
-        return None, {}
-    return owner, resolve_document_claim_urls(sources, owner)
-
-
 async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: str) -> dict | None:
+    owner = await asyncio.to_thread(users_repo().get_by_email, user_email)
+    if not owner:
+        return None
+    deadline = time.monotonic() + _DOCUMENT_LINK_BUDGET_SEC
     try:
-        owner, urls = await asyncio.wait_for(
-            asyncio.to_thread(_lookup_owner_and_document_urls, sources, user_email),
+        urls = await asyncio.wait_for(
+            asyncio.to_thread(resolve_document_claim_urls, sources, owner, None, deadline),
             timeout=_DOCUMENT_LINK_BUDGET_SEC,
         )
     except asyncio.TimeoutError:
         logger.warning(
             "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
         )
-        return None
+        return owner
     apply_document_claim_urls(sources, urls)
     return owner
 
@@ -8849,7 +8846,7 @@ class ChatManager:
                         or any(has_artifact_uses(p) for p in prior_parts)
                     ):
                         if owner is None:
-                            owner = users_repo().get_by_email(live.user_email)
+                            owner = await asyncio.to_thread(users_repo().get_by_email, live.user_email)
                         if session_row is None:
                             session_row = self._repo.get_session(live.chat_id)
                         identity: Any = content_principal(session_row, owner) if owner else None

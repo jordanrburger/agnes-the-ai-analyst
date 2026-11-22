@@ -38,6 +38,7 @@ claims nothing matched.
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 from app.chat.sources import SourceClaim, _document_needles, _normalize
@@ -188,7 +189,9 @@ def resolve_document_file(ref: str, user: Any, scope: ReadScope | None = None) -
     return matches[0] if len(matches) == 1 else None
 
 
-def resolve_document_claim_urls(sources: dict[str, Any], user: Any, scope: ReadScope | None = None) -> dict[int, str]:
+def resolve_document_claim_urls(
+    sources: dict[str, Any], user: Any, scope: ReadScope | None = None, deadline: float | None = None
+) -> dict[int, str]:
     """The resolved ``url`` for each ``document:`` claim of a serialized
     verdict that resolves, keyed by the claim's index in ``sources["claims"]``.
     Reads only; it never touches ``sources``, so it may run on a worker thread
@@ -200,6 +203,8 @@ def resolve_document_claim_urls(sources: dict[str, Any], user: Any, scope: ReadS
     for index, claim in enumerate(claims):
         if claim.get("kind") != "document":
             continue
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         url = resolve_document_url(claim.get("ref", ""), user, scope)
         if url:
             urls[index] = url

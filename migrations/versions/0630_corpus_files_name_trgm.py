@@ -26,7 +26,11 @@ def _trgm_available(bind: sa.engine.Connection) -> bool:
             bind.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     except sa.exc.DBAPIError:
         pass
-    return bool(bind.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")).first())
+    return bool(
+        bind.execute(
+            sa.text("SELECT 1 FROM pg_opclass WHERE opcname = 'gin_trgm_ops' AND pg_opclass_is_visible(oid)")
+        ).first()
+    )
 
 
 def _statement(name: str, expression: str, *, concurrently: bool) -> str:
