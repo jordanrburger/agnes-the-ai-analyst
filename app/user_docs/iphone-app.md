@@ -85,6 +85,9 @@ first; pull it down to refresh it, and scroll down to load older items. The
 number on the tab and on the app icon is how many items wait on you.
 
 - An item that only points to an artifact to read opens the artifact in the app.
+- An approval or a question waiting in a chat opens that agent's conversation
+  or topic in the app, where you answer it; a chat that is not an agent
+  conversation opens in Safari.
 - Everything you have to act on - a question from an agent, a request for
   access to your artifact, an offer to take over an artifact, workflow
   approvals and tasks - opens in Safari, where the controls to answer it are.
