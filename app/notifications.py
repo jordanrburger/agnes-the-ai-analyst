@@ -294,17 +294,21 @@ def needs_you(row: dict[str, Any]) -> bool:
     return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
 
 
+def inbox_counts(user_id: str) -> dict[str, int]:
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+    from src.repositories import notifications_inbox_repo
+
+    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+
+
 def bell_counts(user_id: str) -> dict[str, int]:
     try:
-        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+        from src.repositories import RequiresPostgresBackend
 
         try:
-            repo = notifications_inbox_repo()
+            return inbox_counts(user_id)
         except RequiresPostgresBackend:
             return dict(_EMPTY_BELL)
-        from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
-
-        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     except Exception:
         logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
         return dict(_EMPTY_BELL)

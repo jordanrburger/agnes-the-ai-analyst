@@ -906,7 +906,10 @@ answering cards and the first-answer rule work with the switch off.
    presence before it sends an alert through Apple's push service
    (`src/push/apns.py`). The alert carries the agent's name and a fixed line,
    never message content. Answer alerts (`answer`) and the Computer take-over
-   alert (`hand`) use the same path.
+   alert (`hand`) use the same path. Every alert sets `aps.badge` to the
+   recipient's `needs_you_new`, read at send time through the same count as
+   `GET /api/notifications/unread-count`; when that read fails the alert goes
+   out without a badge. The retract carries no badge.
 3. *Answer from any surface.* A person's answer reaches
    `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
    the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`

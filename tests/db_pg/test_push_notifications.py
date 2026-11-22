@@ -311,11 +311,22 @@ def test_a_revoked_pat_disables_its_devices_and_the_send_time_check_refuses_with
     assert _device(other_device)["disabled_at"] is not None
 
 
+def _needs_you_item(user_id: str, event_key: str) -> None:
+    from app.notifications import record_in_inbox
+
+    record_in_inbox(user_id, {"kind": "agent_question", "title": "Waiting on you", "event_key": event_key})
+
+
 def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     device_id = _register(client, pat).json()["id"]
     session = _session_for("analyst@test.com")
+    _needs_you_item("analyst1", "badge:1")
+    _needs_you_item("analyst1", "badge:2")
+    _needs_you_item("admin1", "badge:3")
+    needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
+    assert needs_you_new == 2
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120)) == 1
     assert _run(_one_delivery())["status"] == "sent"
 
@@ -340,6 +351,22 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
+    assert body["aps"]["badge"] == needs_you_new
+
+
+def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    _sql("ALTER TABLE notification_inbox_seen RENAME TO notification_inbox_seen_hidden")
+    try:
+        assert _run(_one_delivery())["status"] == "sent"
+    finally:
+        _sql("ALTER TABLE notification_inbox_seen_hidden RENAME TO notification_inbox_seen")
+    body = json.loads(apns_calls.calls[0].content)
+    assert "badge" not in body["aps"] and body["aps"]["alert"]["body"] == "Answered"
 
 
 def test_a_duplicate_event_sends_once_and_answers_in_one_session_coalesce(pg_only, store_key, apns_calls):
