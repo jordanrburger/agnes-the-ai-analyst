@@ -66,7 +66,6 @@ final class ConversationModel {
   @ObservationIgnored private var visible = false
   @ObservationIgnored private var newestVisible = false
   @ObservationIgnored private var snapshotSeq: Int?
-  @ObservationIgnored private var callItemIDs: [String: String] = [:]
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
@@ -364,13 +363,15 @@ final class ConversationModel {
       case "tool":
         guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
         let id = "\(message.id)-step-\(index)"
+        let tags = part["tool_use_id"]?.stringValue.map { [ToolSteps.toolUseTag($0)] } ?? []
         result.append(
-          TranscriptItem(id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, raw: part["args"]))
+          TranscriptItem(
+            id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, tags: tags, raw: part["args"]))
         if let output = part["result"], !output.isNull {
           result.append(
             TranscriptItem(
               id: id + "-result", kind: .activity, role: ToolSteps.resultRole, text: "Tool result", isPersisted: true,
-              raw: output))
+              tags: tags, raw: output))
         }
       default:
         continue
@@ -668,18 +669,12 @@ final class ConversationModel {
   }
 
   private func pairToolResult(_ event: AGUIEvent, raw: JSONValue) {
-    guard let toolUseID = raw["tool_use_id"]?.stringValue, !toolUseID.isEmpty, let last = items.last else { return }
     switch event {
-    case .toolCallStart:
-      callItemIDs[toolUseID] = last.id
-    case .toolCallEnd:
-      guard let callID = callItemIDs.removeValue(forKey: toolUseID),
-        let callIndex = items.firstIndex(where: { $0.id == callID }), callIndex < items.count - 2
+    case .toolCallStart, .toolCallEnd:
+      guard let toolUseID = raw["tool_use_id"]?.stringValue, !toolUseID.isEmpty, let last = items.indices.last,
+        items[last].kind == .activity
       else { return }
-      let next = items[callIndex + 1]
-      guard next.kind != .activity || next.role != ToolSteps.resultRole else { return }
-      let result = items.removeLast()
-      items.insert(result, at: callIndex + 1)
+      items[last].tags.append(ToolSteps.toolUseTag(toolUseID))
     default:
       return
     }

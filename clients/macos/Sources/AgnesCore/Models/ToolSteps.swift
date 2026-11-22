@@ -3,12 +3,20 @@ import Foundation
 public enum ToolSteps {
   public static let callRole = "tool_call"
   public static let resultRole = "tool_result"
+  public static let toolUseTagPrefix = "tool_use_id:"
+
+  public static func toolUseTag(_ id: String) -> String { toolUseTagPrefix + id }
+
+  static func toolUseID(_ item: TranscriptItem) -> String? {
+    item.tags.first { $0.hasPrefix(toolUseTagPrefix) }.map { String($0.dropFirst(toolUseTagPrefix.count)) }
+  }
 
   public struct Step: Identifiable, Equatable {
     public let id: String
     public let name: String
     public let call: JSONValue?
     public var result: JSONValue?
+    public var toolUseID: String? = nil
 
     public var title: String { ToolSteps.humanize(name) }
   }
@@ -27,15 +35,14 @@ public enum ToolSteps {
 
   public static func blocks(from items: [TranscriptItem]) -> [Block] {
     var blocks: [Block] = []
-    var pending: [Step] = []
-    var pendingID: String?
+    var run: [TranscriptItem] = []
 
     func flush() {
-      if let pendingID, !pending.isEmpty {
-        blocks.append(.steps(id: pendingID, steps: pending))
+      if let first = run.first {
+        let steps = pairedSteps(run)
+        if !steps.isEmpty { blocks.append(.steps(id: "steps-" + first.id, steps: steps)) }
       }
-      pending = []
-      pendingID = nil
+      run = []
     }
 
     for item in items {
@@ -44,17 +51,52 @@ public enum ToolSteps {
         blocks.append(.item(item))
         continue
       }
-      if pendingID == nil { pendingID = "steps-" + item.id }
-      if item.role == resultRole, let last = pending.indices.last, pending[last].result == nil {
-        pending[last].result = item.raw
-      } else if item.role == resultRole {
-        pending.append(Step(id: item.id, name: item.text, call: nil, result: item.raw))
-      } else {
-        pending.append(Step(id: item.id, name: item.text, call: item.raw, result: nil))
-      }
+      run.append(item)
     }
     flush()
     return blocks
+  }
+
+  static func pairedSteps(_ run: [TranscriptItem]) -> [Step] {
+    let callIDs = Set(run.compactMap { $0.role == callRole ? toolUseID($0) : nil })
+    var steps: [Step] = []
+    var stepForID: [String: Int] = [:]
+    var waiting: [String: TranscriptItem] = [:]
+
+    func attach(_ result: TranscriptItem, to index: Int) {
+      steps[index].result = result.raw
+    }
+
+    for item in run {
+      let id = toolUseID(item)
+      if item.role == callRole {
+        steps.append(Step(id: item.id, name: item.text, call: item.raw, result: nil, toolUseID: id))
+        if let id {
+          stepForID[id] = steps.count - 1
+          if let result = waiting.removeValue(forKey: id) { attach(result, to: steps.count - 1) }
+        }
+        continue
+      }
+      if let id {
+        if let index = stepForID[id] {
+          attach(item, to: index)
+        } else if callIDs.contains(id) {
+          waiting[id] = item
+        } else {
+          steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw, toolUseID: id))
+        }
+        continue
+      }
+      if let last = steps.indices.last, steps[last].result == nil, steps[last].call != nil, steps[last].toolUseID == nil {
+        steps[last].result = item.raw
+      } else {
+        steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw))
+      }
+    }
+    for (_, item) in waiting.sorted(by: { $0.key < $1.key }) {
+      steps.append(Step(id: item.id, name: item.text, call: nil, result: item.raw, toolUseID: toolUseID(item)))
+    }
+    return steps
   }
 
   public static func awaitsOutput(_ items: [TranscriptItem], turnActive: Bool) -> Bool {

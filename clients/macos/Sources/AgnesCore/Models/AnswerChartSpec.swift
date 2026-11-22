@@ -174,9 +174,9 @@ public struct AnswerChartSpec: Equatable, Sendable {
   static let formulaLeads: Set<Character> = ["=", "+", "-", "@", "\t", "\r"]
 
   public static func safeCell(_ value: String) -> String {
-    let flat = value.replacingOccurrences(of: "\n", with: " ")
-    guard let first = value.first, formulaLeads.contains(first) else { return flat.replacingOccurrences(of: "\t", with: " ") }
-    return "'" + flat.replacingOccurrences(of: "\t", with: " ")
+    let flat = String(value.unicodeScalars.map { "\n\r\t".unicodeScalars.contains($0) ? " " : Character($0) })
+    guard let first = value.unicodeScalars.first, formulaLeads.contains(Character(first)) else { return flat }
+    return "'" + flat
   }
 
   static let properWords: [String: String] = [

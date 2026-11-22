@@ -192,14 +192,11 @@ enum Scan {
         let next = text[ltAt + 5]
         if isSpace(next) || next == UInt8(ascii: "/") || next == gt {
           depth -= 1
-          if depth <= 0 {
-            var close = ltAt + 5
-            while close < text.count, isSpace(text[close]) { close += 1 }
-            return close < text.count && text[close] == gt ? close + 1 : -1
-          }
-          let end = tagEnd(text, from: ltAt + 5)
-          if end < 0 { return -1 }
-          at = end + 1
+          var close = ltAt + 5
+          while close < text.count, isSpace(text[close]) { close += 1 }
+          guard close < text.count, text[close] == gt else { return -1 }
+          if depth <= 0 { return close + 1 }
+          at = close + 1
           continue
         }
       }

@@ -218,19 +218,62 @@ final class ReviewRegressionTests: XCTestCase {
     XCTAssertEqual(AnswerChartSpec.safeCell("@SUM(A1)"), "'@SUM(A1)")
     XCTAssertEqual(AnswerChartSpec.safeCell("-2"), "'-2")
     XCTAssertEqual(AnswerChartSpec.safeCell("Jul"), "Jul")
+    XCTAssertEqual(AnswerChartSpec.safeCell("ok\r=1+1"), "ok =1+1")
+    XCTAssertEqual(AnswerChartSpec.safeCell("\r=1+1"), "' =1+1")
   }
 
-  func testANestedSvgViewportIsOnePicture() {
+  func testANestedSvgViewportIsOnePicture() throws {
     let svg =
-      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 400\"><svg viewBox=\"0 0 10 10\" data-x=\"</svg>\"><g/></svg><rect/></svg>"
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 400\"><svg viewBox=\"0 0 10 10\" width=\"100\"><g><rect width=\"5\" height=\"5\"/></g></svg ><rect width=\"1\" height=\"1\"/></svg>"
     XCTAssertEqual(SvgFence.document(language: "svg", body: svg), svg)
     XCTAssertTrue(SvgFence.fenceRawSvg("\(svg)\n").hasPrefix("```svg\n"))
+    let markup = try XCTUnwrap(SvgSanitizer.sanitize(svg)?.markup)
+    let names = try XCTUnwrap(SvgTree.parse(markup)).allElements().map(\.localName)
+    XCTAssertEqual(names.filter { $0 == "svg" }.count, 2)
+    XCTAssertEqual(names.filter { $0 == "rect" }.count, 2)
     XCTAssertNil(SvgFence.document(language: "svg", body: "<svg viewBox=\"0 0 1 1\"><svg viewBox=\"0 0 1 1\"></svg>"))
+    XCTAssertNil(SvgFence.document(language: "svg", body: "<svg><svg></svg bogus></svg>"))
   }
 
   func testQuotedCodeKeepsItsIndentation() {
     XCTAssertEqual(
       AgentMarkdownParser.parse("> ```python\n> if ready:\n>     run()\n> ```", rich: true),
       [.quoteBlocks([.code(language: "python", content: "if ready:\n    run()")])])
+  }
+}
+
+final class ToolStepPairingTests: XCTestCase {
+  private func step(_ role: String, _ id: String?, _ value: String) -> TranscriptItem {
+    TranscriptItem(
+      id: "\(role)-\(value)", kind: .activity, role: role, text: role == ToolSteps.callRole ? "tool_\(value)" : "Tool result",
+      tags: id.map { [ToolSteps.toolUseTag($0)] } ?? [], raw: .string(value))
+  }
+
+  private func steps(_ items: [TranscriptItem]) -> [ToolSteps.Step] {
+    guard case .steps(_, let steps)? = ToolSteps.blocks(from: items).first else { return [] }
+    return steps
+  }
+
+  func testPairsResultsByToolUseIDWhateverTheirOrder() {
+    let paired = steps([
+      step(ToolSteps.callRole, "A", "a"), step(ToolSteps.resultRole, "B", "b-out"),
+      step(ToolSteps.callRole, "B", "b"), step(ToolSteps.resultRole, "A", "a-out"),
+    ])
+    XCTAssertEqual(paired.map(\.call), [.string("a"), .string("b")])
+    XCTAssertEqual(paired.map(\.result), [.string("a-out"), .string("b-out")])
+  }
+
+  func testAResultForAnUnknownCallStaysItsOwnStep() {
+    let paired = steps([step(ToolSteps.callRole, "A", "a"), step(ToolSteps.resultRole, "X", "x-out")])
+    XCTAssertEqual(paired.count, 2)
+    XCTAssertNil(paired[0].result)
+    XCTAssertNil(paired[1].call)
+    XCTAssertEqual(paired[1].result, .string("x-out"))
+  }
+
+  func testFramesWithoutIDsStillPairByAdjacency() {
+    let paired = steps([step(ToolSteps.callRole, nil, "a"), step(ToolSteps.resultRole, nil, "a-out")])
+    XCTAssertEqual(paired.count, 1)
+    XCTAssertEqual(paired[0].result, .string("a-out"))
   }
 }
