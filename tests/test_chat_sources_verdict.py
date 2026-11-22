@@ -169,7 +169,10 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # stamp (#2983) and its co-session identity note, which sit between
         # the verdict and the fan-out. Bumped to 13000 for the fail-soft
         # guard and the never-raw / always-stamped rules of #3017.
-        return src[i : i + 13000]
+        branch = src[i : i + 13000]
+        start = src.index("def _stamp_assistant_sources")
+        helper = src[start : src.index("def _stamp_assistant_artifacts", start)]
+        return branch + helper
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
         block = self._stamp_block()
