@@ -9,6 +9,7 @@ import { ComputersList } from '../../features/computers/ComputersList'
 import { byDefaultThenName } from '../../features/computers/model'
 import { NewComputerDialog } from '../../features/computers/NewComputerDialog'
 import { computerSiteLinkOn } from '../../features/computers/siteLink'
+import { settingsNav } from '../../features/settings/nav'
 
 type ComputersSearch = { computer?: string; q?: string; from?: string; add_site?: string }
 
@@ -33,6 +34,7 @@ const HREF = '/computers'
 function ComputersRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const { bootstrap } = Route.useRouteContext()
   const client = useQueryClient()
   const narrow = useNarrow(SPLIT_QUERY)
   const [creating, setCreating] = useState(false)
@@ -61,6 +63,7 @@ function ComputersRoute() {
   const backHref = narrow ? (term ? `${HREF}?q=${encodeURIComponent(term)}` : HREF) : undefined
   return (
     <ListPanePage
+      nav={settingsNav(bootstrap, 'computers')}
       header={{
         title: 'Computers',
         subtitle:

@@ -10,7 +10,7 @@ requires: computers
 
 A Computer is a machine that belongs to you and stays yours between conversations. It has its own files, a desktop with a browser, and Docker, so an agent can install a tool, start a database or keep a long job running and find it again the next day. Agents have administrator rights (`sudo`) on the computer itself and nowhere else, so they can install system packages; packages installed that way stay until you **Reset** the computer, which keeps your files but starts the system fresh. {{ brand }} keeps your files and logins on the computer's own disk, so they survive sleep and Reset.
 
-Open [Computers](/computers) to see yours. The page has no entry in the left navigation: open it from this link, from an agent's **Computer** tab, or from **Full page** beside a conversation. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
+Open [Computers](/computers) to see yours. You find it in your **Settings**, under **Computers**; it also opens from an agent's **Computer** tab and from **Full page** beside a conversation. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
 
 ## Your first computer
 

@@ -1,4 +1,4 @@
 ### Changed
-- **Computers no longer has an entry in the left navigation.** The page stays at `/computers` and
-  opens from an agent's **Computer** tab, from **Full page** in the agent panel and beside a
-  conversation, and from the user guide.
+- **Computers moved from the left navigation into your Settings.** Open **Settings** from the menu
+  under your name and choose **Computers**. The page keeps its address, `/computers`, and still
+  opens from an agent's **Computer** tab and from **Full page** beside a conversation.

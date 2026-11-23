@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageTitledContext } from './PaneHost'
+import { withSideNav } from './SideNavPage'
 import { SplitView } from './SplitView'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 
@@ -12,6 +13,7 @@ export interface ListPanePageProps {
   empty?: ReactNode
   paneKey?: string
   recordOpen: boolean
+  nav?: ReactNode
   children?: ReactNode
 }
 
@@ -23,11 +25,13 @@ export function ListPanePage({
   empty,
   paneKey,
   recordOpen,
+  nav,
   children,
 }: ListPanePageProps) {
   const narrow = useNarrow(SPLIT_QUERY)
   const paneOnly = narrow && recordOpen
-  return (
+  return withSideNav(
+    nav,
     <div className="index-page">
       {paneOnly ? null : (
         <>
@@ -45,6 +49,6 @@ export function ListPanePage({
         />
       </PageTitledContext.Provider>
       {children}
-    </div>
+    </div>,
   )
 }
