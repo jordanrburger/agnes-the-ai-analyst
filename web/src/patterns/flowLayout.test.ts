@@ -55,6 +55,15 @@ const card = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
   ...extra,
 })
 
+describe('nodeSize', () => {
+  it('makes a card tall enough for its kind line, two title lines and its detail', () => {
+    const card = { shape: 'card' as const }
+    expect(nodeSize(card, false)[1]).toBe(58)
+    expect(nodeSize({ ...card, kindLabel: 'Agnes data' }, false)[1]).toBe(75)
+    expect(nodeSize({ ...card, lane: 'actions', detail: 'Run a fixed query' }, true)[1]).toBe(92)
+  })
+})
+
 describe('nextVertical', () => {
   it('keeps a diagram with lanes in a row until it is three times wider than the screen', () => {
     expect(nextVertical(false, 1600, 4000, true)).toBe(false)

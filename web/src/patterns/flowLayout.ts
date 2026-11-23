@@ -146,7 +146,19 @@ export const SLOT_SIZE = 32
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
 
-export function nodeSize(spec: Pick<FlowNodeSpec, 'shape'>, narrow: boolean): [number, number] {
+const CARD_FRAME = 22
+const CARD_TITLE = 36
+const CARD_LINE = 17
+
+export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'lane' | 'detail'>): number {
+  const kind = spec.kindLabel || spec.lane ? CARD_LINE : 0
+  return CARD_FRAME + CARD_TITLE + kind + (spec.detail ? CARD_LINE : 0)
+}
+
+export function nodeSize(
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'lane' | 'detail'>,
+  narrow: boolean,
+): [number, number] {
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]
@@ -155,7 +167,7 @@ export function nodeSize(spec: Pick<FlowNodeSpec, 'shape'>, narrow: boolean): [n
     case 'slot':
       return [SLOT_SIZE, SLOT_SIZE]
     default:
-      return [narrow ? 200 : 212, 74]
+      return [narrow ? 200 : 212, cardHeight(spec)]
   }
 }
 
@@ -669,6 +681,19 @@ export function placeLanes(
   const laneCount = occ.length
   const mid = Math.floor((laneCount - 1) / 2)
   const slotLane = slotLanes(nodes, edges)
+  const cardHeights = new Map<string | undefined, number>()
+  for (const spec of nodes) {
+    if (
+      spec.shape === 'slot' ||
+      spec.shape === 'group' ||
+      spec.shape === 'pill' ||
+      spec.shape === 'end'
+    )
+      continue
+    const height = nodeSize(spec, false)[1]
+    for (const key of [spec.lane, undefined])
+      cardHeights.set(key, Math.max(cardHeights.get(key) ?? 0, height))
+  }
 
   const kids = new Map<string, string[]>()
   for (const spec of nodes) {
@@ -712,7 +737,10 @@ export function placeLanes(
       id: spec.id,
       kind: 'card',
       w: placed?.width || dw,
-      h: spec.shape === 'slot' ? nodeSize({ shape: 'card' }, false)[1] : placed?.height || dh,
+      h:
+        spec.shape === 'slot'
+          ? (cardHeights.get(own) ?? cardHeights.get(undefined) ?? cardHeight(spec))
+          : placed?.height || dh,
       oy: (placed?.y ?? 0) + (placed?.height ?? dh) / 2,
       lane: laneDef === undefined ? -1 : (occIndex.get(laneDef) ?? -1),
     })

@@ -26,3 +26,9 @@
   on a workflow with several versions, the button showed even though the
   designer had saved nothing. It now shows only right after the designer itself
   saved a version, to take you back to the one before.
+- **Step cards in a workflow diagram no longer spill out of their box.** A
+  long kind line such as "Agnes data · Actions" wrapped onto two lines and
+  pushed the title and its detail past the card's bottom edge. The kind line
+  now stays on one line and ends in "…" with the full text on hover, the title
+  keeps at most two lines, and each card is as tall as what it shows, in the
+  editor and in a run's diagram alike.
