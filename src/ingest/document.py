@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from src.ingest.chunking import Chunk, chunk_text
+from src.ingest.chunking import Chunk
 from src.ingest.embeddings import embed_texts
 from src.ingest.text_extract import ExtractResult, UnsupportedDocument, extract_text, extract_text_content
-
-logger = logging.getLogger(__name__)
 
 EMBED_SLICE_SIZE = 32
 
@@ -20,14 +17,6 @@ class SourceDocument:
     path: str | None = None
     text: str | None = None
     image_count: int = 0
-
-
-@dataclass(frozen=True)
-class IngestedDocument:
-    chunks: list[Chunk]
-    vectors: list[list[float]] | None
-    image_count: int
-    notes: list[str]
 
 
 def extract_document(doc: SourceDocument) -> ExtractResult:
@@ -51,14 +40,3 @@ def embed_chunks(chunks: Sequence[Chunk], before_slice: Callable[[], object] | N
             return None
         vectors.extend(part)
     return vectors if len(vectors) == len(texts) else None
-
-
-def ingest_document(doc: SourceDocument) -> IngestedDocument:
-    extracted = extract_document(doc)
-    chunks = chunk_text(extracted)
-    try:
-        vectors = embed_chunks(chunks)
-    except Exception:
-        logger.warning("embedding failed for document %s, continuing without vectors", doc.name, exc_info=True)
-        vectors = None
-    return IngestedDocument(chunks=chunks, vectors=vectors, image_count=extracted.image_count, notes=extracted.notes)

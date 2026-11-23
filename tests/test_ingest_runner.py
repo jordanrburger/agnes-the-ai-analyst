@@ -136,6 +136,52 @@ def test_ingest_uses_preloaded_text_and_skips_the_disk_re_read(e2e_env, tmp_path
     assert chunks[0]["text"] == "already-converted markdown body"
 
 
+def test_preloaded_text_is_ignored_for_a_file_type_that_needs_its_own_transform(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    corpus_id = _new_corpus("ing-preloaded-html")
+    doc = tmp_path / "page.html"
+    doc.write_text("<html><body><p>text from the file</p></body></html>", encoding="utf-8")
+    file_id = _add_file(corpus_id, "page.html", "html", str(doc))
+
+    assert ingest_file(file_id, preloaded_text="PRELOADED BODY") == "indexed"
+    texts = " ".join(c["text"] for c in corpus_chunks_repo().list_for_file(file_id))
+    assert "text from the file" in texts
+    assert "PRELOADED BODY" not in texts
+
+
+def test_embedding_stops_when_the_collection_is_gone_before_the_first_slice(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-gone-before-embed")
+    doc = tmp_path / "gone.txt"
+    doc.write_text("a body that is about to be embedded", encoding="utf-8")
+    file_id = _add_file(corpus_id, "gone.txt", "txt", str(doc))
+
+    embedded: list[list[str]] = []
+    monkeypatch.setattr(
+        "src.ingest.document.embed_texts",
+        lambda texts: embedded.append(texts) or [[0.0] * 384 for _ in texts],
+    )
+    real_live = runner_mod._live_corpus_id
+    live_checks: list[str] = []
+
+    def _gone_on_the_second_check(fid):
+        live_checks.append(fid)
+        if len(live_checks) == 2:
+            raise runner_mod.IngestTargetGone(fid)
+        return real_live(fid)
+
+    monkeypatch.setattr(runner_mod, "_live_corpus_id", _gone_on_the_second_check)
+
+    assert runner_mod.ingest_file(file_id) == "needs_review"
+    assert embedded == []
+    assert corpus_files_repo().get(file_id)["processing_detail"]["reason"] == runner_mod._STOPPED_DETAIL["reason"]
+    assert corpus_chunks_repo().list_for_file(file_id) == []
+
+
 def test_ingest_preloaded_text_records_the_callers_image_count(e2e_env, tmp_path):
     """The SharePoint crawl converts BEFORE calling `ingest_file` (see
     `test_ingest_uses_preloaded_text_and_skips_the_disk_re_read`), so this

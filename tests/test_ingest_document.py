@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from src.ingest.document import SourceDocument, embed_chunks, extract_document, ingest_document
+from src.ingest.document import SourceDocument, embed_chunks, extract_document
 
 from src.ingest import document
 from src.ingest.chunking import Chunk
@@ -82,32 +82,28 @@ def test_a_hook_that_raises_stops_embedding(monkeypatch):
         embed_chunks([Chunk(ordinal=0, text="x")], stop)
 
 
-def test_no_embedding_model_means_no_vectors(monkeypatch):
-    monkeypatch.setattr(document, "embed_texts", lambda texts: None)
+@pytest.mark.parametrize(
+    "embed",
+    [
+        lambda texts: None,
+        lambda texts: [[0.0]],
+    ],
+    ids=["no model", "fewer vectors than texts"],
+)
+def test_embedding_that_cannot_cover_every_chunk_gives_no_vectors(monkeypatch, embed):
+    monkeypatch.setattr(document, "embed_texts", embed)
+    chunks = [Chunk(ordinal=0, text="a"), Chunk(ordinal=1, text="b")]
 
-    result = ingest_document(SourceDocument(name="a.md", file_type="md", text="body"))
-
-    assert [c.text for c in result.chunks] == ["body"]
-    assert result.vectors is None
-
-
-def test_an_embedding_crash_degrades_to_no_vectors(monkeypatch):
-    def boom(texts):
-        raise RuntimeError("model crashed")
-
-    monkeypatch.setattr(document, "embed_texts", boom)
-
-    result = ingest_document(SourceDocument(name="a.md", file_type="md", text="body"))
-
-    assert len(result.chunks) == 1
-    assert result.vectors is None
+    assert embed_chunks(chunks) is None
 
 
-def test_ingest_document_returns_chunks_with_one_vector_each(monkeypatch):
-    monkeypatch.setattr(document, "embed_texts", _fake_embed([]))
+def test_a_later_slice_without_vectors_gives_no_vectors(monkeypatch):
+    answers = iter([[[0.0]] * document.EMBED_SLICE_SIZE, None])
+    monkeypatch.setattr(document, "embed_texts", lambda texts: next(answers))
+    chunks = [Chunk(ordinal=i, text=f"c{i}") for i in range(document.EMBED_SLICE_SIZE + 1)]
 
-    result = ingest_document(SourceDocument(name="a.md", file_type="md", text="x" * 7000, image_count=2))
+    assert embed_chunks(chunks) is None
 
-    assert len(result.chunks) > 1
-    assert result.vectors is not None and len(result.vectors) == len(result.chunks)
-    assert result.image_count == 2
+
+def test_no_chunks_means_no_vectors():
+    assert embed_chunks([]) is None
