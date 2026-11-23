@@ -342,11 +342,32 @@ def disk_guard_verdict(*, free_bytes: int) -> tuple[str, str]:
     return "ok", ""
 
 
-_APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh"})
+_APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh", "bq_access"})
+_APP_MARKERS = ("app.main", "create_app")
+
+
+def _source_mentions_app(path) -> bool:
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return any(marker in text for marker in _APP_MARKERS)
+
+
+def _needs_app(session) -> bool:
+    seen = set()
+    for item in session.items:
+        if _APP_FIXTURES.intersection(item.fixturenames):
+            return True
+        if item.path not in seen:
+            seen.add(item.path)
+            if _source_mentions_app(item.path):
+                return True
+    return False
 
 
 def pytest_collection_finish(session):
-    if any(_APP_FIXTURES.intersection(item.fixturenames) for item in session.items):
+    if not session.config.option.collectonly and _needs_app(session):
         import app.main  # noqa: F401
 
 
