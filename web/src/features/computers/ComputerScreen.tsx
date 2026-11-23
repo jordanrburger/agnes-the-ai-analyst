@@ -157,7 +157,7 @@ export function ComputerScreen({
       onKeyDown={keepFocus}
       className={
         full
-          ? 'tw:fixed tw:inset-0 tw:z-[1000] tw:flex tw:flex-col tw:gap-2 tw:bg-background tw:p-3'
+          ? 'tw:fixed tw:inset-0 tw:z-[1039] tw:flex tw:flex-col tw:gap-2 tw:bg-background tw:p-3'
           : 'tw:flex tw:flex-col tw:gap-2'
       }
     >
