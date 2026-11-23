@@ -92939,6 +92939,11 @@
       "MCPToolDetail": {
         "description": "``_serialize_tool``'s shape plus the detail-only grant fields \u2014\nused as ``get_mcp_tool``'s ``response_model``.",
         "properties": {
+          "admin_read_only": {
+            "default": false,
+            "title": "Admin Read Only",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -93216,6 +93221,11 @@
       "MCPToolSummary": {
         "description": "``_serialize_tool``'s shape \u2014 the tool list and update ``response_model``.",
         "properties": {
+          "admin_read_only": {
+            "default": false,
+            "title": "Admin Read Only",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -166264,6 +166274,17 @@
       "UpdateToolRequest": {
         "description": "Partial update \u2014 merge against existing row before re-upsert.",
         "properties": {
+          "admin_read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Read Only"
+          },
           "description": {
             "anyOf": [
               {
