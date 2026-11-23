@@ -60,6 +60,9 @@ const say = (brand: string) => ({
 
 export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
 
+export const PLUGINS_UNVERIFIABLE_COPY =
+  "This conversation's plugins can't be checked right now. You can continue without plugins, or try again later."
+
 export const PLUGIN_CHECK_FAILED_COPY =
   "Couldn't change this conversation to continue without plugins. Try again in a moment."
 
@@ -108,6 +111,7 @@ export const canResumeError = (kind: string, resumable: boolean | null | undefin
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
 
 export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
+  if (kind === PLUGINS_UNVERIFIABLE) return 'warn'
   if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
   if (TRANSIENT.test(text)) return 'warn'
@@ -152,6 +156,7 @@ export const chatErrorCopy = (
   const both = `${k} ${msg}`
   const words = say(brand)
   if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
+  if (k === PLUGINS_UNVERIFIABLE) return msg || PLUGINS_UNVERIFIABLE_COPY
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (

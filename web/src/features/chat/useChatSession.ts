@@ -1493,12 +1493,17 @@ export const useChatSession = ({
 
   const reopenAfterPluginCheck = useCallback(
     (id: string) => {
+      const refused: string[] = []
       for (const item of live.current.state.items)
-        if (item.kind === 'notice' && item.notice.pluginsCheck)
+        if (item.kind === 'notice' && item.notice.pluginsCheck) {
           dispatch({ type: 'dropNotice', id: item.notice.id })
-      void stream.open(id)
+          if (item.notice.resendId) refused.push(item.notice.resendId)
+        }
+      void stream.open(id).then(() => {
+        for (const clientMsgId of refused) resend(clientMsgId)
+      })
     },
-    [stream],
+    [stream, resend],
   )
 
   const pluginCheck = useMemo<PluginCheckActions>(

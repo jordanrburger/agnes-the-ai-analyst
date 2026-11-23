@@ -997,7 +997,9 @@ class WorkdirManager:
         if self._export_marketplace is None:
             return None
         try:
-            identity = self._session_marketplace_identity(session)
+            identity = (
+                None if self.session_runs_without_plugins(session.id) else self._session_marketplace_identity(session)
+            )
         except Exception:
             logger.exception("session marketplace identity resolution failed")
             identity = None

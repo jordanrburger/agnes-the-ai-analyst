@@ -1007,13 +1007,10 @@ def session_refusal_detail(exc: SessionRuntimeUnavailable) -> dict[str, Any]:
 def channel_refusal_text(exc: SessionRuntimeUnavailable) -> str:
     if not isinstance(exc, SessionPluginsUnverifiable):
         return str(exc)
-    from app.auth.public_url import shareable_origin
-    from app.chat.conversation_link import conversation_url
-
-    origin = shareable_origin()
-    path = conversation_url(exc.chat_id)
-    where = f"open the conversation in {origin}{path}" if origin and path else "open the conversation in the web app"
-    return f"{exc} To continue without plugins, {where} and choose Continue without plugins."
+    return (
+        f"{exc} To continue without plugins, open this conversation in the web app and choose "
+        f"Continue without plugins, or run `agnes chat sessions continue-without-plugins {exc.chat_id}`."
+    )
 
 
 class SessionAwaitingImport(SessionRuntimeUnavailable):
@@ -6401,10 +6398,16 @@ class ChatManager:
             raise SessionPluginsChanged(session.id) from exc
         return False
 
-    def _plugins_unverifiable(self, session: Any, exc: Exception) -> SessionPluginsChanged:
+    def _plugins_unverifiable(
+        self, session: Any, exc: Exception, live: LiveSession | None = None
+    ) -> SessionPluginsChanged:
         cause = getattr(exc, "cause", "check_failed")
-        if getattr(session, "is_co_session", False):
-            logger.warning("session plugins: co-session %s has no identity (%s); refusing", session.id, cause)
+        if getattr(session, "is_co_session", False) or self._is_computer_session(live, session):
+            logger.warning(
+                "session plugins: %s has no identity (%s) and keeps its plugins across a respawn; refusing",
+                session.id,
+                cause,
+            )
             return SessionPluginsChanged(session.id)
         logger.warning("session plugins: identity of %s unresolved (%s); asking the user", session.id, cause)
         return SessionPluginsUnverifiable(session.id, cause)
@@ -10494,7 +10497,7 @@ class ChatManager:
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
         except MarketplaceIdentityUnavailable as exc:
-            raise self._plugins_unverifiable(session, exc) from exc
+            raise self._plugins_unverifiable(session, exc, live) from exc
         except Exception as exc:
             if (
                 may_replace
@@ -13291,7 +13294,8 @@ class ChatManager:
                             {
                                 "type": "error",
                                 "kind": exc.code,
-                                "message": str(exc),
+                                "message": channel_refusal_text(exc) if slack_origin or reply_origin else str(exc),
+                                **session_refusal_detail(exc),
                                 "turn_id": entry.get("turn_id"),
                                 "persisted": True,
                                 "persisted_message_id": entry.get("message_id"),
@@ -13571,6 +13575,19 @@ class ChatManager:
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
             except SessionPluginsChanged as exc:
                 await self._settle_pending_refusal(chat_id, row, exc.code)
+                refused_live = self._live.get(chat_id)
+                if refused_live is not None:
+                    await self._broadcast(
+                        refused_live,
+                        {
+                            "type": "error",
+                            "kind": exc.code,
+                            "message": str(exc),
+                            **session_refusal_detail(exc),
+                            "turn_id": row["turn_id"],
+                            "persisted": True,
+                        },
+                    )
             except CompanionTurnRefused:
                 await self._settle_pending_refusal(chat_id, row, "companion_access_revoked")
             except Exception:
