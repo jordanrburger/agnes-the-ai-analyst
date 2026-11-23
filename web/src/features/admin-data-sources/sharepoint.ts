@@ -169,12 +169,22 @@ export async function completeSpIdentity(
   try {
     const row = (await client.connections('sharepoint')).find((c) => c.id === id)
     if (!row) throw new Error('That connection no longer exists')
-    if (hasSpIdentity(row)) return
+    const tenantId = form.tenantId.trim()
+    const clientId = form.clientId.trim()
+    if (hasSpIdentity(row)) {
+      const saved = configOf(row)
+      if (
+        String(saved.tenant_id).trim() === tenantId &&
+        String(saved.client_id).trim() === clientId
+      )
+        return
+      throw new Error('Another admin already saved different IDs for this connection')
+    }
     await client.updateConnection(id, {
       config: {
         ...configOf(row),
-        tenant_id: form.tenantId.trim(),
-        client_id: form.clientId.trim(),
+        tenant_id: tenantId,
+        client_id: clientId,
       },
     })
   } catch (error) {

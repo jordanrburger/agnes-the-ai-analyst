@@ -73,8 +73,12 @@ describe('sharepoint', () => {
     })
 
     updateConnection.mockClear()
-    connections.mockResolvedValue([row({ tenant_id: 'a', client_id: 'b' })])
+    connections.mockResolvedValue([row({ tenant_id: 't1', client_id: 'c1' })])
     await completeSpIdentity({ connections, updateConnection }, 'sp1', form)
+    connections.mockResolvedValue([row({ tenant_id: 'a', client_id: 'b' })])
+    await expect(
+      completeSpIdentity({ connections, updateConnection }, 'sp1', form),
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
     expect(updateConnection).not.toHaveBeenCalled()
 
     connections.mockResolvedValue([])
