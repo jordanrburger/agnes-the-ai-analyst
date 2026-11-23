@@ -475,14 +475,14 @@ async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callabl
 
 
 def refusal_message(exc: BaseException, activity: TeamsActivity) -> str | None:
-    from app.chat.manager import ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable
+    from app.chat.manager import ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable, channel_refusal_text
 
     if isinstance(exc, ChatShuttingDown):
         return chat_unavailable_message()
     if isinstance(exc, ConcurrencyCapHit):
         return at_capacity_message()
     if isinstance(exc, SessionRuntimeUnavailable):
-        return str(exc)
+        return channel_refusal_text(exc)
     if isinstance(exc, RuntimeError):
         return sender_limit_message(str(exc), activity)
     return None

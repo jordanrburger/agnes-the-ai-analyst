@@ -5,6 +5,7 @@ interactive element carries a structured JSON ``value`` so handlers in
 interactivity.py never re-parse free text. Slack caps a button ``value``
 at 2000 chars — keep payloads tiny (ids + emails, never message bodies).
 """
+
 from __future__ import annotations
 
 import json

@@ -1,4 +1,5 @@
 """Slack signing-secret HMAC verification (per Slack Events API spec)."""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +10,10 @@ MAX_SKEW_SECONDS = 60 * 5
 
 
 def verify_slack_signature(
-    signing_secret: str, timestamp: str, signature: str, body: bytes,
+    signing_secret: str,
+    timestamp: str,
+    signature: str,
+    body: bytes,
 ) -> bool:
     try:
         ts_int = int(timestamp)

@@ -219,13 +219,17 @@ async def _on_prompt(app, it: Interaction) -> None:
         await _notify(it, "Bind your Slack identity first (DM Agnes to start).")
         return
     if clicker_email != owner:
-        await _notify(it, "These suggestions continue someone else's conversation. Mention Agnes to ask your own question.")
+        await _notify(
+            it, "These suggestions continue someone else's conversation. Mention Agnes to ask your own question."
+        )
         return
     if not text or not it.channel_id:
         return
     thread_ts = it.thread_ts or it.message_ts
     if not _prompt_session_is_active(app, it, owner, thread_ts):
-        await _notify(it, "That suggestion belongs to a conversation that has ended. Send your question as a new message.")
+        await _notify(
+            it, "That suggestion belongs to a conversation that has ended. Send your question as a new message."
+        )
         return
     if it.message_ts and it.message_blocks:
         kept = [b for b in it.message_blocks if b.get("block_id") != blocks.PROMPTS_BLOCK_ID]

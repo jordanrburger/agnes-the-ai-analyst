@@ -1004,6 +1004,18 @@ def session_refusal_detail(exc: SessionRuntimeUnavailable) -> dict[str, Any]:
     return detail() if callable(detail) else {}
 
 
+def channel_refusal_text(exc: SessionRuntimeUnavailable) -> str:
+    if not isinstance(exc, SessionPluginsUnverifiable):
+        return str(exc)
+    from app.auth.public_url import shareable_origin
+    from app.chat.conversation_link import conversation_url
+
+    origin = shareable_origin()
+    path = conversation_url(exc.chat_id)
+    where = f"open the conversation in {origin}{path}" if origin and path else "open the conversation in the web app"
+    return f"{exc} To continue without plugins, {where} and choose Continue without plugins."
+
+
 class SessionAwaitingImport(SessionRuntimeUnavailable):
     code = "session_awaiting_import"
 
