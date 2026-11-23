@@ -205,7 +205,10 @@ it('reverts the change its toast names, not the newest one, by its revision', as
         only?: number
       }
       if (expected_revision !== revision)
-        return json({ detail: { code: 'working_copy_revision_mismatch' } }, 409)
+        return json(
+          { detail: { error: 'working_copy_revision_mismatch', message: 'moved on' } },
+          409,
+        )
       if (only) {
         const before = new Map(history[to])
         const after = new Map(history[only])
@@ -288,7 +291,15 @@ it('refuses an Undo whose unpublished changes were discarded and replaced meanwh
       restores.push(body)
       return (body as { working_copy_id?: string }).working_copy_id === current
         ? json({ working_copy_id: current, working_copy_revision: 4, receipt: {} })
-        : json({ detail: { code: 'working_copy_not_found' } }, 404)
+        : json(
+            {
+              detail: {
+                error: 'working_copy_not_found',
+                message: 'That working copy no longer exists',
+              },
+            },
+            404,
+          )
     }
     const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
     page.set(op.span, op.new)
@@ -310,6 +321,9 @@ it('refuses an Undo whose unpublished changes were discarded and replaced meanwh
     .at(-1)
   act(() => changed?.[2]?.action?.onClick())
   await waitFor(() => expect(toast.error).toHaveBeenCalled())
+  expect(vi.mocked(toast.error).mock.calls.flat()).not.toContain(
+    'That working copy no longer exists',
+  )
   expect(restores).toEqual([{ revision: 2, expected_revision: 3, working_copy_id: 'wc1' }])
   expect(onUndone).not.toHaveBeenCalled()
 })
