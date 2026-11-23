@@ -2291,6 +2291,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.http.gzip": {
+        "label": "Compress rating requests",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Sends each request gzip-compressed (Content-Encoding: gzip), about a fifth of the size. "
+        "Turn on only when the rating service accepts it. Off by default.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.actions.mnpi": {
         "label": "What happens to confidential company information",
         "area": "knowledge",

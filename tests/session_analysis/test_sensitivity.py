@@ -83,3 +83,19 @@ def test_retention_days_stays_off_without_scoring_or_pending_rows(monkeypatch):
         "src.repositories.session_classification_repo", lambda: SimpleNamespace(has_pending_not_saved=lambda: True)
     )
     assert purge.retention_days() == 7
+
+
+def test_http_gzip_is_off_by_default_and_reaches_the_provider(monkeypatch):
+    from src.session_sensitivity.policy import provider_for
+
+    assert _config(monkeypatch, {}).http_gzip is False
+    config = _config(
+        monkeypatch,
+        {
+            ("session_analysis", "sensitivity", "provider"): "http",
+            ("session_analysis", "sensitivity", "http", "url"): "https://rater.example.com/rate",
+            ("session_analysis", "sensitivity", "http", "gzip"): "true",
+        },
+    )
+    assert config.http_gzip is True
+    assert provider_for(config)._compress is True
