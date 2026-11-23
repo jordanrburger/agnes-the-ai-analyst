@@ -565,7 +565,7 @@ Or `gh workflow run ios-testflight.yml --ref main`. The version is the
 `pyproject.toml` version; the build number is
 `<run id / 1000000>.<run id % 1000000>.<attempt>`, so a re-run is a new build.
 The workflow needs a macOS runner with Xcode 27 or later and the iOS 27 SDK
-(an Apple requirement for uploads); the app itself still targets iOS 17.
+(an older SDK runs windowed on the iPhone Duo); the app itself still targets iOS 17.
 
 The job is done when the upload is accepted. App Store Connect then processes
 the build, which can take several minutes; testers see it only afterwards.
