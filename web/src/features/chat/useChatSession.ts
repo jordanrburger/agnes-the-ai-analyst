@@ -1492,15 +1492,13 @@ export const useChatSession = ({
   const stop = useCallback(() => stream.stop(), [stream])
 
   const reopenAfterPluginCheck = useCallback(
-    (id: string) => {
-      const refused: string[] = []
+    (id: string, refusal: ChatNotice) => {
       for (const item of live.current.state.items)
-        if (item.kind === 'notice' && item.notice.pluginsCheck) {
+        if (item.kind === 'notice' && item.notice.pluginsCheck)
           dispatch({ type: 'dropNotice', id: item.notice.id })
-          if (item.notice.resendId) refused.push(item.notice.resendId)
-        }
+      const refused = refusal.resendId
       void stream.open(id).then(() => {
-        for (const clientMsgId of refused) resend(clientMsgId)
+        if (refused) resend(refused)
       })
     },
     [stream, resend],
@@ -1508,11 +1506,11 @@ export const useChatSession = ({
 
   const pluginCheck = useMemo<PluginCheckActions>(
     () => ({
-      continueWithoutPlugins: () => {
+      continueWithoutPlugins: (refusal) => {
         const id = live.current.chatId
         if (!id) return
         client.continueWithoutPlugins(id).then(
-          () => reopenAfterPluginCheck(id),
+          () => reopenAfterPluginCheck(id, refusal),
           () =>
             dispatch({
               type: 'notice',
@@ -1524,9 +1522,9 @@ export const useChatSession = ({
             }),
         )
       },
-      retry: () => {
+      retry: (refusal) => {
         const id = live.current.chatId
-        if (id) reopenAfterPluginCheck(id)
+        if (id) reopenAfterPluginCheck(id, refusal)
       },
     }),
     [client, reopenAfterPluginCheck],

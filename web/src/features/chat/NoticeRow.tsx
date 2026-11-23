@@ -10,8 +10,8 @@ export const isStoppedNotice = (notice: Notice) =>
   notice.id.startsWith(STOPPED_NOTICE_PREFIX) || notice.text === STOPPED_TEXT
 
 export interface PluginCheckActions {
-  continueWithoutPlugins: () => void
-  retry: () => void
+  continueWithoutPlugins: (notice: Notice) => void
+  retry: (notice: Notice) => void
 }
 
 export const NoticeRow = ({
@@ -32,8 +32,11 @@ export const NoticeRow = ({
       <ChatInlineNotice
         tone={notice.tone}
         details={notice.details}
-        action={{ label: 'Continue without plugins', onClick: pluginCheck.continueWithoutPlugins }}
-        secondaryAction={{ label: 'Retry', onClick: pluginCheck.retry }}
+        action={{
+          label: 'Continue without plugins',
+          onClick: () => pluginCheck.continueWithoutPlugins(notice),
+        }}
+        secondaryAction={{ label: 'Retry', onClick: () => pluginCheck.retry(notice) }}
       >
         {notice.text}
       </ChatInlineNotice>

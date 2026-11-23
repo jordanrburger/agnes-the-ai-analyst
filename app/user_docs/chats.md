@@ -426,7 +426,8 @@ choices:
 Outside the web chat the refusal is `session_plugins_unverifiable`. From the
 command line, `agnes chat sessions continue-without-plugins <conversation>`
 makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
-In Slack and Teams the reply links to the conversation, where you can choose.
+In Slack and Teams the reply says the same and how to choose: open the
+conversation in the web app, or run the command above.
 
 A conversation still stops for good when its plugins changed while it was
 active, when it runs on your computer, or when it is co-driven with someone
