@@ -7,6 +7,7 @@ deserializes back. Content-Type is `application/vnd.apache.arrow.stream`.
 from __future__ import annotations
 
 import io
+from typing import IO
 
 import pyarrow as pa
 
@@ -27,10 +28,11 @@ def arrow_table_to_ipc_bytes(source: pa.Table | pa.RecordBatchReader) -> bytes:
     return sink.getvalue()
 
 
-def arrow_to_ipc_bytes_capped(
+def write_ipc_capped(
     source: pa.Table | pa.RecordBatchReader,
     max_bytes: int,
-) -> tuple[bytes, bool, int]:
+    sink: IO[bytes],
+) -> tuple[bool, int]:
     """Serialize to Arrow IPC stream bytes, truncating near `max_bytes`.
 
     Streams batch-by-batch, so a RecordBatchReader (what duckdb>=1.5
@@ -40,7 +42,7 @@ def arrow_to_ipc_bytes_capped(
     the old Table-only truncation used), so the result can exceed the cap
     only by per-batch IPC framing overhead.
 
-    Returns ``(ipc_bytes, truncated, rows_written)`` (Devin review, PR #2618, round 6):
+    Returns ``(truncated, rows_written)`` (Devin review, PR #2618, round 6):
     previously this returned only the bytes, with no signal that the
     result was cut short at all — a caller (like `agnes pull`'s
     auto-snapshot, which can permit a fetch several times larger than this
@@ -50,7 +52,8 @@ def arrow_to_ipc_bytes_capped(
     dropped, `False` when every batch was written in full (even if the
     final byte count lands exactly at `max_bytes` with nothing left over).
     `rows_written` is the row count of the stream, so a caller never has to
-    decode the bytes again just to count them.
+    decode the stream again just to count them. The cap counts the bytes
+    written to `sink` from its position at the call.
 
     Reading stops at the cap, so a streaming source (the BigQuery download
     behind `/api/v2/scan`) is never pulled past it. `close()` does not stop
@@ -59,13 +62,13 @@ def arrow_to_ipc_bytes_capped(
     """
     is_reader = isinstance(source, pa.RecordBatchReader)
     batches = source if is_reader else source.to_batches()
-    sink = io.BytesIO()
+    start = sink.tell()
     truncated = False
     rows = 0
     try:
         with pa.ipc.new_stream(sink, source.schema) as writer:
             for batch in batches:
-                budget = max_bytes - sink.tell()
+                budget = max_bytes - (sink.tell() - start)
                 if budget <= 0:
                     truncated = True
                     break
@@ -84,10 +87,10 @@ def arrow_to_ipc_bytes_capped(
     finally:
         if is_reader:
             source.close()
-    return sink.getvalue(), truncated, rows
+    return truncated, rows
 
 
-def parse_ipc_bytes(data: bytes) -> pa.Table:
-    """Deserialize Arrow IPC stream bytes to a pyarrow.Table."""
-    reader = pa.ipc.open_stream(io.BytesIO(data))
+def parse_ipc_bytes(data: bytes | IO[bytes]) -> pa.Table:
+    """Deserialize an Arrow IPC stream, as bytes or a readable binary file, to a pyarrow.Table."""
+    reader = pa.ipc.open_stream(io.BytesIO(data) if isinstance(data, bytes) else data)
     return reader.read_all()

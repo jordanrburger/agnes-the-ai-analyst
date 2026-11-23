@@ -6,15 +6,16 @@ import json
 import logging
 import re
 import time
+from typing import IO
 
 import duckdb
 import pyarrow as pa
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
-from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
+from app.api.spooled_response import SpooledResponse, new_spool
+from app.api.v2_arrow import CONTENT_TYPE, write_ipc_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
     KIND_DAILY_ESTIMATES,
@@ -248,25 +249,39 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
     return sql
 
 
+def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
+    spool = new_spool()
+    try:
+        truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), spool)
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
+    if job_info is not None:
+        job_info["rows_written"] = rows_written
+        if truncated:
+            job_info["truncated"] = True
+    return spool
+
+
 def _materialize_remote_select(
     conn, user, sql: str, *, bq: BqAccess, quota: QuotaTracker, job_info: dict | None
-) -> bytes:
+) -> IO[bytes]:
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-
-    def _serialize(table) -> bytes:
-        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None:
-            job_info["rows_written"] = rows_written
-            if truncated:
-                job_info["truncated"] = True
-        return ipc
-
-    ipc = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, consume=_serialize)
+    spool = run_remote_select_to_arrow(
+        conn,
+        user,
+        sql,
+        bq=bq,
+        quota=quota,
+        policy_info=policy_info,
+        consume=lambda table: _spool_ipc(table, job_info),
+    )
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-    return ipc
+    return spool
 
 
 def _estimate_remote_select(conn, user, sql: str, *, bq: BqAccess):
@@ -964,8 +979,9 @@ def run_scan(
     bq: BqAccess,
     quota: QuotaTracker,
     job_info: dict | None = None,
-) -> bytes:
-    """Validate → quota → execute → serialize. Returns Arrow IPC bytes.
+) -> IO[bytes]:
+    """Validate → quota → execute → serialize. Returns the Arrow IPC stream
+    as an anonymous temporary file positioned at its start; the caller closes it.
 
     ``job_info``, if provided, is populated in place with the billable BQ
     job's ``bq_job_id`` / ``bytes_scanned`` / ``bytes_billed`` (see
@@ -1202,15 +1218,12 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None:
-            job_info["rows_written"] = rows_written
-            if truncated:
-                job_info["truncated"] = True
+        spool = _spool_ipc(table, job_info)
 
         # Record bytes for daily quota
-        quota.record_bytes(user=user_id, n=len(ipc))
-        return ipc
+        quota.record_bytes(user=user_id, n=spool.seek(0, 2))
+        spool.seek(0)
+        return spool
 
 
 @router.post("/scan")
@@ -1227,8 +1240,9 @@ def scan_endpoint(
     snapshot_name = raw.get("as") if isinstance(raw, dict) else None
     resource = (f"table:{table_id}:as:{snapshot_name}" if snapshot_name else f"table:{table_id}")[:256]
     job_info: dict = {}
+    spool: IO[bytes] | None = None
     try:
-        ipc = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
+        spool = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
         # Row count as counted while serializing -- never by decoding `ipc`
         # again, which cost a second full copy of the result (up to
         # `api.scan.max_result_bytes`) per snapshot.
@@ -1317,7 +1331,9 @@ def scan_endpoint(
                     )
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
-        return Response(content=ipc, media_type=CONTENT_TYPE, headers=response_headers or None)
+        response = SpooledResponse(spool, media_type=CONTENT_TYPE, headers=response_headers)
+        spool = None
+        return response
     except SourceAccessRefusal as refusal:
         _audit_refusal("snapshot.create", user, resource, refusal, t0)
         raise
@@ -1435,3 +1451,6 @@ def scan_endpoint(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
         )
+    finally:
+        if spool is not None:
+            spool.close()

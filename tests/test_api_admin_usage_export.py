@@ -1,10 +1,10 @@
 """GET /api/admin/telemetry/export — csv/json/parquet streaming."""
+
 from __future__ import annotations
 
 import csv
 import io
 import json
-
 
 
 def _seed_events(conn, n=3):
@@ -93,9 +93,7 @@ def test_export_filters_by_since(seeded_app, admin_user):
     conn.close()
     close_system_db()
 
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=csv&since=2026-05-11", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv&since=2026-05-11", headers=admin_user)
     assert resp.status_code == 200
     rows = list(csv.reader(io.StringIO(resp.text)))
     assert len(rows) - 1 == 2  # 2 events on 2026-05-11 and later
@@ -109,9 +107,7 @@ def test_export_filters_by_user(seeded_app, admin_user):
     conn.close()
     close_system_db()
 
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=csv&user_id=nobody", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv&user_id=nobody", headers=admin_user)
     assert resp.status_code == 200
     rows = list(csv.reader(io.StringIO(resp.text)))
     assert len(rows) == 1  # header only
@@ -138,9 +134,7 @@ def test_export_filters_by_source(seeded_app, admin_user):
     conn.close()
     close_system_db()
 
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=csv&source=curated", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv&source=curated", headers=admin_user)
     assert resp.status_code == 200
     rows = list(csv.reader(io.StringIO(resp.text)))
     assert len(rows) - 1 == 1  # only the curated row
@@ -151,18 +145,14 @@ def test_export_writes_audit_log(seeded_app, admin_user):
 
     conn = get_system_db()
     _seed_events(conn, n=2)
-    before = conn.execute(
-        "SELECT COUNT(*) FROM audit_log WHERE action='usage.export'"
-    ).fetchone()[0]
+    before = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='usage.export'").fetchone()[0]
     conn.close()
     close_system_db()
 
     seeded_app["client"].get("/api/admin/telemetry/export?format=csv", headers=admin_user)
 
     conn = get_system_db()
-    after = conn.execute(
-        "SELECT COUNT(*) FROM audit_log WHERE action='usage.export'"
-    ).fetchone()[0]
+    after = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='usage.export'").fetchone()[0]
     row = conn.execute(
         "SELECT params FROM audit_log WHERE action='usage.export' ORDER BY timestamp DESC LIMIT 1"
     ).fetchone()
@@ -176,56 +166,50 @@ def test_export_writes_audit_log(seeded_app, admin_user):
 
 
 def test_export_rejects_invalid_format(seeded_app, admin_user):
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=xml", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=xml", headers=admin_user)
     assert resp.status_code == 422  # FastAPI Literal validation
 
 
 def test_export_rejects_invalid_since(seeded_app, admin_user):
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=csv&since=not-a-date", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv&since=not-a-date", headers=admin_user)
     assert resp.status_code == 400
 
 
 def test_export_admin_only(seeded_app, analyst_user):
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=csv", headers=analyst_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv", headers=analyst_user)
     assert resp.status_code in (401, 403)
 
 
-def test_parquet_stream_is_in_memory(monkeypatch):
+def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
     import asyncio
-    import tempfile
 
-    import duckdb as ddb
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from app.api.admin_usage import _stream_parquet
+    from app.api import admin_usage
 
-    def _refuse(*args, **kwargs):
-        raise AssertionError("the parquet export touched the filesystem or DuckDB")
-
-    for name in ("mkstemp", "mkdtemp", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"):
-        monkeypatch.setattr(tempfile, name, _refuse)
-    monkeypatch.setattr(ddb, "connect", _refuse)
-
-    response = _stream_parquet(["a", "b"], [(1, "x"), (2, "y")])
+    monkeypatch.setattr(admin_usage, "_PARQUET_ROW_GROUP_ROWS", 2)
+    rows = [(1, None, []), (2, None, None), (3, "x", ["t"]), (4.5, "y", ["u", "v"]), (5, None, None)]
+    response, row_count = admin_usage._spooled_response("parquet", ["a", "b", "tags"], rows)
 
     async def _collect():
         return b"".join([chunk async for chunk in response.body_iterator])
 
-    body = asyncio.run(_collect())
-    assert pq.read_table(io.BytesIO(body)).to_pylist() == [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]
+    parquet = pq.ParquetFile(io.BytesIO(asyncio.run(_collect())))
+    assert row_count == 5
+    assert parquet.metadata.num_row_groups == 3
+    schema = parquet.schema_arrow
+    assert (schema.field("a").type, schema.field("b").type, schema.field("tags").type.value_type) == (
+        pa.float64(),
+        pa.string(),
+        pa.string(),
+    )
+    assert parquet.read().to_pylist()[3] == {"a": 4.5, "b": "y", "tags": ["u", "v"]}
 
 
 def test_export_parquet_empty_result_is_valid(seeded_app, admin_user, tmp_path):
     """Zero-row export must still produce a readable parquet with the header schema."""
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/export?format=parquet&user_id=nobody", headers=admin_user
-    )
+    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=parquet&user_id=nobody", headers=admin_user)
     assert resp.status_code == 200
     out = tmp_path / "empty.parquet"
     out.write_bytes(resp.content)

@@ -15,22 +15,22 @@ import io
 import json
 import logging
 import os
-import tempfile
 import time
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from itertools import islice
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.api.spooled_response import SpooledResponse, new_spool
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
-from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -93,7 +93,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
-_EXPORT_CHUNK_BYTES = 64 * 1024
+_PARQUET_ROW_GROUP_ROWS = 50_000
 
 
 @router.get("/export")
@@ -113,10 +113,10 @@ def export_usage(
 
     CSV: standard library `csv.writer`, one row per event with all columns.
     JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
-    Both are written to an anonymous temporary file before the response starts,
-    so a failed read answers an error and never a short body. The Postgres
-    backend feeds that file from a server-side cursor.
-    Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
+    Parquet: pyarrow, one row group per chunk of rows (engine-agnostic).
+    Every format is written to an anonymous temporary file before the response
+    starts, so a failed read answers an error and never a short body. The
+    Postgres backend feeds that file from a server-side cursor.
     """
     audit_params = {
         "format": format,
@@ -152,9 +152,6 @@ def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
     cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
     try:
         rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
-        if format == "parquet":
-            materialized = list(rows)
-            return _stream_parquet(cols, materialized), len(materialized)
         return _spooled_response(format, cols, rows)
     finally:
         source_rows.close()
@@ -194,80 +191,74 @@ def _spool_ndjson(cols, rows, sink) -> int:
     return row_count
 
 
+def _spool_text(spool_rows):
+    def spool(cols, rows, sink) -> int:
+        text = io.TextIOWrapper(sink, encoding="utf-8", newline="")
+        row_count = spool_rows(cols, rows, text)
+        text.flush()
+        text.detach()
+        return row_count
+
+    return spool
+
+
+def _chunks(rows, size):
+    iterator = iter(rows)
+    while chunk := list(islice(iterator, size)):
+        yield chunk
+
+
+def _spool_parquet(cols, rows, sink) -> int:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    staging = new_spool()
+    try:
+        segments: list[tuple[int, int]] = []
+        schemas: list[pa.Schema] = []
+        row_count = 0
+        for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
+            table = pa.Table.from_pylist([dict(zip(cols, row)) for row in chunk])
+            start = staging.tell()
+            with pa.ipc.new_stream(staging, table.schema) as writer:
+                writer.write_table(table)
+            segments.append((start, staging.tell() - start))
+            schemas.append(table.schema)
+            row_count += table.num_rows
+        if not segments:
+            pq.write_table(pa.table({c: pa.array([], type=pa.string()) for c in cols}), sink)
+            return 0
+        schema = pa.unify_schemas(schemas, promote_options="permissive")
+        with pq.ParquetWriter(sink, schema) as parquet:
+            for start, length in segments:
+                staging.seek(start)
+                parquet.write_table(pa.ipc.open_stream(staging.read(length)).read_all().cast(schema))
+        return row_count
+    finally:
+        staging.close()
+
+
 _SPOOLED_FORMATS = {
-    "csv": (_spool_csv, "text/csv", "usage_events.csv"),
-    "json": (_spool_ndjson, "application/x-ndjson", "usage_events.ndjson"),
+    "csv": (_spool_text(_spool_csv), "text/csv", "usage_events.csv"),
+    "json": (_spool_text(_spool_ndjson), "application/x-ndjson", "usage_events.ndjson"),
+    "parquet": (_spool_parquet, "application/octet-stream", "usage_events.parquet"),
 }
-
-
-class _SpooledResponse(StreamingResponse):
-    def __init__(self, spool, **kwargs) -> None:
-        self._spool = spool
-
-        def chunks():
-            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
-                yield chunk
-
-        super().__init__(chunks(), **kwargs)
-
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self._spool.close()
 
 
 def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
     spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
-    spool = tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+    spool = new_spool()
     try:
-        sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
-        row_count = spool_rows(cols, rows, sink)
-        sink.flush()
-        sink.detach()
-        size = spool.tell()
-        spool.seek(0)
+        row_count = spool_rows(cols, rows, spool)
     except BaseException:
         spool.close()
         raise
-
-    response = _SpooledResponse(
+    response = SpooledResponse(
         spool,
         media_type=media_type,
-        headers={"Content-Disposition": f"attachment; filename={filename}", "Content-Length": str(size)},
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
     return response, row_count
-
-
-def _stream_parquet(cols, rows):
-    # Engine-agnostic: build the parquet in memory with pyarrow (a core
-    # dependency) instead of a DuckDB copy-to-file, so the same path serves
-    # both state backends and no temp file can be leaked.
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    if rows:
-        table = pa.Table.from_pylist([dict(zip(cols, r)) for r in rows])
-    else:
-        # Zero-row export still needs a valid schema; string-type every column.
-        table = pa.table({c: pa.array([], type=pa.string()) for c in cols})
-
-    buf = io.BytesIO()
-    pq.write_table(table, buf)
-    buf.seek(0)
-
-    def gen():
-        while True:
-            chunk = buf.read(64 * 1024)
-            if not chunk:
-                break
-            yield chunk
-
-    return StreamingResponse(
-        gen(),
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": "attachment; filename=usage_events.parquet"},
-    )
 
 
 # ---------------------------------------------------------------------------
