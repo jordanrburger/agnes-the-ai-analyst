@@ -308,6 +308,13 @@ def _agent_chat_setup_enabled() -> bool:
     return available()
 
 
+def _settings_card_rails() -> str:
+    from app.api.agent_settings_outcomes import enabled
+    from app.chat.agent_profile import SETTINGS_CARD_RAILS
+
+    return SETTINGS_CARD_RAILS if enabled() else ""
+
+
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
@@ -554,7 +561,7 @@ def build_claude_md_context(
         "texting_style": {"enabled": _texting_style_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
-        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
+        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled(), "card_rails": _settings_card_rails()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),

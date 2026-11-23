@@ -7,7 +7,7 @@ SWITCH = "settings_card_outcomes"
 WINDOW = timedelta(hours=48)
 MAX_TOLD = 5
 DECIDED = {
-    "applied": "applied: the person applied it, so it is in effect now",
+    "applied": "applied: the person applied it; a later edit may have changed that setting again",
     "declined": "declined: the person declined it, nothing changed",
     "expired": "expired: nobody decided within 24 hours, nothing changed",
     "undone": "undone: it was applied and then taken back, nothing of it is in effect",
@@ -15,7 +15,8 @@ DECIDED = {
 }
 HEAD = (
     "[What happened to settings cards proposed in this chat. This replaces anything said about them before: "
-    "never call these changes pending and never ask the person to decline them.]"
+    "never call these changes pending and never ask the person to decline them. These are decisions, not the "
+    "current setup: read it with agent_settings_get before saying what is in effect now.]"
 )
 
 
@@ -53,7 +54,7 @@ def unsaid(session_id: str, told: dict[str, str]) -> list[dict[str, Any]]:
     since = datetime.now(UTC) - WINDOW
     rows = agent_settings_changes_repo().proposals_in_session(session_id, since)
     fresh = [row for row in rows if row["status"] in DECIDED and told.get(str(row["id"])) != row["status"]]
-    return fresh[-MAX_TOLD:]
+    return fresh[:MAX_TOLD]
 
 
 def outcomes_note(rows: list[dict[str, Any]]) -> str:

@@ -6159,7 +6159,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def agent_settings_withdraw(change_id: str) -> dict:
-        """Withdraw a settings card you proposed in this chat by mistake (the `id` that `agent_settings_update` or `my_settings_update` returned with `status: pending`): the card shows it as withdrawn and nothing changes. Use it instead of asking the person to decline a card you got wrong. It only takes a proposal back and never applies one. `change_applied_use_undo` means the person already applied it: take it back with `agent_settings_undo` only when they ask. `change_not_pending` means it was already declined, undone, withdrawn or expired. `change_from_another_chat` means it was proposed elsewhere: leave it to the person. Works only in the person's own live turn. Runs without a prompt.
+        """Withdraw a settings card you proposed in this chat by mistake (the `id` that `agent_settings_update` or `my_settings_update` returned with `status: pending`): the card shows it as withdrawn and nothing changes. Use it instead of asking the person to decline a card you got wrong. It only takes a proposal back and never applies one. `change_applied_use_undo` means the person already applied it: tell them so; when they want it back, point them to Undo on its card, or use `agent_settings_undo` when they ask and it allows it. `change_not_pending` means it was already declined, undone, withdrawn or expired. `change_from_another_chat` means it was proposed elsewhere: leave it to the person. Works only in the person's own live turn. Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes/{change_id}/withdraw``.
         """
