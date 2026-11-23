@@ -646,7 +646,6 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env, entryp
             assert skill_path.exists()
             assert "Persona Agent" in skill_path.read_text(encoding="utf-8")
 
-            await asyncio.gather(*mgr._background_tasks)
             snaps = agents_repo().list_scope_snapshots(s.id)
             if entrypoint == "spawn":
                 assert len(snaps) == 1

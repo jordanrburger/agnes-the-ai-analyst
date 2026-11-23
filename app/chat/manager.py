@@ -5424,6 +5424,13 @@ class ChatManager:
             standing_version = await self._run_workspace_preparation(
                 session, lambda: standing_delivery.materialize(standing_session, session_dir), threaded=True
             )
+        if agent_row is not None:
+            snapshot_agent = copy.deepcopy(agent_row)
+            await self._run_workspace_preparation(
+                session,
+                lambda: agent_profile.record_snapshot(session.id, snapshot_agent, session.user_email),
+                threaded=True,
+            )
         early_admission.mark_startup("tool_fingerprint_begin")
         tool_fingerprint = await self._run_workspace_preparation(session, _current_tool_fingerprint)
         early_admission.mark_startup("tool_fingerprint_done")
@@ -5533,10 +5540,6 @@ class ChatManager:
             # for the LiveSession object's whole lifetime — see LiveSession.
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
-            if agent_row is not None:
-                self._spawn_background(
-                    asyncio.to_thread(agent_profile.record_snapshot, chat_id, agent_row, session.user_email)
-                )
             return live
         except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)
