@@ -2332,7 +2332,8 @@ copies any of the four. In the command line the Knowledge map is
 - Every document has a **document menu**, opened from the round menu
   button (three lines) on the document. At the top it tells you the version, whether it is a
   draft or final, until when it is valid, whether reads are recorded and how
-  fresh its live data is. Below that: *Copy link* and *Comment*, then
+  fresh its live data is. Below that: *Copy link* (and, if you own the
+  document, *Share*, which opens the sharing dialog) and *Comment*, then
   *Present as slides*, *Version history* and *Download Markdown*, then
   **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
   the document or have {{ brand }} work with its data — see the next

@@ -1054,6 +1054,10 @@ export function useLibraryPage({
       <LibraryDialogs
         api={api}
         brand={brand}
+        onUploaded={(kind) => {
+          if (kind === 'plugin') change({ view: 'plugins', sel: undefined })
+          else if (kind === 'skill') change({ view: 'skills', sel: undefined })
+        }}
         client={client}
         isAdmin={user.isAdmin}
         dialog={dialog}

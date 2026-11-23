@@ -1506,7 +1506,7 @@ def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
     }
     owner = ReaderContext(artifact=pub, actor={"id": "owner", "level": "owner"}, level="owner", user={"id": "owner"})
     tag = artifacts_reader._menu_tail(owner, _chat_request()).decode()
-    assert f'data-sharing="{origin}/artifacts/pub_1#access-requests"' in tag
+    assert f'data-sharing="{origin}/artifacts/pub_1#share"' in tag
     assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
 
     manager = ReaderContext(artifact=pub, actor={"id": "m", "level": "manage"}, level="manage", user={"id": "m"})

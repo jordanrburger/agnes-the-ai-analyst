@@ -180,8 +180,9 @@ Changed your mind while an upload is still waiting for review? Open its page
 in Plugins and choose **Delete** from the page's menu. That withdraws the
 upload. Once a review has flagged the upload, Delete stays locked.
 
-Already have a packaged plugin (a `.zip`)? Upload it at
-[/store/new](/store/new), or attach it in the Builder's plugin flow.
+Already have a packaged plugin (a `.zip`)? Choose **Add > Upload a skill or
+plugin** on the Skills or Plugins tab, upload it at [/store/new](/store/new),
+or attach it in the Builder's plugin flow.
 Claude Code installs a plugin only when `agents` in its `plugin.json` lists
 agent files (`"./agents/reviewer.md"`) and `hooks` names hooks files; a folder
 there is refused, so the upload is too. List the files, or drop the key:

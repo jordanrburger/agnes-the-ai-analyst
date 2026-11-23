@@ -198,7 +198,8 @@ function sheetTarget(hash: string): string | null {
 }
 
 function shareTarget(hash: string): boolean {
-  return hashKey(hash) === 'access-requests'
+  const key = hashKey(hash)
+  return key === 'access-requests' || key === 'share'
 }
 
 export interface ArtifactViewerState {

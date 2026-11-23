@@ -23,7 +23,7 @@ export const StoreUploadDialog = ({
   api: ApiClient
   brand: string
   onClose: () => void
-  onSaved?: () => void
+  onSaved?: (kind: StoreKind) => void
 }) => {
   const homeLabel = useStoreHomeLabel()
   const home = storeHome(homeLabel)
@@ -42,7 +42,7 @@ export const StoreUploadDialog = ({
       const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
       toast.success(storeSavedCopy(saved, homeLabel), { timeout: 6000 })
       onClose()
-      if (onSaved) onSaved()
+      if (onSaved) onSaved(kind)
       else
         setTimeout(
           () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
