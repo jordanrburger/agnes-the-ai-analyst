@@ -58,6 +58,15 @@ describe('sharepoint', () => {
     } as unknown as SourceConnection
     expect(hasSpIdentity(empty)).toBe(false)
     expect(hasSpIdentity(full)).toBe(true)
+    expect(
+      hasSpIdentity({ id: 'sp3', config: { tenant_id: 't' } } as unknown as SourceConnection),
+    ).toBe(false)
+    expect(
+      hasSpIdentity({
+        id: 'sp4',
+        config: { tenant_id: 't', client_id: ' ' },
+      } as unknown as SourceConnection),
+    ).toBe(false)
     const updateConnection = vi.fn(async () => empty)
     const client = { updateConnection }
     await completeSpIdentity(
