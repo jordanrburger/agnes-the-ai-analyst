@@ -20,6 +20,7 @@ from app.api.agent_schedules import (
     _validate_schedule,
     require_live_chat,
     shown_local,
+    view_zone,
 )
 from app.api.agent_settings_change_out import AgentSettingsChangeOut
 from app.api.agent_topics import require_posting_session
@@ -237,26 +238,33 @@ def _text_field(value: str | None, *, name: str, limit: int, required: bool) -> 
     return text
 
 
-def _kept_cadence(local: str, held: dict[str, Any] | None, shown: Any, now: datetime) -> dict[str, Any] | None:
+def _kept_cadence(
+    local: str, held: dict[str, Any] | None, views: tuple[Any, ...], now: datetime
+) -> dict[str, Any] | None:
     if held is None:
         return None
     asked = " ".join(local.split()).lower()
-    seen = {" ".join(str(held["schedule"]).split()).lower(), shown_local(held, shown, now).lower()}
+    seen = {" ".join(str(held["schedule"]).split()).lower()} | {shown_local(held, z, now).lower() for z in views}
     return {"schedule": held["schedule"], "timezone": held.get("timezone")} if asked in seen else None
+
+
+def _matching_zones(held: dict[str, Any] | None, zones: tuple[Any, Any], own_zone: str | None) -> tuple[Any, ...]:
+    zone, shown = zones
+    view = shown if held is None else view_zone(held, "", shown)[1]
+    return (view,) if own_zone is None else (view, zone)
 
 
 def _cadence_of(
     item: OwnScheduleItem, held: dict[str, Any] | None, zones: tuple[Any, Any], now: datetime, own_zone: str | None
 ) -> dict:
-    from src.agent_tasks.when import schedule_to_utc
+    from src.agent_tasks.when import normalized_schedule, schedule_to_utc
 
-    zone, shown = zones
-    kept = _kept_cadence(item.schedule_local, held, shown, now)
+    kept = _kept_cadence(item.schedule_local, held, _matching_zones(held, zones, own_zone), now)
     if kept is not None:
         return kept
     if own_zone is not None:
-        return {"schedule": _validate_schedule(" ".join(item.schedule_local.split())), "timezone": own_zone}
-    return {"schedule": _validate_schedule(schedule_to_utc(item.schedule_local, zone, now)), "timezone": None}
+        return {"schedule": _validate_schedule(normalized_schedule(item.schedule_local, now)), "timezone": own_zone}
+    return {"schedule": _validate_schedule(schedule_to_utc(item.schedule_local, zones[0], now)), "timezone": None}
 
 
 def _validated_schedules(
@@ -547,6 +555,12 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _local_with_zone(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> str:
+    name, shown = view_zone(row, zone_name, zone)
+    local = shown_local(row, shown, now)
+    return local if name == zone_name else f"{local} {name}"
+
+
 def own_settings_summary(agent_id: str) -> str:
     if not enabled():
         return ""
@@ -559,7 +573,7 @@ def own_settings_summary(agent_id: str) -> str:
         zone_name, zone = _own_zone(owner_id, None)
         now = datetime.now(UTC)
         schedules = [
-            f"{r['name']} ({shown_local(r, zone, now)}{'' if r['enabled'] else ', paused'})"
+            f"{r['name']} ({_local_with_zone(r, zone_name, zone, now)}{'' if r['enabled'] else ', paused'})"
             for r in _schedule_rows(agent_id)
         ]
         connections = [f"{c['name']} ({c['mode']})" for c in _connections(agent)]
