@@ -1,6 +1,5 @@
 import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
 import { personLabel, workflowState } from './present'
-import { ServiceIcon } from './ServiceWorkflows'
 import type { Viewer, WorkflowListItem } from './types'
 
 export const UNTITLED = 'Untitled workflow'
@@ -45,11 +44,7 @@ export function workflowColumns(viewer: Viewer, service = false): Column<Workflo
       id: 'workflow',
       header: 'Workflow',
       cell: (row) => (
-        <TitleCell
-          href={`/workflows/${row.artifact_id}`}
-          title={workflowTitle(row)}
-          badge={row.instance ? <ServiceIcon /> : undefined}
-        />
+        <TitleCell href={`/workflows/${row.artifact_id}`} title={workflowTitle(row)} />
       ),
     },
     ...(service

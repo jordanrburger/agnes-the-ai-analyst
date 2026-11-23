@@ -29,7 +29,9 @@ starting a built-in job (idea G); moving jobs into workflows.
 - **Not an admin:** no tabs, the list as today. They never saw instance
   workflows; `?view=service` falls back to Workflows. The API answers 403.
   With workflows off the page is not found for them, as before.
-- **Icon:** a service workflow row and its runs carry one service icon.
+- **Icon:** a service workflow's page header and its runs carry one service
+  icon; its row in the Service workflows list does not, since the tab says
+  what it is.
 
 Archetype: `IndexPage` with `views` (`ViewTabs`); the service view passes
 `sections` of two `IndexSection`s. Nothing bespoke, no new pattern.
@@ -93,8 +95,9 @@ scheduler has not reported.
   and the reapers sit in a Maintenance group, last and collapsed. It opens by
   itself while the list is searched or filtered, or when one of its jobs
   failed. A row not in the catalogue shows under Other.
-- **Icon:** one new drawing in the Agnes icon set (a gear), before a service
-  workflow's name in the list, on its page header and on its run card.
+- **Icon:** one new drawing in the Agnes icon set (a gear), on a service
+  workflow's page header and on its run card, not in the list (Zdeněk,
+  2026-11-23: the Workflows list has no icons, so the tab alone says it).
   Zdeněk confirmed the new icon over the Service app's one in this session
   after the coordinator relayed the other choice.
 - **Workflows off:** admins see the built-in jobs on every instance. With

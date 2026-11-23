@@ -42,8 +42,9 @@ Admins see two tabs on the **Workflows** page. **Workflows** lists people's
 workflows. **Service workflows** lists everything that runs for the whole
 instance, in two sections under one search and Filter:
 
-- **Service workflows**: the workflows on this page, each marked with the
-  service icon (a gear). Their page and their run cards carry the same icon.
+- **Service workflows**: the workflows that run for the instance. Their page
+  and their run cards carry the service icon (a gear), so you can tell them
+  apart where they appear beside people's workflows and runs.
   **New workflow** on this tab creates a service workflow.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
