@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 COMPARE_FILE_CAP = 300
 MIGRATIONS_TREE = "migrations/"
+RENAMED = "renamed"
 ANCESTOR_STATES = frozenset({"ahead", "identical"})
 PULL_REQUEST_EVENT = "pull_request"
 TEST_SHARD_JOBS = ("test-shard", "test-pg")
@@ -46,11 +47,19 @@ def outside_branch(differs_from_main: Iterable[str], branch_side: Iterable[str])
     return sorted(path for path in differs_from_main if not path.startswith(MIGRATIONS_TREE) and path not in allowed)
 
 
-def _compare_files(api: Api, repo: str, base: str, head: str) -> list[str]:
+def _compare_files(api: Api, repo: str, base: str, head: str) -> list[dict[str, Any]]:
     files = api(f"repos/{repo}/compare/{base}...{head}").get("files") or []
     if len(files) >= COMPARE_FILE_CAP:
         raise NotProven(f"{base[:9]}...{head[:9]} lists {len(files)} files, the compare API may have cut it")
-    return [entry["filename"] for entry in files]
+    return files
+
+
+def _paths(files: Iterable[dict[str, Any]]) -> set[str]:
+    return {path for entry in files for path in (entry["filename"], entry.get("previous_filename")) if path}
+
+
+def _renamed_from(files: Iterable[dict[str, Any]]) -> dict[str, str]:
+    return {entry["filename"]: entry["previous_filename"] for entry in files if entry.get("status") == RENAMED}
 
 
 def check_step(api: Api, repo: str, main_branch: str, before: str, after: str) -> None:
@@ -61,10 +70,11 @@ def check_step(api: Api, repo: str, main_branch: str, before: str, after: str) -
     status = api(f"repos/{repo}/compare/{main_parent}...{quote(main_branch, safe='')}").get("status")
     if status not in ANCESTOR_STATES:
         raise NotProven(f"{main_parent[:9]} is not on {main_branch} ({status})")
-    stray = outside_branch(
-        _compare_files(api, repo, main_parent, after),
-        _compare_files(api, repo, main_parent, before),
-    )
+    branch_side = _paths(_compare_files(api, repo, main_parent, before))
+    stray = outside_branch(_paths(_compare_files(api, repo, main_parent, after)), branch_side)
+    if stray:
+        moved_on_main = _renamed_from(_compare_files(api, repo, before, main_parent))
+        stray = [path for path in stray if moved_on_main.get(path) not in branch_side]
     if stray:
         raise NotProven(f"{after[:9]} differs from main in {', '.join(stray[:5])}, which the branch did not change")
 
