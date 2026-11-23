@@ -166,17 +166,31 @@ def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
     return out
 
 
-def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+def _attention(resolved: list[ResolvedSignal]) -> tuple[dict[str, int], dict[str, str]]:
     from app.web.admin_nav import attention_counts, attention_hints
 
     signals = nav_signals(resolved)
     counts = attention_counts((item.path, item.count) for item in signals)
     hints = attention_hints((item.path, item.phrase) for item in signals)
+    return counts, hints
+
+
+def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    counts, hints = _attention(resolved)
     prefix = "section:"
     return [
         {"section": key.removeprefix(prefix), "count": count, "label": hints.get(key, f"{count} waiting")}
         for key, count in counts.items()
         if key.startswith(prefix)
+    ]
+
+
+def tab_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    counts, hints = _attention(resolved)
+    return [
+        {"href": key, "count": count, "label": hints.get(key, f"{count} waiting")}
+        for key, count in counts.items()
+        if key.startswith("/")
     ]
 
 

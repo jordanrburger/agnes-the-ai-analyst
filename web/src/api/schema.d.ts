@@ -35074,6 +35074,7 @@ export interface components {
             needs_you: components["schemas"]["DashboardSignal"][];
             server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
+            tabs?: components["schemas"]["TabWaiting"][];
         };
         DashboardSignal: {
             blurb: string;
@@ -50704,6 +50705,11 @@ export interface components {
         };
         SyncStatusResponse: {
             locked: boolean;
+        };
+        TabWaiting: {
+            count: number;
+            href: string;
+            label: string;
         };
         TableAccessDiagnosis: {
             policy: components["schemas"]["TablePolicyDiagnosis"];

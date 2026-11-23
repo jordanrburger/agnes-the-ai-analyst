@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { BulkBar, ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, ConfirmAction, IndexPage, ViewTabs } from '../../../patterns'
 import { ApiError } from '../../../api/errors'
 import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
@@ -11,7 +11,6 @@ import { questionAside } from '../../../features/improvement/QuestionPanel'
 import { DecideDialog } from '../../../features/improvement/DecideDialog'
 import { ImprovementsDialog } from '../../../features/improvement/ImprovementsDialog'
 import {
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
   curatorRoutingOn,
@@ -45,6 +44,7 @@ import type {
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -254,7 +254,7 @@ function QuestionsRoute() {
           ? { label: 'Improvement summary', onClick: () => setImprovementsOpen(true) }
           : undefined
       }
-      tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={QUESTIONS_PATH} />}
       views={
         readOnly ? undefined : (
           <ViewTabs
