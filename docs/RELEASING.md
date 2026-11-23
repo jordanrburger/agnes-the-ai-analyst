@@ -1438,11 +1438,12 @@ is one verdict message per candidate, posted at the end.
     comparison would be meaningless. The comparison leaves out what says
     nothing about the candidate: build tag and version; per-instance identity
     and endpoints (`instance.slug`, object-store locations, AI gateway
-    endpoints, project ids: `PER_INSTANCE_PATHS`, `PER_INSTANCE_PATTERN` and
-    `NEVER_HASHED_LEAVES` in `scripts/rc/fingerprint.py`); a switch unless both
+    endpoints, leaves named `project_id`: `PER_INSTANCE_PATHS`,
+    `PER_INSTANCE_PATTERN` and `NEVER_HASHED_LEAVES` in
+    `scripts/rc/fingerprint.py`); a switch unless both
     releases have it and one instance pins it; a setting unless both releases
-    have it and one instance configures it; profile keys unknown on either
-    release; and keys the candidate lists as retired (a leftover
+    have it and one instance configures it; settings and config values under
+    profile keys unknown on either release; and keys the candidate lists as retired (a leftover
     `chat.bootstrap_marketplace` on the baseline, for example). Within the
     sections the profile touches, a captured config value present on only one
     instance, or with a different effective value, still stops the run.
