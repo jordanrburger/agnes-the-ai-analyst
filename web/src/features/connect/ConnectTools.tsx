@@ -81,7 +81,6 @@ export function ConnectChoice({
     <div className="tw:flex tw:flex-col tw:items-center">
       <Segmented
         type="single"
-        className="setup-tools"
         aria-label="Choose your AI tool"
         value={choice}
         onValueChange={(next: string) => next && onPick(next as ToolChoice)}
@@ -250,7 +249,7 @@ export function ConnectBody({
 
   const main =
     choice === 'terminal' ? (
-      <OsProvider>
+      <>
         <TerminalSetup
           client={client}
           brandShort={brandShort}
@@ -269,7 +268,7 @@ export function ConnectBody({
             />
           </div>
         ) : null}
-      </OsProvider>
+      </>
     ) : (
       <>
         {choice === 'other' && pickedOther ? (
@@ -298,7 +297,9 @@ export function ConnectBody({
         if (event.target instanceof Element && event.target.closest('a, button')) markSeen()
       }}
     >
-      <SetupLayout main={main} aside={aside} below={trouble} />
+      <OsProvider>
+        <SetupLayout main={main} aside={aside} below={trouble} />
+      </OsProvider>
     </div>
   )
 }

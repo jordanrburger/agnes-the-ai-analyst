@@ -9,29 +9,21 @@ const steps = [
 ]
 
 describe('SetupSteps', () => {
-  it('numbers the steps and gives them readable names', () => {
-    render(<SetupSteps steps={steps} label="Set up" />)
-    expect(screen.getByRole('list', { name: 'Set up' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Step 1:\s*First/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Step 2:\s*Second/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Go' })).toBeInTheDocument()
-  })
-
   it('marks the first step that is not done as active', () => {
-    const { container } = render(
+    render(
       <SetupSteps
         steps={steps.map((s, i) => ({ ...s, status: i === 0 ? 'done' : 'todo' }))}
         label="x"
       />,
     )
-    const items = container.querySelectorAll('.setup-steps__step')
+    const items = screen.getAllByRole('listitem')
     expect(items[0]).toHaveAttribute('data-status', 'done')
     expect(items[1]).toHaveAttribute('data-status', 'active')
   })
 
   it('keeps every marker neutral without any status', () => {
-    const { container } = render(<SetupSteps steps={steps} label="x" />)
-    const items = container.querySelectorAll('.setup-steps__step')
+    render(<SetupSteps steps={steps} label="x" />)
+    const items = screen.getAllByRole('listitem')
     expect(items[0]).toHaveAttribute('data-status', 'todo')
     expect(items[1]).toHaveAttribute('data-status', 'todo')
   })

@@ -3068,7 +3068,9 @@ def get_mcp_source_url_strict() -> bool:
 
 
 def get_connect_page_enabled() -> bool:
-    return feature_enabled("features", "connect_page", default=False)
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
 
 
 def get_mcp_connector_ui_enabled() -> bool:

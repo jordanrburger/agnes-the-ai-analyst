@@ -434,22 +434,6 @@
   color: var(--ds-text-secondary);
 }
 
-.setup-tools {
-  display: inline-flex;
-  max-width: 100%;
-  flex-wrap: nowrap;
-  justify-content: center;
-}
-
-.setup-tools > button,
-.setup-tools > [role='radio'] {
-  min-height: 40px;
-  gap: 8px;
-  padding: 0 16px;
-  font-size: var(--fs-14, 14px);
-  font-weight: var(--fw-500, 500);
-}
-
 .setup-tools__mark {
   display: inline-flex;
   flex: none;
@@ -474,12 +458,6 @@
 }
 
 @media (max-width: 640px) {
-  .setup-tools > button,
-  .setup-tools > [role='radio'] {
-    gap: 0;
-    padding: 0 11px;
-  }
-
   .setup-tools__mark {
     display: none;
   }
