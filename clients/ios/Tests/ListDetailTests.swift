@@ -1,4 +1,5 @@
 import AgnesCore
+import Observation
 import SwiftUI
 import XCTest
 
@@ -129,53 +130,76 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
-  func testOpenScreenSurvivesWidthChanges() async {
-    let log = ModelLog()
-    let host = UIHostingController(rootView: FoldProbe(log: log))
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
-    window.rootViewController = host
+  func testOpenScreenSurvivesWidthChanges() async throws {
+    func activeScene() -> UIWindowScene? {
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+    }
+    _ = await eventually { activeScene() != nil }
+    let scene = try XCTUnwrap(activeScene())
+    let log = FoldLog()
+    let width = FoldWidth()
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIHostingController(rootView: FoldProbe(log: log, width: width))
     window.isHidden = false
-    for width in [UIUserInterfaceSizeClass.compact, .regular, .compact, .regular] {
-      host.traitOverrides.horizontalSizeClass = width
-      let expected: UserInterfaceSizeClass = width == .regular ? .regular : .compact
-      let reached = await eventually { log.sizeClass == expected && log.created > 0 }
-      XCTAssertTrue(reached)
+    for sizeClass in [UserInterfaceSizeClass.compact, .regular, .compact, .regular] {
+      width.sizeClass = sizeClass
+      let rendered = await eventually {
+        log.screen == sizeClass && log.listsShown == (sizeClass == .regular ? 1 : 0)
+      }
+      XCTAssertTrue(rendered)
     }
     XCTAssertEqual(log.created, 1)
     window.isHidden = true
+    window.rootViewController = nil
   }
 }
 
-private final class ModelLog {
+@MainActor
+@Observable
+private final class FoldWidth {
+  var sizeClass: UserInterfaceSizeClass = .compact
+}
+
+@MainActor
+private final class FoldLog {
   var created = 0
-  var sizeClass: UserInterfaceSizeClass?
+  var screen: UserInterfaceSizeClass?
+  var listsShown = 0
 }
 
 private struct FoldProbe: View {
-  let log: ModelLog
-  @Environment(\.horizontalSizeClass) private var sizeClass
+  let log: FoldLog
+  let width: FoldWidth
   @State private var path: [ScreenRoute] = [.agent(AgentRoute(slug: "analyst", name: "Analyst"))]
 
   var body: some View {
     ListDetailView(path: $path, firstRow: nil, emptyText: "", emptySymbol: "bell") {
-      List { Text("row") }
+      List {
+        Text("row")
+          .onAppear { log.listsShown += 1 }
+          .onDisappear { log.listsShown -= 1 }
+      }
     } detail: { _ in
       FoldProbeScreen(log: log)
     }
-    .onChange(of: sizeClass, initial: true) { _, size in log.sizeClass = size }
+    .environment(\.horizontalSizeClass, width.sizeClass)
   }
 }
 
 private struct FoldProbeScreen: View {
-  let log: ModelLog
+  let log: FoldLog
+  @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var made = false
 
   var body: some View {
-    Text("screen").onAppear {
-      guard !made else { return }
-      made = true
-      log.created += 1
-    }
+    Text("screen")
+      .onAppear {
+        guard !made else { return }
+        made = true
+        log.created += 1
+      }
+      .onChange(of: sizeClass, initial: true) { _, size in log.screen = size }
   }
 }
 
