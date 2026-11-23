@@ -388,6 +388,7 @@ export function RunDetail({
   show,
   runId,
   isOwner,
+  canStartRuns,
   onBack,
   onOpen,
   onForeign,
@@ -396,6 +397,7 @@ export function RunDetail({
   show: WorkflowShow
   runId: string
   isOwner: boolean
+  canStartRuns: boolean
   onBack: () => void
   onOpen: (id: string) => void
   onForeign: () => void
@@ -593,9 +595,9 @@ export function RunDetail({
   const invocations = detail.invocations as unknown as RunInvocation[]
   const paths = detail.paths as unknown as RunPaths
   const deputyOnly = show.viewer_is_deputy === true && show.can_manage !== true
-  const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
+  const mayRunFromStep = canStartRuns && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
-  const canRerun = ownerCanRerun && sameActivation
+  const canRerun = mayRunFromStep && sameActivation
   const canReplay =
     isOwner &&
     show.active_version != null &&
@@ -769,7 +771,7 @@ export function RunDetail({
         </SectionCard>
       )}
       <SectionCard id="workflow-run-steps" title="Steps">
-        {ownerCanRerun && !sameActivation && (
+        {mayRunFromStep && !sameActivation && (
           <Note tone="neutral" heading="Running from a step is not offered here">
             {versionTest
               ? 'This test ran a version that was not active. Start a new test of that version to run it again.'

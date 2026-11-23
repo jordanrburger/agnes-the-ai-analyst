@@ -186,6 +186,7 @@ export function RunsTab({
         show={show}
         runId={selected}
         isOwner={isOwner}
+        canStartRuns={canStartRuns}
         onBack={() => {
           void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
           setSelected(null)
