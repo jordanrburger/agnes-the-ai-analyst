@@ -1435,7 +1435,13 @@ is one verdict message per candidate, posted at the end.
     `tests/remote/profiles/regression.yaml` to both instances
     (`apply_profile.py --apply --check`), fingerprints them and compares the
     fingerprints. Instances that differ stop the run with no verdict: the
-    comparison would be meaningless. So does a profile that was applied but
+    comparison would be meaningless. The comparison leaves out what says
+    nothing about the candidate: each instance's own identity and endpoints
+    (`instance.slug`, `server.public_url`, object-store locations, project ids
+    and the like), keys and switches only one release knows, and keys either
+    release lists as retired (a leftover `chat.bootstrap_marketplace` on the
+    baseline, for example). A key both releases know and configure differently
+    still stops the run. So does a profile that was applied but
     needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
   - **S2 upgrade.** Not part of the run yet: it is tracked in
