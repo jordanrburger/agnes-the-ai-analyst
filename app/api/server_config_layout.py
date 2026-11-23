@@ -943,7 +943,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "service workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
         "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
@@ -2289,6 +2289,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.gzip": {
+        "label": "Compress rating requests",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Sends each request gzip-compressed (Content-Encoding: gzip), about a fifth of the size. "
+        "Turn on only when the rating service accepts it. Off by default.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.mnpi": {
@@ -3696,7 +3705,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
-        "people get 404, admins see only instance workflows. Off by default.",
+        "people get 404, admins see only service workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -3888,25 +3897,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Hosted apps",
         "tier": "advanced",
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
-        "MCP, under the app's data identity. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_in_agnes_view": {
-        "label": "Open apps inside Agnes",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows a hosted app inside Agnes with an Ask Agnes bar, so people open it from the app menu "
-        "without leaving the page. Off by default.",
-        "control": "toggle",
-    },
-    "features.app_nav_pins": {
-        "label": "Pin apps to the menu",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people pin an app, or one page of an app, to the left menu. Needs apps opened inside "
-        "Agnes. Off by default.",
+        "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
+        "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
     "features.data_app_trash_enabled": {
@@ -5311,6 +5303,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.connect_page": {
+        "label": "Use Agnes in your AI tool page",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Adds a page that sets up Claude, Claude Code and other tools in three steps, and sends the Help "
+        "menu, the Getting started checklist and a new person's first sign-in there. The welcome tour no longer "
+        "starts by itself.",
+        "control": "toggle",
     },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
@@ -8495,12 +8497,12 @@ FIELDS: dict[str, _Field] = {
         "accepted only with a DMARC pass from this server.",
     },
     "workflows.instance_freshness_minutes": {
-        "label": "Escalate a failing instance workflow after",
+        "label": "Escalate a failing service workflow after",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "unit": "minutes",
-        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+        "help": "Time since the last successful run of a service workflow after which admins get a second alert.",
     },
     "workflows.recipients_max_per_run": {
         "label": "Most people one workflow step may contact per run",

@@ -51568,6 +51568,14 @@
                 "type": "null"
               }
             ]
+          },
+          "tabs": {
+            "description": "The admin section tabs' waiting counts: each tab with something waiting, its href, its count and the label that names what waits. They add up to the section's badge in `nav`.",
+            "items": {
+              "$ref": "#/components/schemas/TabWaiting"
+            },
+            "title": "Tabs",
+            "type": "array"
           }
         },
         "required": [
@@ -53211,7 +53219,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -53344,7 +53352,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -59012,7 +59020,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -134047,6 +134055,227 @@
         "title": "ScheduleTermsOut",
         "type": "object"
       },
+      "SchedulerJobRow": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job kind the row starts, when it queues one.",
+            "title": "Kind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last fired the row.",
+            "title": "Last Run At"
+          },
+          "name": {
+            "description": "The scheduler row's id.",
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open service problem the job reported to the admins, if any."
+          },
+          "schedule": {
+            "description": "The row's schedule as the scheduler reads it; daily times are UTC.",
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "area",
+          "schedule"
+        ],
+        "title": "SchedulerJobRow",
+        "type": "object"
+      },
+      "SchedulerJobsOut": {
+        "properties": {
+          "reported": {
+            "description": "False until the scheduler has written its status where the app can read it.",
+            "title": "Reported",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulerJobRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last reported.",
+            "title": "Seen At"
+          },
+          "stale": {
+            "description": "True when the scheduler has not reported for more than 5 minutes.",
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reported",
+          "stale",
+          "rows"
+        ],
+        "title": "SchedulerJobsOut",
+        "type": "object"
+      },
+      "SchedulerProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own open Inbox item, when they have one.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "SchedulerProblem",
+        "type": "object"
+      },
+      "SchedulerResult": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start of the error; null when the run was ok.",
+            "title": "Error"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "source": {
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "enum": [
+              "scheduler",
+              "job"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "description": "off: the job's feature is turned off on this server, as the app answered the scheduler or the job reported; a call that found the previous run still going counts as ok.",
+            "enum": [
+              "ok",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "at",
+          "source"
+        ],
+        "title": "SchedulerResult",
+        "type": "object"
+      },
       "ScimTokenIn": {
         "properties": {
           "expires_in_days": {
@@ -140590,7 +140819,7 @@
           },
           "run_failure": {
             "default": false,
-            "description": "This problem describes this run failing. For a child job of an instance workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "description": "This problem describes this run failing. For a child job of a service workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
             "title": "Run Failure",
             "type": "boolean"
           },
@@ -155874,6 +156103,29 @@
         "title": "SyncStatusResponse",
         "type": "object"
       },
+      "TabWaiting": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "count",
+          "label"
+        ],
+        "title": "TabWaiting",
+        "type": "object"
+      },
       "TableAccessDiagnosis": {
         "properties": {
           "policy": {
@@ -169313,7 +169565,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -174008,7 +174260,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -175866,6 +176118,12 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "instance": {
+            "default": false,
+            "description": "True for a service workflow, owned by the Agnes identity.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -175963,7 +176221,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as instance workflows for an admin with a stack-surface token; it says why.",
+            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as service workflows for an admin with a stack-surface token; it says why.",
             "title": "Note"
           },
           "truncated": {
@@ -176279,7 +176537,7 @@
                 "type": "null"
               }
             ],
-            "description": "The owner's name; null for an instance workflow or your own.",
+            "description": "The owner's name; null for a service workflow or your own.",
             "title": "Owner Name"
           },
           "refusal": {
@@ -176471,12 +176729,12 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "description": "A service workflow: owned by Agnes, operated by admins.",
             "title": "Instance",
             "type": "boolean"
           },
           "instance_operations": {
-            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "description": "What the caller may do to a service workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
             "items": {
               "type": "string"
             },
@@ -176492,7 +176750,7 @@
                 "type": "null"
               }
             ],
-            "description": "The one service app job an instance workflow may start; null when none."
+            "description": "The one service app job a service workflow may start; null when none."
           },
           "needs_reactivation": {
             "default": false,
@@ -186443,7 +186701,7 @@
     },
     "/api/admin/dashboard/overview": {
       "get": {
-        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's and tabs' waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
         "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
         "parameters": [
           {
@@ -207098,6 +207356,62 @@
           }
         },
         "summary": "Run Session Processor",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/scheduler/jobs": {
+      "get": {
+        "description": "Agnes's built-in jobs, one row per scheduler row: its schedule, last run, last result and last failure.",
+        "operationId": "list_scheduler_jobs_api_admin_scheduler_jobs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulerJobsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scheduler Jobs",
         "tags": [
           "admin"
         ]
@@ -322735,13 +323049,13 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
-            "description": "Read it for an instance workflow (admins only).",
+            "description": "Read it for a service workflow (admins only).",
             "in": "query",
             "name": "instance",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Read it for an instance workflow (admins only).",
+              "description": "Read it for a service workflow (admins only).",
               "title": "Instance",
               "type": "boolean"
             }
@@ -324488,7 +324802,7 @@
     },
     "/api/workflows/{artifact_id}/job-grant": {
       "delete": {
-        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "description": "Revoke the service workflow's job grant (admins). New runs can no longer start the job.",
         "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
         "parameters": [
           {
@@ -324544,7 +324858,7 @@
         ]
       },
       "put": {
-        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "description": "Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant.",
         "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
         "parameters": [
           {

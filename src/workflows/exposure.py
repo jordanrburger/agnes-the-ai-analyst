@@ -88,7 +88,7 @@ def instance_admin_refusal(user: Any) -> dict[str, str] | None:
         return {
             "error": "not_eligible",
             "reason": SUPER_ADMIN_REQUIRED,
-            "message": "With super admin mode on, only a super admin works with instance workflows. "
+            "message": "With super admin mode on, only a super admin works with service workflows. "
             + SUPER_ADMINS_HINT,
         }
     return None

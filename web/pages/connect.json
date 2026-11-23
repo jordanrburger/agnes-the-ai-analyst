@@ -1,0 +1,13 @@
+{
+  "path": "/connect",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Connect your AI tool",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

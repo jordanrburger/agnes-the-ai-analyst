@@ -93,7 +93,7 @@ describe('Designer entry', () => {
     ['a reader', { can_manage: false }],
     ['a deputy', { deputy_view: true, can_manage: false, version: null, versions: [] }],
     ['a trashed workflow', { artifact_status: 'trashed' }],
-    ['an instance workflow for someone who is not an admin', { instance: true }],
+    ['a service workflow for someone who is not an admin', { instance: true }],
   ])('is hidden for %s, even through a forged address', async (_name, patch) => {
     const view = renderAt(`${PAGE}?designer=1&ask=notify`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),

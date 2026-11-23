@@ -118,7 +118,7 @@ def test_an_app_job_that_cannot_be_added_says_why(monkeypatch):
     monkeypatch.setattr(contract_registry, "switch_on", lambda contract: False)
     assert "turn" in held()[contract_registry.APP_JOB_CONTRACT]
     monkeypatch.setattr(contract_registry, "switch_on", lambda contract: True)
-    assert "instance workflow" in held()[contract_registry.APP_JOB_CONTRACT]
+    assert "service workflow" in held()[contract_registry.APP_JOB_CONTRACT]
     monkeypatch.setattr(service, "_service_app_ready", lambda: False)
     assert "service account" in held(instance=True)[contract_registry.APP_JOB_CONTRACT]
     monkeypatch.setattr(service, "_service_app_ready", lambda: True)
@@ -148,10 +148,10 @@ def test_every_offered_or_held_action_sits_in_exactly_one_group_with_a_summary()
 def test_the_action_field_disables_an_action_this_workflow_cannot_use_with_its_reason():
     job = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
     offered = [c for c in contract_registry.list_contracts() if c.name != job.name] + [job]
-    catalogue = editor_catalogue(offered, [(job, "Only an instance workflow.")])
+    catalogue = editor_catalogue(offered, [(job, "Only a service workflow.")])
     options = next(f for f in catalogue["kinds"]["call"]["fields"] if f["key"] == "call")["options"]
     held = [(option["value"], option["unavailable"]) for option in options if option.get("unavailable")]
-    assert held == [(job.name, "Only an instance workflow.")]
+    assert held == [(job.name, "Only a service workflow.")]
 
 
 def test_every_edit_operation_is_described_once_with_its_fields():
