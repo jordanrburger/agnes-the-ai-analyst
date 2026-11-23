@@ -329,3 +329,17 @@ def _tidy_candidate(rng: random.Random) -> str:
         lines.append(content + trailing)
     sep = rng.choice(["\n", "\r\n", "\r", "\n\n\n", "\n\n\n\n"])
     return sep.join(lines)
+
+
+@pytest.mark.parametrize(
+    ("html", "markdown"),
+    [
+        ("<h1>Users</h1><p># of users</p><p>12</p>", "# Users\n\n\\# of users\n\n12\n"),
+        ("<ul><li># item</li></ul>", "- \\# item\n"),
+        ("<p>a<br># b</p>", "a\n\\# b\n"),
+        ("<p><code>first\n# second</code></p>", "`first\n# second`\n"),
+        ("<pre><p># code</p></pre>", "```\n# code\n```\n"),
+    ],
+)
+def test_a_leading_hash_in_text_is_escaped_and_code_is_left_alone(html, markdown):
+    assert markdown_of_html(html) == markdown

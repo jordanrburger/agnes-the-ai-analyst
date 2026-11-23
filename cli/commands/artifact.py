@@ -875,7 +875,9 @@ def outline(
     Each line is a span id, where it sits on the page and the text a reader sees. Pass an id to
     agnes artifact edit with --span and --span-new; when two spans have the same text, the place,
     the nearest heading and the neighbouring text tell them apart. Without --version it lists the
-    head version, the one readers see. Server-only: it reads the artifact's stored version.
+    head version, the one readers see. When you may read the source and the page's headings line up
+    with its section map, each span or block also names its section, for agnes artifact page
+    section. Server-only: it reads the artifact's stored version.
     """
     if version is None:
         head = api_get(f"{_BASE}/{quote(artifact_id, safe='')}")
@@ -903,7 +905,8 @@ def outline(
         for block in body["data"]:
             indent = "  " * int(block["depth"])
             suffix = " ..." if block["truncated"] else ""
-            typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}")
+            section = f"  [section {block['section_id']}]" if block.get("section_id") else ""
+            typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}{section}")
         for dataset in body["datasets"]:
             rows = f", {dataset['rows']} rows" if dataset.get("rows") is not None else ""
             typer.echo(f"dataset {_safe(dataset['name'])}: {dataset['bytes']} bytes{rows}")
@@ -1222,8 +1225,12 @@ def list_artifacts(
         best = r.get("best_section") or {}
         if best.get("page_id"):
             typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
-        if best.get("heading"):
-            typer.echo(f"{'':<25}section: {' '.join(str(best['heading']).split())[:100]}")
+        address = _section_address(best)
+        if best.get("section_id") and best.get("page_title") and best.get("page_id"):
+            address += f"  [page {best['page_id']}]"
+        if best.get("heading") or address:
+            heading = " ".join(str(best.get("heading") or "").split())[:100]
+            typer.echo(f"{'':<25}section: {heading}{address}")
         snippet = r.get("search_snippet")
         if snippet:
             line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
@@ -1238,6 +1245,14 @@ def list_artifacts(
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
     _search_footer(body)
+
+
+def _section_address(best: dict) -> str:
+    if best.get("section_id"):
+        return f"  [{best['section_id']} @ revision {best.get('revision')}]"
+    if best.get("address_unavailable"):
+        return f"  [no address: {best['address_unavailable']}]"
+    return ""
 
 
 def _search_footer(body: dict) -> None:
@@ -2989,6 +3004,13 @@ def _knowledge_comment_line(row: dict) -> str:
     return f"[{row.get('id')}] v{row.get('version_number')} {status} — {who}: {label}{text}{replies}"
 
 
+_OUTLINE_STATUS = {
+    "no_source": "no headings, this version keeps no Markdown source",
+    "too_many": "no headings, more sections than this instance lists",
+    "unavailable": "headings unavailable right now",
+}
+
+
 @artifact_app.command("knowledge", rich_help_panel=_SECTION_FIND)
 def knowledge(
     artifact_id: str = _ARTIFACT_REF,
@@ -3000,7 +3022,8 @@ def knowledge(
     """Show what an agent needs to know about one artifact, in one read.
 
     The artifact's details, the outline of its current version (each
-    heading with the offset to pass to agnes artifact read --offset), its
+    heading with the character offset to pass to agnes artifact read
+    --offset and, when you may read the source, its section id), its
     current decisions, open and recent comments, links, latest versions and
     live data queries, limited to what you may see. Sections are filled in
     that order up to --max-chars; what was left out is listed with the
@@ -3034,7 +3057,10 @@ def knowledge(
         typer.echo(f"\nOutline (v{outline.get('version')}, {outline.get('total_chars')} characters):")
         for heading in outline["headings"]:
             indent = "  " * (int(heading.get("level") or 1) - 1)
-            typer.echo(f"  {indent}{heading.get('text')}  [offset {heading.get('offset')}]")
+            section = f" [section {heading['id']}]" if heading.get("id") else ""
+            typer.echo(f"  {indent}{heading.get('text')}  [offset {heading.get('offset')}]{section}")
+    elif outline.get("status") in _OUTLINE_STATUS:
+        typer.echo(f"\nOutline (v{outline.get('version')}): {_OUTLINE_STATUS[outline['status']]}")
     decisions = body.get("decisions") or {}
     if decisions.get("current"):
         typer.echo("\nDecisions:")
@@ -3216,6 +3242,8 @@ def _span_place(item: dict) -> str:
     place = f"in {_safe(item.get('path') or 'the page')}"
     if item.get("heading"):
         place += f' under "{_safe(item["heading"])}"'
+    if item.get("section_id"):
+        place += f"; section {item['section_id']}"
     duplicates = item.get("duplicates") or 1
     if duplicates > 1:
         place += f"; text {item.get('occurrence')} of {duplicates} with these words"

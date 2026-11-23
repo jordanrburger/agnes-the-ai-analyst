@@ -302,6 +302,17 @@ def links(
     typer.echo("source: server")
 
 
+_SOURCE_LABELS = {
+    "markdown": "Markdown",
+    "html_companion": "Markdown companion of the HTML",
+    "composed_reading": "reading text of the composed artifact",
+}
+
+
+def _source_label(kind: str | None) -> str:
+    return _SOURCE_LABELS.get(kind or "", "no Markdown source")
+
+
 @page_app.command("outline", rich_help_panel="Read")
 def outline(
     artifact_id: str = _ARTIFACT,
@@ -309,7 +320,10 @@ def outline(
     version: int | None = typer.Option(None, min=1),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the sections of a Markdown page with their ids and hashes.
+    """List the sections of a page with their ids and hashes.
+
+    A Markdown page, an HTML page or home with a Markdown companion, and a composed artifact
+    list sections; the text-from line says which. Only Markdown sections can be replaced.
 
     Server-only: stored outlines are server app-state, never pulled locally.
     """
@@ -322,6 +336,7 @@ def outline(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"revision {body['version']}  status {body['status']}  sha256 {body['source_sha256']}")
+    typer.echo(f"text from: {_source_label(body.get('source_kind'))}")
     for row in body["sections"]:
         typer.echo(
             f"{'  ' * max(row['level'] - 1, 0)}{row['id']}  h{row['level']}  {row['sha256'][:12]}  {row['heading']}"
@@ -339,7 +354,7 @@ def section(
     limit: int = typer.Option(40000, min=1, max=200000),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Read one section of a Markdown page, using the returned next_offset to continue.
+    """Read one section of a page, using the returned next_offset to continue.
 
     Server-only: page content is stored on the server, never pulled locally.
     """
@@ -357,6 +372,7 @@ def section(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"sha256 {body['section']['sha256']}  revision {body['version']}")
+    typer.echo(f"text from: {_source_label(body.get('source_kind'))}")
     typer.echo(body["content"])
     if body.get("truncated"):
         typer.echo(f"Continue with --offset {body['next_offset']}")

@@ -29960,9 +29960,13 @@ export interface components {
             unreadable_tables?: string[] | null;
         };
         ArtifactBestSection: {
+            address_unavailable?: ("no_markdown" | "too_many_sections" | "not_a_section" | "no_source_access" | "stale" | "unavailable") | null;
             heading: string;
             page_id?: string | null;
             page_title?: string | null;
+            revision?: number | null;
+            section_id?: string | null;
+            section_sha256?: string | null;
             snippet: string;
         };
         ArtifactByShareResponse: {
@@ -30716,8 +30720,10 @@ export interface components {
             superseded_count: number;
         };
         ArtifactKnowledgeHeading: {
+            id?: string | null;
             level: number;
             offset: number;
+            parent_id?: string | null;
             text: string;
         };
         ArtifactKnowledgeLiveData: {
@@ -30736,6 +30742,8 @@ export interface components {
             error?: string | null;
             headings: components["schemas"]["ArtifactKnowledgeHeading"][];
             representation?: string | null;
+            revision?: number | null;
+            status?: ("ok" | "no_source" | "too_many" | "unavailable") | null;
             total_chars: number;
             version?: number | null;
         };
@@ -34205,6 +34213,7 @@ export interface components {
             id: string;
             occurrence: number;
             parent?: string | null;
+            section_id?: string | null;
             tag: string;
             text: string;
             truncated: boolean;
@@ -44289,6 +44298,7 @@ export interface components {
             index: number;
             occurrence: number;
             path: string;
+            section_id?: string | null;
             text: string;
             truncated: boolean;
         };
@@ -44695,6 +44705,7 @@ export interface components {
             parser_version: number;
             section_count: number;
             sections: components["schemas"]["SectionEntry"][];
+            source_kind?: ("markdown" | "html_companion" | "composed_reading") | null;
             source_sha256?: string | null;
             status: "ok" | "no_source" | "too_many";
             version: number;
@@ -47913,6 +47924,7 @@ export interface components {
             page_id: string;
             parser_version: number;
             section: components["schemas"]["SectionEntry"];
+            source_kind?: ("markdown" | "html_companion" | "composed_reading") | null;
             source_sha256?: string | null;
             status: "ok" | "no_source" | "too_many";
             total_chars: number;

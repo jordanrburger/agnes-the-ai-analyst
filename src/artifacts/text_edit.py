@@ -244,9 +244,14 @@ def outline_offset(cursor: str | None, version: int | None) -> int:
     return int(offset)
 
 
-def outline(document: str, cursor: str | None, limit: int, *, version: int | None = None) -> dict[str, Any]:
+def outline(
+    document: str, cursor: str | None, limit: int, *, version: int | None = None, sections: list[dict] | None = None
+) -> dict[str, Any]:
+    from src.artifacts.span_sections import html_sections
+
     offset = outline_offset(cursor, version)
     scan = _scan(document)
+    addresses = html_sections(document, scan, sections)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
     listed: list[tuple[TextNode, str]] = []
     raw_headings: dict[int, str] = {}
@@ -282,6 +287,7 @@ def outline(document: str, cursor: str | None, limit: int, *, version: int | Non
             "heading": heading[:CONTEXT_HEADING_CHARS] if heading else None,
             "duplicates": counts[text],
             "occurrence": seen[text],
+            "section_id": addresses.get(node.index),
         }
         if counts[text] > 1:
             span["before"] = listed[position - 1][1][-CONTEXT_CHARS:] if position > 0 else None

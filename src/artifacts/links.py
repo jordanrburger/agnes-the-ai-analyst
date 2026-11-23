@@ -1,17 +1,26 @@
 from __future__ import annotations
 
+import hashlib
 import html as html_lib
 import logging
 import re
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from src.artifacts.errors import NotFound
+from src.artifacts.errors import ArtifactError, NotFound, StorageFailed
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import EmbeddingsConfig, SearchModelError, embed, embeddings_config
-from src.artifacts.search_sections import HEADING_SEPARATOR, Section, split_sections
+from src.artifacts.search_sections import (
+    HEADING_SEPARATOR,
+    FALLBACK,
+    MAX_SECTIONS,
+    PAGE_DESCRIPTION,
+    Section,
+    map_windows,
+    split_sections,
+)
 from src.artifacts.selectors import text_of_html
 
 log = logging.getLogger(__name__)
@@ -30,6 +39,7 @@ SECTION_SWEEP_BUDGET_S = 120.0
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
+OUTLINE_UNAVAILABLE = "outline_unavailable"
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -152,9 +162,27 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
 
 
 def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sections: bool = False) -> str:
-    repo = svc.repo
     config = semantic_indexing()
     generation = _sections_repo().next_generation() if config is not None else 0
+    try:
+        return _index_once(svc, artifact_id, config, generation, _attempt, strict_sections)
+    except SearchModelError:
+        raise
+    except Exception:
+        if config is not None:
+            _fence(artifact_id, generation)
+        raise
+
+
+def _index_once(
+    svc: Any,
+    artifact_id: str,
+    config: EmbeddingsConfig | None,
+    generation: int,
+    _attempt: int,
+    strict_sections: bool,
+) -> str:
+    repo = svc.repo
     artifact = repo.get(artifact_id)
     if artifact is None:
         return "gone"
@@ -194,29 +222,30 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
     ]
     repo.replace_reference_links(artifact_id, number, targets)
     trashed = artifact.get("status") == "trashed"
+    ensured: set[str] = set()
     pages = _live_pages(artifact_id) if config is not None and not trashed else []
     if config is not None and trashed:
         _sections_repo().delete(artifact_id, generation=generation)
     elif config is not None:
         try:
+            title = artifact.get("title") or ""
             _write_sections(
                 artifact_id,
                 number,
                 config,
                 generation,
-                title=artifact.get("title") or "",
-                markdown=markdown,
-                text=body_text,
-                decisions=decision_text,
-                pages=_page_sections(svc, artifact.get("title") or "", pages),
+                home=_home_sections(svc, artifact_id, version, title, markdown, body_text, decision_text, ensured),
+                pages=_page_sections(svc, title, pages, ensured=ensured),
                 stamp=_index_stamp(pages),
                 page_versions={p["id"]: int(p["head_version"]) for p in pages},
             )
         except SearchModelError as exc:
-            _sections_repo().delete(artifact_id, generation=generation)
+            _fence(artifact_id, generation)
             if strict_sections:
                 raise
             log.warning("artifacts: section embeddings for %s skipped: %s", artifact_id, exc)
+    if not trashed:
+        _ensure_head_maps(svc, artifact_id, version, skip=ensured)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp or (
         config is not None and not trashed and _page_key(_live_pages(artifact_id)) != _page_key(pages)
     ):
@@ -228,10 +257,45 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
     return "indexed"
 
 
+def _fence(artifact_id: str, generation: int) -> None:
+    try:
+        _sections_repo().mark_stale(artifact_id, generation=generation)
+    except Exception:
+        log.exception("artifacts: could not mark the section index of %s for the sweep", artifact_id)
+
+
 def _pages_on() -> bool:
     from app.artifacts.knowledge import enabled
 
     return bool(enabled())
+
+
+def _ensure_head_maps(svc: Any, artifact_id: str, version: dict, skip: Collection[str] = ()) -> None:
+    from app.artifacts.knowledge import enabled
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.section_edit import ensure_map
+    from src.repositories import artifact_pages_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    if not enabled():
+        return
+    heads: list[tuple[str, bool, dict | None]] = [(home_page_id(artifact_id), True, version)]
+    try:
+        pages = artifact_pages_repo()
+        for page in pages.list(artifact_id):
+            if page.get("head_version") is not None:
+                heads.append((page["id"], False, pages.version(page["id"], int(page["head_version"]))))
+    except Exception:
+        log.warning("artifacts: could not list the pages of %s for their outlines", artifact_id, exc_info=True)
+    for page_id, is_home, row in heads:
+        if page_id in skip or row is None or row.get("state") != "live":
+            continue
+        try:
+            ensure_map(svc, artifact_id, page_id, is_home, int(row["number"]), row)
+        except RequiresPostgresBackend:
+            return
+        except Exception:
+            log.warning("artifacts: could not rebuild the outline of %s/%s", artifact_id, page_id, exc_info=True)
 
 
 def _live_pages(artifact_id: str) -> list[dict]:
@@ -273,7 +337,97 @@ def _page_meta_text(row: dict) -> str:
     return " ".join([row.get("summary") or "", *[str(k) for k in (row.get("keywords") or [])]]).strip()
 
 
-def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]:
+class _SourceMissing(Exception):
+    pass
+
+
+def _mapped(
+    svc: Any,
+    artifact_id: str,
+    canonical: str,
+    is_home: bool,
+    row: dict,
+    title: str,
+    *,
+    page_id: str,
+    start: int,
+    limit: int,
+    ensured: set[str] | None = None,
+) -> list[Section] | None:
+    from src.artifacts.section_edit import ensure_map
+    from src.artifacts.sections import OK
+
+    if ensured is not None:
+        ensured.add(canonical)
+    try:
+        outline = ensure_map(svc, artifact_id, canonical, is_home, int(row["number"]), row)
+    except StorageFailed as exc:
+        raise _SourceMissing(str(exc)) from exc
+    except ArtifactError as exc:
+        if exc.code != OUTLINE_UNAVAILABLE:
+            raise
+        log.info("artifacts: %s/%s is indexed without its section map: %s", artifact_id, canonical, exc)
+        return None
+    if outline.get("status") != OK:
+        return None
+    raw = svc.store.get_bytes(row["source_key"]) if row.get("source_key") else None
+    if raw is None:
+        raise _SourceMissing("the source object is missing")
+    if hashlib.sha256(raw).hexdigest() != outline.get("source_sha256"):
+        log.info("artifacts: %s/%s is indexed without its section map: the source changed", artifact_id, canonical)
+        return None
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return map_windows(
+        title,
+        source,
+        list(outline.get("sections") or []),
+        parser_version=int(outline["parser_version"]),
+        page_id=page_id,
+        start=start,
+        limit=limit,
+    )
+
+
+def _home_sections(
+    svc: Any,
+    artifact_id: str,
+    version: dict,
+    title: str,
+    markdown: str | None,
+    text: str,
+    decisions: str,
+    ensured: set[str] | None = None,
+) -> list[Section]:
+    from src.artifacts.pages import home_page_id
+
+    try:
+        home = _mapped(
+            svc,
+            artifact_id,
+            home_page_id(artifact_id),
+            True,
+            version,
+            title,
+            page_id="",
+            start=0,
+            limit=MAX_SECTIONS,
+            ensured=ensured,
+        )
+    except _SourceMissing as exc:
+        log.warning("artifacts: the home source of %s is indexed from its text: %s", artifact_id, exc)
+        home = None
+    if home is None:
+        home = split_sections(title, markdown=markdown, text=text)
+    return [
+        *home,
+        *split_sections(title, decisions=decisions, start=len(home), max_sections=MAX_SECTIONS - len(home)),
+    ]
+
+
+def _page_sections(svc: Any, title: str, pages: Sequence[dict], *, ensured: set[str] | None = None) -> list[Section]:
     from src.repositories import artifact_pages_repo
 
     pages_repo = artifact_pages_repo()
@@ -285,17 +439,48 @@ def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]
         row = pages_repo.version(page["id"], int(page["head_version"]))
         if row is None or not row.get("source_key"):
             continue
-        raw = _read_prefix(svc.store, row["source_key"], budget * 4)
-        if raw is None:
-            continue
-        text = raw.decode("utf-8", errors="ignore")[:budget]
-        budget -= len(text)
         page_title = (page.get("title") or row.get("title") or "").strip()
         prefix = HEADING_SEPARATOR.join(part for part in (title.strip(), page_title) if part)
-        described = _page_meta_text(row)
-        if described:
-            text = f"{described}\n\n{text}"
-        out.extend(split_sections(prefix, markdown=text, page_id=page["id"], max_sections=MAX_PAGE_SECTIONS - len(out)))
+        room = MAX_PAGE_SECTIONS - len(out)
+        described = split_sections(
+            prefix, text=_page_meta_text(row), page_id=page["id"], max_sections=room, origin=PAGE_DESCRIPTION
+        )
+        try:
+            mapped = _mapped(
+                svc,
+                str(page.get("artifact_id") or row.get("artifact_id") or ""),
+                page["id"],
+                False,
+                row,
+                prefix,
+                page_id=page["id"],
+                start=len(described),
+                limit=room - len(described),
+                ensured=ensured,
+            )
+        except _SourceMissing as exc:
+            log.warning("artifacts: page %s is left out of the section index: %s", page["id"], exc)
+            continue
+        windows: list[Section] = [*described, *(mapped or [])]
+        spent = 0
+        if mapped is None:
+            raw = _read_prefix(svc.store, row["source_key"], budget * 4)
+            if raw is None:
+                continue
+            text = raw.decode("utf-8", errors="ignore")[:budget]
+            windows.extend(
+                split_sections(
+                    prefix, markdown=text, page_id=page["id"], start=len(described), max_sections=room - len(described)
+                )
+            )
+            spent = len(text)
+        for window in windows:
+            if budget <= 0 and window.origin != FALLBACK:
+                break
+            out.append(window)
+            if window.origin != FALLBACK:
+                budget -= len(window.text)
+        budget -= spent
     return out
 
 
@@ -314,7 +499,7 @@ def semantic_indexing() -> EmbeddingsConfig | None:
 
 
 def _current_fingerprint() -> str | None:
-    config = embeddings_config()
+    config = semantic_indexing()
     return config.fingerprint if config is not None else None
 
 
@@ -343,17 +528,13 @@ def _write_sections(
     config: EmbeddingsConfig,
     generation: int,
     *,
-    title: str,
-    markdown: str | None,
-    text: str,
-    decisions: str,
+    home: Sequence[Section],
     pages: Sequence[Section] = (),
     stamp: str,
     page_versions: dict[str, int] | None = None,
 ) -> bool:
     from src.repositories.artifact_search_sections_pg import SectionRow
 
-    home = split_sections(title, markdown=markdown, text=text, decisions=decisions)
     sections = [*home, *pages]
     vectors = (
         embed(config, [s.text for s in sections], timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
@@ -367,12 +548,16 @@ def _write_sections(
             heading_path=s.heading_path,
             text=s.text,
             embedding=v,
-            page_version=(page_versions or {}).get(s.page_id, 0),
+            page_version=(page_versions or {}).get(s.page_id, 0) if s.page_id else number,
+            origin=s.origin,
+            section_id=s.section_id,
+            section_sha256=s.section_sha256,
+            parser_version=s.parser_version,
         )
         for s, v in zip(sections, vectors, strict=True)
     ]
     if not home:
-        rows.insert(0, SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None))
+        rows.insert(0, SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None, page_version=number))
     return bool(
         _sections_repo().replace(
             artifact_id,
