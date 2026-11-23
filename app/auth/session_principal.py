@@ -125,17 +125,6 @@ class MonitoringPrincipal:
 
 Principal = Union[AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
 
-#: Runtime companion to :data:`Principal` for ``isinstance`` checks —
-#: ``isinstance(x, Principal)`` is a TypeError on a ``typing.Union``. Every
-#: seam that means "restricted principal" MUST test against this tuple, never
-#: against a single member, so adding another principal kind cannot silently
-#: leave a seam behind (``DataAppViewerPrincipal`` was the third; the one seam
-#: that had hard-coded the original pair — ``can_access_session`` — denied it
-#: everywhere until it was moved onto this tuple). Checks that are deliberately co-drive-specific (the
-#: participant bookkeeping in ``app/api/chat_copresence.py``, the resolver's
-#: construction site in ``app/auth/pat_resolver.py``) keep naming
-#: ``SessionPrincipal`` directly — that is the signal they are NOT a
-#: restricted-principal seam.
 PRINCIPAL_TYPES: tuple[type, ...] = (
     AgentPrincipal,
     DataAppViewerPrincipal,
