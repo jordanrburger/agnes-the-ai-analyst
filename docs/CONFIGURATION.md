@@ -518,6 +518,9 @@ arrays and each app process ranks them in memory, up to
 | Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
 | Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
+| Lowest score, 0 to 1, a Nearby artifacts result needs to be shown (the share of the source it covers; a section's similarity at the section level); a value outside 0 to 1 is refused on save and ignored when read | `search.nearby_min_score` | `0.65` |
+| How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
+| In how many other artifacts a section needs a copy (at `search.nearby_template_similarity` or more) to count as template text, which Nearby artifacts ignores; from 2 to 2000, read on every indexing run | `search.nearby_template_min_artifacts` | `10` |
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

@@ -10271,6 +10271,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/nearby": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_nearby_api_artifacts__artifact_id__nearby_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/opened": {
         parameters: {
             query?: never;
@@ -30898,6 +30914,59 @@ export interface components {
             email?: string | null;
             name?: string | null;
             user_id: string;
+        };
+        ArtifactNearbyExplanation: {
+            coverage_pct: number;
+            sentence: string;
+            shared_terms: string[];
+            top_pair?: components["schemas"]["ArtifactNearbyTopPair"] | null;
+        };
+        ArtifactNearbyIndex: {
+            partial: boolean;
+            reason?: string | null;
+            status: "ok" | "not_configured" | "pending" | "model_changed" | "not_indexable" | "deadline" | "unavailable";
+        };
+        ArtifactNearbyItem: {
+            already_linked: boolean;
+            artifact_id: string;
+            explanation: components["schemas"]["ArtifactNearbyExplanation"];
+            matched: number;
+            page_id?: string | null;
+            page_title?: string | null;
+            pairs: components["schemas"]["ArtifactNearbyPair"][];
+            score: number;
+            title: string;
+        };
+        ArtifactNearbyOpen: {
+            artifact_id: string;
+            page_id?: string | null;
+            section_id?: string | null;
+            tool: "artifact_page_section_read" | "artifact_page_read" | "artifact_read";
+        };
+        ArtifactNearbyPair: {
+            heading: string;
+            open: components["schemas"]["ArtifactNearbyOpen"];
+            page_id?: string | null;
+            snippet: string;
+            source_heading: string;
+            source_page_id?: string | null;
+        };
+        ArtifactNearbyResponse: {
+            data: components["schemas"]["ArtifactNearbyItem"][];
+            has_more: boolean;
+            index: components["schemas"]["ArtifactNearbyIndex"];
+            level: "artifact" | "page" | "section";
+            next_cursor?: string | null;
+            source: components["schemas"]["ArtifactNearbySource"];
+        };
+        ArtifactNearbySource: {
+            artifact_id: string;
+            heading?: string | null;
+            page_id?: string | null;
+        };
+        ArtifactNearbyTopPair: {
+            heading: string;
+            source_heading: string;
         };
         ArtifactNotice: {
             code: string;
@@ -89531,6 +89600,53 @@ export interface operations {
                 };
                 content: {
                     "text/markdown": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_nearby_api_artifacts__artifact_id__nearby_get: {
+        parameters: {
+            query?: {
+                page_id?: string | null;
+                heading?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactNearbyResponse"];
                 };
             };
             401: {
