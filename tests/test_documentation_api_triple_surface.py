@@ -1420,7 +1420,8 @@ _AGENT_SCHEDULES_REASON = (
 _AGENT_SETTINGS_CHANGES_REASON = (
     "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
-    "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
+    "and `agent_settings_undo` MCP tools (`agent_settings_withdraw` takes back a card the agent proposed by mistake "
+    "in the same chat, `agnes agent settings-change withdraw` from inside that chat's turn), the owner's browser decides a proposal or undoes a change on the chat card, "
     "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
     "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
     "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
@@ -4069,6 +4070,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/confirm": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/decline": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,

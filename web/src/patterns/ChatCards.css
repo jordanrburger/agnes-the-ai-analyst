@@ -46,6 +46,10 @@
   background: var(--ds-surface-sunken);
 }
 
+.chat-card[data-settled] .chat-card__stage {
+  opacity: var(--ds-disabled-opacity);
+}
+
 .chat-card__actions {
   display: flex;
   flex-wrap: wrap;

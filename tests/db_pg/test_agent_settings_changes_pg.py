@@ -666,3 +666,55 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
+
+
+def _proposed_tone(world, session, tone):
+    proposed = _chat(world, session, "post", PATH, json={"patch": {"tone": tone}})
+    assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text
+    return proposed.json()["id"]
+
+
+def _withdraw(world, session, change_id):
+    return _chat(world, session, "post", f"{PATH}/{change_id}/withdraw")
+
+
+def test_withdraw_takes_back_only_a_pending_card_from_the_same_live_chat(settings_world):
+    world = settings_world
+    _at_level(world, "ask")
+    session = _live_turn(world)
+    change_id = _proposed_tone(world, session, "formal")
+    off = _withdraw(world, session, change_id)
+    assert off.status_code == 404 and off.json()["detail"]["code"] == "settings_card_outcomes_disabled"
+    world.flags["settings_card_outcomes"] = True
+    other = _withdraw(world, _live_turn(world), change_id)
+    assert other.status_code == 403 and other.json()["detail"]["code"] == "change_from_another_chat"
+    unattended = _withdraw(world, _scheduled(world), change_id)
+    assert unattended.status_code == 403 and unattended.json()["detail"]["code"] == "human_turn_required"
+    done = _withdraw(world, session, change_id)
+    assert done.status_code == 200 and done.json()["status"] == "withdrawn", done.text
+    assert _agent(world)["tone"] != "formal"
+    again = _withdraw(world, session, change_id)
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "change_not_pending"
+    late = world.client.post(f"{PATH}/{change_id}/confirm", headers=_auth(world.owner))
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "change_not_pending"
+
+
+def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(settings_world):
+    from app.api.agent_settings_outcomes import outcomes_turn
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    declined = _proposed_tone(world, session, "friendly")
+    waiting = _proposed_tone(world, session, "playful")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    assert world.client.post(f"{PATH}/{declined}/decline", headers=_auth(world.owner)).status_code == 200
+    refused = _withdraw(world, session, applied)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "change_applied_use_undo"
+    told, note = outcomes_turn(session.id, {})
+    assert told == {applied: "applied", declined: "declined"}
+    assert waiting not in note and "applied: the person applied it" in note
+    assert outcomes_turn(session.id, told) == ({}, "")
+    assert outcomes_turn(_live_turn(world).id, {}) == ({}, "")

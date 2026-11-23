@@ -1462,6 +1462,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.settings_change.decline": AuditEvent(
         "agent.settings_change.decline", "mutation", "An agent's owner declined a proposed settings change."
     ),
+    "agent.settings_change.withdraw": AuditEvent(
+        "agent.settings_change.withdraw",
+        "mutation",
+        "An agent withdrew a settings change it proposed in its owner's live chat; nothing changed.",
+    ),
     "agent.settings_change.read": AuditEvent(
         "agent.settings_change.read",
         "read",

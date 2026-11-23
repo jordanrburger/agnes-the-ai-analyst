@@ -1165,6 +1165,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_creation_undo",
     "agent_settings_update",
     "agent_settings_undo",
+    "agent_settings_withdraw",
     "agent_settings_get",
     "agent_responsibilities_propose",
     "capability_propose",
@@ -2119,6 +2120,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_withdraw",
         "agent_settings_get",
         "agent_responsibilities_propose",
         "agent_secret_offer",
@@ -3007,6 +3009,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "agent_creation_undo",
                 "agent_settings_update",
                 "agent_settings_undo",
+                "agent_settings_withdraw",
                 "agent_settings_get",
                 "agent_responsibilities_propose",
                 "capability_propose",
@@ -3014,6 +3017,10 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "connection_offer",
             )
         )
+    from app.api.agent_settings_outcomes import enabled as settings_card_outcomes_enabled
+
+    if not settings_card_outcomes_enabled():
+        hidden.add("agent_settings_withdraw")
     if chat_setup_on or feature_enabled_with_legacy(
         "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
     ):
@@ -6143,6 +6150,21 @@ def register_foundation_tools(
         """
         status, data = await _wallet_call(
             "POST", f"/api/v1/agent-settings-changes/{_path_segment(change_id)}/undo-in-chat", json_body={}
+        )
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_settings_withdraw(change_id: str) -> dict:
+        """Withdraw a settings card you proposed in this chat by mistake (the `id` that `agent_settings_update` or `my_settings_update` returned with `status: pending`): the card shows it as withdrawn and nothing changes. Use it instead of asking the person to decline a card you got wrong. It only takes a proposal back and never applies one. `change_applied_use_undo` means the person already applied it: take it back with `agent_settings_undo` only when they ask. `change_not_pending` means it was already declined, undone, withdrawn or expired. `change_from_another_chat` means it was proposed elsewhere: leave it to the person. Works only in the person's own live turn. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes/{change_id}/withdraw``.
+        """
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/agent-settings-changes/{_path_segment(change_id)}/withdraw", json_body={}
         )
         if status == 200:
             return data
