@@ -1783,9 +1783,20 @@ all deliberate:
   asked to stop (the same provider `destroy` the old-protocol branch uses) and its
   broker tickets revoked, and a fresh one starts with the
   current plugins and the restored transcript; the conversation stays writable.
-  That replacement is pinned to a Docker sandbox even when the agent has a
-  Computer, because a Computer's `HOME`, where plugins are installed, survives a
-  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
+  A Computer's `HOME`, where `claude plugin install --scope user` records installs,
+  survives a respawn. So when the old runner is on a Computer and the agent's
+  Computer is still that one, the Computer's plugin installs are cleared first
+  (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
+  removes `~/.claude/plugins` and drops `enabledPlugins` and the `agnes` marketplace
+  from `~/.claude/settings.json`, then re-reads both and prints a confirmation). The
+  clearing runs after the lease renewal and before the old runner is stopped, so an
+  interrupted recovery leaves the conversation stale and the next resume clears
+  again. Only a confirmed clearing respawns the conversation on that Computer, which
+  installs the current set and records a new snapshot. Anything else (the clearing
+  failed or printed no confirmation, the agent now has another Computer or none, the
+  Computer is gone) replaces it on a Docker sandbox instead, pinned there. A
+  conversation whose old runner was on Docker is pinned too, even when the agent
+  now has a Computer. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
   a placement requirement, not a confirmed stop: it is written once retirement
   returns (ordinary Docker retirement requests removal and only logs a failure;
   verified retirement confirms termination; a refused retirement writes none), read by
@@ -1800,7 +1811,7 @@ all deliberate:
   `ChatOwnedElsewhere`. A session still refuses with
   `session_plugins_changed` where a fresh process would keep state the snapshot
   does not cover: a co-session (its intersection-filtered skills stay in the
-  reused directory) and a session whose old runner is on a Computer. A live runner
+  reused directory). A live runner
   that has not paused is not replaced: a message to it is refused when its
   snapshot is stale, as is any failure of the check itself (no marketplace
   identity, an unreadable record, a stored fingerprint that is not a string).
