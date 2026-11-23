@@ -381,6 +381,23 @@ def _split_ref(ref: str) -> tuple[str, int]:
     return ident, int(number)
 
 
+class _AlreadyTrashed(Exception):
+    pass
+
+
+class TrashRefused(Exception):
+    def __init__(self, *, readable: bool) -> None:
+        super().__init__("the caller may no longer move this artifact to the trash")
+        self.readable = readable
+
+
+@dataclass(frozen=True)
+class TrashResult:
+    moved: bool
+    artifact: dict | None
+    failure: Exception | None = None
+
+
 @dataclass(frozen=True)
 class RefChange:
     kind: Literal["omitted", "clear", "replace"]
@@ -2538,6 +2555,8 @@ class ArtifactsService:
         bump: bool,
         actor: Any = None,
         in_txn: Callable[[Connection], None] | None = None,
+        guard: Callable[[dict, Connection], None] | None = None,
+        on_commit: Callable[[], None] | None = None,
     ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
@@ -2571,6 +2590,8 @@ class ArtifactsService:
             closed_offers: list[str] = []
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                if guard is not None:
+                    guard(current, conn)
                 resulting_status = patch.get("status", current.get("status"))
                 became_final = (
                     patch.get("status") == "final"
@@ -2629,6 +2650,8 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if on_commit is not None:
+                on_commit()
             if became_final:
                 try:
                     self.notify_changed(artifact_id, "final", version_number=current.get("head_version"))
@@ -3246,23 +3269,50 @@ class ArtifactsService:
             )
         return self._decorated(written), bool(notified and notified[0])
 
-    def trash(self, *, actor: Any, artifact_id: str) -> dict:
+    def trash(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
-        artifact = self._require(artifact_id)
+        result = self.trash_result(actor=actor, artifact_id=artifact_id, authorize=authorize)
+        if result.failure is not None:
+            raise result.failure
+        return result.artifact or {}
+
+    def trash_result(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> TrashResult:
         from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
 
-        if artifact["status"] == "trashed":
+        committed: list[bool] = []
+
+        def guard(current: dict, conn: Connection) -> None:
+            if not current:
+                raise NotFound("no such artifact")
+            if authorize is not None:
+                authorize(current, conn)
+            if current.get("status") == "trashed":
+                raise _AlreadyTrashed
+
+        try:
+            trashed = self._write_settings(
+                artifact_id,
+                {"status": "trashed", "trashed_at": datetime.now(UTC)},
+                bump=True,
+                actor=actor,
+                in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
+                guard=guard,
+                on_commit=lambda: committed.append(True),
+            )
+            enqueue_page_index(artifact_id)
+            decorated = self._decorated(trashed)
+        except _AlreadyTrashed:
             pause_on_trash(artifact_id)
-            return self._decorated(artifact)
-        trashed = self._write_settings(
-            artifact_id,
-            {"status": "trashed", "trashed_at": datetime.now(UTC)},
-            bump=True,
-            actor=actor,
-            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
-        )
-        enqueue_page_index(artifact_id)
-        return self._decorated(trashed)
+            return TrashResult(moved=False, artifact=self._decorated(self._require(artifact_id)))
+        except Exception as exc:
+            if not committed:
+                raise
+            return TrashResult(moved=True, artifact=None, failure=exc)
+        return TrashResult(moved=True, artifact=decorated)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.

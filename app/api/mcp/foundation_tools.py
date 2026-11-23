@@ -1701,6 +1701,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_utm_link",
     "artifact_links",
     "artifact_nearby",
+    "artifact_review",
+    "artifact_review_trash",
     "artifact_knowledge",
     "artifact_space_curation",
     "artifact_space_curate",
@@ -2872,7 +2874,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         better_search_on = False
     if not better_search_on:
-        hidden.add("artifact_nearby")
+        hidden |= {"artifact_nearby", "artifact_review", "artifact_review_trash"}
     if not knowledge_on or not space_map_enabled():
         hidden.add("artifact_space_map")
 
@@ -18740,6 +18742,78 @@ def register_foundation_tools(
 
             return fence_nearby(r.json())
 
+    @tool(read_only=True, title="List Artifacts For Clean-up Review")
+    async def artifact_review(
+        origin: str | None = None,
+        space: str | None = None,
+        owner_inactive: bool | None = None,
+        older_than_days: int | None = None,
+        max_inbound_links: int | None = None,
+        q: str | None = None,
+        sort: Literal["oldest", "newest", "inbound", "opens", "title"] = "oldest",
+        limit: int = 50,
+        offset: int = 0,
+        cursor: str | None = None,
+    ) -> dict:
+        """List the artifacts you may read with the signals that help decide what to keep, archive or trash.
+
+        Use it to clean up content, for example old imports nobody opens. Each
+        row says who owns it and whether that account is still active, which
+        readable Spaces it is in, when it last changed in the source system and
+        in Agnes, how many other artifacts reference or relate to it, how often
+        it was opened in 180 days (null where you may not see that), how many
+        other artifacts share its title, and whether you may trash it.
+        ``inbound_references`` counts links found in other artifacts' home
+        documents only; Pages are not scanned, so zero is not proof that
+        nothing links here.
+
+        Args:
+            origin:            Only this origin, e.g. ``"confluence"``, ``"notion"``, ``"person"``, ``"agent"``.
+            space:             Only members of this Space (a Space you may read).
+            owner_inactive:    ``True`` for only artifacts whose owner is deactivated, ``False`` for only
+                               active owners.
+            older_than_days:   Only artifacts last changed more than this many days ago (unknown age left out).
+            max_inbound_links: Only artifacts with at most this many inbound references (``0`` = none).
+            q:                 Words in the title.
+            sort:              ``oldest`` (default), ``newest``, ``inbound`` (fewest first), ``opens``
+                               (fewest first) or ``title``.
+            limit:             Rows per page, 1-200 (default 50).
+            offset:            Skip this many rows.
+            cursor:            ``next_cursor`` of the previous page; takes the place of ``offset``.
+
+        Returns ``{"data": [{"id", "title", "origin", "owner": {"id",
+        "name", "active"}, "spaces", "original_updated_at",
+        "last_edit_in_agnes", "effective_updated_at", "age_bucket",
+        "inbound_references", "related_links", "opens_180d", "same_title":
+        {"count", "ids", "truncated"}, "can_trash"}], "total", "limit",
+        "offset", "has_more", "next_cursor", "sort", "source": "server",
+        "summary": {"total", "by_origin", "owner_active",
+        "owner_inactive", "by_age", "zero_inbound_references",
+        "with_same_title", "by_space"}}``. The counts use every artifact you
+        may read, whatever the filters; ``summary`` covers all filtered rows,
+        not just this page. Move rows to the trash with
+        ``artifact_review_trash``. Mirrors ``GET /api/artifacts/review`` and
+        ``agnes artifact review``.
+        """
+        params: dict[str, Any] = {"sort": sort, "limit": limit, "offset": offset}
+        for name, value in (
+            ("origin", origin),
+            ("space", space),
+            ("owner_inactive", owner_inactive),
+            ("older_than_days", older_than_days),
+            ("max_inbound_links", max_inbound_links),
+            ("q", q),
+            ("cursor", cursor),
+        ):
+            if value is not None:
+                params[name] = value
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/artifacts/review", params=params, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            from src.artifacts.agent_access import fence_review
+
+            return {**await asyncio.to_thread(fence_review, r.json()), "source": "server"}
+
     @tool(read_only=True, title="Get Artifact Knowledge")
     async def artifact_knowledge(artifact_id: str, max_chars: int = 30000) -> dict:
         """Read everything you may see about one artifact in one call — start here before working on it.
@@ -21538,6 +21612,42 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}")
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Move Artifacts To The Trash")
+    async def artifact_review_trash(ids: list[str], dry_run: bool = False) -> dict:
+        """Move up to 100 artifacts to the trash at once, or check first with ``dry_run``.
+
+        Run it with ``dry_run=True`` first: each artifact you may move answers
+        ``would_trash`` with ``linked_from``, the artifacts you may read that
+        link to it, so you can warn before breaking those links. Recoverable
+        with ``artifact_restore``.
+
+        Args:
+            ids:     1-100 unique artifact ids, as ``artifact_review`` returns them.
+            dry_run: ``True`` reports what would happen and changes nothing.
+
+        Returns ``{"dry_run", "data": [{"id", "result", "code",
+        "retryable", "linked_from", "linked_from_truncated",
+        "linked_from_error"}], "counts", "source": "server"}``.
+        ``linked_from_error`` true means the links could not be checked.
+        ``result`` is ``trashed``, ``would_trash``, ``already_trashed``,
+        ``forbidden`` (you may read it but not edit it), ``not_found``
+        (missing or not readable by you) or ``error`` (``retryable`` says
+        whether to try again); one failure never stops the others. A retry is
+        safe. Mirrors ``POST /api/artifacts/review/trash`` and
+        ``agnes artifact review-trash``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/review/trash",
+                json={"ids": ids, "dry_run": dry_run},
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            from src.artifacts.agent_access import fence_review_trash
+
+            return {**fence_review_trash(r.json()), "source": "server"}
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Cover Image")
     async def artifact_set_cover(artifact_id: str, image: str, mime: str | None = None) -> dict:

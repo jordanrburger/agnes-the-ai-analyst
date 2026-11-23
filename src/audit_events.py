@@ -4582,6 +4582,13 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.review.trash": AuditEvent(
+        "artifact.review.trash",
+        "mutation",
+        "A content review request moved artifacts to the trash, or previewed it with dry_run "
+        "(params: dry_run, requested and the count of each per-item result; each actual move also writes "
+        "artifact.trash).",
+    ),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
     "artifact.purge": AuditEvent(
         "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
