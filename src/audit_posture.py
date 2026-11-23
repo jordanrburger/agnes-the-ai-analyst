@@ -3876,6 +3876,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "chat_continue_without_plugins": "chat.session.without_plugins",
     "agent_create": "agent.create",
     "agent_update": "agent.update",
     "agent_builder_propose": "agent.builder_turn",
