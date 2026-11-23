@@ -601,7 +601,9 @@ def _breaker(url: str) -> _Breaker:
     with _BREAKERS_LOCK:
         found = _BREAKERS.get(key)
         if found is None:
-            found = _BREAKERS[key] = _Breaker(urlsplit(key).netloc)
+            parts = urlsplit(key)
+            host = parts.hostname or ""
+            found = _BREAKERS[key] = _Breaker(f"{host}:{parts.port}" if parts.port else host)
         return found
 
 

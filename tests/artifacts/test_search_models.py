@@ -287,3 +287,12 @@ def test_after_the_pause_one_search_call_tries_the_model_again(flaky_model):
     state["status"] = 200
     assert len(_query(config)) == 4
     assert search_models.breaker_state(config.url)["failures"] == 0
+
+
+def test_the_pause_names_only_the_host_and_port_of_an_address_that_carries_credentials():
+    search_models._BREAKERS.clear()
+
+    breaker = search_models._breaker("https://user:secret@models.example.com:8443/v1/embeddings?key=abc")
+
+    assert breaker._host == "models.example.com:8443"
+    search_models._BREAKERS.clear()
