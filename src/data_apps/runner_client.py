@@ -125,12 +125,12 @@ class RunnerClient:
     def containers(self) -> list[dict]:
         return list(self._request("GET", "/apps").get("apps") or [])
 
-    def job_up(self, slug: str, run_id: str, spec: dict, config_json: dict) -> dict:
+    def job_up(self, slug: str, run_id: str, spec: dict, config_json: dict, params_json: str = "{}") -> dict:
         return self._request(
             "POST",
             f"/apps/{slug}/jobs/{run_id}/up",
             timeout=up_timeout(),
-            json={"spec": spec, "config_json": config_json},
+            json={"spec": spec, "config_json": config_json, "params_json": params_json},
         )
 
     def job_status(self, slug: str, run_id: str) -> dict:

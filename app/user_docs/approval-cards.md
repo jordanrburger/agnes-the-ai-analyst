@@ -15,6 +15,11 @@ one plain sentence that says what will happen, for example:
 - "List the files in the reports folder" (for a command, the agent's own description of it)
 - "Create the agent “Pipeline Watch”"
 
+A tool from a service your organization connected runs without a card when your admin has marked
+it read-only and turned on **Read-only connected tools run without asking**. That also holds when
+nobody is watching, such as a scheduled run. A call that would share with everyone or publicly
+still asks.
+
 Every tool gets a sentence, including tools from services your organization connected. A tool
 without its own wording is described by what it does and to what, for example "Run the job
 “Nightly load” in Keboola", with its other main details in a note below. For a command, the
@@ -24,6 +29,9 @@ the card, and arguments named like passwords, tokens or keys are not quoted.
 
 The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
+A command is shown on the card itself, without opening anything, when it deletes something, when
+it holds more than one command, or when the card's title is the agent's own description of it:
+read the command, not only the title, before you allow it.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer.

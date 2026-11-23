@@ -532,6 +532,22 @@ class ArtifactListItem(ArtifactDetail):
     )
 
 
+class ArtifactSearchStats(_Out):
+    dimensions: int = Field(description="Numbers in the vector the search turned the query into.")
+    candidates: int = Field(description="Results the meaning and word ranking found together, before paging.")
+    reread: int | None = Field(
+        default=None, description="Results the re-ranking model reordered; absent when it did not run."
+    )
+    vectors_compared: int | None = Field(
+        default=None,
+        description=(
+            "Section vectors of the whole instance the query was compared with, rounded down to two significant "
+            "digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all."
+        ),
+    )
+    compare_ms: float | None = Field(default=None, description="Time that comparison took, with vectors_compared.")
+
+
 class ArtifactListResponse(_Out):
     data: list[ArtifactListItem]
     total: int
@@ -552,6 +568,10 @@ class ArtifactListResponse(_Out):
             "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
             "ranking combined."
         ),
+    )
+    search_stats: ArtifactSearchStats | None = Field(
+        default=None,
+        description="Only with search_mode semantic: what this search did, for showing it to the reader.",
     )
     partial: bool | None = Field(
         default=None,
@@ -653,6 +673,9 @@ class ArtifactByShareResponse(_Out):
     url: str | None = None
     share_url: str | None = Field(
         default=None, description="Readable link on the main host; null before the first published version."
+    )
+    origin_checked: bool | None = Field(
+        default=None, description="True when the request's `origin` matched this instance's public URL."
     )
 
 
@@ -1445,12 +1468,18 @@ class WatchSurfaces(_Out):
     agnes: bool
     telegram: bool
     slack: bool
+    google_chat: bool | None = Field(default=None, description="Present only while Google Chat is on for the instance.")
 
 
 class WatchSurfaceStatus(_Out):
     agnes: str
     telegram: str
     slack: str
+    google_chat: str | None = Field(
+        default=None,
+        description="ready, not_linked, not_reachable or not_configured; "
+        "present only while Google Chat is on for the instance.",
+    )
 
 
 class WatchChannelsResponse(_Out):

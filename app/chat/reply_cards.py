@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote
 
+from app.chat.answer_views import views_to_markdown
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from src.next_actions import extract_next_actions
 
@@ -118,7 +119,7 @@ FIELDS_MAX_VALUE_CHARS = 120
 
 
 def visible_reply(content: str) -> str:
-    return strip_run_report_block(strip_next_actions_block(strip_block(content or ""))).strip()
+    return views_to_markdown(strip_run_report_block(strip_next_actions_block(strip_block(content or "")))).strip()
 
 
 def streaming_safe(content: str) -> str:

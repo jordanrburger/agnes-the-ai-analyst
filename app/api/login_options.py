@@ -9,10 +9,11 @@ from app.auth._common import safe_next_path
 from app.auth.login_options import email_offered, login_buttons, login_error_message
 from app.instance_config import (
     get_allowed_domains,
-    get_hidden_login_features,
     get_instance_brand,
     get_instance_copyright,
     get_instance_logo_svg,
+    get_instance_name,
+    instance_name_is_generic,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -26,9 +27,9 @@ class LoginProvider(BaseModel):
 
 
 class LoginOptions(BaseModel):
+    instance_name: str
     operator: str
     logo_svg: str
-    hidden_features: list[str]
     providers: list[LoginProvider]
     error: str | None
     next: str
@@ -54,9 +55,9 @@ def login_options(
     next_path = safe_next_path(next, default="") if len(next) <= 2048 else ""
     providers = [LoginProvider(**button) for button in login_buttons(next_path)]
     return LoginOptions(
+        instance_name="" if instance_name_is_generic() else get_instance_name(),
         operator=get_instance_copyright() or "",
         logo_svg=str(svg_scope(get_instance_logo_svg(), "login")),
-        hidden_features=sorted(get_hidden_login_features()),
         providers=providers,
         error=login_error_message(error, get_instance_brand()) if error else None,
         next=next_path,

@@ -9,19 +9,24 @@ import {
   StateView,
   type Fact,
   type IndexAside,
+  type SidePanelBar,
 } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 import { agentKey, peopleApi, personKey, unitKey } from './api'
-import { AgentPanel } from './AgentPanel'
+import { AgentPanel, agentUse } from './AgentPanel'
+import { awayLine } from './away'
 import { CorrectionDialog } from './CorrectionDialog'
 import { GroupChips } from './GroupChips'
 import {
+  agentHref,
   askHref,
   firstName,
   personHref,
   personName,
   personStatusLabel,
+  unitParam,
+  unitPathOf,
   type DirectoryPerson,
 } from './model'
 import { AgentRows, askTarget } from './PersonSections'
@@ -46,7 +51,7 @@ export function teamLine(person: DirectoryPerson): string | undefined {
 
 function details(person: DirectoryPerson, unitHref?: (path: readonly string[]) => string): Fact[] {
   const path = person.unit_path ?? (person.unit ? [person.unit] : [])
-  const status = personStatusLabel(person)
+  const status = [personStatusLabel(person), awayLine(person.away)].filter(Boolean).join(' · ')
   return [
     ...(status ? [{ label: 'Status', value: status }] : []),
     ...(person.in_directory ? [] : [{ label: 'Directory', value: 'Not in the directory' }]),
@@ -68,16 +73,13 @@ function Facts({
   person,
   onPick,
   onPickAgent,
-  onStartChart,
   unitHref,
 }: {
   person: DirectoryPerson
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
-  onStartChart: (email: string) => void
   unitHref?: (path: readonly string[]) => string
 }) {
-  const ask = askTarget(person)
   const capabilities = person.capabilities ?? []
   const boss = person.manager?.email
   const above = useQuery({
@@ -86,7 +88,6 @@ function Facts({
     enabled: Boolean(boss),
   })
   const colleagues = (above.data?.reports ?? []).filter((card) => card.email !== person.email)
-  const [reporting, setReporting] = useState(false)
   const first = firstName(person)
   return (
     <>
@@ -178,25 +179,6 @@ function Facts({
           <AgentRows person={person} onPick={onPickAgent} />
         </SidePanelSection>
       )}
-      <SidePanelSection title="Next">
-        {ask && (
-          <Button asChild variant="primary">
-            <AppLink href={askHref(ask)}>{`Ask ${ask.name}`}</AppLink>
-          </Button>
-        )}
-        <Button asChild variant={ask ? 'secondary' : 'primary'}>
-          <AppLink href={personHref(person.email)}>Open profile</AppLink>
-        </Button>
-        {person.in_directory && (
-          <Button variant="secondary" onClick={() => onStartChart(person.email)}>
-            Start chart here
-          </Button>
-        )}
-        <Button variant="invisible" onClick={() => setReporting(true)}>
-          Report a correction
-        </Button>
-      </SidePanelSection>
-      <CorrectionDialog person={person} open={reporting} onClose={() => setReporting(false)} />
     </>
   )
 }
@@ -205,13 +187,11 @@ export function PersonPanel({
   email,
   onPick,
   onPickAgent,
-  onStartChart,
   unitHref,
 }: {
   email: string
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
-  onStartChart: (email: string) => void
   unitHref?: (path: readonly string[]) => string
 }) {
   const query = useQuery({ queryKey: personKey(email), queryFn: () => peopleApi.person(email) })
@@ -224,15 +204,7 @@ export function PersonPanel({
         action={<Button onClick={() => void query.refetch()}>Try again</Button>}
       />
     )
-  return (
-    <Facts
-      person={query.data}
-      onPick={onPick}
-      onPickAgent={onPickAgent}
-      onStartChart={onStartChart}
-      unitHref={unitHref}
-    />
-  )
+  return <Facts person={query.data} onPick={onPick} onPickAgent={onPickAgent} unitHref={unitHref} />
 }
 
 export function usePeopleAside({
@@ -277,6 +249,7 @@ export function usePeopleAside({
     queryFn: () => peopleApi.agent(shownAgent ?? ''),
     enabled: Boolean(shownAgent),
   })
+  const [reporting, setReporting] = useState(false)
   const who = email ? person.data : undefined
   const what = shownAgent ? brief.data : undefined
   const place = shownUnit ? home.data : undefined
@@ -299,28 +272,72 @@ export function usePeopleAside({
       : place
         ? unitSubtitle(place)
         : undefined
+  const ask = who ? askTarget(who) : null
+  const usable = what ? agentUse(what) !== 'none' : false
+  const askButton = (target: { id: string; name: string }) => (
+    <Button asChild variant="primary" size="small">
+      <AppLink href={askHref(target)}>{`Ask ${target.name}`}</AppLink>
+    </Button>
+  )
+  const bar: SidePanelBar | undefined = who
+    ? {
+        buttons: ask ? askButton(ask) : undefined,
+        menu: [
+          ...(who.in_directory
+            ? [{ label: 'Start chart here', onSelect: () => onStartChart(who.email) }]
+            : []),
+          { label: 'Report a correction…', onSelect: () => setReporting(true) },
+        ],
+        fullPage: { href: personHref(who.email), label: 'Open profile' },
+      }
+    : what
+      ? usable
+        ? { buttons: askButton(what), fullPage: { href: agentHref(what.id), label: 'Open agent' } }
+        : isAdmin
+          ? {
+              menu: [
+                {
+                  label: 'Manage in Admin',
+                  href: `/admin/agents#agent-${encodeURIComponent(what.id)}`,
+                },
+              ],
+            }
+          : undefined
+      : place && onFilterUnit
+        ? {
+            buttons: (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() =>
+                  onFilterUnit(
+                    unitParam(
+                      place.unit_path.length > 0 ? place.unit_path : unitPathOf(shownUnit ?? ''),
+                    ),
+                  )
+                }
+              >
+                Filter by this unit
+              </Button>
+            ),
+          }
+        : undefined
   return {
     open: Boolean(email || shownAgent || shownUnit),
     label: shownAgent ? 'Agent' : shownUnit ? 'Unit' : 'Person',
     onClose,
     title,
     subtitle,
+    bar,
     content: email ? (
-      <PersonPanel
-        email={email}
-        onPick={onPick}
-        onPickAgent={onPickAgent}
-        onStartChart={onStartChart}
-        unitHref={unitHref}
-      />
+      <>
+        <PersonPanel email={email} onPick={onPick} onPickAgent={onPickAgent} unitHref={unitHref} />
+        {who && (
+          <CorrectionDialog person={who} open={reporting} onClose={() => setReporting(false)} />
+        )}
+      </>
     ) : shownAgent ? (
-      <AgentPanel
-        id={shownAgent}
-        isAdmin={isAdmin}
-        onPick={onPick}
-        onPickAgent={onPickAgent}
-        unitHref={unitHref}
-      />
+      <AgentPanel id={shownAgent} onPick={onPick} onPickAgent={onPickAgent} unitHref={unitHref} />
     ) : shownUnit ? (
       <UnitPanel
         unit={shownUnit}
@@ -328,7 +345,6 @@ export function usePeopleAside({
         onPick={onPick}
         onPickAgent={onPickAgent}
         onPickUnit={onPickUnit ?? (() => undefined)}
-        onFilter={onFilterUnit ?? (() => undefined)}
       />
     ) : null,
     focusKey: email ?? shownAgent ?? shownUnit ?? null,

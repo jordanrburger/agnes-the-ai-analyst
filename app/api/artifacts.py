@@ -719,7 +719,10 @@ def list_artifacts(
     meaning (each row may then carry ``best_section``
     ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
     paging covers at most 200 results and ``reranked`` says whether the
-    re-ranking model reordered them), ``degraded`` when it fell back to
+    re-ranking model reordered them and ``search_stats`` what the search did:
+    ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
+    ``vectors_compared`` rounded down to two significant digits and
+    ``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
     and an admin's response carries a ``Server-Timing`` header with the time
@@ -848,6 +851,7 @@ def list_artifacts(
         body["partial"] = outcome.partial
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
+            body["search_stats"] = outcome.stats
         if is_admin:
             response.headers["Server-Timing"] = semantic_search.server_timing(
                 {
@@ -1498,7 +1502,7 @@ def get_cover(
 ) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630 (1200x900 for the screenshot), or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
     user, pub, level = ctx
     from src.artifacts import thumbs

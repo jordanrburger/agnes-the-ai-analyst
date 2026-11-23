@@ -293,6 +293,74 @@ describe('SidePanel hosted in a pane', () => {
   })
 })
 
+describe('SidePanel modeless over a pane', () => {
+  function Modeless({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+    const [element, setElement] = useState<HTMLElement | null>(null)
+    return (
+      <>
+        <button type="button">Outside</button>
+        <PaneHostContext.Provider value={{ element }}>
+          <div ref={setElement} data-testid="host">
+            <button type="button">Another card</button>
+            {element && (
+              <SidePanel modeless size="narrow" open onOpenChange={onOpenChange} title="Step one">
+                <label>
+                  Task
+                  <input />
+                </label>
+              </SidePanel>
+            )}
+          </div>
+        </PaneHostContext.Provider>
+      </>
+    )
+  }
+
+  it('lies over the pane at 26rem with no scrim, and a click beside it does not close it', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<Modeless onOpenChange={onOpenChange} />)
+    const dialog = await screen.findByRole('dialog', { name: 'Step one' })
+    expect(dialog.style.width).toBe('min(26rem, 100%)')
+    expect(screen.getByTestId('host').querySelector('[data-pane-scrim]')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Another card' }))
+    await user.click(screen.getByRole('button', { name: 'Outside' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('closes on Escape from inside its pane, not from elsewhere on the page', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<Modeless onOpenChange={onOpenChange} />)
+    await screen.findByRole('dialog', { name: 'Step one' })
+    screen.getByRole('button', { name: 'Outside' }).focus()
+    await user.keyboard('{Escape}')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    screen.getByRole('button', { name: 'Another card' }).focus()
+    await user.keyboard('{Escape}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes without asking about typed input, even with unsaved_changes_guard on', async () => {
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { unsaved_changes_guard: true } })
+    document.body.append(bootstrap)
+    try {
+      const user = userEvent.setup()
+      const onOpenChange = vi.fn()
+      render(<Modeless onOpenChange={onOpenChange} />)
+      await user.type(await screen.findByRole('textbox', { name: 'Task' }), 'changed')
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    } finally {
+      bootstrap.remove()
+    }
+  })
+})
+
 describe('SidePanel inside an inline host', () => {
   it('renders the subtitle, body and footer in place, with no dialog or second title', () => {
     render(

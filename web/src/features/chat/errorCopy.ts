@@ -59,7 +59,7 @@ const say = (brand: string) => ({
 })
 
 export const SESSION_READ_ONLY_COPY =
-  "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
+  "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,

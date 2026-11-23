@@ -17,12 +17,14 @@ const SEARCH_ID = 'chat-connection-search'
 export const ConnectionPickerDialog = ({
   client,
   agentName,
+  mine = false,
   session,
   onPicked,
   onClose,
 }: {
   client: ChatConnectionsClient
   agentName: string
+  mine?: boolean
   session: () => Promise<string>
   onPicked: (card: ConnectionCard) => void
   onClose: () => void
@@ -62,8 +64,12 @@ export const ConnectionPickerDialog = ({
   return (
     <DialogShell
       open
-      title="Add a connection"
-      body={`Pick a service for ${agentName} to work with. The next step shows in the chat.`}
+      title={mine ? 'Your connections' : 'Add a connection'}
+      body={
+        mine
+          ? `Connect a service with your own account so ${agentName} can use it for you. The next step shows in the chat.`
+          : `Pick a service for ${agentName} to work with. The next step shows in the chat.`
+      }
       onDismiss={onClose}
       initialFocusId={SEARCH_ID}
       error={error}
@@ -105,8 +111,10 @@ export const ConnectionPickerDialog = ({
               <LogoOrMonogram name={offer.name} src={offer.logo} seed={offer.source_id} size={32} />
             }
             title={offer.name}
-            sub={offerState(offer, agentName)}
-            disabled={busy}
+            sub={offerState(offer, agentName, mine)}
+            disabled={
+              busy || (mine && offer.state !== 'sign_in_needed' && offer.state !== 'no_access')
+            }
             onClick={() => pick(offerTarget(offer))}
           />
         ))}

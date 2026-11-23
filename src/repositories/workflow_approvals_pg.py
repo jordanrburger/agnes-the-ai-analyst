@@ -257,6 +257,8 @@ class WorkflowApprovalsPgRepository:
         in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
         reason: str | None = None,
         code: str | None = None,
+        idempotency_key: str | None = None,
+        idempotency_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -322,7 +324,8 @@ class WorkflowApprovalsPgRepository:
                     sa.text(
                         "UPDATE workflow_approvals SET state = :state, decided_by_user_id = :by, decided_via = :via, "
                         "approver_agent_run_id = :agent_run, decided_at = :now, decision_reason = :reason, "
-                        "decision_code = :code WHERE id = :id RETURNING *"
+                        "decision_code = :code, idempotency_key = :ikey, idempotency_fingerprint = :ifp "
+                        "WHERE id = :id RETURNING *"
                     ),
                     {
                         "id": approval_id,
@@ -333,6 +336,8 @@ class WorkflowApprovalsPgRepository:
                         "now": now,
                         "reason": reason,
                         "code": code,
+                        "ikey": idempotency_key,
+                        "ifp": idempotency_fingerprint if idempotency_key else None,
                     },
                 )
                 .mappings()

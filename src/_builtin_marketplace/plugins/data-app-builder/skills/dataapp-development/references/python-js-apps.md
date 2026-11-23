@@ -266,7 +266,7 @@ For the validate -> build -> verify change loop, see [dev-workflow.md](dev-workf
 
 When the platform sets `KBC_APP_MODE=dev` on the container, the image hot-reloads off the configured git branch. You don't have to redeploy on every push — the running container polls the branch and pulls changes. To opt in, add:
 
-- `keboola-config/supervisord-dev/<program>.conf` — required for dev mode. Hot-reload variant of your supervisord configs (e.g. `streamlit run app.py --server.runOnSave=true`, or `uvicorn --reload`, or `node --watch`).
+- `keboola-config/supervisord-dev/<program>.conf` — required for dev mode; the builder templates ship one per program (`node --watch`, `uvicorn --reload`). Agnes does not start drafts in dev mode yet: a save in the Code tab or a push to a draft branch restarts the draft. Hot-reload variant of your supervisord configs (e.g. `streamlit run app.py --server.runOnSave=true`, or `uvicorn --reload`, or `node --watch`).
 - `keboola-config/setup-dev.sh` — optional. Dev-time dependency install. Falls back to `setup.sh` if absent.
 - `keboola-config/dev-deps` — optional. List of dependency file paths the in-pod watcher hashes for change detection. Lines starting with `#` and blank lines are ignored.
 

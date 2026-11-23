@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import unicodedata
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -318,6 +318,48 @@ def update_selection(user: Any, payload: dict) -> dict:
     return get_selection(user)
 
 
+LAST_KNOWN_MAX_AGE = timedelta(days=30)
+
+
+def _resolved(target: dict) -> tuple[Any, dict] | None:
+    from src.monitoring.authority import resolve_authority
+
+    try:
+        principal, proof, _agent = resolve_authority(target)
+    except Exception:
+        return None
+    return principal, proof
+
+
+def _last_known(target: dict, row: dict, resolved: tuple[Any, dict] | None) -> dict | None:
+    from src.monitoring.authority import unchanged_access_indicators
+
+    stored = row.get("result") or {}
+    if not stored.get("observations"):
+        return None
+    try:
+        checked_at = datetime.fromisoformat(str(stored.get("evaluated_at")).replace("Z", "+00:00"))
+        checked_at = checked_at.replace(tzinfo=UTC) if checked_at.tzinfo is None else checked_at
+    except ValueError:
+        return None
+    if datetime.now(UTC) - checked_at > LAST_KNOWN_MAX_AGE:
+        return None
+    visible = unchanged_access_indicators(target, row.get("authority_proof") or {}, resolved)
+    if not visible:
+        return None
+    names = {indicator["id"]: indicator["name"] for indicator in monitoring_repo().list_indicators(target["id"])}
+    observations = [
+        {**observation, "name": names[observation["indicator_id"]], "status": "stale"}
+        for observation in deepcopy(stored["observations"])
+        if observation.get("indicator_id") in visible
+        and observation["indicator_id"] in names
+        and observation.get("status") != "unavailable"
+    ]
+    if not observations:
+        return None
+    return {"evaluated_at": stored.get("evaluated_at"), "observations": observations}
+
+
 def get_evaluation(evaluation_id: str, user: Any) -> dict:
     from src.monitoring.authority import proof_is_current
 
@@ -328,13 +370,16 @@ def get_evaluation(evaluation_id: str, user: Any) -> dict:
     target = _set(row["set_id"], user)
     fields = ("id", "set_id", "status", "config_revision", "created_at", "started_at", "finished_at", "error_code")
     result = {key: row.get(key) for key in fields}
+    resolved = _resolved(target) if row.get("result") is not None else None
     current = (
         row.get("result") is not None
         and row.get("config_revision") == target["config_revision"]
-        and proof_is_current(target, row.get("authority_proof") or {})
+        and resolved is not None
+        and proof_is_current(target, row.get("authority_proof") or {}, resolved)
     )
     result["result"] = row.get("result") if current else None
     result["outdated"] = bool(row.get("result")) and not current
+    result["last_known"] = _last_known(target, row, resolved) if result["outdated"] and resolved else None
     result["data_stale"] = False
     if result["result"]:
         projected = deepcopy(result["result"])

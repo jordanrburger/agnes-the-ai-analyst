@@ -1,3 +1,4 @@
+import { formatNumber } from './numberFormat'
 import {
   linkPath,
   METRICS,
@@ -37,6 +38,19 @@ export interface ExportCard {
   muted?: boolean
   noteTone?: 'warning' | 'danger'
   photo?: string
+  dots?: readonly (string | null)[]
+  dotsMore?: number
+}
+
+export interface ExportKeyRow {
+  label: string
+  colour: string
+  detail?: string
+}
+
+export interface ExportKey {
+  title: string
+  rows: readonly ExportKeyRow[]
 }
 
 export interface ExportFrame {
@@ -55,6 +69,7 @@ export interface ExportSource {
   ink: ReadonlySet<string>
   title: string
   transparent?: boolean
+  key?: ExportKey
 }
 
 export interface ExportChoice {
@@ -180,6 +195,23 @@ export function cropLayout(
   }
 }
 
+const DOT = 8
+const DOT_GAP = 4
+const KEY_PAD = 24
+const KEY_HEAD = 24
+const KEY_ROW = 22
+
+export function exportExtent(
+  content: { width: number; height: number },
+  key?: { rows: readonly unknown[] },
+): { width: number; height: number } {
+  if (!key || key.rows.length === 0) return { width: content.width, height: content.height }
+  return {
+    width: content.width,
+    height: content.height + KEY_HEAD + key.rows.length * KEY_ROW + KEY_PAD,
+  }
+}
+
 export interface ExportSize {
   width: number
   height: number
@@ -248,15 +280,56 @@ function text(
   return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}"${font ? ` font-family="${escapeXml(font)}"` : ''}>${escapeXml(value)}</text>`
 }
 
+function dotStrip(
+  card: ExportCard,
+  right: number,
+  baseline: number,
+  palette: ExportPalette,
+): { parts: string[]; width: number } {
+  const cells = card.dots ?? []
+  const more =
+    card.dotsMore !== undefined && card.dotsMore > 0 ? `+${formatNumber(card.dotsMore)}` : ''
+  if (cells.length === 0 && !more) return { parts: [], width: 0 }
+  const moreW = more ? Array.from(more).length * 11 * 0.56 + DOT_GAP : 0
+  const cellsW = cells.length > 0 ? cells.length * DOT + (cells.length - 1) * DOT_GAP : 0
+  const start = right - moreW - cellsW
+  const cy = baseline - 4.5
+  const parts = cells.map((colour, index) => {
+    const cx = start + index * (DOT + DOT_GAP) + DOT / 2
+    return colour
+      ? `<circle cx="${cx}" cy="${cy}" r="${DOT / 2}" fill="${colour}"/>`
+      : `<circle cx="${cx}" cy="${cy}" r="${DOT / 2 - 0.5}" fill="none" stroke="${palette.border}"/>`
+  })
+  if (more) parts.push(text(start + cellsW + DOT_GAP, baseline, more, 11, palette.muted))
+  return { parts, width: cellsW + moreW }
+}
+
+function keyParts(key: ExportKey, top: number, width: number, palette: ExportPalette): string[] {
+  const left = KEY_PAD
+  const room = width - left * 2
+  const parts = [text(left, top + 16, fitText(key.title, room, 12), 12, palette.text, 600)]
+  key.rows.forEach((row, index) => {
+    const y = top + KEY_HEAD + index * KEY_ROW + KEY_ROW / 2
+    const full = row.detail ? ` · ${row.detail}` : ''
+    const besideTail = room - 16 - Array.from(full).length * 12 * 0.56
+    const tail = full && fitText(row.label, besideTail, 12) === row.label ? full : ''
+    const label = fitText(row.label, tail ? besideTail : room - 16, 12)
+    parts.push(
+      `<circle cx="${left + DOT / 2}" cy="${y}" r="${DOT / 2}" fill="${row.colour}"/>`,
+      `<text x="${left + 16}" y="${y + 4}" font-size="12" fill="${palette.text}">${escapeXml(label)}${tail ? `<tspan fill="${palette.muted}">${escapeXml(tail)}</tspan>` : ''}</text>`,
+    )
+  })
+  return parts
+}
+
 export function layoutToSvg(source: ExportSource): string {
   const { layout, palette, cards, frames, more, ink, density } = source
   const m = METRICS[density]
   const compact = density === 'compact'
+  const size = exportExtent(layout, source.key)
   const parts: string[] = []
   if (!source.transparent)
-    parts.push(
-      `<rect width="${layout.width}" height="${layout.height}" fill="${palette.background}"/>`,
-    )
+    parts.push(`<rect width="${size.width}" height="${size.height}" fill="${palette.background}"/>`)
   for (const frame of layout.frames) {
     const info = frames.get(frame.id)
     parts.push(
@@ -328,9 +401,11 @@ export function layoutToSvg(source: ExportSource): string {
       )
     const left = box.x + 14 + face + 10
     const room = box.x + box.w - 10 - left
-    parts.push(
-      text(left, box.y + (compact ? 22 : 26), fitText(card.title, room, 13), 13, palette.text, 600),
-    )
+    const titleY = box.y + (compact ? 22 : 26)
+    const strip = dotStrip(card, box.x + box.w - 10, titleY, palette)
+    const titleRoom = strip.width > 0 ? room - strip.width - 14 : room
+    parts.push(text(left, titleY, fitText(card.title, titleRoom, 13), 13, palette.text, 600))
+    parts.push(...strip.parts)
     if (card.sub)
       parts.push(
         text(left, box.y + (compact ? 38 : 44), fitText(card.sub, room, 12), 12, palette.muted),
@@ -347,7 +422,9 @@ export function layoutToSvg(source: ExportSource): string {
       )
     if (card.muted) parts.push('</g>')
   }
+  if (source.key && source.key.rows.length > 0)
+    parts.push(...keyParts(source.key, layout.height, size.width, palette))
   const body = parts.join('')
   const font = palette.font
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" font-family="${escapeXml(font)}"><title>${escapeXml(source.title)}</title>${body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" font-family="${escapeXml(font)}"><title>${escapeXml(source.title)}</title>${body}</svg>`
 }

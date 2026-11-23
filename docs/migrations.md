@@ -388,8 +388,15 @@ head of a branch and cannot be written from a pull request.
 `scripts/ci/renumber_proven.py` follows it back from the head through every
 push by the `migration-renumber` bot to the last head someone else pushed, and
 checks each bot push: it is a merge whose first parent is the previous head
-and whose second parent is on `main`, and it changes no file outside
-`migrations/` that neither `main` nor the branch changed. Two places use it:
+and whose second parent is on `main`, and outside `migrations/` it differs
+from that `main` commit only in files the branch itself changed. A rename
+counts for both its old and its new path, so a file moved into `migrations/`
+still counts as gone from where it was. A file the branch changed and `main`
+then renamed counts under its new name; that is the one case that reads
+`main`'s side of the merge, and only when the first check found a stray path.
+Both file lists are as small as the pull request, so a branch far behind
+`main` stays under the compare API's 300-file cap; a list that reaches the cap
+refuses the proof. Two places use it:
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
@@ -1028,6 +1035,11 @@ sync cursors and `last_sweep_at`, and the photo cache.
 
 A rollback below `0618_directory_person_read_error` drops the last per-person
 read error, which the next read records again.
+
+`0623_artifact_previews_4x3` marks every finished artifact screenshot
+`superseded`, so the preview sweep takes each one again in the 4:3 shape at the
+`render.previews.backfill_per_hour` pace; cards show the page sheet until then.
+Its downgrade does nothing: the screenshots taken after it stay valid.
 
 Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
 `downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and

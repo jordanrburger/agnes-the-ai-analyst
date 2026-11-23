@@ -232,7 +232,7 @@
     "tests/test_ingest_partial_processing.py": 3,
     "tests/test_ingest_scan_ocr_triage.py": 1,
     "tests/test_initial_workspace_api.py": 1,
-    "tests/test_instance_config.py": 6,
+    "tests/test_instance_config.py": 5,
     "tests/test_internal_data_source.py": 2,
     "tests/test_issue_pages.py": 1,
     "tests/test_jira_adf_links.py": 3,

@@ -122,7 +122,7 @@ def test_reporting_lines_names_a_bad_lens_instead_of_blaming_the_root(monkeypatc
         ["reporting-lines", "--highlight", "lead", "--root", "a@x.com", "--focus", "b@x.com"],
     ).output
     assert "not under" not in out
-    assert "my_unit, leads, agents, needs_fixing, operations, coverage or access_group" in out
+    assert "my_unit, leads, agents, needs_fixing, operations, coverage, away or access_group" in out
     outside = Reply(422, {"detail": {"error": "reporting_lines_focus_outside_root", "message": "x"}})
     out = _run(monkeypatch, "api_get", outside, ["reporting-lines", "--root", "a@x.com", "--focus", "b@x.com"]).output
     assert "b@x.com is not under a@x.com" in out
@@ -384,7 +384,10 @@ def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
     monkeypatch.setattr("cli.commands.directory.api_get", fake)
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1"])
     assert result.exit_code == 0, result.output
-    assert seen["highlight"] == "access_group" and seen["access_group"] == "g1"
+    assert seen["highlight"] == "access_group" and seen["access_group"] == ["g1"]
+    result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1", "--access-group", "g2"])
+    assert result.exit_code == 0, result.output
+    assert seen["access_group"] == ["g1", "g2"]
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--highlight", "access_group"])
     assert result.exit_code == 2
 

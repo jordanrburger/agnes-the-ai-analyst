@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { SidePanel } from '../../patterns/SidePanel'
+import { useConversationActive } from '../agent-conversation/host'
 import type { ChatApi, SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { SessionFileRow } from './SessionFileRow'
@@ -46,9 +47,10 @@ export const SessionFilesPanel = ({
   onPreview: (file: FileRef) => void
 }) => {
   const [publishing, setPublishing] = useState<SessionFile | null>(null)
+  const active = useConversationActive()
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !active) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen()) return
       onOpenChange(false)
@@ -56,7 +58,7 @@ export const SessionFilesPanel = ({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, onOpenChange])
+  }, [open, onOpenChange, active])
 
   const listing = files.data
   return (

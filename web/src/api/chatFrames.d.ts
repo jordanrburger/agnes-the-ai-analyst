@@ -124,6 +124,13 @@ export interface components {
             text: string;
         };
         ClientFrame: components["schemas"]["UserMsgFrame"] | components["schemas"]["CancelFrame"] | components["schemas"]["SteerFrame"] | components["schemas"]["ApprovalDecisionFrame"] | components["schemas"]["QuestionAnswerFrame"] | components["schemas"]["PingFrame"];
+        ComputerFallbackFrame: {
+            id?: string | null;
+            message: string;
+            reason: string;
+            seq?: number | null;
+            type: "computer_fallback";
+        };
         ConfirmationRequiredFrame: {
             attended?: boolean | null;
             budget: number;
@@ -285,6 +292,7 @@ export interface components {
             type: "question_resolved";
         };
         ReadyFrame: {
+            computer_starting?: boolean | null;
             heartbeat?: boolean | null;
             id?: string | null;
             seq?: number | null;
@@ -297,7 +305,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"] | components["schemas"]["ComputerFallbackFrame"];
         SessionParticipant: {
             email: string;
         };
@@ -477,6 +485,7 @@ export interface components {
             } | null;
             text?: string;
             type: "user_msg";
+            working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
         VoiceCallFrame: {
             agent_id?: string | null;
@@ -491,6 +500,11 @@ export interface components {
             type: "voice_call";
         } & {
             [key: string]: unknown;
+        };
+        WorkingCopy: {
+            artifact_id: string;
+            base_version: number;
+            yaml: string;
         };
     };
     responses: never;
@@ -516,6 +530,7 @@ export type CancelledFrame = components['schemas']['CancelledFrame'];
 export type CantHelp = components['schemas']['CantHelp'];
 export type CardFilter = components['schemas']['CardFilter'];
 export type ClientFrame = components['schemas']['ClientFrame'];
+export type ComputerFallbackFrame = components['schemas']['ComputerFallbackFrame'];
 export type ConfirmationRequiredFrame = components['schemas']['ConfirmationRequiredFrame'];
 export type ContextClearedFrame = components['schemas']['ContextClearedFrame'];
 export type ConversationArtifact = components['schemas']['ConversationArtifact'];
@@ -563,5 +578,6 @@ export type UserMessageAckFrame = components['schemas']['UserMessageAckFrame'];
 export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame'];
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
+export type WorkingCopy = components['schemas']['WorkingCopy'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;

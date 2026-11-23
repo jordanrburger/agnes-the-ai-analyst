@@ -89,6 +89,16 @@ class ArtifactSearchSectionsPgRepository:
             _bound(conn, timeout_ms)
             return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
 
+    def vector_pending(self, timeout_ms: int = 0) -> bool:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            kind = conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+            if kind is None or _is_vector(kind):
+                return False
+            return (
+                conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first() is not None
+            )
+
     def cache_key(self) -> str:
         return str(self._engine.url)
 

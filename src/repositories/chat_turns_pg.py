@@ -60,7 +60,9 @@ _DISPATCH_STATEMENT_TIMEOUT_MS = 2000
 ADMISSION_MAX_BYTES = 16384
 ADMISSION_MAX_PENDING = 8
 ADMISSION_START_SECONDS = 120
-ADMISSION_DISPATCH_KEYS = frozenset({"response_format", "artifacts", "selection", "reply_to_run_id", "about"})
+ADMISSION_DISPATCH_KEYS = frozenset(
+    {"response_format", "artifacts", "selection", "reply_to_run_id", "about", "working_copy"}
+)
 PENDING_REFUSAL_REASONS = frozenset(
     {
         "agent_access_revoked",

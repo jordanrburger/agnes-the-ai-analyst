@@ -14,6 +14,7 @@ export const ARCHETYPES = [
   'LandingPage',
   'ViewerPage',
   'ListPanePage',
+  'SignInPage',
 ] as const
 
 export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
@@ -151,6 +152,7 @@ export {
   type DisplayField,
   type DisplayLayout,
   type DisplayMenuProps,
+  type DisplaySection,
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
@@ -314,6 +316,7 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchDrawn,
   type IndexSearchLocal,
   type IndexSearchServer,
   type QueryLike,
@@ -578,11 +581,36 @@ export {
 } from './ChatThread'
 export {
   ChatCaption,
+  ChatChecklist,
+  ChatCompare,
   ChatFigure,
+  ChatFlowSteps,
   ChatKeyNumber,
+  ChatMetrics,
+  ChatProgressList,
+  ChatSchedule,
   ChatThingList,
+  ChatTimeline,
+  ChatView,
+  ChatViewBar,
+  ChatViewControl,
+  ChatViewEmpty,
+  ChatViewFrame,
+  ChatViewNote,
+  ChatViewTable,
+  type ChatChecklistItem,
+  type ChatViewColumn,
+  type ChatViewSort,
+  type ChatCompareOption,
+  type ChatMetricItem,
+  type ChatProgressItem,
+  type ChatProgressTone,
+  type ChatScheduleDay,
+  type ChatScheduleEntry,
   type ChatThingItem,
   type ChatThingTone,
+  type ChatTimelineItem,
+  type ChatTimelineState,
 } from './ChatBlocks'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'

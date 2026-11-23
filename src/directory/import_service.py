@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
@@ -9,10 +10,17 @@ from src.directory.import_plan import (
     INVALID_EMAIL,
     MASS_REMOVAL,
     OLDER_SNAPSHOT,
+    UNIT_GROUP_EMPTIED,
     build_plan,
 )
 from src.repositories import directory_imports_repo
 from src.repositories.directory_imports_pg import DirectoryImportError
+
+
+def _unit_groups(emails: Collection[str]) -> dict[str, Any]:
+    repo = directory_imports_repo()
+    groups = repo.unit_group_members()
+    return {"unit_groups": groups, "unit_accounts": repo.unit_group_accounts(emails) if groups else {}}
 
 
 def effective_columns(source: str, explicit: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -64,6 +72,7 @@ def plan_import(
         else {},
         known_emails=repo.known_emails(managers),
         rows_received=parsed.received - parsed.blank_rows,
+        **_unit_groups(everyone),
     )
     extra: dict[str, Any] = {
         "columns": parsed.columns,
@@ -101,7 +110,8 @@ def plan_removal(
         accounts=repo.account_emails(everyone),
         held_elsewhere=repo.held_elsewhere(source, everyone, removing=True),
         agent_owners=repo.agent_owners(everyone),
-        skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
+        skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL, UNIT_GROUP_EMPTIED),
+        **_unit_groups(everyone),
     )
     plan.no_change = False
     plan.summary["no_change"] = False
@@ -163,6 +173,7 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
         held_elsewhere=repo.held_elsewhere(source, everyone),
         agent_owners=repo.agent_owners(set(state.rows) - {r["email"] for r in incoming}),
         skip_guards=(EMPTY, OLDER_SNAPSHOT, INVALID_EMAIL),
+        **_unit_groups(everyone),
     )
     extra: dict[str, Any] = {"reverts": import_id, "discards": discards}
     return repo.create(

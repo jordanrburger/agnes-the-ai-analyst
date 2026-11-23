@@ -982,6 +982,28 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
       : it,
   )
 
+const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
+  'runner_ready',
+  'computer_fallback',
+  'token',
+  'activity',
+  'tool_call',
+  'assistant_message',
+  'done',
+  'cancelled',
+  'error',
+])
+
+const withComputerStart = (state: TranscriptState, frame: ServerFrame): TranscriptState => {
+  const starting =
+    frame.type === 'ready'
+      ? frame.computer_starting === true && typeof frame.steering_supported !== 'boolean'
+      : state.computerStarting === true && !ENDS_COMPUTER_START.has(frame.type)
+  return starting === (state.computerStarting === true)
+    ? state
+    : { ...state, computerStarting: starting }
+}
+
 const onFrame = (
   state: TranscriptState,
   frame: ServerFrame,
@@ -1187,6 +1209,15 @@ const onFrame = (
       return onError(state, frame, now, brand)
     case 'context_cleared':
       return onContextCleared(state, frame)
+    case 'computer_fallback':
+      return {
+        ...state,
+        items: notice(state, {
+          id: `computer-fallback-${frame.id ?? frame.seq ?? now}`,
+          tone: 'warn',
+          text: frame.message,
+        }),
+      }
     case 'steer_result': {
       const clientMsgId = `steer:${frame.client_msg_id}`
       const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)
@@ -1855,7 +1886,10 @@ export const transcriptReducer = (
       )
     }
     case 'frame': {
-      const next = onFrame(state, action.frame, action.now, action.brand)
+      const next = withComputerStart(
+        onFrame(state, action.frame, action.now, action.brand),
+        action.frame,
+      )
       if (action.frame.type === 'turn_state')
         return projectConfirmedStops(rememberStopProof(next, action.frame.turn_id, action.frame))
       return action.frame.type === 'assistant_message' ? projectConfirmedStops(next) : next

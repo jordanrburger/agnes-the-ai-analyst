@@ -166,23 +166,61 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
 
 @router.get("/by-code/{words}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 async def resolve_link_words(
-    request: Request, words: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+    request: Request,
+    words: str,
+    origin: str | None = None,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
 ) -> Any:
     """``{id, share_id, title, status, head_version, url, share_url}`` for the
     artifact a readable link (``https://<main host>/a/<words>``) points at,
     only when the caller may read it. Draws from the same slowdown as the
-    link itself; a slowed-down caller gets ``429`` with ``Retry-After``."""
+    link itself; a slowed-down caller gets ``429`` with ``Retry-After``.
+
+    ``origin`` is the link's own ``scheme://host``. A link of another
+    instance answers ``404`` with ``other_instance_link`` rather than
+    resolving the same four words here; the caller cannot always tell,
+    because a chat sandbox reaches this server through a loopback relay."""
     from starlette.concurrency import run_in_threadpool
 
     from app.artifacts import link_throttle
 
+    own = await run_in_threadpool(_own_origin) if origin is not None else ""
+    if origin is not None and (not own or _safe_origin(origin) != own):
+        return JSONResponse(
+            {
+                "detail": {
+                    "error": "other_instance_link",
+                    "message": f"{origin} is not a readable link of this Agnes instance ({own or 'no public URL set'})",
+                }
+            },
+            status_code=404,
+        )
     if not await link_throttle.admit(request, user):
         return JSONResponse(
             {"detail": {"error": "too_many_requests"}},
             status_code=429,
             headers={"Retry-After": str(link_throttle.RETRY_AFTER_S)},
         )
-    return await run_in_threadpool(_resolve_link_words, words, user, svc)
+    body = await run_in_threadpool(_resolve_link_words, words, user, svc)
+    if origin is not None:
+        body["origin_checked"] = True
+    return body
+
+
+def _own_origin() -> str:
+    from app.auth.public_url import shareable_origin
+
+    return _safe_origin(shareable_origin() or "")
+
+
+def _safe_origin(value: str) -> str:
+    from src.artifacts.refs import link_origin
+
+    try:
+        return link_origin(value)
+    except ValueError:
+        return ""
 
 
 def _link_words_level(user: Any, pub: dict) -> str | None:

@@ -1,9 +1,6 @@
-import type { Fact } from '../../patterns'
-import { summarizeSteps, triggerText } from './present'
+import { pluralize, type Fact } from '../../patterns'
+import { countSteps, summarizeSteps, triggerText } from './present'
 import type { WorkflowTemplate, WorkflowTemplateDetail } from './types'
-
-export const DESCRIBE = 'describe'
-export const WRITE = 'write'
 
 export function startMessage(template: WorkflowTemplate | null, notes: string): string | null {
   const extra = notes.trim()
@@ -13,11 +10,19 @@ export function startMessage(template: WorkflowTemplate | null, notes: string): 
 }
 
 export function templateFacts(detail: WorkflowTemplateDetail): Fact[] {
-  const paths = summarizeSteps(detail.definition).map((step) => step.path)
-  const steps = paths.filter((path) => !paths.some((other) => other.startsWith(`${path} › `)))
+  const counts = countSteps(summarizeSteps(detail.definition))
+  const kinds: [number, string][] = [
+    [counts.agents, 'agent step'],
+    [counts.actions, 'action'],
+    [counts.people, 'person step'],
+  ]
+  const madeOf = [
+    pluralize(counts.steps, 'step'),
+    ...kinds.filter(([n]) => n > 0).map(([n, noun]) => pluralize(n, noun)),
+  ]
   return [
     { label: 'Starts', value: triggerText(detail.definition) },
-    { label: 'Steps', value: steps.join(' · ') },
+    { label: 'Made of', value: madeOf.join(', ') },
     {
       label: 'Uses',
       value: detail.actions.length > 0 ? detail.actions.join(', ') : 'Agents and people only',

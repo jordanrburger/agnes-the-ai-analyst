@@ -76,3 +76,12 @@ def test_running_out_of_scan_budget_before_the_limit_is_filled_says_truncated(mo
     monkeypatch.setattr(service, "_SCAN_CAP", INVISIBLE_NEWEST)
     rows, truncated = service.list_visible_workflows({"id": "u"}, 1)
     assert rows == [] and truncated is True
+
+
+def test_the_title_owner_and_activation_filters_narrow_the_list(monkeypatch):
+    _install(monkeypatch)
+    rows, _ = service.list_visible_workflows({"id": "u"}, 5000, query="WF-00042")
+    assert [r["artifact_id"] for r in rows] == ["wf-00042"]
+    assert service.list_visible_workflows({"id": "u"}, 5000, owner_user_id="someone-else")[0] == []
+    assert service.list_visible_workflows({"id": "u"}, 5000, active=True)[0] == []
+    assert len(service.list_visible_workflows({"id": "u"}, 5000, active=False)[0]) == TOTAL - INVISIBLE_NEWEST

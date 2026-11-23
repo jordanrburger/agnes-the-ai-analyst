@@ -97,7 +97,7 @@ export function ChannelList({
       <ConfirmAction
         open={removing !== null}
         title="Remove this channel?"
-        body="Everything you follow through it stops too."
+        body="Every watch that uses it stops too."
         confirmLabel="Remove"
         busyLabel="Removing…"
         busy={busy}
@@ -192,7 +192,7 @@ function ChannelRow({
           {!active && ' (paused)'}
           {channel.is_default && (
             <Badge variant="pill" color="blue-inverse">
-              <span title="Follow on the artifacts list uses this one">Default</span>
+              <span title="Watch on the artifacts list uses this one">Default</span>
             </Badge>
           )}
         </span>

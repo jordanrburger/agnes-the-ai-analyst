@@ -3537,7 +3537,7 @@ agent_app.add_typer(computer_app, name="computer", rich_help_panel=_SECTION_RUNS
 _COMPUTER_SOURCES = {
     "own": "its own computer",
     "shared": "shared with other agents of yours",
-    "owner_default": "your My computer, until its first run creates its own",
+    "owner_default": "your My computer, shared with your other agents",
     "none": "none",
 }
 
@@ -3594,7 +3594,7 @@ def agent_computer_start(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Start the computer an agent works on, creating its own first when it has none."""
+    """Start the computer an agent works on, or your My computer when it has none."""
     resp = api_post(f"{_agent_computer_path(slug)}/start", timeout=180.0)
     if resp.status_code != 200:
         _fail_computer(resp)
@@ -3620,7 +3620,7 @@ def agent_computer_assign(
         None, "--computer", help="A computer of yours, as `agnes computer list` prints it"
     ),
     own: bool = typer.Option(False, "--own", help="The agent's own computer, created when it has none"),
-    none: bool = typer.Option(False, "--none", help="No assignment: the agent's next run gives it its own"),
+    none: bool = typer.Option(False, "--none", help="No assignment: the agent works on your My computer"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Choose the computer an agent works on."""

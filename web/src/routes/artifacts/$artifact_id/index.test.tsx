@@ -132,8 +132,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(screen.getByRole('button', { name: /^Follow/ })).toBeInTheDocument()
-    for (const name of ['Copy link', 'More links', 'Rename…', 'Reset link…']) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Reset link…']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -164,7 +163,6 @@ describe('artifact viewer', () => {
     mount('read')
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Share/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Follow/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
     expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()

@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
-from src.corporate_memory.knowledge_scope import group_checks_on, knowledge_groups_on, team_hint_scope_on
+from src.corporate_memory.knowledge_scope import group_checks_on
 from src.corporate_memory.scope import KIND_GROUP, MemoryReader, Scope
 
 logger = logging.getLogger(__name__)
@@ -86,8 +86,6 @@ def _check_reader(subject: Mapping) -> MemoryReader | None:
         return None
     if group_checks_on():
         return _members_reader(group_id)
-    if not (knowledge_groups_on() or team_hint_scope_on()):
-        return None
     from src.repositories import user_groups_repo
 
     if user_groups_repo().get(group_id) is None:

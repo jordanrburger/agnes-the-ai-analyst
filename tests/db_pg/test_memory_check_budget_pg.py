@@ -204,3 +204,59 @@ def test_an_attempt_is_estimated_at_the_dearest_finished_session_plus_the_deares
     assert check_budget.attempt_estimate(now) == check_budget.DEFAULT_ATTEMPT_ESTIMATE_USD
     checks.finish_attempt(check_session, status="passed", detail={}, cost_usd=0.5)
     assert check_budget.attempt_estimate(now) == pytest.approx(0.55)
+
+
+def _finished_evaluation(stores, *, name, cost, reason):
+    proposals, checks, _ = stores
+    proposal_id = proposals.create(
+        action="create", subject=name, payload={"statement": f"{name} is known.", "domain_ids": ["md_finance"]}
+    )["id"]
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal_id, trigger="proposal", runs_per_arm=3, margin=0.2, leased_by="w", lease_seconds=600
+    )
+    check = checks.create_check(
+        question=f"What is {name}?",
+        expectations={"must_contain": [name], "must_not_contain": [], "tables": [], "metrics": [], "expected_source": None},
+        runs_per_check=3,
+        created_by="memory-check-runner",
+        proposal_id=proposal_id,
+    )
+    run = checks.ensure_run(
+        evaluation_id=evaluation["id"], check_id=check["id"], arm="candidate", role="proposal", overlay=None
+    )
+    checks.add_attempt(
+        session_id=f"sess_{name}",
+        run_id=run["id"],
+        evaluation_id=evaluation["id"],
+        check_id=check["id"],
+        arm="candidate",
+        ordinal=1,
+        proposal_ids=[proposal_id],
+    )
+    checks.close_evaluation(
+        evaluation["id"], status="unverified", reason=reason, baseline_rate=None, candidate_rate=None, cost_usd=cost
+    )
+
+
+def test_recovery_counts_an_evaluation_at_the_mean_cost_of_recent_ones_when_measured(stores, now, monkeypatch):
+    from app import switches
+    from src.corporate_memory import check_budget, check_recovery
+    from src.corporate_memory.checks import BUDGET_REASON
+
+    config = {"check_daily_budget_usd": 5.0, "check_runs_per_arm": 3}
+    measured = {"on": True}
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: measured["on"] if name == check_recovery.MEASURED_ESTIMATE_SWITCH else real(name),
+    )
+    monkeypatch.setattr(check_budget, "typical_attempt_cost", lambda _now: 0.2)
+    assert check_recovery.evaluation_estimate(config, now) == pytest.approx(4.8)
+    _finished_evaluation(stores, name="alpha", cost=1.0, reason="lift")
+    _finished_evaluation(stores, name="beta", cost=2.0, reason="no_lift")
+    _finished_evaluation(stores, name="gamma", cost=0.3, reason=BUDGET_REASON)
+    _finished_evaluation(stores, name="delta", cost=0.0, reason="lift")
+    assert check_recovery.evaluation_estimate(config, now) == pytest.approx(1.5)
+    measured["on"] = False
+    assert check_recovery.evaluation_estimate(config, now) == pytest.approx(4.8)

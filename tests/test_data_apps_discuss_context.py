@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi import HTTPException
 
@@ -226,3 +228,33 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
         }
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
+
+
+@pytest.mark.parametrize(
+    ("user_id", "token_key", "authoring"),
+    [("admin1", "admin_token", True), ("analyst1", "analyst_token", False)],
+)
+def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, user_id, token_key, authoring):
+    from app.secrets import _state_dir
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
+    monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
+    overlay = _state_dir() / "instance.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    previous = overlay.read_bytes() if overlay.exists() else None
+    overlay.write_text(json.dumps({"features": {"data_app_discuss_chat_enabled": True}}))
+
+    try:
+        resp = seeded_app["client"].get(
+            "/api/data-apps/my-app",
+            headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
+        )
+    finally:
+        if previous is None:
+            overlay.unlink(missing_ok=True)
+        else:
+            overlay.write_bytes(previous)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["can_author"] is authoring

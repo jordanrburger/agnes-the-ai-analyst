@@ -595,6 +595,17 @@ def _restore_cli_process_env():
             os.environ[name] = value
 
 
+@pytest.fixture
+def isolated_process_state():
+    environ = dict(os.environ)
+    cwd = os.getcwd()
+    yield
+    os.chdir(cwd)
+    for name in set(os.environ) - set(environ):
+        del os.environ[name]
+    os.environ.update(environ)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_user_private_list(monkeypatch, tmp_path_factory):
     target = tmp_path_factory.getbasetemp() / "user-private-lists" / uuid.uuid4().hex / "agnes-sessions-private.txt"

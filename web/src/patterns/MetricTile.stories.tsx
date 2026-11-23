@@ -186,3 +186,14 @@ export const WithMonitoringSnapshot: Story = {
     ),
   },
 }
+
+export const SameNameOnHome: Story = {
+  render: (args) => (
+    <div className="landing-page">
+      <MetricTileGrid label="Your numbers">
+        <MetricTile {...args} label="Revenue" source="Finance weekly" showSource />
+        <MetricTile {...args} label="Revenue" source="Sales pipeline" showSource />
+      </MetricTileGrid>
+    </div>
+  ),
+}

@@ -95,6 +95,9 @@ def input_schema_problem(schema: Any) -> Optional[str]:
     return None
 
 
+OPEN_ARGUMENTS_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": True}
+
+
 def passthrough_schema_problem(schema: Any) -> Optional[str]:
     if schema is None:
         return None
