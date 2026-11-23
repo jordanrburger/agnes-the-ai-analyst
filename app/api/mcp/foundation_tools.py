@@ -5883,8 +5883,9 @@ def register_foundation_tools(
         gets a default there, not a question: weekly Monday 09:00, daily 09:00, monthly the 1st at 09:00.
         Scheduled, delegated, co-session and non-human turns are refused. `name_from_purpose_required`
         means the person stated a purpose: call again with a name from it. `scope_item_not_accessible`
-        names the refused item in `detail.item_id`: create the agent again without it, then ask for it with
-        `agent_settings_update` on the new agent, which says whether the person can give it.
+        names the refused item in `detail.item_id`: create the agent again with a new `key` and without it,
+        set the other settings, then ask for it in its own `agent_settings_update` call on the new agent,
+        which says whether the person can give it.
 
         Mirrors ``POST /api/v1/conversational-agents``.
         """
