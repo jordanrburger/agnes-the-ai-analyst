@@ -504,7 +504,7 @@ def _decision_email(
         preheader = "Your request closed because nothing more was needed."
     else:
         subject = f"{decider} declined sharing “{name}” with {who}"
-        follow = f"Only you can use it for now. You can change it and ask again, or ask {decider}."
+        follow = f"It isn't shared with {who}. You can change it and ask again, or ask {decider}."
         blocks = [*([Quote(decider, note)] if note else []), Text(follow, html.escape(follow)), card]
         preheader = note[:140] if note else follow
     text, body = compose_email(

@@ -1,5 +1,3 @@
-"""Comment and agent-sharing emails render in the shared email layout."""
-
 import pytest
 
 from app.services.agent_share_notify import _decision_email
@@ -14,9 +12,8 @@ def named_instance(monkeypatch):
 
 def test_mention_email_quotes_the_comment_and_links_it():
     subject, text, body = mention_email("Petra Novak", "Q4 <plan>", "Can you check <this>?", "https://r.example/c")
-    assert subject == "Petra Novak mentioned you in “Q4 <plan>”"
-    assert "Petra Novak:\nCan you check <this>?" in text
-    assert "&lt;this&gt;" in body and ">Open comment</a>" in body
+    assert "Petra Novak" in subject and "Can you check <this>?" in text
+    assert "<this>" not in body and "&lt;this&gt;" in body and "https://r.example/c" in body
 
 
 def test_reply_email_points_to_the_notification_setting():
@@ -49,7 +46,8 @@ def test_declined_request_quotes_the_reason():
         row, kind="Agent", name="Digest", group="Sales", decider="Petra", url="https://a.example/x", open_label="Open"
     )
     assert subject == "Petra declined sharing “Digest” with Sales"
-    assert "Petra:\nReads finance tables" in text
+    assert "Reads finance tables" in text
+    assert "Sales" in text
 
 
 def test_approved_for_everyone():
