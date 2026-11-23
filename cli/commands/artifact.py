@@ -1129,12 +1129,21 @@ def working_copy_restore(
     expected_revision: int = typer.Option(
         ..., "--expected-revision", min=1, help="The revision from working-copy show"
     ),
+    only: int | None = typer.Option(
+        None, "--only", min=1, help="Undo just the change that made this revision, keeping later changes"
+    ),
+    working_copy_id: str | None = typer.Option(
+        None, "--working-copy-id", help="The working copy id from working-copy show; refused if it was replaced"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Return your working copy to an earlier kept revision, as a new revision."""
-    resp = api_post(
-        _wc_path(artifact_id, "/restore"), json={"revision": revision, "expected_revision": expected_revision}
-    )
+    payload: dict[str, int | str] = {"revision": revision, "expected_revision": expected_revision}
+    if only is not None:
+        payload["only"] = only
+    if working_copy_id is not None:
+        payload["working_copy_id"] = working_copy_id
+    resp = api_post(_wc_path(artifact_id, "/restore"), json=payload)
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)
     body = resp.json()

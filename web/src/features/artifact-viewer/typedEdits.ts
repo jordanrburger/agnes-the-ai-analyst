@@ -25,6 +25,7 @@ const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
 const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
 const NOTHING_TO_UNDO = 'Nothing to undo here.'
+const REPLACED = 'Those unpublished changes were discarded, so there is nothing to undo.'
 const OUTLINE_PAGE = 500
 const OUTLINE_PAGES = 20
 
@@ -62,6 +63,7 @@ interface OutlineSpan {
 }
 
 interface Applied {
+  working_copy_id?: string | null
   working_copy_revision: number
   receipt?: { summary?: unknown; text_changes?: unknown }
 }
@@ -92,6 +94,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   const chain = useRef<Promise<void>>(Promise.resolve())
   const waiting = useRef(0)
   const lastTyped = useRef<number | null>(null)
+  const lastCopy = useRef<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -181,28 +184,41 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   )
 
   const restoreStep = useCallback(
-    async (revision: number): Promise<number | null> => {
+    async (revision: number, copyId: string | undefined): Promise<Applied | null> => {
       try {
-        const applied = (await client.restore(revision - 1, revision)) as Applied
+        const applied = (await client.restore(revision - 1, revision, undefined, copyId)) as Applied
         if (lastTyped.current === revision) lastTyped.current = null
-        return applied.working_copy_revision
+        return applied
       } catch (error) {
         const code = errorCode(error)
+        if (code === 'working_copy_not_found') {
+          toast.error(REPLACED, { id: TOAST_PROBLEM })
+          return null
+        }
         if (code !== 'working_copy_revision_mismatch' && code !== 'working_copy_changed_since') {
           toast.error(humanError(error), { id: TOAST_PROBLEM })
           return null
         }
         const fresh = await client.get().catch(() => null)
+        if (fresh && copyId && fresh.id !== copyId) {
+          toast.error(REPLACED, { id: TOAST_PROBLEM })
+          return null
+        }
         if (fresh?.kind === 'html' && fresh.revision > revision) {
           try {
             const applied = (await client.restore(
               revision - 1,
               fresh.revision,
               revision,
+              copyId ?? fresh.id,
             )) as Applied
             if (lastTyped.current === revision) lastTyped.current = null
-            return applied.working_copy_revision
+            return applied
           } catch (again) {
+            if (errorCode(again) === 'working_copy_not_found') {
+              toast.error(REPLACED, { id: TOAST_PROBLEM })
+              return null
+            }
             if (errorCode(again) !== 'working_copy_undo_overlaps') {
               toast.error(humanError(again), { id: TOAST_PROBLEM })
               return null
@@ -220,9 +236,9 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   )
 
   const undo = useCallback(
-    (revision: number) =>
+    (revision: number, copyId?: string) =>
       serial(async () => {
-        if ((await restoreStep(revision)) !== null) opts.current.onUndone(revision)
+        if ((await restoreStep(revision, copyId)) !== null) opts.current.onUndone(revision)
       }),
     [restoreStep, serial],
   )
@@ -245,15 +261,17 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   }, [])
 
   const revert = useCallback(
-    (edit: PubEdit, typed: number) =>
+    (edit: PubEdit, typed: number, copyId: string | undefined) =>
       serial(async () => {
         try {
           const { copy, head, kind } = opts.current
           let revision: number
+          let restoredCopy = copyId
           if (kind === 'html') {
-            const restored = await restoreStep(typed)
+            const restored = await restoreStep(typed, copyId)
             if (restored === null) return
-            revision = restored
+            revision = restored.working_copy_revision
+            restoredCopy = restored.working_copy_id ?? copyId
           } else {
             const base = copy()?.base_version ?? head()
             if (base === null) throw new Refused(STALE)
@@ -269,7 +287,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
           opts.current.onUndone(revision)
           toast('Change undone', '', {
             id: TOAST_CHANGE,
-            action: { label: 'Redo', onClick: () => void undo(revision) },
+            action: { label: 'Redo', onClick: () => void undo(revision, restoredCopy) },
           })
         } catch (error) {
           toast.error(refusal(error), { id: TOAST_PROBLEM })
@@ -286,11 +304,15 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
           const applied = await apply(edit)
           const revision = applied.working_copy_revision
           lastTyped.current = revision
+          lastCopy.current = applied.working_copy_id ?? undefined
           answer(true)
           opts.current.onChanged(revision)
           toast(`Changed \u201c${named(edit.new)}\u201d`, '', {
             id: TOAST_CHANGE,
-            action: { label: 'Undo', onClick: () => void revert(edit, revision) },
+            action: {
+              label: 'Undo',
+              onClick: () => void revert(edit, revision, applied.working_copy_id ?? undefined),
+            },
           })
         } catch (error) {
           answer(false, refusal(error))
@@ -323,7 +345,10 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
           opts.current.onUndone(revision)
           toast('Change undone', '', {
             id: TOAST_CHANGE,
-            action: { label: 'Redo', onClick: () => void undo(revision) },
+            action: {
+              label: 'Redo',
+              onClick: () => void undo(revision, applied.working_copy_id ?? undefined),
+            },
           })
         } catch (error) {
           answer(false, refusal(error))
@@ -338,7 +363,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       toast.info(NOTHING_TO_UNDO, { id: TOAST_PROBLEM })
       return
     }
-    void undo(revision)
+    void undo(revision, lastCopy.current)
   }, [undo])
 
   const handle = useCallback(

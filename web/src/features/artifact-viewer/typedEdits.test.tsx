@@ -232,7 +232,12 @@ it('reverts the change its toast names, not the newest one, by its revision', as
     .mock.calls.find(([title]) => title === 'Changed \u201cEMEA grew 9%\u201d')
   act(() => first?.[2]?.action?.onClick())
   await waitFor(() => expect(onUndone).toHaveBeenCalledWith(5))
-  expect(calls.at(-1)?.body).toEqual({ revision: 2, expected_revision: 4, only: 3 })
+  expect(calls.at(-1)?.body).toEqual({
+    revision: 2,
+    expected_revision: 4,
+    only: 3,
+    working_copy_id: 'wc1',
+  })
   expect(page.get('s1_a')).toBe('EMEA grew 8%')
   expect(page.get('s2_b')).toBe('APAC grew 4%')
 })
@@ -271,6 +276,47 @@ it('undoes a typed change that made a duplicate on the edited paragraph, not the
   await waitFor(() => expect(page.get('s2_b')).toBe('Pending'))
   expect(page.get('s1_a')).toBe('Approved')
   expect(page.get('s3_c')).toBe('Pending')
+})
+
+it('refuses an Undo whose unpublished changes were discarded and replaced meanwhile', async () => {
+  const page = new Map([['s1_a', 'EMEA grew 8%']])
+  let current = 'wc1'
+  const restores: unknown[] = []
+  serve((path, body) => {
+    if (path.endsWith('/outline')) return outline([...page].map(([id, text]) => ({ id, text })))
+    if (path.endsWith('/working-copy/restore')) {
+      restores.push(body)
+      return (body as { working_copy_id?: string }).working_copy_id === current
+        ? json({ working_copy_id: current, working_copy_revision: 4, receipt: {} })
+        : json({ detail: { code: 'working_copy_not_found' } }, 404)
+    }
+    const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
+    page.set(op.span, op.new)
+    return json({
+      working_copy_id: current,
+      working_copy_revision: 3,
+      receipt: { text_changes: 1 },
+    })
+  })
+  const onUndone = vi.fn()
+  const { onChanged, send } = setup({ onUndone })
+  send(open)
+  send({ ...edit, occurrence: 1, count: 1 })
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
+  current = 'wc2'
+  const changed = vi
+    .mocked(toast)
+    .mock.calls.filter(([title]) => title === 'Changed \u201cEMEA grew 9%\u201d')
+    .at(-1)
+  act(() => changed?.[2]?.action?.onClick())
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith(
+      'Those unpublished changes were discarded, so there is nothing to undo.',
+      expect.anything(),
+    ),
+  )
+  expect(restores).toEqual([{ revision: 2, expected_revision: 3, working_copy_id: 'wc1' }])
+  expect(onUndone).not.toHaveBeenCalled()
 })
 
 it('saves a second typed change made while the first is still saving, in order', async () => {

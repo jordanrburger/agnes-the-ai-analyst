@@ -321,11 +321,23 @@ def test_my_unpublished_changes_list_html_changes_until_they_are_discarded(env):
     aid = _create(c, tok)
     url = f"/api/artifacts/{aid}"
 
-    _edit(aid)
+    first = _edit(aid)
     listed = c.get("/api/artifacts/working-copies", headers=tok)
     small = c.get("/api/artifacts/working-copies", params={"limit": 2}, headers=tok)
     assert len(small.json()["data"]) <= 2
-    c.post(f"{url}/working-copy/restore", json={"revision": 0, "expected_revision": 1}, headers=tok)
+    replaced = c.post(
+        f"{url}/working-copy/restore",
+        json={"revision": 0, "expected_revision": 1, "working_copy_id": "another-copy"},
+        headers=tok,
+    )
+    assert replaced.status_code == 404, replaced.text
+    restored = c.post(
+        f"{url}/working-copy/restore",
+        json={"revision": 0, "expected_revision": 1, "working_copy_id": first["working_copy_id"]},
+        headers=tok,
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["working_copy_id"] == first["working_copy_id"]
     back = c.get("/api/artifacts/working-copies", headers=tok)
     _edit(aid, key="again", base=1)
     c.delete(f"{url}/working-copy", headers=tok)

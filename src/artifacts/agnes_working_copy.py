@@ -52,17 +52,33 @@ class AgnesWorkingCopies:
         return self.backend(actor, artifact_id).apply(actor=actor, artifact_id=artifact_id, **kwargs)
 
     def restore(
-        self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int, only: int | None = None
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        revision: int,
+        expected_revision: int,
+        only: int | None = None,
+        working_copy_id: str | None = None,
     ) -> dict:
         backend = self.backend(actor, artifact_id)
         if only is not None and only != expected_revision:
             if backend is not self.html:
                 raise html_copies.UndoOverlaps()
             return backend.restore(
-                actor=actor, artifact_id=artifact_id, revision=revision, expected_revision=expected_revision, only=only
+                actor=actor,
+                artifact_id=artifact_id,
+                revision=revision,
+                expected_revision=expected_revision,
+                only=only,
+                working_copy_id=working_copy_id,
             )
         return backend.restore(
-            actor=actor, artifact_id=artifact_id, revision=revision, expected_revision=expected_revision
+            actor=actor,
+            artifact_id=artifact_id,
+            revision=revision,
+            expected_revision=expected_revision,
+            working_copy_id=working_copy_id,
         )
 
     def discard(self, *, actor: Any, artifact_id: str) -> dict:

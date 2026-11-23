@@ -384,9 +384,13 @@ class MarkdownAgnesEdits:
             raise RevisionMismatch(expected, int(latest["revision"]))
         return self._answer(existing, repo.edit_at(existing["id"], int(updated["revision"])) or {}, replayed=False)
 
-    def restore(self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int) -> dict:
+    def restore(
+        self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int, working_copy_id: str | None = None
+    ) -> dict:
         self._writable(actor, artifact_id)
         copy = self._copy(actor, artifact_id)
+        if working_copy_id is not None and working_copy_id != copy["id"]:
+            raise WorkingCopyNotFound("That working copy no longer exists")
         repo = _repo()
         owner = self._owner(actor)
         if int(copy["revision"]) != expected_revision:

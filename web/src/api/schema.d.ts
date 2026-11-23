@@ -54218,6 +54218,7 @@ export interface components {
             };
             replayed: boolean;
             target: "working_copy";
+            working_copy_id?: string | null;
             working_copy_revision: number;
         };
         WorkingCopyOut: {
@@ -54320,6 +54321,7 @@ export interface components {
             expected_revision: number;
             only?: number | null;
             revision: number;
+            working_copy_id?: string | null;
         };
         WorkingCopyRevision: {
             before_revision?: number | null;

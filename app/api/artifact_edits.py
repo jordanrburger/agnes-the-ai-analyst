@@ -140,6 +140,7 @@ class EditResult(BaseModel):
 class WorkingCopyEditResult(BaseModel):
     artifact_id: str
     target: Literal["working_copy"]
+    working_copy_id: str | None = None
     working_copy_revision: int
     base_version: int
     head_version: int | None = None
@@ -227,6 +228,11 @@ class WorkingCopyRestoreRequest(BaseModel):
         default=None,
         ge=1,
         description="Undo just the change that made this revision from `revision`, keeping later changes.",
+    )
+    working_copy_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The working copy this restore is for; a copy discarded and replaced since answers 404.",
     )
 
 
@@ -647,7 +653,8 @@ def restore_working_copy(
     copy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers
     `404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: "working_copy"`.
     With `only`, just the change from `revision` to `only` is undone and later changes stay; when a later change
-    edits the same text the answer is `409 working_copy_undo_overlaps`.
+    edits the same text the answer is `409 working_copy_undo_overlaps`. With `working_copy_id`, a copy that was
+    discarded and replaced since answers `404 working_copy_not_found`.
     """
     from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
@@ -659,6 +666,7 @@ def restore_working_copy(
             revision=body.revision,
             expected_revision=body.expected_revision,
             only=body.only,
+            working_copy_id=body.working_copy_id,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

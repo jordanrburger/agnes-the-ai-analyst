@@ -24,6 +24,10 @@ class RevisionMismatch(Exception):
         self.current = current
 
 
+class CopyReplaced(Exception):
+    pass
+
+
 def _json(value: Any) -> str | None:
     return None if value is None else json.dumps(value, sort_keys=True, ensure_ascii=False)
 
@@ -128,6 +132,7 @@ class ArtifactHtmlWorkingCopiesPgRepository:
         expected_revision: int,
         content: dict[str, Any],
         seed: dict[str, Any] | None = None,
+        working_copy_id: str | None = None,
     ) -> dict[str, Any]:
         with self.engine.begin() as conn:
             conn.execute(
@@ -145,6 +150,8 @@ class ArtifactHtmlWorkingCopiesPgRepository:
                 },
             )
             copy = self._locked(conn, artifact_id, owner_user_id)
+            if working_copy_id is not None and copy["id"] != working_copy_id:
+                raise CopyReplaced()
             if int(copy["revision"]) != expected_revision:
                 raise RevisionMismatch(int(copy["revision"]))
             if seed is not None and expected_revision == 0:

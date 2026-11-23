@@ -122,7 +122,10 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   await waitFor(() => expect(onRestored).toHaveBeenCalled())
   expect(calls.filter((c) => c.body !== null)).toEqual([
-    { path: '/api/artifacts/a1/working-copy/restore', body: expected },
+    {
+      path: '/api/artifacts/a1/working-copy/restore',
+      body: { ...expected, working_copy_id: 'wc1' },
+    },
   ])
 })
 
@@ -148,7 +151,7 @@ it('undoes just this change when the page was typed in after it, keeping the lat
   expect(calls.filter((c) => c.body !== null)).toEqual([
     {
       path: '/api/artifacts/a1/working-copy/restore',
-      body: { revision: 1, expected_revision: 5, only: 2 },
+      body: { revision: 1, expected_revision: 5, only: 2, working_copy_id: 'wc1' },
     },
   ])
 })

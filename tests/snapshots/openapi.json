@@ -177726,6 +177726,17 @@
             "title": "Target",
             "type": "string"
           },
+          "working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Id"
+          },
           "working_copy_revision": {
             "title": "Working Copy Revision",
             "type": "integer"
@@ -178462,6 +178473,19 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "working_copy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The working copy this restore is for; a copy discarded and replaced since answers 404.",
+            "title": "Working Copy Id"
           }
         },
         "required": [
@@ -243645,7 +243669,7 @@
     },
     "/api/artifacts/{artifact_id}/working-copy/restore": {
       "post": {
-        "description": "Make the working copy's content equal to a kept earlier revision, as a new revision; manage access.\n\n`revision` is the kept revision to return to and `expected_revision` the revision the caller last saw: if the\ncopy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers\n`404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: \"working_copy\"`.\nWith `only`, just the change from `revision` to `only` is undone and later changes stay; when a later change\nedits the same text the answer is `409 working_copy_undo_overlaps`.",
+        "description": "Make the working copy's content equal to a kept earlier revision, as a new revision; manage access.\n\n`revision` is the kept revision to return to and `expected_revision` the revision the caller last saw: if the\ncopy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers\n`404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: \"working_copy\"`.\nWith `only`, just the change from `revision` to `only` is undone and later changes stay; when a later change\nedits the same text the answer is `409 working_copy_undo_overlaps`. With `working_copy_id`, a copy that was\ndiscarded and replaced since answers `404 working_copy_not_found`.",
         "operationId": "restore_working_copy_api_artifacts__artifact_id__working_copy_restore_post",
         "parameters": [
           {

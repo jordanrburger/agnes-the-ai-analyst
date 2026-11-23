@@ -17,6 +17,7 @@ from src.artifacts.errors import (
     WorkingCopyNotFound,
 )
 from src.artifacts.working_copy_turns import turn_spans
+from src.repositories.artifact_html_working_copies_pg import CopyReplaced
 from src.repositories.artifact_html_working_copies_pg import RevisionMismatch as RepoConflict
 
 SWITCH = "artifact_agnes_panel"
@@ -369,6 +370,7 @@ class HtmlWorkingCopies:
         return {
             "artifact_id": copy["artifact_id"],
             "target": "working_copy",
+            "working_copy_id": copy["id"],
             "working_copy_revision": int(revision["revision"]),
             "base_version": copy["base_version"],
             "head_version": head,
@@ -560,10 +562,19 @@ class HtmlWorkingCopies:
         return self._answer(copy, written, replayed=False)
 
     def restore(
-        self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int, only: int | None = None
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        revision: int,
+        expected_revision: int,
+        only: int | None = None,
+        working_copy_id: str | None = None,
     ) -> dict:
         self._writable(actor, artifact_id)
         copy = self._copy(actor, artifact_id)
+        if working_copy_id is not None and working_copy_id != copy["id"]:
+            raise WorkingCopyNotFound("That working copy no longer exists")
         if int(copy["revision"]) != expected_revision:
             raise RevisionMismatch(expected_revision, int(copy["revision"]))
         source = _repo().revision(copy["id"], revision)
@@ -604,7 +615,10 @@ class HtmlWorkingCopies:
                     "receipt": receipt,
                     "restored_from": None if partial else revision,
                 },
+                working_copy_id=working_copy_id,
             )
+        except CopyReplaced as exc:
+            raise WorkingCopyNotFound("That working copy no longer exists") from exc
         except RepoConflict as exc:
             raise RevisionMismatch(expected_revision, exc.current) from exc
         written = _repo().revision(updated["id"], int(updated["revision"]))

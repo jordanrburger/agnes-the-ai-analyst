@@ -45,11 +45,16 @@ export function workingCopyApi(api: ApiClient, id: string) {
           body: { expected_revision: expected, overwrite, working_copy_id: copyId },
         }),
       ),
-    restore: (revision: number, expected: number, only?: number) =>
+    restore: (revision: number, expected: number, only?: number, copyId?: string) =>
       call<unknown>(
         api.POST('/api/artifacts/{artifact_id}/working-copy/restore', {
           ...path,
-          body: { revision, expected_revision: expected, ...(only ? { only } : {}) },
+          body: {
+            revision,
+            expected_revision: expected,
+            ...(only ? { only } : {}),
+            ...(copyId ? { working_copy_id: copyId } : {}),
+          },
         }),
       ),
     previewUrl: async (copyId: string, revision: number, vs: number | null) =>
@@ -453,8 +458,8 @@ export function AnswerEdits({
         if (why || !fresh) throw new UndoRefused(why ?? OWN_EDITS)
         const latest = effectiveRevision(fresh) === target.after_revision
         return latest
-          ? client.restore(target.before_revision, fresh.revision)
-          : client.restore(target.before_revision, fresh.revision, target.after_revision)
+          ? client.restore(target.before_revision, fresh.revision, undefined, fresh.id)
+          : client.restore(target.before_revision, fresh.revision, target.after_revision, fresh.id)
       }
       return hold ? hold((revision) => run(revision)) : run(null)
     },
