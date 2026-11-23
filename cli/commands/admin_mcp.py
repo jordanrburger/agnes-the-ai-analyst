@@ -1488,13 +1488,6 @@ def tool_update(
 
 
 def _require_read_only_mark_support(path: str) -> None:
-    """Stop before the update when the server does not know ``admin_read_only``.
-
-    A server from before the field ignores it in the request and still answers
-    200, so the command would report a mark it never changed, and would apply
-    the other fields of the same command under the old rules. The tool detail
-    of such a server has no ``admin_read_only`` key.
-    """
     resp = api_get(path)
     if resp.status_code != 200:
         _fail(resp)

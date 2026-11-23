@@ -3,10 +3,11 @@
   mutating.** `PUT /api/admin/mcp-tools/{tool_id}` accepts `admin_read_only`:
   `false` clears the mark and leaves `mutating` as it is, so everyone the tool
   is granted to can still call it. Chat on the `claude-code` and `copilot`
-  harnesses then shows an approval card for it again, a workflow `tool.read`
+  harnesses then no longer skips the approval card because of the mark (a
+  request another grant covers still runs without one), a workflow `tool.read`
   step with it is refused (`tool_not_readable`) and a workflow activated while
-  it was marked stops with `tool_changed` until it is activated again; the kai
-  engine follows `mutating` only and does not change. `true` sets the mark and
+  it was marked stops with `tool_changed` until the tool is marked again; the
+  kai engine follows `mutating` only and does not change. `true` sets the mark and
   is refused with `409` for a mutating tool. A request with only `mutating` sets the mark as before. The tool list
   and detail return `admin_read_only`, the `mcp_tool.update` audit row records
   its before and after, and `agnes admin mcp tool update <tool_id>` takes

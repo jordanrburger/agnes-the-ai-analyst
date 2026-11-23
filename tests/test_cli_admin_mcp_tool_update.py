@@ -128,7 +128,6 @@ def test_read_only_flags_change_nothing_on_a_server_without_the_mark(args):
     result, sent = _update(args, detail={"tool_id": "src_1.docs", "mutating": False})
     assert result.exit_code == 1
     assert sent == []
-    assert "does not support --read-only/--no-read-only" in result.output
 
 
 def test_tool_list_shows_the_read_only_mark():

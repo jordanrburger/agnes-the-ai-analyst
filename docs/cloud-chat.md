@@ -1500,8 +1500,8 @@ workflows use (`marked_read_only`). The admin sets the mark with
 `admin_read_only: true` or `mutating: false` and takes it back with
 `admin_read_only: false`, which leaves the tool non-mutating
 (`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`); the
-next request for that tool on these two harnesses shows a card again (the kai
-engine follows `mutating` only). A row registered read-only from the
+next request for that tool on these two harnesses shows a card again unless
+another grant covers it (the kai engine follows `mutating` only). A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
 `admin_read_only` is stored only on the Postgres app-state backend; on the
 legacy DuckDB backend no row is ever marked, so every tool keeps asking.
